@@ -58,7 +58,8 @@ internal static class ComparerWords
     }
 
     /// <summary>What the stage says in the place of a picture it does not have.</summary>
-    public static string MissingText(ComparerState state)
+    /// <param name="isStripHidden">The bar is hidden: there is no row below to choose from.</param>
+    public static string MissingText(ComparerState state, bool isStripHidden)
     {
         ArgumentNullException.ThrowIfNull(state);
 
@@ -66,30 +67,33 @@ internal static class ComparerWords
         if ((state.ShownBefore ?? state.ShownAfter) is null)
         {
             return state.NotAnswered > 0 ? NotAnsweredText(state.Knowledge)
-                : state.HiddenPairs + state.HiddenPictures > 0 ? HiddenStageText(state)
+                : state.HiddenPairs + state.HiddenPictures > 0 ? HiddenStageText(state, isStripHidden)
                 : isOneOpen ? OtherPlaceText
                 : "There are no pictures here any more.";
         }
 
         return isOneOpen ? OtherPlaceText
             : state.Pictures == 1 ? "This is the only picture here. Choose another place for Before or After."
-            : state.ShowsAll ? "Choose the other picture in the row below."
-            : "Choose the other picture under \"All pictures\".";
+            : !state.ShowsAll ? "Choose the other picture under \"All pictures\"."
+            : isStripHidden ? "Choose the other picture under \"Show bar\"."
+            : "Choose the other picture in the row below.";
     }
 
     // Pictures without a partner may be left while every pair is hidden.
-    private static string HiddenStageText(ComparerState state) =>
+    private static string HiddenStageText(ComparerState state, bool isStripHidden) =>
         state.Pictures == 0 ? "SFW mode hides all of these pictures."
-        : state.ShowsAll ? "SFW mode hides all of these pairs. Choose from the pictures below."
-        : "SFW mode hides all of these pairs. The other pictures are under \"All pictures\".";
+        : !state.ShowsAll ? "SFW mode hides all of these pairs. The other pictures are under \"All pictures\"."
+        : isStripHidden ? "SFW mode hides all of these pairs. The other pictures are under \"Show bar\"."
+        : "SFW mode hides all of these pairs. Choose from the pictures below.";
 
     /// <summary>Why "All pictures" is open by itself; null when it is not, or when there are no two pictures to choose.</summary>
-    public static string? NoPairsText(ComparerState state)
+    /// <param name="isStripHidden">The bar is hidden: there is no row to click in.</param>
+    public static string? NoPairsText(ComparerState state, bool isStripHidden)
     {
         ArgumentNullException.ThrowIfNull(state);
-        return state is { HasPairs: false, Before: not null, After: not null, Pictures: > 1 }
-            ? "No two names belong together: click a picture in each row to compare the two."
-            : null;
+        return state is not { HasPairs: false, Before: not null, After: not null, Pictures: > 1 } ? null
+            : isStripHidden ? "No two names belong together: choose the two pictures under \"Show bar\"."
+            : "No two names belong together: click a picture in each row to compare the two.";
     }
 
     /// <summary>What stands between the two arrows: "Pair 12 of 48".</summary>

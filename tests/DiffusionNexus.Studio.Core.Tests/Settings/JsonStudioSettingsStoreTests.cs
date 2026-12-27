@@ -1062,6 +1062,47 @@ public class JsonStudioSettingsStoreTests : IDisposable
         File.ReadAllText(SettingsPath).Should().Be("[]");
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ComparerStripHidden_round_trips(bool hidden)
+    {
+        WriteFile("{\"channel\":\"Nope\",\"comparerView\":\"SideBySide\"}");
+
+        await Store().SaveComparerStripHiddenAsync(hidden);
+
+        var settings = (await Store().LoadAsync()).Settings;
+        settings.ComparerStripHidden.Should().Be(hidden);
+        settings.ComparerView.Should().Be(CompareLayout.SideBySide);
+        var saved = JsonNode.Parse(File.ReadAllText(SettingsPath))!;
+        saved["comparerStripHidden"]!.GetValue<bool>().Should().Be(hidden);
+        saved["channel"]!.GetValue<string>().Should().Be("Nope");
+    }
+
+    [Theory]
+    [InlineData("{\"channel\":\"Preview\"}")]
+    [InlineData("{\"channel\":\"Preview\",\"comparerStripHidden\":\"yes\"}")]
+    [InlineData("{\"channel\":\"Preview\",\"comparerStripHidden\":1}")]
+    public async Task ComparerStripHidden_missing_or_unusable_loads_shown_without_reset(string content)
+    {
+        WriteFile(content);
+
+        var load = await Store().LoadAsync();
+
+        load.Settings.ComparerStripHidden.Should().BeFalse();
+        load.Settings.Channel.Should().Be(UpdateChannel.Preview);
+        load.WasReset.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task SaveComparerStripHidden_never_replaces_an_unusable_file()
+    {
+        WriteFile("[]");
+
+        await FluentActions.Awaiting(() => Store().SaveComparerStripHiddenAsync(true)).Should().ThrowAsync<InvalidDataException>();
+        File.ReadAllText(SettingsPath).Should().Be("[]");
+    }
+
     // ---------- the Gallery's toolbar (#76) ----------
 
     private static readonly GalleryViewSetting SavedView = new(

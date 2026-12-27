@@ -213,6 +213,9 @@ public class UpdateChannelServiceTests
         public Task SaveComparerViewAsync(DiffusionNexus.Studio.Core.Comparing.CompareLayout layout, CancellationToken ct = default) =>
             throw new InvalidOperationException("The channel service must not save the Image Comparer's view.");
 
+        public Task SaveComparerStripHiddenAsync(bool hidden, CancellationToken ct = default) =>
+            throw new InvalidOperationException("The channel service must not save the Image Comparer's bar.");
+
         public Task SaveGalleryLayoutAsync(GalleryLayout layout, CancellationToken ct = default) =>
             throw new InvalidOperationException("The channel service must not save the Gallery's layout.");
 

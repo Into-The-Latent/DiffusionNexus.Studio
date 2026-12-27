@@ -101,7 +101,8 @@ public sealed class ComparerSession(
 
     private bool _settingsRead;
     private bool _layoutChosen;
-    private int _layoutSaves;
+    private bool _stripChosen;
+    private int _saves;
 
     private readonly CancellationTokenSource _life = new();
 
@@ -127,7 +128,10 @@ public sealed class ComparerSession(
 
     public CompareLayout Layout { get; private set; }
 
-    /// <summary>Why the layout chosen last could not be saved; null when it was.</summary>
+    /// <summary>The user hid the bar of pictures below the stage. Only he brings it back.</summary>
+    public bool IsStripHidden { get; private set; }
+
+    /// <summary>Why what was chosen last, the layout or the bar, could not be saved; null when it was.</summary>
     public string? LayoutProblem { get; private set; }
 
     /// <summary>How large the pictures are before anybody zooms: this window's, never saved.</summary>
@@ -186,14 +190,16 @@ public sealed class ComparerSession(
         try
         {
             var saved = (await settings.LoadAsync()).Settings;
-            if (_layoutChosen || Layout == saved.ComparerView) return;
+            var layout = _layoutChosen ? Layout : saved.ComparerView;
+            var isStripHidden = _stripChosen ? IsStripHidden : saved.ComparerStripHidden;
+            if ((layout, isStripHidden) == (Layout, IsStripHidden)) return;
 
-            Layout = saved.ComparerView;
+            (Layout, IsStripHidden) = (layout, isStripHidden);
             Raise();
         }
         catch (Exception)
         {
-            // The slider. What is wrong with the settings is said where they are shown.
+            // The slider, and the bar. What is wrong with the settings is said where they are shown.
         }
     }
 
@@ -203,11 +209,26 @@ public sealed class ComparerSession(
         if (Layout == layout) return;
 
         Layout = layout;
-        var save = ++_layoutSaves;
+        await SaveAsync(settings.SaveComparerViewAsync(layout, CancellationToken.None));
+    }
+
+    /// <summary>Hides the bar of pictures below the stage, or brings it back. What is on the stage stays, and the arrows go through the same pairs.</summary>
+    public async Task SetStripHiddenAsync(bool hidden)
+    {
+        _stripChosen = true;
+        if (IsStripHidden == hidden) return;
+
+        IsStripHidden = hidden;
+        await SaveAsync(settings.SaveComparerStripHiddenAsync(hidden, CancellationToken.None));
+    }
+
+    private async Task SaveAsync(Task saving)
+    {
+        var save = ++_saves;
         string? problem = null;
         try
         {
-            await settings.SaveComparerViewAsync(layout, CancellationToken.None);
+            await saving;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
         {
@@ -215,7 +236,7 @@ public sealed class ComparerSession(
         }
 
         // The last choice is the one that counts.
-        if (save != _layoutSaves || problem == LayoutProblem) return;
+        if (save != _saves || problem == LayoutProblem) return;
 
         LayoutProblem = problem;
         Raise();

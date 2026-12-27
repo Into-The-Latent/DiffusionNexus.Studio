@@ -536,9 +536,15 @@ public sealed class ComparerSessionSfwTests : IDisposable
         await _bench.Mode.SetModeAsync(ContentMode.Sfw);
         (State.Pictures, State.HiddenPairs).Should().Be((2, 1));
 
-        ComparerWords.MissingText(State).Should().Be("SFW mode hides all of these pairs. The other pictures are under \"All pictures\".");
+        ComparerWords.MissingText(State, false).Should().Be("SFW mode hides all of these pairs. The other pictures are under \"All pictures\".");
+        ComparerWords.MissingText(State, true).Should().Be("SFW mode hides all of these pairs. The other pictures are under \"All pictures\".");
         Session.ShowAllPictures(true);
-        ComparerWords.MissingText(State).Should().Be("SFW mode hides all of these pairs. Choose from the pictures below.");
+        ComparerWords.MissingText(State, false).Should().Be("SFW mode hides all of these pairs. Choose from the pictures below.");
+        ComparerWords.MissingText(State, true).Should().Be("SFW mode hides all of these pairs. The other pictures are under \"Show bar\".");
+
+        Session.Pick(Before, State.BeforePictures[0]);
+        ComparerWords.MissingText(State, false).Should().Be("Choose the other picture in the row below.");
+        ComparerWords.MissingText(State, true).Should().Be("Choose the other picture under \"Show bar\".");
     }
 
     [Fact]

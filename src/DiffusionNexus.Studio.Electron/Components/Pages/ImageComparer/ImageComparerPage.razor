@@ -62,12 +62,12 @@
                 }
                 else
                 {
-                    <p>@ComparerWords.MissingText(state)</p>
+                    <p>@ComparerWords.MissingText(state, Session.IsStripHidden)</p>
                 }
             </CompareStage>
             @if (!state.IsEmpty)
             {
-                <ComparerStrip State="state" />
+                <ComparerStrip State="state" IsHidden="Session.IsStripHidden" />
             }
         </DropArea>
     }
@@ -116,7 +116,7 @@
         {
             <p class="cmp-problem" role="alert">@notSaved</p>
         }
-        @if (ComparerWords.NoPairsText(state) is { } noPairs)
+        @if (ComparerWords.NoPairsText(state, Session.IsStripHidden) is { } noPairs)
         {
             <p>@noPairs</p>
         }
@@ -156,10 +156,15 @@
         }
     </text>;
 
-    private RenderFragment ViewTools(ComparerState state) => @<div class="seg">
-        <button type="button" class="@(state.ShowsAll ? null : "on")" title="Pictures that belong together by their names" disabled="@(!state.HasPairs)" @onclick="() => Session.ShowAllPictures(false)">Pairs @LibraryText.Number(state.Pairs.Count)</button>
-        <button type="button" class="@(state.ShowsAll ? "on" : null)" title="Choose Before and After by hand" @onclick="() => Session.ShowAllPictures(true)">All pictures@(state.Unpaired > 0 ? $" · {LibraryText.Number(state.Unpaired)} unpaired" : null)</button>
-    </div>;
+    private RenderFragment ViewTools(ComparerState state) => @<text>
+        <div class="seg">
+            <button type="button" class="@(state.ShowsAll ? null : "on")" title="Pictures that belong together by their names" disabled="@(!state.HasPairs)" @onclick="() => ShowPicturesAsync(all: false)">Pairs @LibraryText.Number(state.Pairs.Count)</button>
+            <button type="button" class="@(state.ShowsAll ? "on" : null)" title="Choose Before and After by hand" @onclick="() => ShowPicturesAsync(all: true)">All pictures@(state.Unpaired > 0 ? $" · {LibraryText.Number(state.Unpaired)} unpaired" : null)</button>
+        </div>
+        <button type="button" class="cmp-button cmp-bar" aria-expanded="@(Session.IsStripHidden ? "false" : "true")"
+                title="@(Session.IsStripHidden ? "Brings back the pictures to choose from" : "Hides the pictures below, for more room. The arrows still go from pair to pair.")"
+                @onclick="() => Session.SetStripHiddenAsync(!Session.IsStripHidden)">@(Session.IsStripHidden ? "Show bar" : "Hide bar")</button>
+    </text>;
 
     // ---------- the page comes and goes ----------
 
@@ -240,6 +245,13 @@
         var opened = side == ComparerSide.Before ? Session.State.Before : Session.State.After;
         var start = opened is { IsHidden: false, Source: FolderSource source } ? source.Folder : null;
         if (await Desktop.PickFolderAsync($"Choose a folder of pictures for {side}", start) is { } folder) await Session.ChooseFolderAsync(side, folder);
+    }
+
+    // The two only say what is in the bar: whoever clicks one wants to see it.
+    private Task ShowPicturesAsync(bool all)
+    {
+        Session.ShowAllPictures(all);
+        return Session.SetStripHiddenAsync(false);
     }
 
     // The zoom is for the next pair of a set, not for what is opened next.

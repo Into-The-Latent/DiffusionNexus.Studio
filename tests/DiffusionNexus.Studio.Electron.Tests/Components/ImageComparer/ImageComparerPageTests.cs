@@ -374,6 +374,74 @@ public class ImageComparerPageTests : DatasetPagesContext
         cut.FindAll(".cmp-notes p").Should().BeEmpty();
     }
 
+    // ---------- the bar at the bottom ----------
+
+    [Fact]
+    public async Task TheBar_IsHidden_AndTheArrowsStillStep()
+    {
+        var cut = await RenderPairsAsync("a", "b", "c");
+        Button(cut, "Hide bar").GetAttribute("aria-expanded").Should().Be("true");
+
+        Do(cut, () => Button(cut, "Hide bar").Click());
+
+        cut.WaitForAssertion(() => cut.FindAll(".cmp-strip").Should().BeEmpty());
+        Button(cut, "Show bar").GetAttribute("aria-expanded").Should().Be("false");
+        Settings.SavedComparerStripHidden.Should().Equal(true);
+        await KeyAsync(cut, "ArrowRight");
+        cut.WaitForAssertion(() => Position(cut).Should().Be("Pair 2 of 3"));
+        Stage(cut).Should().Be("P V1/b.png > P V2/b.png");
+
+        Do(cut, () => Button(cut, "Show bar").Click());
+        cut.WaitForAssertion(() => Tiles(cut).Should().Equal("a.png", "b.png", "c.png"));
+        cut.Find(".cmp-tile.on em").TextContent.Should().Be("b.png");
+        Settings.SavedComparerStripHidden.Should().Equal(true, false);
+    }
+
+    // Both only change what is in the bar: with the bar hidden the click would do nothing.
+    [Theory]
+    [InlineData("Pairs 2", new[] { "a.png", "b.png" })]
+    [InlineData("All pictures", new[] { "a.png", "b.png", "a.png", "b.png" })]
+    public async Task AClickOnWhatTheBarShows_BringsItBack(string button, string[] tiles)
+    {
+        var cut = await RenderPairsAsync("a", "b");
+        Do(cut, () => Button(cut, "Hide bar").Click());
+        cut.WaitForAssertion(() => cut.FindAll(".cmp-strip").Should().BeEmpty());
+
+        Do(cut, () => Button(cut, button).Click());
+
+        cut.WaitForAssertion(() => Tiles(cut).Should().Equal(tiles));
+        Button(cut, "Hide bar");
+        Settings.SavedComparerStripHidden.Should().Equal(true, false);
+    }
+
+    [Fact]
+    public async Task TheHiddenBar_StaysHidden_ForWhatIsOpenedNext_AndTheTextNamesTheWayToThePictures()
+    {
+        Settings.Settings = Settings.Settings with { ComparerStripHidden = true };
+        Shell.PickedFolder = Folder("Tests", "x", "y", "z");
+        var cut = RenderPage();
+        await cut.InvokeAsync(() => Button(cut, "Choose a folder…").ClickAsync(new MouseEventArgs()));
+
+        cut.WaitForAssertion(() => cut.Find(".cmp-notes").TextContent.Should().Contain("No two names belong together: choose the two pictures under \"Show bar\"."));
+        cut.FindAll(".cmp-strip").Should().BeEmpty();
+        Stage(cut).Should().Be("Tests/x.png > Tests/y.png");
+    }
+
+    // It narrows what the arrows go through: that must not happen unsaid.
+    [Fact]
+    public async Task WithTheBarHidden_ASearchIsStillSaid()
+    {
+        var cut = await RenderPairsAsync("cat_1", "cat_2", "dog_1");
+        Do(cut, () => Button(cut, "Hide bar").Click());
+
+        await cut.InvokeAsync(() => Search.SetText("dog"));
+
+        cut.WaitForAssertion(() => cut.Find(".search-note").TextContent.Should().Contain("1 of 3 pairs matches \"dog\""));
+        cut.FindAll(".cmp-tile").Should().BeEmpty();
+        await cut.InvokeAsync(Search.Clear);
+        cut.WaitForAssertion(() => cut.FindAll(".cmp-strip").Should().BeEmpty());
+    }
+
     // ---------- the search ----------
 
     [Fact]

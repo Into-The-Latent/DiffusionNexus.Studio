@@ -4,38 +4,45 @@
 @using DiffusionNexus.Studio.Electron.Services.Comparing
 @inject ComparerSession Session
 
-@* What can be put on the stage (#113): the pairs, or under "All pictures" one row per side, those without a partner first. *@
-<div class="cmp-strip">
-    @if (State.Search.Length > 0)
-    {
-        if (State.ShowsAll)
+@* What can be put on the stage (#113): the pairs, or under "All pictures" one row per side, those without a partner first. The user can hide it. A search is said
+   all the same: it narrows what the arrows go through. *@
+@if (!IsHidden || State.Search.Length > 0)
+{
+    <div class="cmp-strip">
+        @if (State.Search.Length > 0)
         {
-            <SearchNote Text="@State.Search" Matches="FoundPictures()" Total="State.Pictures" Kind="SearchKind.Comparer" Noun="pictures" />
-        }
-        else
-        {
-            <SearchNote Text="@State.Search" Matches="State.Listed.Count" Total="State.Pairs.Count" Kind="SearchKind.Comparer" />
-        }
-    }
-    @if (State.ShowsAll)
-    {
-        @Row(ComparerSide.Before, "Before", State.BeforePictures, State.ShownBefore)
-        @Row(ComparerSide.After, "After", State.AfterPictures, State.ShownAfter)
-    }
-    else
-    {
-        <ComparerRow @key="List" TItem="ComparerPair" Items="State.Listed" Current="State.Index" Pitch="PairPitch" Context="pair">
-            @{
-                var isOn = State.Index >= 0 && ReferenceEquals(State.Listed[State.Index], pair);
+            if (State.ShowsAll)
+            {
+                <SearchNote Text="@State.Search" Matches="FoundPictures()" Total="State.Pictures" Kind="SearchKind.Comparer" Noun="pictures" />
             }
-            <button type="button" class="cmp-tile @(isOn ? "on" : null)" aria-current="@(isOn ? "true" : null)" title="@($"{pair.Before.Media.Name}  ↔  {pair.After.Media.Name}")"
-                    @onclick="() => Session.Open(pair)">
-                <span class="cmp-two">@Picture(pair.Before)@Picture(pair.After)</span>
-                <em>@pair.After.Media.Name</em>
-            </button>
-        </ComparerRow>
-    }
-</div>
+            else
+            {
+                <SearchNote Text="@State.Search" Matches="State.Listed.Count" Total="State.Pairs.Count" Kind="SearchKind.Comparer" />
+            }
+        }
+        @if (!IsHidden)
+        {
+            if (State.ShowsAll)
+            {
+                @Row(ComparerSide.Before, "Before", State.BeforePictures, State.ShownBefore)
+                @Row(ComparerSide.After, "After", State.AfterPictures, State.ShownAfter)
+            }
+            else
+            {
+                <ComparerRow @key="List" TItem="ComparerPair" Items="State.Listed" Current="State.Index" Pitch="PairPitch" Context="pair">
+                    @{
+                        var isOn = State.Index >= 0 && ReferenceEquals(State.Listed[State.Index], pair);
+                    }
+                    <button type="button" class="cmp-tile @(isOn ? "on" : null)" aria-current="@(isOn ? "true" : null)" title="@($"{pair.Before.Media.Name}  ↔  {pair.After.Media.Name}")"
+                            @onclick="() => Session.Open(pair)">
+                        <span class="cmp-two">@Picture(pair.Before)@Picture(pair.After)</span>
+                        <em>@pair.After.Media.Name</em>
+                    </button>
+                </ComparerRow>
+            }
+        }
+    </div>
+}
 
 @code {
     // A tile and the gap after it. The tiles' widths are in app.css (.cmp-tile).
@@ -43,6 +50,9 @@
     private const int PicturePitch = 108;
 
     [Parameter, EditorRequired] public ComparerState State { get; set; } = default!;
+
+    /// <summary>The user hid the pictures.</summary>
+    [Parameter] public bool IsHidden { get; set; }
 
     // Another list is another row: it starts at its beginning, or at what is on the stage, not where the last one was scrolled to.
     private object List => (State.Search, State.Before?.Source, State.After?.Source);

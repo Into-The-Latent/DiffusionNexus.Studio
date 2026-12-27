@@ -142,7 +142,7 @@ view opens by itself with the first two pictures on the stage, as the old app sh
 - The strip is no selectable list: it has one current pair and no selection, like the viewer's previous and next. So it does not use `SelectableGrid`. It draws only tiles near the view and stays
   fluent with 2,000 pairs.
 - `SearchKind.Comparer` is new: only this page narrows by it, and it has no group in the list under the box.
-- The setting `comparerView` keeps Slider or Side by side. Nothing else is saved.
+- The setting `comparerView` keeps Slider or Side by side, `comparerStripHidden` whether the strip is hidden. Nothing else is saved.
 - The log (#99): one Info line per read ("48 pairs, 2 unpaired"), a warning for a folder that cannot be read. Names go into the detail only.
 - `Mockups/ImageComparerPage.razor` goes. `MockPagesTests` uses it as its placeholder example and takes another one; `SelectionBarTests` expects a minimum of 2 for the Comparer and changes with it.
 
@@ -158,7 +158,7 @@ view opens by itself with the first two pictures on the stage, as the old app sh
 | Dataset and version per side, "Same / Different datasets" | Two sources; the same one twice is allowed, so the switch goes |
 | "Folder" per side | "Folder…" per side, and dropping from Explorer |
 | With one dataset both sides start on the same picture | Starts on the first pair |
-| Tray that opens under the mouse and makes the picture smaller, "Pin" | A strip that is always there |
+| Tray that opens under the mouse and makes the picture smaller, "Pin" | A strip that stays where it is, until "Hide bar" takes it away |
 | Strip with L / R badges; left click = left, right click = right; "Assign on click" without effect on the click | "All pictures": one row per side |
 | Search in the tray | The app's one search box |
 | Pictures from the gallery, two or more | One or more, and from datasets and the viewer |
@@ -198,6 +198,9 @@ Built on 2026-12-27 as designed (#113, plan `docs/superpowers/plans/2026-12-27-i
 - **What lies directly in the folder of an NSFW dataset is NSFW,** also when it is no version of it. NSFW is a dataset whose versions all are: with one that is not, the Gallery's
   rule decides about such files.
 - **A single picture that waits keeps its side:** after a swap it is After, and the next one that is sent becomes Before.
+- **The strip can be hidden** (asked for by the owner after the first try): "Hide bar" at the end of the tools row gives its room to the pictures, and the choice is kept for
+  the next start. The arrows still go from pair to pair. It comes back by "Show bar", or by a click on "Pairs" or "All pictures"; never by itself, so a sentence that needs it
+  names "Show bar".
 
 Checked in headless Edge against the running app with made-up pictures, 102 points at 1,000 × 650 and 1,400 × 860: an upscale lies on its original, to within 0.2 px, in Fit, Fill,
 1:1 and zoomed; the point under the pointer stays; 11 steps without one empty frame; nothing of a hidden pair after the switch to SFW mode, and no unchecked picture sharp for
