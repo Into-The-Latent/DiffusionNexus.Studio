@@ -1,0 +1,328 @@
+using DiffusionNexus.Studio.Core.Logging;
+using DiffusionNexus.Studio.Core.Settings;
+using DiffusionNexus.Studio.Engine.Installing;
+using DiffusionNexus.Studio.Engine.Running;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+
+namespace DiffusionNexus.Studio.Engine;
+
+/// <inheritdoc cref="IEngine" />
+internal sealed class EngineHost : IEngine, IDisposable
+{
+    internal const string NotFoundText = "The engine's folder cannot be found.";
+    internal const string NoNoteText = "Studio's engine is not in its folder any more.";
+    internal const string ClosedText = "Studio was closed in the middle of the installation.";
+    internal const string InstallingText = "The engine is being installed. Stop that first.";
+    internal const string AtWorkText = "The engine is at work. Wait for it, or stop that first.";
+    internal const string FolderTakenText = "There is something in this folder now. Choose another one.";
+    internal const string FolderNotMadeText = "The folder for the engine could not be made. The Console says why.";
+
+    private readonly EngineCheck _check;
+    private readonly EngineInstaller _installer;
+    private readonly EngineRemoval _removal;
+    private readonly IEngineProcess _process;
+    private readonly IStudioSettingsStore _settings;
+    private readonly string _inputFolder;
+    private readonly TimeProvider _clock;
+    private readonly ILogger _log;
+
+    // Guards the state and the start of an installation: _run is set while one goes.
+    private readonly Lock _gate = new();
+    private readonly SemaphoreSlim _looking = new(1, 1);
+    private EngineState _current = new(EngineStage.NotLooked, EnginePower.Off, null, null, null, null, null);
+    private CancellationTokenSource? _run;
+    private Task _running = Task.CompletedTask;
+    private EngineNote? _note;
+    private bool _isRemoving;
+    private volatile bool _isEnding;
+
+    public EngineHost(
+        EngineCheck check, EngineInstaller installer, EngineRemoval removal, IEngineProcess process, IStudioSettingsStore settings, string inputFolder,
+        TimeProvider clock, ILogger<EngineHost>? logger = null)
+    {
+        (_check, _installer, _removal, _process, _settings, _inputFolder, _clock, _log) =
+            (check, installer, removal, process, settings, inputFolder, clock, logger ?? NullLogger<EngineHost>.Instance);
+        _process.Changed += PowerChanged;
+    }
+
+    public EngineState Current => Volatile.Read(ref _current);
+
+    public event Action? Changed;
+
+    private void Set(Func<EngineState, EngineState> change)
+    {
+        lock (_gate) Volatile.Write(ref _current, change(_current));
+        Changed?.Invoke();
+    }
+
+    // In an installation its steps are the news, and a start that fails there is told as the reason of its end.
+    private void PowerChanged() =>
+        Set(s => s with { Power = _process.Power, Problem = s.Stage == EngineStage.Ready ? _process.Problem : s.Problem });
+
+    public Task StartAsync(CancellationToken ct = default) => LookAsync(goesOn: true, ct);
+
+    public Task LookAgainAsync(CancellationToken ct = default) => LookAsync(goesOn: false, ct);
+
+    private async Task LookAsync(bool goesOn, CancellationToken ct)
+    {
+        await _looking.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            if (IsInstalling) return;
+
+            var folder = (await _settings.LoadAsync(ct).ConfigureAwait(false)).Settings.EngineFolder;
+            var (card, count) = await _check.CardAsync(ct).ConfigureAwait(false);
+            if (folder is null)
+            {
+                Show(EngineStage.None, null, null, null);
+                return;
+            }
+
+            if (!Directory.Exists(folder))
+            {
+                var cutOff = await Task.Run(() => EngineRemoval.CutOff(folder), ct).ConfigureAwait(false);
+                if (cutOff.Count == 0)
+                {
+                    Show(EngineStage.FolderGone, folder, null, NotFoundText);
+                    return;
+                }
+
+                await _settings.SaveEngineFolderAsync(null, ct).ConfigureAwait(false);
+                Show(EngineStage.None, null, null, null);
+                await _removal.FinishAsync(folder, cutOff).ConfigureAwait(false);
+                return;
+            }
+
+            var note = await Task.Run(() => EngineNote.Read(folder), ct).ConfigureAwait(false);
+            if (note is null)
+            {
+                Show(EngineStage.FolderGone, folder, null, NoNoteText);
+                return;
+            }
+
+            if (note.End == NoteEnd.Done)
+            {
+                if (card.Card is { } it)
+                    _process.Use(new EngineStart(EngineFolder.Python(folder), EngineFolder.Comfy(folder), _inputFolder, it.Index, count));
+                Show(EngineStage.Ready, folder, note, _process.Problem);
+                return;
+            }
+
+            Show(EngineStage.Stopped, folder, note, note.End == NoteEnd.Running ? ClosedText : note.Reason);
+            if (goesOn && note is { End: NoteEnd.Running, Step: 6 }) TryAgain();
+
+            void Show(EngineStage stage, string? at, EngineNote? note, string? problem)
+            {
+                lock (_gate) _note = note;
+                Set(s => StateOf(s, stage, at, note, problem) with { Card = card });
+            }
+        }
+        finally
+        {
+            _looking.Release();
+        }
+    }
+
+    private EngineState StateOf(EngineState now, EngineStage stage, string? folder, EngineNote? note, string? problem) => now with
+    {
+        Stage = stage, Power = _process.Power, Folder = folder, Problem = problem,
+        Install = stage == EngineStage.Stopped && note is not null
+            ? now.Install is { } known && known.Step == note.Step ? known with { IsStopping = false }
+                : new InstallState(note.Step, new TimeSpan?[InstallState.Steps], _clock.GetUtcNow(), 0, 0, IsStopping: false)
+            : null,
+        Installed = stage == EngineStage.Ready && note?.ModelFiles is { } files
+            ? new EngineInstalled(folder!, note.Bytes, note.ComfyVersion, files, note.ModelName ?? "", File.Exists(files.Model) && File.Exists(files.Projector))
+            : null,
+    };
+
+    public Task<EngineOffer> OfferAsync(string? folder, CancellationToken ct = default) => _check.OfferAsync(folder, ct);
+
+    private bool IsInstalling
+    {
+        get
+        {
+            lock (_gate) return _run is not null;
+        }
+    }
+
+    public void Install(EngineOffer offer)
+    {
+        ArgumentNullException.ThrowIfNull(offer);
+
+        // Nothing is there yet, or only one that cannot be found any more.
+        if (Current.Stage is EngineStage.Ready or EngineStage.Stopped) return;
+        Begin(offer.Folder, RetryPlan.Anew, async () =>
+        {
+            // The dialog may have been open for a while. Whatever lies here now would be deleted with the engine one day.
+            if (EngineFolder.HoldsSomething(offer.Folder)) throw new EngineProblemException(FolderTakenText);
+            Directory.CreateDirectory(offer.Folder);
+            var note = new EngineNote { End = NoteEnd.Running };
+            note.Write(offer.Folder);
+            await _settings.SaveEngineFolderAsync(offer.Folder).ConfigureAwait(false);
+            return note;
+        });
+    }
+
+    public void TryAgain()
+    {
+        if (Current is { Stage: EngineStage.Stopped, Folder: { } folder } && _note is { } note)
+            Begin(folder, RetryPlan.Of(note), () => Task.FromResult(note));
+    }
+
+    public void FetchModel()
+    {
+        if (Current is { Stage: EngineStage.Ready, Folder: { } folder } && _note is { } note)
+            Begin(folder, new RetryPlan(6, false, false), () => Task.FromResult(note));
+    }
+
+    private void Begin(string folder, RetryPlan plan, Func<Task<EngineNote>> prepare)
+    {
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        lock (_gate)
+        {
+            if (_run is not null || _isRemoving || _isEnding) return;
+
+            _run = new CancellationTokenSource();
+            var ct = _run.Token;
+            _running = Task.Run(async () =>
+            {
+                await started.Task.ConfigureAwait(false);
+                await InstallAsync(folder, plan, prepare, ct).ConfigureAwait(false);
+            }, CancellationToken.None);
+        }
+
+        // On the caller's thread, so the page shows it at once; and before the first report of the installation.
+        Set(s => s with
+        {
+            Stage = EngineStage.Installing, Folder = folder, Problem = null, Installed = null,
+            Install = new InstallState(plan.FromStep <= 2 ? 1 : plan.FromStep, new TimeSpan?[InstallState.Steps], _clock.GetUtcNow(), 0, 0, IsStopping: false),
+        });
+        started.SetResult();
+    }
+
+    private async Task InstallAsync(string folder, RetryPlan plan, Func<Task<EngineNote>> prepare, CancellationToken ct)
+    {
+        EngineNote? note = null;
+        var problem = FolderNotMadeText;
+        try
+        {
+            note = await prepare().ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            if (ex is EngineProblemException) problem = ex.Message;
+            _log.Error("The installation of the engine could not begin.", ex is EngineProblemException ? null : ex, folder);
+        }
+
+        if (note is not null)
+        {
+            note = await _installer.RunAsync(folder, note, plan, state => Set(s => s with
+            {
+                Install = state with { IsStopping = s.Install?.IsStopping == true },
+            }), () => _isEnding, ct).ConfigureAwait(false);
+        }
+
+        lock (_gate)
+        {
+            _run = null;
+            _note = note;
+        }
+
+        Set(s => note switch
+        {
+            null => StateOf(s, EngineStage.None, null, null, problem),
+            { End: NoteEnd.Done } => StateOf(s, EngineStage.Ready, folder, note, null),
+            _ => StateOf(s, EngineStage.Stopped, folder, note, note.End == NoteEnd.Running ? ClosedText : note.Reason),
+        });
+    }
+
+    public void StopInstalling()
+    {
+        lock (_gate)
+        {
+            if (_run is null) return;
+        }
+
+        Set(s => s.Install is { } install ? s with { Install = install with { IsStopping = true } } : s);
+        Cancel();
+    }
+
+    // Never with Cancel: it ends programs on this thread, and one of them may be waiting for the lock with its last line.
+    private void Cancel()
+    {
+        lock (_gate) _ = _run?.CancelAsync();
+    }
+
+    public Task<EngineContents> LookAtContentsAsync(CancellationToken ct = default) =>
+        Current.Folder is { } folder ? _removal.LookAsync(folder, ct) : Task.FromResult(new EngineContents("", [], 0, 0));
+
+    public async Task<string?> RemoveAsync(CancellationToken ct = default)
+    {
+        await _looking.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            lock (_gate)
+            {
+                if (_run is not null) return InstallingText;
+                if (_process.HasWork) return AtWorkText;
+                _isRemoving = true;
+            }
+
+            if (Current.Folder is not { } folder) return null;
+            var note = _note;
+            if (!EngineRemoval.IsStudios(folder, note)) return EngineRemoval.NotStudios;
+
+            await _process.StopAsync(StopReason.Uninstall).ConfigureAwait(false);
+            var (problem, isStillThere) = await _removal.RemoveAsync(folder, note, ct).ConfigureAwait(false);
+            if (isStillThere) return problem;
+
+            _process.Use(null);
+            lock (_gate) _note = null;
+            await _settings.SaveEngineFolderAsync(null, CancellationToken.None).ConfigureAwait(false);
+            Set(s => StateOf(s, EngineStage.None, null, null, null));
+            return problem;
+        }
+        finally
+        {
+            lock (_gate) _isRemoving = false;
+            _looking.Release();
+        }
+    }
+
+    public async Task TurnOnAsync()
+    {
+        if (Current.Stage != EngineStage.Ready) return;
+        try
+        {
+            await _process.NeedAsync(CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is EngineProblemException or OperationCanceledException)
+        {
+            // The state says it, and the start has written its line.
+        }
+    }
+
+    public Task TurnOffAsync() => _process.StopAsync(StopReason.ByUser);
+
+    public async Task EndAsync()
+    {
+        Task running;
+        lock (_gate)
+        {
+            _isEnding = true;
+            running = _running;
+        }
+
+        Cancel();
+        await running.ConfigureAwait(false);
+        await _process.StopAsync(StopReason.AppEnd).ConfigureAwait(false);
+    }
+
+    public void Dispose()
+    {
+        _process.Changed -= PowerChanged;
+        _isEnding = true;
+        Cancel();
+    }
+}

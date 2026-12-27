@@ -1,0 +1,167 @@
+using System.Globalization;
+using System.Text.RegularExpressions;
+using DiffusionNexus.Studio.Core;
+using DiffusionNexus.Studio.Core.Logging;
+using DiffusionNexus.Studio.Engine.Catalog;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+
+namespace DiffusionNexus.Studio.Engine.Installing;
+
+/// <summary>
+/// Deletes an engine's folder. Only one with Studio's note in it, and never a drive. It is renamed first: Windows refuses that when a program has a file in
+/// it open, and then nothing is deleted at all.
+/// </summary>
+internal sealed partial class EngineRemoval(IEngineSdk sdk, TimeProvider clock, ILogger<EngineRemoval>? logger = null)
+{
+    internal const string NotStudios = "This folder is not one of Studio's. Nothing was deleted.";
+    internal const string IsHeld = "Another program uses a file in the engine's folder. Nothing was deleted; the Console says which file.";
+
+    private const string PartsName = "ComfyUI, Python and PyTorch", ModelName = "Caption model Qwen3-VL 8B";
+
+    private readonly ILogger _log = logger ?? NullLogger<EngineRemoval>.Instance;
+
+    /// <summary>What lies in the folder, measured. Other programs' links are not followed.</summary>
+    public async Task<EngineContents> LookAsync(string folder, CancellationToken ct)
+    {
+        var entry = await sdk.EntryAsync(ct).ConfigureAwait(false);
+        return await Task.Run(() =>
+        {
+            var packs = entry is null ? null : EngineFolder.NodePacksOf(entry).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var models = EngineFolder.Models(folder) + Path.DirectorySeparatorChar;
+            long parts = 0, model = 0, others = 0;
+            var count = 0;
+            foreach (var file in EngineFolder.Files(folder))
+            {
+                ct.ThrowIfCancellationRequested();
+                if (file.FullName.StartsWith(models, StringComparison.OrdinalIgnoreCase))
+                {
+                    model += file.Length;
+                }
+                else if (IsOther(Path.GetRelativePath(folder, file.FullName).Split(Path.DirectorySeparatorChar), file.Length, packs))
+                {
+                    others += file.Length;
+                    count++;
+                }
+                else
+                {
+                    parts += file.Length;
+                }
+            }
+
+            List<(string, long)> found = [(PartsName, parts)];
+            if (model > 0) found.Add((ModelName, model));
+            return new EngineContents(folder, found, count, others);
+        }, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// What a user puts into a ComfyUI: models, node packs, pictures, workflows, or something beside it. What ComfyUI brings along in these folders are empty
+    /// files, the configs, one example picture and two example nodes.
+    /// </summary>
+    private static bool IsOther(string[] path, long bytes, HashSet<string>? packs)
+    {
+        if (path.Length == 1) return !path[0].StartsWith(EngineNote.FileName, StringComparison.OrdinalIgnoreCase);
+        if (path[0] != "ComfyUI") return true;
+        if (path.Length < 3) return false;
+
+        return path[1] switch
+        {
+            "models" => bytes > 0 && path[2] != "configs",
+            "output" => bytes > 0,
+            "input" => bytes > 0 && path[2] != "example.png",
+            "user" => path.Contains("workflows"),
+            "custom_nodes" => path.Length == 3
+                ? path[2] is not ("websocket_image_save.py" or "example_node.py.example")
+                : packs is not null && path[2] != "__pycache__" && !packs.Contains(path[2]),
+            _ => false,
+        };
+    }
+
+    /// <summary>Whether it is an engine of Studio's that may be deleted.</summary>
+    public static bool IsStudios(string folder, EngineNote? note) =>
+        note is not null && Path.IsPathFullyQualified(folder) && Path.GetPathRoot(folder) != folder && EngineNote.Read(folder) is not null;
+
+    /// <summary>Deletes it. Whoever calls has stopped the engine.</summary>
+    /// <returns>
+    /// Null: it is gone. Otherwise why not, in a sentence, and whether it is still an engine; it is none any more when only some files of it stayed.
+    /// </returns>
+    public async Task<(string? Problem, bool IsStillThere)> RemoveAsync(string folder, EngineNote? note, CancellationToken ct)
+    {
+        if (!IsStudios(folder, note)) return (NotStudios, true);
+
+        var step = _log.Step("Uninstalling the engine", folder, clock);
+        try
+        {
+            var bytes = await Task.Run(() => EngineFolder.Measure(folder, ct), ct).ConfigureAwait(false);
+            var away = AwayOf(folder);
+            try
+            {
+                Directory.Move(folder, away);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                var held = await Task.Run(() => EngineFolder.Held(folder), CancellationToken.None).ConfigureAwait(false);
+                step.Failed(detail: LogText.List(held.Count > 0 ? held : [folder, ex.Message]), result: "another program uses a file of it");
+                return (IsHeld, true);
+            }
+
+            // From here on there is no way back, so nothing stops it either.
+            var kept = await FinishAsync(folder, away).ConfigureAwait(false);
+            if (kept.Count > 0)
+            {
+                step.Failed(detail: LogText.List(kept), result: $"{LogText.Count(kept.Count, "file", "files")} stayed");
+                return ($"The engine is uninstalled, but Windows kept a part of its folder. You can delete it yourself: {away}", false);
+            }
+
+            step.Done(SizeText.Of(bytes), folder);
+            return (null, false);
+        }
+        catch (OperationCanceledException)
+        {
+            step.Stopped();
+            throw;
+        }
+    }
+
+    /// <summary>What a removal left behind that was cut off, when Studio was ended in the middle of it.</summary>
+    public static IReadOnlyList<string> CutOff(string folder)
+    {
+        var name = Path.GetFileName(folder);
+        return Path.GetDirectoryName(folder) is { } parent && Directory.Exists(parent)
+            ? [.. Directory.EnumerateDirectories(parent, $"{name}.deleting-*").Where(d => AwayEnd().IsMatch(d)
+                && (EngineNote.Read(d) is not null || !EngineFolder.HoldsSomething(d)))]
+            : [];
+    }
+
+    /// <summary>Goes on with <see cref="CutOff"/>.</summary>
+    public async Task FinishAsync(string folder, IReadOnlyList<string> cutOff)
+    {
+        foreach (var away in cutOff)
+        {
+            var step = _log.Step("Finishing the uninstallation of the engine", away, clock);
+            var kept = await FinishAsync(folder, away).ConfigureAwait(false);
+            if (kept.Count == 0) step.Done(detail: away);
+            else step.Stopped($"{LogText.Count(kept.Count, "file", "files")} stayed", LogText.List(kept), LogLevel.Warning);
+        }
+    }
+
+    // The note goes last: as long as it is there, the next start knows whose folder this is.
+    private async Task<IReadOnlyList<string>> FinishAsync(string folder, string away)
+    {
+        await sdk.ForgetSafeDirectoryAsync(EngineFolder.Comfy(folder), CancellationToken.None).ConfigureAwait(false);
+        return await Task.Run(() => EngineFolder.Delete(away, EngineNote.FileName)).ConfigureAwait(false);
+    }
+
+    private static string AwayOf(string folder)
+    {
+        for (var number = 1; ; number++)
+        {
+            var away = $"{folder}.deleting-{number.ToString(CultureInfo.InvariantCulture)}";
+            if (!Path.Exists(away)) return away;
+        }
+    }
+
+    [GeneratedRegex(@"\.deleting-[0-9]+$")]
+    private static partial Regex AwayEnd();
+}

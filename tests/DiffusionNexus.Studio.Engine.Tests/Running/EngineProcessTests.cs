@@ -338,6 +338,32 @@ public sealed class EngineProcessTests : IDisposable
     }
 
     [Fact]
+    public async Task Whoever_wants_to_delete_it_can_ask_whether_somebody_works_with_it()
+    {
+        var first = _engine.Work();
+        var second = _engine.Work();
+        first.Dispose();
+        first.Dispose();
+        _engine.HasWork.Should().BeTrue("the second one still does");
+
+        second.Dispose();
+
+        _engine.HasWork.Should().BeFalse();
+        await _engine.StopAsync(StopReason.ByUser);
+    }
+
+    [Fact]
+    public async Task A_start_that_failed_says_that_its_error_is_written()
+    {
+        File.Delete(_start.Python);
+
+        var why = await FluentActions.Awaiting(() => _engine.NeedAsync(default)).Should().ThrowAsync<EngineProblemException>();
+
+        why.Which.IsInLog.Should().BeTrue();
+        _log.Log.Lines.Should().ContainSingle(l => l.Level == LineLevel.Error);
+    }
+
+    [Fact]
     public async Task Whoever_draws_it_hears_of_every_change()
     {
         var seen = new List<EnginePower>();

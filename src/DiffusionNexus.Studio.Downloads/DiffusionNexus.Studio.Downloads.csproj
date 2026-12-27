@@ -30,5 +30,7 @@
     <InternalsVisibleTo Include="DiffusionNexus.Studio.Downloads.Tests" />
     <!-- DependencyInjectionTests checks that the app's container has the real transport. -->
     <InternalsVisibleTo Include="DiffusionNexus.Studio.Electron.Tests" />
+    <!-- The engine's check asks which drive a folder really lies on (#117). -->
+    <InternalsVisibleTo Include="DiffusionNexus.Studio.Engine" />
   </ItemGroup>
 </Project>

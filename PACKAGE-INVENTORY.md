@@ -61,7 +61,7 @@ Regenerate with `pwsh Scripts/Generate-ThirdPartyNotices.ps1`; rules in `docs/th
 | Microsoft.Extensions.FileProviders.Abstractions | 10.0.13 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
 | Microsoft.Extensions.FileProviders.Physical | 10.0.13 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
 | Microsoft.Extensions.FileSystemGlobbing | 10.0.13 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
-| Microsoft.Extensions.Http | 10.0.13 | MIT | nuget | DiffusionNexus.Studio.Engine, DiffusionNexus.Studio.Engine.Tests | no | allowed |
+| Microsoft.Extensions.Http | 10.0.13 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests, DiffusionNexus.Studio.Engine, DiffusionNexus.Studio.Engine.Tests | no | allowed |
 | Microsoft.Extensions.Localization.Abstractions | 10.0.13 | MIT | nuget | DiffusionNexus.Studio.Electron.Tests | no | allowed |
 | Microsoft.Extensions.Logging | 10.0.16 | MIT | nuget | DiffusionNexus.Studio.Data, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Downloads, DiffusionNexus.Studio.Downloads.Tests, DiffusionNexus.Studio.Electron.Tests, DiffusionNexus.Studio.Engine, DiffusionNexus.Studio.Engine.Tests | no | allowed |
 | Microsoft.Extensions.Logging.Abstractions | 10.0.16 | MIT | nuget | DiffusionNexus.Studio.Civitai, DiffusionNexus.Studio.Civitai.Tests, DiffusionNexus.Studio.Core, DiffusionNexus.Studio.Core.Tests, DiffusionNexus.Studio.Data, DiffusionNexus.Studio.Data.Tests, DiffusionNexus.Studio.Downloads, DiffusionNexus.Studio.Downloads.Tests, DiffusionNexus.Studio.Electron.Tests, DiffusionNexus.Studio.Engine, DiffusionNexus.Studio.Engine.Tests | no | allowed |

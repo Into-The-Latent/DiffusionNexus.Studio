@@ -11,6 +11,7 @@ using DiffusionNexus.Studio.Downloads;
 using DiffusionNexus.Studio.Electron.Mockups;
 using DiffusionNexus.Studio.Electron.Services;
 using DiffusionNexus.Studio.Electron.Updates;
+using DiffusionNexus.Studio.Engine;
 using DiffusionNexus.Studio.Core.Content;
 using FluentAssertions;
 using Microsoft.Extensions.DependencyInjection;
@@ -67,6 +68,7 @@ public class DependencyInjectionTests
         typeof(DiffusionNexus.Studio.Electron.Services.Gallery.DragPicture),
         typeof(IDownloads),
         typeof(DiffusionNexus.Studio.Downloads.Waitlist.IWaitlist),
+        typeof(IEngine),
         typeof(TimeProvider),
         typeof(DiffusionNexus.Studio.Downloads.Civitai.ICivitaiOffers),
         typeof(DiffusionNexus.Studio.Downloads.IFreeSpace),
@@ -102,6 +104,7 @@ public class DependencyInjectionTests
 
         services.AddStudioCivitai();
         services.AddStudioDownloads();
+        services.AddStudioEngine();
         services.AddStudioHostServices();
         services.AddStudioMockups();
 
@@ -222,6 +225,22 @@ public class DependencyInjectionTests
         checks.Current.IsRunning.Should().BeFalse();
         Directory.Exists(folder).Should().BeFalse();
         Directory.Exists(StudioPaths.ToolModelsFolder).Should().BeFalse();
+    }
+
+    [Fact]
+    public void The_engine_resolves_as_one_idle_singleton()
+    {
+        using var provider = BuildAppContainer(out var folder);
+        var hadInput = Directory.Exists(StudioPaths.EngineInputFolder);
+        var hadCatalog = Directory.Exists(StudioPaths.CatalogFolder);
+
+        var engine = provider.GetRequiredService<IEngine>();
+
+        engine.Should().BeSameAs(provider.GetRequiredService<IEngine>());
+        (engine.Current.Stage, engine.Current.Power).Should().Be((EngineStage.NotLooked, DiffusionNexus.Studio.Engine.Running.EnginePower.Off));
+        Directory.Exists(folder).Should().BeFalse();
+        Directory.Exists(StudioPaths.EngineInputFolder).Should().Be(hadInput);
+        Directory.Exists(StudioPaths.CatalogFolder).Should().Be(hadCatalog, "the catalog is unpacked when the first question is asked");
     }
 
     [Fact]

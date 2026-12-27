@@ -224,16 +224,17 @@ internal sealed class CaptionModel(IDownloads downloads, IHuggingFaceOffers offe
             if (job is null)
             {
                 // Out of the list: "Clear list" after it had arrived, or it was cancelled. Its file knows.
-                paths[i] ??= Arrived(requests[i]) ?? throw new EngineProblemException(Cancelled);
+                paths[i] ??= Arrived(requests[i]) ?? throw new EngineProblemException(Cancelled) { IsInLog = true };
                 there += requests[i].SizeBytes ?? 0;
                 continue;
             }
 
             switch (job.State)
             {
-                case DownloadState.Failed: throw new EngineProblemException(Failed, job.Message);
-                case DownloadState.Paused: throw new EngineProblemException(now.AllPaused ? AllPaused : Paused);
-                case DownloadState.Queued when now.AllPaused: throw new EngineProblemException(AllPaused);
+                // The queue has written the error of one that failed. The others are no errors: the user did it.
+                case DownloadState.Failed: throw new EngineProblemException(Failed, job.Message) { IsInLog = true };
+                case DownloadState.Paused: throw new EngineProblemException(now.AllPaused ? AllPaused : Paused) { IsInLog = true };
+                case DownloadState.Queued when now.AllPaused: throw new EngineProblemException(AllPaused) { IsInLog = true };
                 case DownloadState.Done:
                     paths[i] = job.FinalPath;
                     there += requests[i].SizeBytes ?? job.BytesDone;

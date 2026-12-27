@@ -1,0 +1,173 @@
+using DiffusionNexus.Installer.SDK.Services;
+using DiffusionNexus.Studio.Core.Logging;
+using DiffusionNexus.Studio.Engine.Installing;
+using DiffusionNexus.Studio.Engine.Running;
+using DiffusionNexus.Studio.Engine.Tests.Support;
+using FluentAssertions;
+using Xunit;
+
+namespace DiffusionNexus.Studio.Engine.Tests.Installing;
+
+public sealed class EngineRemovalTests : IDisposable
+{
+    private readonly EngineBench _bench = new();
+
+    public void Dispose() => _bench.Dispose();
+
+    [Fact]
+    public async Task All_of_it_goes_and_nothing_beside_it()
+    {
+        var beside = _bench.Folder.File(@"Mine\picture.png");
+        await _bench.InstalledAsync();
+
+        (await _bench.Host.RemoveAsync()).Should().BeNull();
+
+        Directory.GetFileSystemEntries(_bench.Folder.Path).Select(Path.GetFileName).Should().BeEquivalentTo("Mine");
+        File.Exists(beside).Should().BeTrue();
+        (_bench.Host.Current.Stage, _bench.Host.Current.Installed, _bench.Settings.Settings.EngineFolder).Should().Be((EngineStage.None, null, null));
+        _bench.Sdk.Forgotten.Should().Equal(_bench.Comfy);
+        _bench.Process.Stops.Should().Equal(StopReason.Uninstall);
+        _bench.Process.Start.Should().BeNull();
+        var line = _bench.Log.Line("Uninstalling the engine: done in * (*)");
+        (line.Level, line.Detail).Should().Be((LineLevel.Info, _bench.Engine));
+        _bench.Log.NoMessageHolds(_bench.Folder.Path);
+    }
+
+    [Fact]
+    public async Task A_model_in_the_users_own_folder_stays()
+    {
+        var model = _bench.Folder.File(@"Models\a.gguf");
+        _bench.Model.There = new(model, _bench.Folder.File(@"Models\b.gguf"));
+        await _bench.InstalledAsync();
+
+        (await _bench.Host.LookAtContentsAsync()).Parts.Select(p => p.Part).Should().Equal("ComfyUI, Python and PyTorch");
+        await _bench.Host.RemoveAsync();
+
+        File.Exists(model).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task What_is_not_Studios_is_counted_before()
+    {
+        await _bench.InstalledAsync();
+        _bench.Folder.File(@"DiffusionNexusEngine\notes.txt", 100);
+        _bench.Folder.File(@"DiffusionNexusEngine\ComfyUI\models\loras\mine.safetensors", 1000);
+        _bench.Folder.File(@"DiffusionNexusEngine\ComfyUI\output\picture.png", 10);
+        _bench.Folder.File(@"DiffusionNexusEngine\ComfyUI\custom_nodes\Mine\my.py", 1);
+
+        var contents = await _bench.Host.LookAtContentsAsync();
+
+        contents.Folder.Should().Be(_bench.Engine);
+        contents.Parts.Select(p => p.Part).Should().Equal("ComfyUI, Python and PyTorch", "Caption model Qwen3-VL 8B");
+        contents.Parts.Should().OnlyContain(p => p.Bytes > 0);
+        (contents.OtherFiles, contents.OtherBytes).Should().Be((4, 1111));
+    }
+
+    [Fact]
+    public async Task What_a_stopped_installation_left_can_be_removed_as_well()
+    {
+        _bench.Sdk.Fails = (InstallationStep.InstallTorch, "x");
+        await _bench.InstalledAsync();
+
+        (await _bench.Host.RemoveAsync()).Should().BeNull();
+
+        Directory.Exists(_bench.Engine).Should().BeFalse();
+        _bench.Host.Current.Stage.Should().Be(EngineStage.None);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("{}")]
+    [InlineData("""{ "app": "Another program", "step": 7 }""")]
+    [InlineData("not json")]
+    public async Task A_folder_without_Studios_note_is_never_deleted(string? note)
+    {
+        // The setting names the user's own ComfyUI: a mistake, or a file edited by hand.
+        var own = _bench.Folder.File(@"DiffusionNexusEngine\ComfyUI\main.py");
+        if (note is not null) File.WriteAllText(Path.Combine(_bench.Engine, EngineNote.FileName), note);
+        _bench.Settings.Settings = _bench.Settings.Settings with { EngineFolder = _bench.Engine };
+        await _bench.Host.StartAsync();
+
+        (await _bench.Host.RemoveAsync()).Should().Be("This folder is not one of Studio's. Nothing was deleted.");
+
+        File.Exists(own).Should().BeTrue();
+        _bench.Host.Current.Stage.Should().Be(EngineStage.FolderGone);
+    }
+
+    [Fact]
+    public async Task A_drive_is_never_deleted_whatever_lies_on_it()
+    {
+        var removal = new EngineRemoval(_bench.Sdk, _bench.Clock);
+
+        (await removal.RemoveAsync(@"Q:\", new EngineNote(), default)).Should().Be(("This folder is not one of Studio's. Nothing was deleted.", true));
+    }
+
+    [Fact]
+    public async Task While_captions_are_written_it_stays()
+    {
+        await _bench.InstalledAsync();
+        using var work = _bench.Process.Work();
+
+        (await _bench.Host.RemoveAsync()).Should().Be("The engine is at work. Wait for it, or stop that first.");
+
+        Directory.Exists(_bench.Engine).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task Nothing_is_installed_into_a_folder_that_is_being_deleted()
+    {
+        _bench.Sdk.Fails = (InstallationStep.InstallTorch, "x");
+        await _bench.InstalledAsync();
+        _bench.Sdk.WhileForgetting = _bench.Host.TryAgain;
+
+        (await _bench.Host.RemoveAsync()).Should().BeNull();
+
+        _bench.Host.Current.Stage.Should().Be(EngineStage.None);
+        _bench.Sdk.Installs.Should().ContainSingle();
+        Directory.Exists(_bench.Engine).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task A_file_another_program_holds_keeps_all_of_it()
+    {
+        await _bench.InstalledAsync();
+        using var held = new FileStream(Path.Combine(_bench.Comfy, "main.py"), FileMode.Open, FileAccess.Read, FileShare.Read);
+
+        (await _bench.Host.RemoveAsync()).Should().Be("Another program uses a file in the engine's folder. Nothing was deleted; the Console says which file.");
+
+        File.Exists(Path.Combine(_bench.Comfy, "venv", "Scripts", "python.exe")).Should().BeTrue();
+        _bench.Host.Current.Stage.Should().Be(EngineStage.Ready);
+        _bench.Log.Line("Uninstalling the engine: failed after *").Detail.Should().Contain("main.py");
+        _bench.Settings.Settings.EngineFolder.Should().Be(_bench.Engine);
+    }
+
+    [Fact]
+    public async Task A_removal_that_was_cut_off_is_finished_at_the_next_start()
+    {
+        await _bench.InstalledAsync();
+        Directory.Move(_bench.Engine, _bench.Engine + ".deleting-1");
+
+        await _bench.Restart().StartAsync();
+
+        _bench.Host.Current.Stage.Should().Be(EngineStage.None);
+        await Wait.Until(() => !Directory.Exists(_bench.Engine + ".deleting-1"), "the rest to go");
+        _bench.Settings.Settings.EngineFolder.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task A_link_in_the_folder_is_removed_and_not_what_it_leads_to()
+    {
+        var mine = _bench.Folder.File(@"Models\big.safetensors");
+        await _bench.InstalledAsync();
+        var link = Path.Combine(_bench.Comfy, "models", "checkpoints");
+        var made = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe", ["/c", "mklink", "/J", link, Path.GetDirectoryName(mine)!]) { CreateNoWindow = true })!;
+        await made.WaitForExitAsync();
+        Directory.Exists(link).Should().BeTrue();
+
+        (await _bench.Host.LookAtContentsAsync()).OtherFiles.Should().Be(0);
+        (await _bench.Host.RemoveAsync()).Should().BeNull();
+
+        File.Exists(mine).Should().BeTrue();
+        Directory.Exists(_bench.Engine).Should().BeFalse();
+    }
+}

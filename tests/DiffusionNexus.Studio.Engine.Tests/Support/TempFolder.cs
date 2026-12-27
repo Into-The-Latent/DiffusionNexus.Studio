@@ -1,10 +1,10 @@
 namespace DiffusionNexus.Studio.Engine.Tests.Support;
 
-/// <summary>A folder of the test's own; its name has a blank and an umlaut, as the user's folders do.</summary>
+/// <summary>A folder of the test's own; its name has a blank and an umlaut, as the user's folders do. It is short: Python's packages need the rest of a path.</summary>
 internal sealed class TempFolder : IDisposable
 {
     public string Path { get; } = Directory.CreateDirectory(
-        System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"Studio Künstlich {Guid.NewGuid():N}")).FullName;
+        System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"Künstlich {Guid.NewGuid().ToString("N")[..10]}")).FullName;
 
     public string At(params string[] parts) => System.IO.Path.Combine([Path, .. parts]);
 

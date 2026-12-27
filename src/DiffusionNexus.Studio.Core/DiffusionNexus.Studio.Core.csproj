@@ -18,5 +18,7 @@
     <InternalsVisibleTo Include="DiffusionNexus.Studio.Electron.Tests" />
     <!-- The download queue writes its list through AtomicFile, as the dataset files are written. -->
     <InternalsVisibleTo Include="DiffusionNexus.Studio.Downloads" />
+    <!-- So does the engine its note (#117). -->
+    <InternalsVisibleTo Include="DiffusionNexus.Studio.Engine" />
   </ItemGroup>
 </Project>

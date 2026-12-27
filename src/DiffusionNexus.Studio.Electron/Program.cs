@@ -13,6 +13,7 @@ using DiffusionNexus.Studio.Electron.Services.Datasets;
 using DiffusionNexus.Studio.Electron.Services.Library;
 using DiffusionNexus.Studio.Electron.Services.Recipes;
 using DiffusionNexus.Studio.Electron.Updates;
+using DiffusionNexus.Studio.Engine;
 using ElectronNET.API;
 using ElectronNET.API.Entities;
 
@@ -43,6 +44,9 @@ builder.Services.AddStudioCivitai();
 
 // The one way in for downloads: one queue for the whole app (#43).
 builder.Services.AddStudioDownloads();
+
+// Studio's own ComfyUI (#117): one engine for the whole app.
+builder.Services.AddStudioEngine();
 
 // The host-owned services. In an extension method rather than loose statements here, because
 // nothing in this file is reachable from a test: it is top-level statements in an executable with
@@ -142,6 +146,12 @@ _ = StartUp.RunAsync(app.Services, "Bringing over the old app's recipes",
 // call to Civitai. It only subscribes here; the first pass begins when the library is open.
 _ = StartUp.RunAsync(app.Services, "Starting to keep the LoRA Viewer's pictures",
     () => { app.Services.GetRequiredService<ILoraPreviewCopies>().Start(); return Task.CompletedTask; });
+
+// The engine (#117): only a look whether there is one; it is started when something needs it. An installation that was fetching its model goes on.
+_ = StartUp.RunAsync(app.Services, "Looking at the engine", () => app.Services.GetRequiredService<IEngine>().StartAsync());
+
+// It ends with Studio. Nobody can wait here; Windows ends whatever is left of it with this process (ChildProcesses).
+app.Lifetime.ApplicationStopping.Register(() => _ = app.Services.GetRequiredService<IEngine>().EndAsync());
 
 // Previews of pictures nobody looked at for months. In the background, and it never throws.
 _ = StartUp.RunAsync(app.Services, "Tidying the datasets' previews", () => app.Services.GetRequiredService<DatasetPreviews>().SweepAsync());

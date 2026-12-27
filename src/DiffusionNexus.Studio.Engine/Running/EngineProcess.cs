@@ -23,6 +23,11 @@ internal enum StopReason
     Idle,
     AppEnd,
     Hung,
+
+    /// <summary>It runs, and the installation found that it is no good.</summary>
+    NotGood,
+
+    /// <summary>Its folder is about to be deleted, or a part of it.</summary>
     Uninstall
 }
 
@@ -43,6 +48,9 @@ internal interface IEngineProcess
 
     /// <summary>What the engine printed last, fifty lines at most, also after it ended; null: nothing.</summary>
     string? LastLines { get; }
+
+    /// <summary>Somebody holds a <see cref="Work"/>.</summary>
+    bool HasWork { get; }
 
     /// <summary><see cref="Power"/> changed. Raised on any thread.</summary>
     event Action? Changed;
@@ -114,6 +122,14 @@ internal sealed class EngineProcess : IEngineProcess, IDisposable
         get
         {
             lock (_gate) return _output?.Last;
+        }
+    }
+
+    public bool HasWork
+    {
+        get
+        {
+            lock (_gate) return _works > 0;
         }
     }
 
@@ -240,7 +256,7 @@ internal sealed class EngineProcess : IEngineProcess, IDisposable
     {
         run.Output!.Flush();
         Off(run, sentence);
-        run.Ready.TrySetException(new EngineProblemException(sentence, run.Output.Last));
+        run.Ready.TrySetException(new EngineProblemException(sentence, run.Output.Last) { IsInLog = true });
 
         // Nobody may be waiting any more: it is said above.
         _ = run.Ready.Task.Exception;
@@ -318,6 +334,7 @@ internal sealed class EngineProcess : IEngineProcess, IDisposable
         StopReason.Idle => "nothing to do for 10 minutes",
         StopReason.AppEnd => "Studio is closing",
         StopReason.Hung => "it did not answer",
+        StopReason.NotGood => "it does not work as it should",
         StopReason.Uninstall => "its folder is being changed",
         _ => "by the user"
     };
