@@ -1,6 +1,6 @@
 # Image Comparer: design
 
-Date: 2026-12-27. Status: waiting for the owner's approval. One issue, one PR.
+Date: 2026-12-27. Status: approved by the owner on 2026-12-27, after trying the sample. One issue, one PR.
 
 The owner's order: "implement the Image Comparer with all the features the original Diffusion Nexus had, but make it better in terms of
 usability." What is his is marked "owner"; every other decision is Claude's call and can be overruled.
