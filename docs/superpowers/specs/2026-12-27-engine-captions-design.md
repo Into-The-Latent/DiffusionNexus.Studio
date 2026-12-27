@@ -23,22 +23,22 @@ the captions of a dataset, on the user's own graphics card. Later work that need
 
 - Captions for videos, another caption model, a queue of several runs, captions from the Gallery or the viewer.
 - Updating the engine. Until that exists: uninstall and set up again.
-- Taking over the old app's engine, or any ComfyUI the user installed himself (owner: Studio has its own engine).
+- Taking over the old app's engine, or any ComfyUI the user installed themselves (owner: Studio has its own engine).
 - A "Catalog" page in the settings. It comes with the Installer Manager.
 - AMD and Intel cards, and writing captions on the processor.
 
 ## Anti-goals
 
 - "Installed" on the screen for an engine that has not written one caption yet.
-- An engine, or a part of its installation, that goes on running after Studio is closed.
+- An engine, or a pip or git of its installation, that goes on running after Studio is closed.
 - A dataset's or a file's name in the footer, on the Engine page, or in the message of a log line.
-- Touching a folder, a Python, a model or a ComfyUI that is not Studio's.
+- Touching a folder, a Python, a model, a ComfyUI or a catalog that is not Studio's.
 
 ## Approaches
 
 | | What it is | Trade-off |
 |---|---|---|
-| **A. The Installer SDK and an entry in the catalog** (chosen) | The SDK's installation, which the installer uses too. What belongs into the engine is an entry in the catalog | The owner maintains it in the Catalog Editor like every other workload. Needs a catalog release before the first install |
+| **A. The Installer SDK and an entry in the catalog** (chosen) | The SDK's installation, which the installer uses too. What belongs into the engine is an entry in the catalog | The owner maintains it in the Catalog Editor like every other workload. Needs a catalog release before Studio's release |
 | B. The Installer SDK and a list in Studio's code | The same installation; versions and links are constants in Studio | No catalog release. A dead link needs a new Studio, and the same facts are kept in two places |
 | C. Installation steps of Studio's own | Studio runs git and pip itself | Full control, for instance over the progress of a download. All that the SDK has learned would have to be learned again |
 
@@ -65,15 +65,16 @@ The side panel begins with one block, and only one of these at a time:
 | The installation stopped | One sentence why, "Try again", "Show the steps" |
 | Ready | The button "Write captions…". It opens the dialog |
 | A run is going on | The button is off and says "Writing…" |
-| No NVIDIA card with 8 GB | "Not possible on this PC", the reason, and that typing works as before |
+| The card cannot do it | "Not possible on this PC", the reason, and that typing works as before |
 
 Each picture's caption box gets "Write" (or "Write again" when there is a text). It writes this one caption with the settings the dialog was left at.
+The viewer uses the same box and does not get the button.
 
 ### Set up the engine (dialog)
 
-- **Will it work:** the card and its memory, or what is in the way. With less than 8 GB, or no NVIDIA card, there is no "Install".
+- **Will it work:** the card and its memory, or what is in the way ("Which cards" below). Then there is no "Install".
 - **What is installed, with its size:** ComfyUI, Python and PyTorch; the caption model. When the model is on this PC already: "nothing to download", and where it is.
-- **What else happens on this PC**, only when it applies: Git or Microsoft's Visual C++ runtime is missing and gets installed; Windows asks for permission once.
+- **What else happens on this PC**, only when it applies: Git or Microsoft's Visual C++ runtime is missing and gets installed; Windows may ask for permission for each of the two.
 - **Folder:** `DiffusionNexusEngine` on the drive with the most free space, "Change…", and what is free there. The engine always gets a folder of its own: when the
   chosen one holds anything, `DiffusionNexusEngine` is made inside it.
 - Not enough space: the sentence says how much is missing and on which drive, and "Install" is off. Windows' own drive is checked as well: pip puts its downloads there first.
@@ -89,7 +90,7 @@ Each picture's caption box gets "Write" (or "Write again" when there is a text).
 
 ### While it writes, and after
 
-- A bar above the captions: "Writing 3 of 14 · about 44 s left" and "Stop". The time left comes from the pictures of this run and appears after the second one.
+- A bar above the captions: "Writing 3 of 14 · about 44 s left" and "Stop", which says "Stopping…" until the engine has let go. The time left comes from the pictures of this run and appears after the second one.
 - Each picture says "Waits its turn", "Writing…" or "New · saved". The text appears when the picture is finished.
 - The run goes on whatever page is open. One run in the whole app: elsewhere the button says that Studio is writing captions for another dataset.
 - At the end: "13 captions written in 56 s", "1 did not work" with "Show", "Take them all back", ✕.
@@ -109,27 +110,54 @@ Seven steps for the user. Steps 2 to 5 are one call of the SDK (`IInstallationCo
 
 | Step | What happens |
 |---|---|
-| 1 This PC is checked | Card, memory, driver, space, Git, Visual C++ runtime. Studio asks these itself (`IGpuDetectionService`, `IVcRuntimeDetectionService`, `IGitService`, `nvidia-smi`), so the SDK has no question left to ask in the middle |
+| 1 This PC is checked | Card, memory, driver, space, Git, Visual C++ runtime. Studio asks these itself (`nvidia-smi`, `IVcRuntimeDetectionService`, `IGitService`), so the SDK has no question left to ask in the middle |
 | 2 ComfyUI | `GitSetup`, `CloneMainRepository` |
 | 3 Python | `PythonCheck`, `CreateVirtualEnvironment`, `VcRuntimeSetup` |
 | 4 PyTorch | `InstallTorch`, `InstallTriton`, `InstallSageAttention` |
-| 5 The parts that write captions | `InstallRequirements`, `InstallLlamaCpp`, `CloneAdditionalRepositories`, `PostInstall` |
+| 5 The parts that write captions | `InstallRequirements`, `InstallLlamaCpp`, `CloneAdditionalRepositories`, `PostInstall`. Then the engine starts for the first time and has to know the nodes Studio uses (see below) |
 | 6 Caption model | Studio's download queue, never the SDK: so it can be paused, goes on after a restart, and is in the Downloads list |
-| 7 First start and a test caption | The engine starts and describes a small picture that comes with Studio. Only a text with words in it makes the engine "installed" |
+| 7 A test caption | The engine describes a small picture that comes with Studio. Only a text with words in it makes the engine "installed" |
 
 - The SDK runs its steps in its own order (Git, Python, ComfyUI, environment, …). Studio shows a step as done when all its parts are, and as the current one the first that is not.
-- **The SDK's "success" is not enough.** It goes on after a failed llama.cpp wheel or a failed node pack and reports success. Studio reads the report's rows: one of these failed is a failure of step 5.
+- **The SDK's "success" is not enough.** It goes on after a failed llama.cpp wheel and reports success, and it calls a node pack installed before the pack's own packages are. So step 5 ends with a proof, before the
+  large model is downloaded: the engine starts, and `/object_info/{node}` answers for the four nodes Studio uses (`LoadImage`, `SimpleQwenVLggufV2`, `PreviewAny`, `SimpleQwenUnload`). If not, step 5 has failed; the reason is what the engine printed.
+- **Triton, SageAttention and the Visual C++ runtime** are no reason to stop, as for the SDK: captions do not use the first two, and the test caption shows whether the third is missed. Each that failed is a warning in the log.
 - **Options:** every model and workflow of the entry excluded, no shortcuts, no `extra_model_paths.yaml`, the wheel's address resolved from the catalog by the entry's `selectedLamaCppWheelId`.
   `RunPreChecksAsync` is not called: on a second attempt it finds ComfyUI's folder and asks whether to switch to another kind of installation.
 - **"Try again" never builds on something half finished.** The SDK takes a folder that is there for a finished one: an interrupted clone counts as cloned, a node pack without its packages as installed.
-  So Studio notes the step under way in the engine's folder. A new attempt first removes the Python environment and the node packs, and ComfyUI's folder too when its own step did not end; then all steps run again.
-  What pip has loaded completely comes from its cache, and a model download goes on where it was. A half-loaded PyTorch starts again.
-- **Stop** ends the running step and its processes. What is there stays for "Try again", until "Remove what is there…".
-- **Studio closed in the middle:** its processes end with it. At the next start the installation "stopped"; nothing begins by itself.
+  So Studio notes the step under way in the engine's folder, and what "Try again" does depends on it:
+
+| It ended in | "Try again" |
+|---|---|
+| Step 1 | Begins there |
+| Steps 2 to 5 | Removes the Python environment and the node packs, and ComfyUI's folder too when step 2 did not end. Then steps 2 to 5 again. What pip has loaded completely comes from its cache; a half-loaded PyTorch starts again |
+| Step 6 | Goes on with the download where it was. Nothing is installed again |
+| Step 7 | Only the test caption. The second time in a row it goes back to step 2 and leaves the model as it is |
+
+- **Stop** ends the running step with its processes; in step 6 it pauses the download. What is there stays for "Try again", until "Remove what is there…".
+- **Studio closed in the middle:** pip and git end with it, and the next start says "The installation stopped". The exception is step 6: the download goes on at the next start, as every download does, and step 7 follows it.
+- The installers of Git and of the Visual C++ runtime are Windows' business: they run with other rights, and nothing of Studio's ends them in the middle.
+
+### Which cards
+
+The entry installs PyTorch for CUDA 13.0, and that decides:
+
+| Asked of `nvidia-smi` | Needed | Otherwise the dialog says |
+|---|---|---|
+| Is there one | an NVIDIA card | which card this PC has, and that it takes one from NVIDIA |
+| `compute_cap` | 7.5 or more (RTX 20 and GTX 16 series, and all newer ones) | that this card is too old for it |
+| `memory.total` | 8 GB | how much it has |
+| `driver_version` | 580 or newer | that the driver has to be updated first, and which one is there |
+
+- **7.5** is what the files hold: PyTorch 2.11.0 and the llama.cpp package, both for CUDA 13.0 on Windows, have code for 7.5 and newer and none for older cards (looked at on 2026-12-27).
+- **580** is NVIDIA's number for CUDA 13.x ([minor version compatibility](https://docs.nvidia.com/deploy/cuda-compatibility/620/minor-version-compatibility.html)). NVIDIA gives no separate one for Windows.
+- When `nvidia-smi` does not answer but Windows knows an NVIDIA card, the driver is missing, and the dialog says that.
+- A test compares this table with the CUDA version of the entry that comes with Studio: when that one changes, the test fails and somebody looks.
 
 ### The caption model
 
-- Qwen3-VL-8B-Abliterated-Caption-it (Apache-2.0) in four sizes, by the memory of the card. The links are the catalog entry's; the size and the hash come from Hugging Face (`IHuggingFaceOffers.FindAsync`), as for any pasted link.
+- Qwen3-VL-8B-Abliterated-Caption-it (Apache-2.0) in four sizes, by the memory of the card. The links are the catalog entry's: of the model and of the projector the one for the largest memory that is not more
+  than the card's. Size and hash come from Hugging Face (`IHuggingFaceOffers.FindAsync`).
 
 | Card | Model | Projector | Together |
 |---|---|---|---|
@@ -140,20 +168,21 @@ Seven steps for the user. Steps 2 to 5 are one call of the SDK (`IInstallationCo
 
 - **Studio looks first in the model folders of the settings** (those that are switched on, with their subfolders), by the names of these files. Any of the sizes that fits the card is used from where it is, with a projector
   beside it; a missing one of the two is downloaded. A file counts when its size is the one Hugging Face names; when Hugging Face cannot be asked, the name is enough.
-- What is downloaded goes to `ComfyUI\models\LLM` in the engine's folder, as `DownloadKind.StudioTool`.
+- What is downloaded goes to `ComfyUI\models\LLM` in the engine's folder, as `DownloadKind.StudioTool`. The engine makes that request itself, as the Gallery's tagger does (`IHuggingFaceOffers.RequestAsync` takes the user's kinds of models only).
 - Before every run Studio looks whether both files are still there. Gone: the run does not begin, and the page says which model is missing and offers to fetch it.
 
 ### Uninstall
 
 - Refused while a run is going on. The dialog names the folder, its parts and their measured size, and what in it is not from Studio ("3 other files, 2.1 GB").
 - Only a folder with Studio's own note in it (`studio-engine.json`) is ever deleted. It is renamed first, then deleted for good; what Windows keeps is named.
+- The SDK adds ComfyUI's folder to `safe.directory` in the user's Git settings. That one line is taken out again.
 - Captions, datasets and the models in the user's own folders stay. So do Git, Python and the Visual C++ runtime: other programs may use them.
 
 ## The engine as a process
 
 - `python main.py --listen 127.0.0.1 --port <free> --disable-auto-launch --input-directory <Studio's>`. The port is a free one and never 8188, which is the user's own ComfyUI. Ready means: `/system_stats` answers, within 120 s.
 - One card: with several, the one with the most memory (`CUDA_VISIBLE_DEVICES`, in `nvidia-smi`'s order).
-- **It cannot outlive Studio:** the process is in a Windows job object that ends it with its owner, also when Studio crashes. The same holds for all that the installation starts.
+- **It cannot outlive Studio:** the process is in a Windows job object that ends it with its owner, also when Studio crashes. The same holds for the pip and git of an installation.
 - It stops 10 minutes after the last work, on "Stop", and when Studio closes. It starts again by itself when needed, about 20 s.
 - It ends by itself during a run: Studio starts it once more and goes on with the same picture. A second time ends the run.
 - The rules of the old app's `ManagedComfyUiEngine` are the pattern (one lock for start and stop, a stop during a start, an exit nobody asked for). The class is not copied.
@@ -163,23 +192,26 @@ Seven steps for the user. Steps 2 to 5 are one call of the SDK (`IInstallationCo
 - **One picture is one job** over ComfyUI's HTTP interface (`/prompt`, then `/history/{id}`). The workflow is a file in Studio: `LoadImage`, `SimpleQwenVLggufV2`, `PreviewAny`. `PreviewAny` is part of ComfyUI, so one node pack is enough.
 - **The engine sees a small copy** (longer side 1,280 px, turned as the picture says it should be), written into the engine's input folder in Studio's data folder and deleted after the job. The folder is emptied at every start. The dataset's own files are only read.
 - The model stays loaded between two pictures (`keep_vram`). After the last one, after "Stop" and after a failure it is unloaded with the pack's `SimpleQwenUnload`, so the card is free again. Another seed per job, or ComfyUI answers from its cache.
-- "At most … words" is added to the instruction; the answer is limited to 1,024 tokens. Then the old app's rules: words to leave out are removed as whole words in any case, the trigger word comes first.
+- The model works with room for 4,096 tokens: at most 1,600 for the picture, 1,024 for the answer, the rest for the instruction, whose box takes 4,000 characters. The old app reserves twice as much; the smaller room is what lets a card with 8 GB do it.
+- "At most … words" is added to the instruction. After that the old app's rules: words to leave out are removed as whole words in any case, the trigger word comes first.
 - **The node reports its errors as a text** ("❌ Inference failed: …", "[ERROR] …"). Such a text is a failure, never a caption. So is an empty one.
-- **Saving:** at once, through `DatasetEditor.SaveCaptionAsync`, never into the file directly.
-- **What the user typed wins.** A picture whose caption changed since the run began is skipped and counted. The box with the cursor in it is the user's: its picture goes to the end of the run, and is skipped if the cursor is still there.
+- **Saving:** at once, and only when the file still holds the text that was there when the run began. `DatasetEditor` gets a second way to save for that, `SaveCaptionIfStillAsync`: it compares and writes under the
+  editor's lock, and otherwise writes nothing and says so. Today's `SaveCaptionAsync` is made for the person at the keyboard: it always writes, and only hands back what it replaced. "Take them all back" saves the same way.
+- **What the user typed wins.** A picture whose caption changed since the run began is skipped and counted. The box with the cursor in it is the user's, in the Captions step and in the viewer: its picture goes to the end of the run, and is skipped if the cursor is still there. `CaptionBox` tells of the cursor for that; today nobody knows of it.
   While a picture is being written its box is read-only. A new text is one Undo step in the open page (`DatasetPictureItem.TakeCaption`).
 - Two pictures that share a caption file (`x.png`, `x.jpg`) are one caption: the first is described, and the number on the button counts it once.
-- **Stop** interrupts the picture being written (`/interrupt`, with the pack's `streaming_mode`) and keeps all that is saved.
+- **Stop** interrupts the picture being written (`/interrupt`, with the pack's `streaming_mode`) and keeps all that is saved. The pack listens only while it writes the text, not while it loads the model or looks at the picture.
+  When it has not let go after 10 s, Studio ends the engine; it starts again when needed.
 - **A picture that does not work** is counted and the run goes on; the picture has the sentence and "Try again". No answer for 5 minutes counts as such, and the engine is started anew. Three in a row end the run: then it is not the pictures.
 - **"Take them all back"** puts back the text from before, for each caption that is still the one that was written. One the user changed since is left and counted. It is offered until the next run or until Studio closes.
 - A version that is deleted, renamed or no longer readable ends the run with a sentence.
 
 ### The card is nearly full
 
-- Before a run Studio compares what is free with what is needed (the size of the two files and 2 GB). Too little: the dialog says so, with the programs that hold the most, and asks. "Write anyway" holds until Studio closes.
+- Before a run Studio compares what is free with what is needed (the size of the two files and 1.5 GB: 6.9 GB for the smallest size, 10.7 GB for the largest). Too little: the dialog says so, with the programs that hold the most, and asks. "Write anyway" holds until Studio closes.
 - `nvidia-smi` names the free memory, but on Windows not how much each program holds ("[N/A]", tried on 2026-12-27). That comes from Windows' own counters (`GPU Process Memory`, `Dedicated Usage`). Their sum can be more than the
   card has, so the dialog says "about" and shows no line for "the rest".
-- When neither answers, the run begins without a question, and the log says that nobody knows.
+- When neither answers, the run begins without a question, and the log says that nobody knows. The 1.5 GB are reckoned; the first real run measures them.
 
 ## SFW mode
 
@@ -201,6 +233,8 @@ done without its lines and their test.
 | | Info | `Installing the engine: done in 5 min 14 s (14.3 GB)` | the folder |
 | | Info | `Installing the engine: stopped after 1 min 2 s (at step 4 of 7)` | the folder |
 | | Error | `Installing the engine: failed after 1 min 17 s (at step 4 of 7)` | the reason, the last 50 lines |
+| | Warning | `Triton could not be installed; captions do not need it` | the reason |
+| | Info | `This PC cannot run the engine (the card has 6 GB, 8 GB are needed)` | card, driver |
 | | Info | `Uninstalling the engine: done in 8.4 s (14.3 GB)` | the folder |
 | `EngineProcess` | Info | `Starting the engine: started` / `… done in 19 s` | folder, address, process number |
 | | Error | `Starting the engine: failed after 2 min 0 s (it did not answer)` | the last 50 lines |
@@ -227,6 +261,7 @@ done without its lines and their test.
 | `src/DiffusionNexus.Studio.Engine` (new) | The engine: `EngineCheck`, `EngineInstaller`, `EngineProcess`, `ComfyClient`, `GraphicsMemory`, `CaptionModel`, `CaptionWriter`. Behind two interfaces, `IEngine` and `ICaptionWriter`, both one for the whole app |
 | `tests/DiffusionNexus.Studio.Engine.Tests` (new) | xUnit |
 | `Core/Datasets/CaptionText.cs`, `CaptionStyles.cs` | Trigger word, words to leave out; the seven styles. Pure |
+| `Core/Datasets/DatasetCaptions.cs`, `DatasetEditor.cs` | Saving a caption only when it is still the expected one |
 | `Core/Settings` | `engineFolder`; what the caption dialog was left at |
 | `Electron/Components/Pages/Engine/` | The page and the two dialogs about the engine |
 | `Electron/Components/Pages/Datasets/` | The caption dialog, the bar, the block in the side panel; `CaptionsStep` and `CaptionBox` get "Write" |
@@ -234,43 +269,46 @@ done without its lines and their test.
 
 - **The SDK gets a container of its own inside the Engine project.** `AddInstallationServices` registers an `HttpClient` without a time limit as a singleton, and that one must not be handed to anything else in Studio.
 - **The folder's own note** (`studio-engine.json`) holds what is installed, the step under way and where the model is. The setting only names the folder. A folder that cannot be found (a drive that is off) is said on the page and is not "not installed".
-- New packages: `DiffusionNexus.Installer.SDK.Catalog`, and the SDK at 2.8.2. Nothing else.
+- New package: `DiffusionNexus.Installer.SDK.Catalog` 2.8.1. `DiffusionNexus.Installer.SDK.Services`, which Studio has at 2.8.0, goes to 2.8.1 with it. Nothing else.
 - With `DIFFUSIONNEXUS_STUDIO_DATA` set, the engine's preset folder, its input folder and the catalog are in that folder.
 
 ### The catalog in Studio
 
-- Studio reads the catalog that is on the PC, which the installer and the old app share, or the one it brings along when that is newer. **It downloads none by itself** and says nothing about new ones; that is a page for later.
+- **Studio reads only the catalog it brings along,** unpacked into its own data folder (`CatalogOptions.InstalledCatalogPath`, which switches the shared folders off). The folder there is named after the catalog's number and commit, and the ones of earlier Studios are deleted:
+  the SDK unpacks over an older one only when the number is higher, and a catalog that was taken back to a lower number would never arrive.
+- Why not the one the installer and the old app share: just reading it can change it. A newer built-in catalog is unpacked into the shared folder, so opening Studio could change what the other two show. It also depends on their
+  channel. When Studio gets its catalog page, it changes to the shared one, with the owner's rules for that. Until then a correction of the entry reaches the user with the next Studio.
+- For a try before a release `DIFFUSIONNEXUS_CATALOG_PATH` names a checkout of the catalog, as in the installer.
 - Bringing one along: two files under `Assets/Catalog`, refreshed by a script as in the installer (`Update-CatalogSeed.ps1`, `Test-CatalogSeed.ps1`).
 
 ## Licences
 
-What Studio ships stays free of copyleft: the engine is not in the setup program. It is downloaded on the user's PC when he asks for it, and it runs as a program of its own. ComfyUI is GPL-3.0, the node pack and the llama.cpp package are MIT,
+What Studio ships stays free of copyleft: the engine is not in the setup program. It is downloaded on the user's PC when they ask for it, and it runs as a program of its own. ComfyUI is GPL-3.0, the node pack and the llama.cpp package are MIT,
 the model is Apache-2.0. `docs/third-party-licenses.md` gets a section that says so. No exception is needed.
 
-## Before the first real installation
+## The entry in the catalog
 
-1. **SDK 2.8.2 is published.** Up to 2.8.1 a catalog that came from GitHub is never replaced by a newer built-in one, so Studio's entry would not be found on a PC with the installer on it.
-2. **The catalog has an entry for Studio's engine.** A new one, not the existing "Captioning-Qwen-3-VL": the old app uses that one for its own captions, and another node pack in it would break the old app's check.
-   ComfyUI, Python 3.12, PyTorch 2.11.0 with CUDA 13.0, Triton and SageAttention (as the base workload has them), the wheel "JamePeng cu130", the one node pack `ComfyUI_Simple_Qwen3-VL-gguf`, and the model with its projector as in "Upscaling-Z-Image-Turbo Vision".
-   ComfyUI is not pinned to a version, like in every other entry; the test caption at the end shows whether what came is good.
-
-Building and all automatic tests need neither: they work with a catalog and a ComfyUI made for the test.
+- **A new entry,** not the existing "Captioning-Qwen-3-VL": the old app uses that one for its own captions, and another node pack in it would break the old app's check. Its id is fixed here, so Studio's code can name it: `450db240-24f8-4372-a16f-03a624c49b19`.
+- In it: ComfyUI, Python 3.12, PyTorch 2.11.0 with CUDA 13.0, Triton and SageAttention (as the base workload has them), the wheel "JamePeng cu130", the one node pack `ComfyUI_Simple_Qwen3-VL-gguf`, and the model with its projector as in "Upscaling-Z-Image-Turbo Vision".
+- ComfyUI is not pinned to a version, like in every other entry. The proof at the end of step 5 and the test caption show whether what came is good.
+- **When:** building, the automatic tests and the first real installation work with a checkout that has the entry. Studio's release needs the catalog's release first, because that is what is packed into Studio.
 
 ## Tests
 
 - **Core:** trigger word and words to leave out as a table; the word all captions begin with.
-- **Engine, with a stand-in for the SDK, the process, ComfyUI and `nvidia-smi`:** the steps' order and mapping; a failed wheel or node pack is a failure; what a second attempt removes, for each step that can stop; the check with
-  too little memory, no card, no space on either drive; which model size for which card, one that is there, one that is damaged; a folder that is not Studio's is never deleted.
-- **Writer:** each rule of "Writing the captions", above all what the user typed: before his turn, with the cursor in the box, during the picture, after it; Stop; three failures in a row; taking back with one caption changed since.
+- **Engine, with a stand-in for the SDK, the process, ComfyUI and `nvidia-smi`:** the steps' order and mapping; a node that is missing is a failure of step 5; what "Try again" does for each row of its table; Studio closed in each step; the check with
+  each row of "Which cards", no space on either drive; which model size for which card, one that is there, one that is damaged; a folder that is not Studio's is never deleted.
+- **Writer:** each rule of "Writing the captions", above all what the user typed: before the picture's turn, with the cursor in the box, during the picture, after it, a caption the user emptied, and a save by the user in the same moment; Stop, also one the engine does not hear; three failures in a row; taking back with one caption changed since.
 - **The log:** each line of the table is there, its level is right, and no message holds a name (`TestLog`, `NoMessageHolds`).
 - **Pages (bunit):** the block for each state, the numbers in the dialog and on the button, no name in the footer.
 - **By hand, on the owner's word:** one real installation in a folder of its own, one stopped in the middle and tried again, 14 captions on a copy of a dataset, a full card, and Studio ended in the Task Manager while the engine writes.
 
 ## To be proven first
 
-These three rest on reading code, not on a run. The plan proves them with the first real installation, before the pages are finished; if one is wrong, this design changes.
+These four rest on reading code, not on a run. The plan proves them with the first real installation, before the pages are finished; if one is wrong, this design changes.
 
-- `/interrupt` ends a picture within a second or so, and `SimpleQwenUnload` frees the memory afterwards.
+- `/interrupt` ends a picture that is being written, and `SimpleQwenUnload` frees the memory afterwards.
+- A card with 8 GB is enough with room for 4,096 tokens (measured as memory used on a larger card, with the smallest size).
 - The steps after a removed environment run through with what pip has in its cache.
 - The job object ends pip and git as well.
 
@@ -281,6 +319,7 @@ These three rest on reading code, not on a run. The plan proves them with the fi
 - **Loading the model is no line of its own.** It happens inside the first picture; that picture's line says so.
 - One add-on instead of two. The folder's name has no space, one thing less for Python's tools to trip over.
 - New: "Remove what is there…" after a stopped installation, or gigabytes would lie around without a way to remove them.
+- Older cards and drivers are turned away, not only cards with little memory. The sample knows only "no NVIDIA card".
 
 ## Left to the builder
 
