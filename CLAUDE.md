@@ -1859,6 +1859,11 @@ Copied from the installer on 2026-12-07 (`DiffusionNexus.Installer.Electron/Serv
   instead of showing electron-updater's ENOENT failure. The installer sends the check anyway; do not
   "restore" that when syncing.
 
+**The order of the updater's events is not kept** (#112): ElectronNET runs each handler in a `Task.Run` of its own, and with the
+version on disk already, `update-available` and `update-downloaded` are sent almost at once. `UpdaterLog` therefore changes its
+state under one lock and remembers a version reported finished since the last "checking"; found after that, it is `Ready` at once.
+A new mark must hold up in either order.
+
 Rules: no update deadlock (a check never blocks startup or the page), no downgrade.
 
 ## Licences

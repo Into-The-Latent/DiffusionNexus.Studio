@@ -134,6 +134,19 @@ public class ChannelSwitchSequenceTests : IDisposable
         _log.UpdateReady.Should().BeTrue();
     }
 
+    // #112: both channels offer the version that is on disk already, and "downloaded" is handled before "available".
+    [Fact]
+    public async Task Switch_with_the_update_on_disk_offers_it_when_downloaded_is_handled_first()
+    {
+        var checker = Create();
+        await CheckOn(checker, UpdateChannel.Preview, () => { _log.MarkChecking(); _log.MarkAvailable("0.5.0"); _log.MarkUpdateReady("0.5.0"); });
+
+        await CheckOn(checker, UpdateChannel.Stable, () => { _log.MarkChecking(); _log.MarkUpdateReady("0.5.0"); _log.MarkAvailable("0.5.0"); });
+
+        _log.UpdateReady.Should().BeTrue("Lines: " + string.Join(" | ", _log.Lines));
+        _log.Version.Should().Be("0.5.0");
+    }
+
     [Fact]
     public async Task Check_failed_by_limit_then_switch()
     {
