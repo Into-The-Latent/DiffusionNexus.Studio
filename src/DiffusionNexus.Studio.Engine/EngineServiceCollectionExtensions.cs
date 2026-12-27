@@ -1,4 +1,6 @@
+using DiffusionNexus.Studio.Core.Datasets;
 using DiffusionNexus.Studio.Core.Settings;
+using DiffusionNexus.Studio.Engine.Captions;
 using DiffusionNexus.Studio.Engine.Catalog;
 using DiffusionNexus.Studio.Engine.Installing;
 using DiffusionNexus.Studio.Engine.Machine;
@@ -12,8 +14,9 @@ namespace DiffusionNexus.Studio.Engine;
 public static class EngineServiceCollectionExtensions
 {
     /// <summary>
-    /// Registers <see cref="IEngine"/>. It needs <see cref="IStudioSettingsStore"/> (AddStudioCore) and the download queue (AddStudioDownloads). Resolving
-    /// it does nothing; <c>Program.cs</c> starts it.
+    /// Registers <see cref="IEngine"/> and <see cref="ICaptionWriter"/>. They need <see cref="IStudioSettingsStore"/> (AddStudioCore), the download queue
+    /// (AddStudioDownloads), and from the host <see cref="DatasetEditor"/> and <see cref="IEnginePictures"/>. Resolving them does nothing;
+    /// <c>Program.cs</c> starts the engine's.
     /// </summary>
     public static IServiceCollection AddStudioEngine(this IServiceCollection services)
     {
@@ -36,6 +39,17 @@ public static class EngineServiceCollectionExtensions
             sp.GetRequiredService<EngineCheck>(), sp.GetRequiredService<EngineInstaller>(), sp.GetRequiredService<EngineRemoval>(),
             sp.GetRequiredService<IEngineProcess>(), sp.GetRequiredService<IStudioSettingsStore>(), StudioPaths.EngineInputFolder,
             sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<ILogger<EngineHost>>()));
+
+        // The engine's own python is not a program the user could close.
+        services.AddSingleton<IGraphicsMemory>(sp =>
+        {
+            var children = sp.GetRequiredService<ChildProcesses>();
+            return new GraphicsMemory(sp.GetRequiredService<ProgramRunner>(), nameOf: id => children.Holds(id) ? null : GraphicsMemory.NameOf(id));
+        });
+        services.AddSingleton<ICaptionWriter>(sp => new CaptionWriter(
+            sp.GetRequiredService<IEngine>(), sp.GetRequiredService<IEngineProcess>(), sp.GetRequiredService<IGraphicsMemory>(), sp.GetRequiredService<DatasetEditor>(),
+            sp.GetRequiredService<IEnginePictures>(), StudioPaths.EngineInputFolder, sp.GetRequiredService<TimeProvider>(),
+            sp.GetRequiredService<ILogger<CaptionWriter>>()));
         return services;
     }
 }

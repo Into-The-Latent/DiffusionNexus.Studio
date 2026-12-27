@@ -124,6 +124,8 @@ internal sealed class FakeEngineProcess : IEngineProcess
 
     public List<StopReason> Stops { get; } = [];
 
+    public StopReason? StoppedFor { get; private set; }
+
     /// <summary>Why it does not start.</summary>
     public string? Fails { get; set; }
 
@@ -138,6 +140,7 @@ internal sealed class FakeEngineProcess : IEngineProcess
     {
         if (Power == EnginePower.On) return Comfy;
         Starts++;
+        StoppedFor = null;
         Set(EnginePower.Starting, null);
         if (Gate is { } gate) await gate.Task.WaitAsync(ct);
         if (Fails is { } why)
@@ -160,6 +163,7 @@ internal sealed class FakeEngineProcess : IEngineProcess
     {
         if (Power == EnginePower.Off) return Task.CompletedTask;
         Stops.Add(reason);
+        StoppedFor = reason;
         Set(EnginePower.Off, null);
         return Task.CompletedTask;
     }

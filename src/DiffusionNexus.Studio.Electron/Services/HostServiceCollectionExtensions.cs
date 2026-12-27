@@ -52,6 +52,9 @@ public static class HostServiceCollectionExtensions
         services.AddSingleton(sp => new DatasetImport(
             sp.GetRequiredService<DatasetEditor>(), StudioPaths.DatasetImportFolder, sp.GetRequiredService<ILogger<DatasetImport>>()));
         services.AddSingleton<DatasetExport>();
+
+        // The engine asks for small copies of the pictures it describes (#117); the library that can make them is here.
+        services.AddSingleton<DiffusionNexus.Studio.Engine.Captions.IEnginePictures, Engine.EnginePictures>();
         services.AddSingleton<IDatasetList, DatasetList>();
         services.AddSingleton<DatasetMediaKeys>();
         services.AddSingleton(sp => new DatasetPreviews(StudioPaths.DatasetPreviewFolder, sp.GetRequiredService<ILogger<DatasetPreviews>>()));

@@ -69,6 +69,7 @@ public class DependencyInjectionTests
         typeof(IDownloads),
         typeof(DiffusionNexus.Studio.Downloads.Waitlist.IWaitlist),
         typeof(IEngine),
+        typeof(DiffusionNexus.Studio.Engine.Captions.ICaptionWriter),
         typeof(TimeProvider),
         typeof(DiffusionNexus.Studio.Downloads.Civitai.ICivitaiOffers),
         typeof(DiffusionNexus.Studio.Downloads.IFreeSpace),

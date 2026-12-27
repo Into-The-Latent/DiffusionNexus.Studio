@@ -1,0 +1,773 @@
+using DiffusionNexus.Studio.Core;
+using DiffusionNexus.Studio.Core.Datasets;
+using DiffusionNexus.Studio.Core.Logging;
+using DiffusionNexus.Studio.Engine.Catalog;
+using DiffusionNexus.Studio.Engine.Machine;
+using DiffusionNexus.Studio.Engine.Running;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+
+namespace DiffusionNexus.Studio.Engine.Captions;
+
+/// <inheritdoc cref="ICaptionWriter" />
+internal sealed class CaptionWriter : ICaptionWriter, IDisposable
+{
+    internal const string TypedText = "You changed its caption meanwhile.";
+    internal const string TypingText = "You were writing in its box.";
+    internal const string TwinText = "It shares its caption with another picture.";
+    internal const string UnreadableText = "The picture cannot be read.";
+    internal const string PictureGoneText = "The picture is not there any more.";
+    internal const string CaptionUnreadableText = "Its caption cannot be read.";
+    internal const string NoCaptionText = "The engine wrote no caption for it.";
+    internal const string NoAnswerText = "The engine gave no answer for 5 minutes.";
+    internal const string ThreeText = "Three pictures in a row did not work, so it is not the pictures. The Console says why.";
+    internal const string EndedTwiceText = "The engine ended by itself twice. The Console says why.";
+    internal const string EndedText = "The engine ended by itself. The Console says why.";
+    internal const string VersionGoneText = "This version of the dataset is not there any more.";
+    internal const string ModelGoneText = "The caption model is not there any more. The Engine page can fetch it again.";
+    internal const string BusyText = "Studio is writing captions now. Try it when it is done.";
+    internal const string BrokeOffText = "Something went wrong. The Console says what.";
+
+    // The longer side of the copy: at most 1,600 tokens of the engine's room.
+    private const int LongSide = 1280;
+
+    // What the engine needs beside the model's two files. Reckoned; to be measured with the first real run.
+    private const long BesideTheModel = 3L << 29;
+
+    private const int MostInARow = 3;
+
+    private static readonly TimeSpan MostToLetGo = TimeSpan.FromSeconds(10), MostToBeSeen = TimeSpan.FromSeconds(2), BetweenLooks = TimeSpan.FromSeconds(0.1);
+
+    private readonly IEngine _engine;
+    private readonly IEngineProcess _process;
+    private readonly IGraphicsMemory _memory;
+    private readonly DatasetEditor _editor;
+    private readonly IEnginePictures _pictures;
+    private readonly string _inputFolder;
+    private readonly TimeProvider _clock;
+    private readonly ILogger _log;
+
+    // Guards the start of a run and of a try, and their ends.
+    private readonly Lock _gate = new();
+    private readonly Dictionary<string, int> _typing = new(StringComparer.OrdinalIgnoreCase);
+    private Run? _run;
+    private (CancellationTokenSource Stop, Task Done)? _trying;
+    private CaptionRun? _current;
+    private int _ids, _copies;
+    private volatile bool _anyway;
+
+    // The engine's process that has the model in the card's memory.
+    private int? _loadedIn;
+
+    public CaptionWriter(
+        IEngine engine, IEngineProcess process, IGraphicsMemory memory, DatasetEditor editor, IEnginePictures pictures, string inputFolder, TimeProvider clock,
+        ILogger<CaptionWriter>? logger = null) =>
+        (_engine, _process, _memory, _editor, _pictures, _inputFolder, _clock, _log) =
+            (engine, process, memory, editor, pictures, inputFolder, clock, logger ?? NullLogger<CaptionWriter>.Instance);
+
+    public CaptionRun? Current => Volatile.Read(ref _current);
+
+    public event Action? Changed;
+
+    public bool IsRunning
+    {
+        get
+        {
+            lock (_gate) return _run is not null;
+        }
+    }
+
+    // ---------- before a run ----------
+
+    public async Task<CardIsFull?> TooFullAsync(CancellationToken ct = default)
+    {
+        var state = _engine.Current;
+        if (_anyway || IsLoaded || state.Installed is not { } installed || state.Card?.Card is not { } card) return null;
+
+        var needed = Length(installed.Model.Model) + Length(installed.Model.Projector) + BesideTheModel;
+        if (await _memory.LookAsync(card, ct).ConfigureAwait(false) is not { } now)
+        {
+            _log.Info("Nobody knows how much memory of the graphics card is free");
+            return null;
+        }
+
+        if (now.FreeBytes >= needed) return null;
+
+        _log.Warning($"The graphics card is nearly full ({SizeText.Of(now.FreeBytes)} free, about {SizeText.Of(needed)} needed)",
+            LogText.List(now.Programs.Select(p => $"{p.Program}: {SizeText.Of(p.Bytes)}")));
+        return new CardIsFull(needed, now);
+
+        static long Length(string file) => new FileInfo(file) is { Exists: true } it ? it.Length : 0;
+    }
+
+    public void WriteAnyway() => _anyway = true;
+
+    private bool IsLoaded => _loadedIn is { } id && _process.ProcessId == id;
+
+    public IDisposable Typing(string mediaPath)
+    {
+        var file = DatasetFiles.CaptionPath(mediaPath);
+        lock (_gate) _typing[file] = _typing.GetValueOrDefault(file) + 1;
+        return new Cursor(() =>
+        {
+            lock (_gate)
+            {
+                if (--_typing[file] == 0) _typing.Remove(file);
+            }
+        });
+    }
+
+    private bool IsTyping(string captionFile)
+    {
+        lock (_gate) return _typing.ContainsKey(captionFile);
+    }
+
+    // ---------- a run ----------
+
+    public bool Start(CaptionOrder order)
+    {
+        ArgumentNullException.ThrowIfNull(order);
+        if (order.Targets.Count == 0) return false;
+
+        Run run;
+        Task tried;
+        lock (_gate)
+        {
+            if (_run is not null) return false;
+
+            _run = run = new Run(++_ids, order, _clock);
+            Volatile.Write(ref _current, run.Snapshot());
+
+            // The dialog's last try may still be going on. Its answer is of no use any more.
+            tried = _trying?.Done ?? Task.CompletedTask;
+            _ = _trying?.Stop.CancelAsync();
+        }
+
+        Changed?.Invoke();
+        _ = Task.Run(async () =>
+        {
+            await tried.ConfigureAwait(false);
+            await RunAsync(run).ConfigureAwait(false);
+        });
+        return true;
+    }
+
+    public void Stop()
+    {
+        Run? run;
+        lock (_gate) run = _run;
+        if (run is null) return;
+
+        run.IsStopping = true;
+        Publish(run);
+        _ = run.Stop.CancelAsync();
+    }
+
+    public void Dismiss()
+    {
+        lock (_gate)
+        {
+            if (_run is not null) return;
+            Volatile.Write(ref _current, null);
+        }
+
+        Changed?.Invoke();
+    }
+
+    private void Publish(Run run)
+    {
+        Volatile.Write(ref _current, run.Snapshot());
+        Changed?.Invoke();
+    }
+
+    private async Task RunAsync(Run run)
+    {
+        var order = run.Order;
+        var step = _log.Step($"Writing {LogText.Count(order.Targets.Count, "caption", "captions")}", About(order), _clock, LogLevel.Information);
+        var (end, problem) = (CaptionRunEnd.Done, (string?)null);
+        using (_process.Work())
+        {
+            try
+            {
+                await WriteAllAsync(run).ConfigureAwait(false);
+                TellWithout(run);
+                step.Done(run.Counts, run.Names(CaptionStep.Skipped));
+            }
+            catch (OperationCanceledException)
+            {
+                end = CaptionRunEnd.Stopped;
+                TellWithout(run);
+                step.Stopped(run.Counts, run.Names(CaptionStep.Skipped));
+            }
+            catch (EngineProblemException ex)
+            {
+                (end, problem) = (CaptionRunEnd.Failed, ex.Message);
+                if (ex.IsInLog) step.Stopped("the engine did not start", ex.Message, LogLevel.Warning);
+                else step.Failed(detail: string.Join('\n', new[] { ex.Message, ex.Detail }.OfType<string>()));
+            }
+            catch (RunEndedException ex)
+            {
+                (end, problem) = (CaptionRunEnd.Failed, ex.Message);
+                step.Failed(detail: string.Join('\n', new[] { ex.Detail, run.Names(CaptionStep.Failed) }.OfType<string>()), result: ex.InShort);
+            }
+            catch (Exception ex)
+            {
+                (end, problem) = (CaptionRunEnd.Failed, BrokeOffText);
+                step.Failed(ex);
+            }
+
+            run.TakeTime();
+            await UnloadAsync().ConfigureAwait(false);
+        }
+
+        run.Finish(end, problem);
+        lock (_gate)
+        {
+            _run = null;
+            Volatile.Write(ref _current, run.Snapshot());
+        }
+
+        Changed?.Invoke();
+    }
+
+    private static string? About(CaptionOrder order) => LogText.List([
+        $"{order.Dataset}, version {order.Version.Number}",
+        CaptionStyles.NameOf(order.Wish.Instruction),
+        CaptionText.Instruction(order.Wish.Instruction, order.Wish.MostWords),
+        $"Trigger word: {(order.Wish.Trigger.Length > 0 ? order.Wish.Trigger : "none")}",
+        $"Left out: {(order.Wish.LeaveOut.Length > 0 ? order.Wish.LeaveOut : "nothing")}"]);
+
+    private void TellWithout(Run run)
+    {
+        var without = run.CountOf(CaptionStep.Failed);
+        if (without > 0) _log.Warning($"{LogText.Count(without, "picture", "pictures")} got no caption", run.Names(CaptionStep.Failed));
+    }
+
+    private async Task WriteAllAsync(Run run)
+    {
+        var (order, ct) = (run.Order, run.Stop.Token);
+        if (_engine.Current.Installed?.Model is not { } model || !File.Exists(model.Model) || !File.Exists(model.Projector))
+        {
+            // So that every page knows it from now on.
+            await _engine.LookAgainAsync(CancellationToken.None).ConfigureAwait(false);
+            throw new RunEndedException(ModelGoneText, "the caption model is gone");
+        }
+
+        var queue = new Queue<int>(Enumerable.Range(0, order.Targets.Count));
+        var putOff = new HashSet<int>();
+        var files = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var (inARow, wasOn) = (0, false);
+        while (queue.TryDequeue(out var i))
+        {
+            ct.ThrowIfCancellationRequested();
+            var (media, expected) = order.Targets[i];
+            var file = DatasetFiles.CaptionPath(media.Path);
+            if (IsTyping(file))
+            {
+                if (putOff.Add(i)) queue.Enqueue(i);
+                else End(CaptionStep.Skipped, TypingText);
+                continue;
+            }
+
+            if (!files.Add(file))
+            {
+                End(CaptionStep.Skipped, TwinText);
+                continue;
+            }
+
+            if (!Directory.Exists(order.Version.Folder) || (order.Version.IsDatasetRoot && DatasetReader.HasVersionFolders(order.Version.Folder)))
+                throw new RunEndedException(VersionGoneText, "its folder is gone");
+
+            if (!File.Exists(media.Path))
+            {
+                End(CaptionStep.Failed, PictureGoneText);
+                continue;
+            }
+
+            try
+            {
+                if (DatasetCaptions.Read(media.Path) != expected)
+                {
+                    End(CaptionStep.Skipped, TypedText);
+                    continue;
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                End(CaptionStep.Failed, CaptionUnreadableText, ex.Message);
+                continue;
+            }
+
+            run.Set(i, CaptionStep.Writing);
+            Publish(run);
+            var answer = await AskAsync(media).ConfigureAwait(false);
+            if (answer.Text is not { } text)
+            {
+                End(CaptionStep.Failed, answer.Why!, answer.Detail);
+                if (answer.IsEnginesFault && ++inARow == MostInARow) throw new RunEndedException(ThreeText, $"{MostInARow} pictures in a row did not work", answer.Detail);
+                continue;
+            }
+
+            inARow = 0;
+            await SaveAsync(i, media, text, expected, answer.Took).ConfigureAwait(false);
+
+            void End(CaptionStep how, string why, string? detail = null)
+            {
+                run.Set(i, how, why: why, detail: detail);
+                Publish(run);
+            }
+        }
+
+        // One that ended by itself is started again, once in a run, and gets the same picture.
+        async Task<Described> AskAsync(DatasetMedia media)
+        {
+            while (true)
+            {
+                if (wasOn && IsStoppedByOthers) throw new OperationCanceledException();
+
+                var client = await _process.NeedAsync(ct).ConfigureAwait(false);
+                wasOn = true;
+                try
+                {
+                    return await DescribeAsync(client, media, order.Wish, model, ct).ConfigureAwait(false);
+                }
+                catch (EngineEndedException)
+                {
+                    if (run.HasEndedOnce) throw new RunEndedException(EndedTwiceText, "the engine ended by itself twice", _process.LastLines);
+                    run.HasEndedOnce = true;
+                }
+            }
+        }
+
+        async Task SaveAsync(int i, DatasetMedia media, string text, string expected, TimeSpan took)
+        {
+            try
+            {
+                if (await _editor.SaveCaptionIfStillAsync(media, text, expected, CancellationToken.None).ConfigureAwait(false))
+                {
+                    run.Wrote(i, text, took);
+                    _log.Debug(
+                        $"Caption {i + 1} of {order.Targets.Count}: done in {DurationText.Of(took)} ({LogText.Count(CaptionText.Words(text), "word", "words")})",
+                        $"{media.Name}\n{text}");
+                }
+                else
+                {
+                    run.Set(i, CaptionStep.Skipped, why: TypedText);
+                }
+            }
+            catch (DatasetFileException ex)
+            {
+                run.Set(i, CaptionStep.Failed, why: ex.Message);
+            }
+
+            Publish(run);
+        }
+    }
+
+    /// <summary>The user stopped it on its page, or Studio is closing: it must not be started again.</summary>
+    private bool IsStoppedByOthers => _process.Power != EnginePower.On && _process.StoppedFor is StopReason.ByUser or StopReason.AppEnd or StopReason.Uninstall;
+
+    // ---------- one picture ----------
+
+    /// <param name="Text">Ready to be saved; null: there is none, and <paramref name="Why"/> says it.</param>
+    /// <param name="Detail">For the log only: the engine's own words.</param>
+    private sealed record Described(string? Text, string? Why, string? Detail, bool IsEnginesFault, TimeSpan Took)
+    {
+        public static Described Picture(string why, string? detail = null) => new(null, why, detail, false, default);
+
+        public static Described Engine(string why, string? detail) => new(null, why, detail, true, default);
+    }
+
+    /// <summary>Throws <see cref="EngineEndedException"/> when the engine is gone, and a cancel when somebody stopped it or <paramref name="ct"/> says so.</summary>
+    private async Task<Described> DescribeAsync(IComfyClient client, DatasetMedia media, CaptionWish wish, ModelFiles model, CancellationToken ct)
+    {
+        var since = _clock.GetTimestamp();
+        var name = $"studio-{Interlocked.Increment(ref _copies)}.png";
+        var copy = Path.Combine(_inputFolder, name);
+        try
+        {
+            if (await CopyAsync(media, copy, ct).ConfigureAwait(false) is { } unreadable) return unreadable;
+
+            _loadedIn = _process.ProcessId;
+            var instruction = CaptionText.Instruction(wish.Instruction, wish.MostWords);
+            var job = CaptionJob.Describe(name, instruction, (uint)Random.Shared.NextInt64(1L << 32), model);
+
+            // Without the token: a job whose number nobody knows could not be interrupted.
+            var id = await client.QueueAsync(job, CancellationToken.None).ConfigureAwait(false);
+            ComfyAnswer answer;
+            try
+            {
+                answer = CaptionJob.Judge(await ComfyJobs.WaitAsync(client, id, _clock, ct).ConfigureAwait(false));
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                await InterruptAsync(client, id).ConfigureAwait(false);
+                throw;
+            }
+
+            // "…" is a text as well, and no caption.
+            if (answer.Text is not { } raw || !raw.Any(char.IsLetterOrDigit)) return Described.Engine(NoCaptionText, answer.Error ?? answer.Text);
+
+            var text = CaptionText.Finish(raw, wish.Trigger, wish.LeaveOut);
+            return text.Length > 0 ? new Described(text, null, null, false, _clock.GetElapsedTime(since)) : Described.Engine(NoCaptionText, raw);
+        }
+        catch (TimeoutException)
+        {
+            await _process.StopAsync(StopReason.Hung).ConfigureAwait(false);
+            return Described.Engine(NoAnswerText, _process.LastLines);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or IOException or ComfyException or System.Text.Json.JsonException
+            || (ex is OperationCanceledException && !ct.IsCancellationRequested))
+        {
+            if (!await IsGoneAsync().ConfigureAwait(false)) return Described.Engine(NoCaptionText, ex.Message);
+            throw IsStoppedByOthers ? new OperationCanceledException() : new EngineEndedException();
+        }
+        finally
+        {
+            TryDelete(copy);
+        }
+    }
+
+    private async Task<Described?> CopyAsync(DatasetMedia media, string copy, CancellationToken ct)
+    {
+        try
+        {
+            return await _pictures.CopyAsync(media, copy, LongSide, ct).ConfigureAwait(false) ? null : Described.Picture(UnreadableText);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return Described.Picture(UnreadableText, ex.Message);
+        }
+    }
+
+    // Its end is noticed a moment after the first request that fails.
+    private async Task<bool> IsGoneAsync()
+    {
+        var since = _clock.GetTimestamp();
+        while (_process.Power == EnginePower.On)
+        {
+            if (_clock.GetElapsedTime(since) >= MostToBeSeen) return false;
+            await Task.Delay(BetweenLooks, _clock).ConfigureAwait(false);
+        }
+
+        return true;
+    }
+
+    /// <summary>Ends a job. The node listens only while it writes, not while it loads the model: when it has not let go in ten seconds, the engine is ended.</summary>
+    private async Task InterruptAsync(IComfyClient client, string id)
+    {
+        using var enough = new CancellationTokenSource();
+        var letGo = LetGoAsync(enough.Token);
+        var isFree = await Task.WhenAny(letGo, Task.Delay(MostToLetGo, _clock, enough.Token)).ConfigureAwait(false) == letGo && await letGo.ConfigureAwait(false);
+        await enough.CancelAsync().ConfigureAwait(false);
+        if (!isFree) await _process.StopAsync(StopReason.Hung).ConfigureAwait(false);
+
+        async Task<bool> LetGoAsync(CancellationToken until)
+        {
+            try
+            {
+                await client.InterruptAsync(id, until).ConfigureAwait(false);
+                await ComfyJobs.WaitAsync(client, id, _clock, until).ConfigureAwait(false);
+                return true;
+            }
+            catch (Exception ex) when (ex is HttpRequestException or IOException or OperationCanceledException or TimeoutException or System.Text.Json.JsonException)
+            {
+                return false;
+            }
+        }
+    }
+
+    private async Task UnloadAsync()
+    {
+        if (!IsLoaded) return;
+
+        _loadedIn = null;
+        try
+        {
+            var before = await FreeAsync().ConfigureAwait(false);
+            var client = await _process.NeedAsync(CancellationToken.None).ConfigureAwait(false);
+            await ComfyJobs.RunAsync(client, CaptionJob.Unload(), _clock, CancellationToken.None).ConfigureAwait(false);
+            var back = await FreeAsync().ConfigureAwait(false) - before;
+            _log.Info($"The graphics card has its memory back{(back > 0 ? $" ({SizeText.Of(back)})" : null)}");
+        }
+        catch (Exception ex)
+        {
+            // It is stopped after ten minutes without work anyway, and then the memory is free.
+            _log.Warning("The caption model could not be taken out of the graphics card's memory; the engine is stopped.", exception: ex);
+            await _process.StopAsync(StopReason.Hung).ConfigureAwait(false);
+        }
+
+        async Task<long?> FreeAsync() =>
+            _engine.Current.Card?.Card is { } card ? (await _memory.LookAsync(card, CancellationToken.None).ConfigureAwait(false))?.FreeBytes : null;
+    }
+
+    private void TryDelete(string file)
+    {
+        try
+        {
+            File.Delete(file);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // The next start of the engine empties the folder.
+            _log.Debug("The copy of a picture could not be deleted.", ex.Message);
+        }
+    }
+
+    // ---------- a try ----------
+
+    public async Task<string> TryAsync(DatasetMedia media, CaptionWish wish, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(media);
+        ArgumentNullException.ThrowIfNull(wish);
+
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        lock (_gate)
+        {
+            if (_run is not null || _trying is not null) throw new CaptionException(BusyText);
+            _trying = (stop, done.Task);
+        }
+
+        var step = _log.Step("Trying a caption on one picture", media.Name, _clock);
+        try
+        {
+            using var work = _process.Work();
+            if (_engine.Current.Installed?.Model is not { } model || !File.Exists(model.Model) || !File.Exists(model.Projector))
+            {
+                await _engine.LookAgainAsync(CancellationToken.None).ConfigureAwait(false);
+                throw new CaptionException(ModelGoneText);
+            }
+
+            var client = await _process.NeedAsync(stop.Token).ConfigureAwait(false);
+            var answer = await DescribeAsync(client, media, wish, model, stop.Token).ConfigureAwait(false);
+            if (answer.Text is not { } text)
+            {
+                step.Failed(detail: string.Join('\n', new[] { media.Name, answer.Why, answer.Detail }.OfType<string>()));
+                throw new CaptionException(answer.Why!);
+            }
+
+            step.Done(LogText.Count(CaptionText.Words(text), "word", "words"), $"{media.Name}\n{text}");
+            return text;
+        }
+        catch (EngineProblemException ex)
+        {
+            step.Stopped("the engine did not start", ex.Message, LogLevel.Warning);
+            throw new CaptionException(ex.Message);
+        }
+        catch (EngineEndedException)
+        {
+            step.Failed(detail: _process.LastLines, result: "the engine ended by itself");
+            throw new CaptionException(EndedText);
+        }
+        catch (CaptionException ex)
+        {
+            step.Failed(detail: ex.Message);
+            throw;
+        }
+        catch (OperationCanceledException)
+        {
+            step.Stopped();
+            throw;
+        }
+        finally
+        {
+            lock (_gate) _trying = null;
+            done.SetResult();
+        }
+    }
+
+    public void DoneTrying()
+    {
+        Task tried;
+        lock (_gate)
+        {
+            if (_run is not null) return;
+            tried = _trying?.Done ?? Task.CompletedTask;
+            _ = _trying?.Stop.CancelAsync();
+        }
+
+        _ = Task.Run(async () =>
+        {
+            using var work = _process.Work();
+            await tried.ConfigureAwait(false);
+            if (!IsRunning) await UnloadAsync().ConfigureAwait(false);
+        });
+    }
+
+    // ---------- after a run ----------
+
+    public async Task<(int Back, int Kept)> TakeBackAsync(CancellationToken ct = default)
+    {
+        if (IsRunning || Current is not { } run) return (0, 0);
+
+        var entries = run.Entries.ToArray();
+        List<string> back = [], kept = [], failed = [];
+        for (var i = 0; i < entries.Length; i++)
+        {
+            if (entries[i] is not { Step: CaptionStep.Written, IsTakenBack: false, Text: { } text, Target: var target }) continue;
+
+            try
+            {
+                if (await _editor.SaveCaptionIfStillAsync(target.Media, target.Text, text, ct).ConfigureAwait(false))
+                {
+                    entries[i] = entries[i] with { IsTakenBack = true };
+                    back.Add(target.Media.Name);
+                }
+                else
+                {
+                    kept.Add(target.Media.Name);
+                }
+            }
+            catch (DatasetFileException ex)
+            {
+                kept.Add(target.Media.Name);
+                failed.Add($"{target.Media.Name}: {ex.Message}");
+            }
+        }
+
+        if (failed.Count > 0) _log.Warning($"{LogText.Count(failed.Count, "caption", "captions")} could not be taken back", LogText.List(failed));
+        var changed = kept.Count - failed.Count;
+        _log.Info(
+            $"{LogText.Count(back.Count, "caption", "captions")} taken back"
+            + (changed == 0 ? null : changed == 1 ? ", 1 changed since and left as it is" : $", {changed} changed since and left as they are"),
+            LogText.List(back));
+
+        lock (_gate)
+        {
+            if (_run is null && _current?.Id == run.Id) Volatile.Write(ref _current, run with { Entries = entries });
+        }
+
+        Changed?.Invoke();
+        return (back.Count, kept.Count);
+    }
+
+    public void Dispose()
+    {
+        lock (_gate)
+        {
+            _ = _run?.Stop.CancelAsync();
+            _ = _trying?.Stop.CancelAsync();
+        }
+    }
+
+    /// <summary>It is gone, and nobody asked for it.</summary>
+    private sealed class EngineEndedException : Exception;
+
+    /// <summary>A run that cannot go on. The message is the sentence for the page.</summary>
+    /// <param name="inShort">For the message of the log: fixed words and numbers.</param>
+    private sealed class RunEndedException(string sentence, string inShort, string? detail = null) : Exception(sentence)
+    {
+        public string InShort { get; } = inShort;
+
+        public string? Detail { get; } = detail;
+    }
+
+    private sealed class Cursor(Action gone) : IDisposable
+    {
+        private int _isOver;
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _isOver, 1) == 0) gone();
+        }
+    }
+
+    /// <summary>A run while it goes on. One task changes it; any thread may ask for its picture.</summary>
+    private sealed class Run(int id, CaptionOrder order, TimeProvider clock)
+    {
+        private readonly Lock _gate = new();
+        private readonly CaptionEntry[] _entries = [.. order.Targets.Select(t => new CaptionEntry(t, CaptionStep.Waiting, null, null, IsTakenBack: false))];
+        private readonly string?[] _details = new string?[order.Targets.Count];
+        private readonly long _began = clock.GetTimestamp();
+        private readonly List<TimeSpan> _times = [];
+        private TimeSpan? _took;
+        private CaptionRunEnd _end;
+        private string? _problem;
+
+        public CaptionOrder Order { get; } = order;
+
+        public CancellationTokenSource Stop { get; } = new();
+
+        public bool IsStopping { get; set; }
+
+        /// <summary>The engine, by itself.</summary>
+        public bool HasEndedOnce { get; set; }
+
+        public void Set(int i, CaptionStep step, string? why = null, string? detail = null)
+        {
+            lock (_gate)
+            {
+                _entries[i] = _entries[i] with { Step = step, Why = why };
+                _details[i] = detail;
+            }
+        }
+
+        public void Wrote(int i, string text, TimeSpan took)
+        {
+            lock (_gate)
+            {
+                _entries[i] = _entries[i] with { Step = CaptionStep.Written, Text = text };
+                _times.Add(took);
+            }
+        }
+
+        public void TakeTime() => _took = clock.GetElapsedTime(_began);
+
+        public void Finish(CaptionRunEnd end, string? problem)
+        {
+            lock (_gate)
+            {
+                (_end, _problem) = (end, problem);
+                for (var i = 0; i < _entries.Length; i++)
+                {
+                    if (_entries[i].Step == CaptionStep.Writing) _entries[i] = _entries[i] with { Step = CaptionStep.Waiting };
+                }
+            }
+        }
+
+        public int CountOf(CaptionStep step)
+        {
+            lock (_gate) return _entries.Count(e => e.Step == step);
+        }
+
+        /// <summary>The pictures with that end, each with its reason.</summary>
+        public string? Names(CaptionStep step)
+        {
+            lock (_gate)
+            {
+                return LogText.List(_entries.Select((e, i) => (Entry: e, Detail: _details[i])).Where(e => e.Entry.Step == step)
+                    .Select(e => $"{e.Entry.Target.Media.Name}: {e.Entry.Why}{(e.Detail is null ? null : $" {e.Detail}")}"));
+            }
+        }
+
+        public string Counts
+        {
+            get
+            {
+                lock (_gate)
+                {
+                    var typed = _entries.Count(e => e is { Step: CaptionStep.Skipped, Why: not TwinText });
+                    var twins = _entries.Count(e => e is { Step: CaptionStep.Skipped, Why: TwinText });
+                    var failed = _entries.Count(e => e.Step == CaptionStep.Failed);
+                    List<string> parts = [$"{_entries.Count(e => e.Step == CaptionStep.Written)} written"];
+                    if (failed > 0) parts.Add($"{failed} without a text");
+                    if (typed > 0) parts.Add($"{typed} skipped because the user typed one");
+                    if (twins > 0) parts.Add($"{twins} with the caption of another picture");
+                    return string.Join(", ", parts);
+                }
+            }
+        }
+
+        public CaptionRun Snapshot()
+        {
+            lock (_gate)
+            {
+                // The first one loads the model, so it says nothing about the others.
+                var left = _entries.Count(e => e.Step is CaptionStep.Waiting or CaptionStep.Writing);
+                TimeSpan? time = _times.Count < 2 ? null : _times.Skip(1).Aggregate(TimeSpan.Zero, (a, b) => a + b) / (_times.Count - 1) * left;
+                return new CaptionRun(id, Order, [.. _entries], _end, IsStopping && _end == CaptionRunEnd.None, _took ?? clock.GetElapsedTime(_began), time, _problem);
+            }
+        }
+    }
+}

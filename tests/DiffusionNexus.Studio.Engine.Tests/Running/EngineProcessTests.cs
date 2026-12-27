@@ -364,6 +364,22 @@ public sealed class EngineProcessTests : IDisposable
     }
 
     [Fact]
+    public async Task Why_it_was_stopped_is_known_until_it_is_started_again()
+    {
+        await _engine.NeedAsync(default);
+        _engine.StoppedFor.Should().BeNull();
+
+        await _engine.StopAsync(StopReason.ByUser);
+        _engine.StoppedFor.Should().Be(StopReason.ByUser);
+
+        await _engine.NeedAsync(default);
+        _engine.StoppedFor.Should().BeNull();
+        _programs[1].Exit(3);
+        await Wait.Until(() => _engine.Power == EnginePower.Off, "its end");
+        _engine.StoppedFor.Should().BeNull("nobody stopped it");
+    }
+
+    [Fact]
     public async Task Whoever_draws_it_hears_of_every_change()
     {
         var seen = new List<EnginePower>();

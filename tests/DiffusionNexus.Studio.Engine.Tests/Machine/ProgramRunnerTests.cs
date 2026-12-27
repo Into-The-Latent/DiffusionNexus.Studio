@@ -46,6 +46,27 @@ public sealed class ProgramRunnerTests : IDisposable
     }
 
     [Fact]
+    public async Task Studio_knows_its_own_programs_from_the_users()
+    {
+        using var stop = new CancellationTokenSource();
+        using var others = Process.Start(new ProcessStartInfo("ping.exe", "-n 60 127.0.0.1") { CreateNoWindow = true, RedirectStandardOutput = true })!;
+        try
+        {
+            using var mine = Process.Start(new ProcessStartInfo("ping.exe", "-n 60 127.0.0.1") { CreateNoWindow = true, RedirectStandardOutput = true })!;
+            _children.Add(mine).Should().BeTrue();
+
+            _children.Holds(mine.Id).Should().BeTrue();
+            _children.Holds(others.Id).Should().BeFalse();
+            _children.Holds(int.MaxValue).Should().BeFalse();
+            await stop.CancelAsync();
+        }
+        finally
+        {
+            others.Kill();
+        }
+    }
+
+    [Fact]
     public async Task Its_folder_and_its_surroundings_are_the_ones_asked_for()
     {
         var options = Cmd("cd& echo %DN_TEST%") with

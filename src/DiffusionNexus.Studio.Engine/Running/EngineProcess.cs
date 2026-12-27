@@ -46,6 +46,9 @@ internal interface IEngineProcess
 
     int? ProcessId { get; }
 
+    /// <summary>Why it was stopped last; null: it was not since its last start, or it ended by itself.</summary>
+    StopReason? StoppedFor { get; }
+
     /// <summary>What the engine printed last, fifty lines at most, also after it ended; null: nothing.</summary>
     string? LastLines { get; }
 
@@ -109,6 +112,8 @@ internal sealed class EngineProcess : IEngineProcess, IDisposable
 
     public string? Problem { get; private set; }
 
+    public StopReason? StoppedFor { get; private set; }
+
     public int? ProcessId
     {
         get
@@ -155,7 +160,7 @@ internal sealed class EngineProcess : IEngineProcess, IDisposable
                     _run = new Run(start);
                     _output = new EngineOutput(_log, "The engine", _clock);
                     _run.Output = _output;
-                    (Power, Problem, isNew) = (EnginePower.Starting, null, true);
+                    (Power, Problem, StoppedFor, isNew) = (EnginePower.Starting, null, null, true);
 
                     // Under the lock: whoever stops it waits for this.
                     var mine = _run;
@@ -304,6 +309,7 @@ internal sealed class EngineProcess : IEngineProcess, IDisposable
 
             isFirst = !run.IsStopping;
             run.IsStopping = true;
+            if (isFirst) StoppedFor = reason;
             Power = EnginePower.Stopping;
         }
 

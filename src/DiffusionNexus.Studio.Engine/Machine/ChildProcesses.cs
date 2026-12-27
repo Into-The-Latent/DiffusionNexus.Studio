@@ -10,7 +10,7 @@ namespace DiffusionNexus.Studio.Engine.Machine;
 /// </summary>
 internal sealed partial class ChildProcesses : IDisposable
 {
-    private const uint KillOnJobClose = 0x2000;
+    private const uint KillOnJobClose = 0x2000, QueryLimitedInformation = 0x1000;
     private const int BasicAccountingInformation = 1, ExtendedLimitInformation = 9;
 
     private readonly SafeFileHandle _job;
@@ -44,6 +44,15 @@ internal sealed partial class ChildProcesses : IDisposable
     /// <summary>How many of them are running now, their own children included.</summary>
     public int Running =>
         !_job.IsClosed && QueryInformationJobObject(_job, BasicAccountingInformation, out var now, (uint)Marshal.SizeOf<Accounting>(), 0) ? (int)now.ActiveProcesses : 0;
+
+    /// <summary>Whether a program is one of them, or was started by one.</summary>
+    public bool Holds(int processId)
+    {
+        if (_job.IsClosed) return false;
+
+        using var process = OpenProcess(QueryLimitedInformation, false, (uint)processId);
+        return !process.IsInvalid && IsProcessInJob(process, _job, out var isInIt) && isInIt;
+    }
 
     /// <summary>Ends all of them.</summary>
     public void Dispose() => _job.Dispose();
@@ -96,6 +105,13 @@ internal sealed partial class ChildProcesses : IDisposable
     [LibraryImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static partial bool QueryInformationJobObject(SafeFileHandle job, int what, out Accounting now, uint length, nint returned);
+
+    [LibraryImport("kernel32.dll", SetLastError = true)]
+    private static partial SafeProcessHandle OpenProcess(uint access, [MarshalAs(UnmanagedType.Bool)] bool isInherited, uint processId);
+
+    [LibraryImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool IsProcessInJob(SafeProcessHandle process, SafeFileHandle job, [MarshalAs(UnmanagedType.Bool)] out bool isInIt);
 
     [LibraryImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]

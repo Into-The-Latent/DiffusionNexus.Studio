@@ -55,7 +55,8 @@ namespace DiffusionNexus.Studio.Engine.Machine
             return new CardMemory(mebibytes << 20, [.. users]);
         }
 
-        private static string? NameOf(int processId)
+        /// <summary>Null: it has ended since.</summary>
+        internal static string? NameOf(int processId)
         {
             try
             {
@@ -64,7 +65,6 @@ namespace DiffusionNexus.Studio.Engine.Machine
             }
             catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or Win32Exception)
             {
-                // It has ended since.
                 return null;
             }
         }

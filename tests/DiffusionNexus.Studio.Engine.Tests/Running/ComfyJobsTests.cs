@@ -34,6 +34,19 @@ public sealed class ComfyJobsTests
         (_clock.GetUtcNow() - since).Should().BeGreaterThanOrEqualTo(TimeSpan.FromMinutes(5));
     }
 
+    [Fact]
+    public async Task A_PC_that_slept_has_not_waited()
+    {
+        var asked = 0;
+        _comfy.Answer = (_, _) => ++asked < 4 ? null : new ComfyAnswer("A red house.", null);
+        var job = ComfyJobs.RunAsync(_comfy, CaptionJob.Unload(), _clock, default);
+        await Wait.Until(() => _clock.Timers == 1, "the first look");
+
+        _clock.Advance(TimeSpan.FromHours(8));
+
+        (await Pass(job)).Text.Should().Be("A red house.");
+    }
+
     private async Task<ComfyAnswer> Pass(Task<ComfyAnswer> job)
     {
         for (var i = 0; i < 2000 && !job.IsCompleted; i++)
