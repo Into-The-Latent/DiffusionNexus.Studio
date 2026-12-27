@@ -352,9 +352,10 @@ public static class StudioPaths
     public static string ToolModelsFolder { get; } = Path.Combine(Folder, "models");
 
     /// <summary>
-    /// <c>…\engine</c>: Studio's own ComfyUI (#117), unless the user chose another folder (<see cref="StudioSettings.EngineFolder"/>).
+    /// Where a test run of the app proposes to install Studio's own ComfyUI (#117): below its data folder. Null on a user's PC, where the drive with the
+    /// most free space is proposed.
     /// </summary>
-    public static string EngineFolder { get; } = Path.Combine(Folder, "engine");
+    public static string? TestEngineFolder { get; } = HasOwnDataFolder ? Path.Combine(Folder, "DiffusionNexusEngine") : null;
 
     /// <summary><c>…\cache\engine</c>: the pictures the engine is given to look at, small copies. Empty when no captions are being written.</summary>
     public static string EngineInputFolder { get; } = Path.Combine(Folder, "cache", "engine");

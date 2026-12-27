@@ -1,0 +1,74 @@
+using System.Diagnostics;
+using DiffusionNexus.Studio.Engine.Machine;
+
+namespace DiffusionNexus.Studio.Engine.Running;
+
+/// <summary>A program that runs beside Studio. An interface so the engine's tests start none.</summary>
+internal interface IRunningProgram
+{
+    int Id { get; }
+
+    /// <summary>Completes with its exit code when it has ended, for whatever reason.</summary>
+    Task<int> Exited { get; }
+
+    /// <summary>Ends it and what it started. <see cref="Exited"/> says when it has.</summary>
+    void End();
+}
+
+/// <inheritdoc />
+internal sealed class RunningProgram : IRunningProgram
+{
+    private readonly Process _process;
+
+    private RunningProgram(Process process)
+    {
+        _process = process;
+        Id = process.Id;
+        Exited = WaitAsync(process);
+    }
+
+    public int Id { get; }
+
+    public Task<int> Exited { get; }
+
+    /// <param name="line">Gets every line it prints, on any thread.</param>
+    public static RunningProgram Start(ChildProcesses children, ProcessStartInfo info, Action<string> line)
+    {
+        var process = new Process { StartInfo = info };
+        process.OutputDataReceived += (_, e) => { if (e.Data is { } text) line(text); };
+        process.ErrorDataReceived += (_, e) => { if (e.Data is { } text) line(text); };
+        process.Start();
+        children.Add(process);
+        process.BeginOutputReadLine();
+        process.BeginErrorReadLine();
+        return new RunningProgram(process);
+    }
+
+    // Not WaitForExitAsync alone: it also waits for the pipes, and a grandchild may hold those.
+    private static async Task<int> WaitAsync(Process process)
+    {
+        var ended = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        process.EnableRaisingEvents = true;
+        process.Exited += (_, _) => ended.TrySetResult();
+        if (process.HasExited) ended.TrySetResult();
+        await ended.Task.ConfigureAwait(false);
+
+        // What it still said.
+        await Task.WhenAny(process.WaitForExitAsync(), Task.Delay(TimeSpan.FromSeconds(1))).ConfigureAwait(false);
+        var code = process.ExitCode;
+        process.Dispose();
+        return code;
+    }
+
+    public void End()
+    {
+        try
+        {
+            _process.Kill(entireProcessTree: true);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or AggregateException)
+        {
+            // It has ended by itself.
+        }
+    }
+}

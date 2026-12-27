@@ -27,6 +27,9 @@
     <!-- The catalog Studio brings along: Scripts/Update-CatalogSeed.ps1 replaces both, Scripts/Test-CatalogSeed.ps1 judges them. -->
     <EmbeddedResource Include="Assets/Catalog/catalog.zip" LogicalName="catalog.zip" />
     <EmbeddedResource Include="Assets/Catalog/manifest.json" LogicalName="manifest.json" />
+    <!-- One picture's job for ComfyUI, in its API form, and the picture of the test caption (drawn for Studio, nobody else's). -->
+    <EmbeddedResource Include="Assets/caption.json" LogicalName="caption.json" />
+    <EmbeddedResource Include="Assets/test.png" LogicalName="test.png" />
   </ItemGroup>
 
   <ItemGroup>
