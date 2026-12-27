@@ -1063,43 +1063,44 @@ public class JsonStudioSettingsStoreTests : IDisposable
     }
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task ComparerStripHidden_round_trips(bool hidden)
+    [InlineData(CompareBar.Shown)]
+    [InlineData(CompareBar.AutoHide)]
+    [InlineData(CompareBar.Hidden)]
+    public async Task ComparerBar_round_trips(CompareBar bar)
     {
         WriteFile("{\"channel\":\"Nope\",\"comparerView\":\"SideBySide\"}");
 
-        await Store().SaveComparerStripHiddenAsync(hidden);
+        await Store().SaveComparerBarAsync(bar);
 
         var settings = (await Store().LoadAsync()).Settings;
-        settings.ComparerStripHidden.Should().Be(hidden);
+        settings.ComparerBar.Should().Be(bar);
         settings.ComparerView.Should().Be(CompareLayout.SideBySide);
         var saved = JsonNode.Parse(File.ReadAllText(SettingsPath))!;
-        saved["comparerStripHidden"]!.GetValue<bool>().Should().Be(hidden);
+        saved["comparerBar"]!.GetValue<string>().Should().Be(bar.ToString());
         saved["channel"]!.GetValue<string>().Should().Be("Nope");
     }
 
     [Theory]
     [InlineData("{\"channel\":\"Preview\"}")]
-    [InlineData("{\"channel\":\"Preview\",\"comparerStripHidden\":\"yes\"}")]
-    [InlineData("{\"channel\":\"Preview\",\"comparerStripHidden\":1}")]
-    public async Task ComparerStripHidden_missing_or_unusable_loads_shown_without_reset(string content)
+    [InlineData("{\"channel\":\"Preview\",\"comparerBar\":\"Floating\"}")]
+    [InlineData("{\"channel\":\"Preview\",\"comparerBar\":2}")]
+    public async Task ComparerBar_missing_or_unusable_loads_shown_without_reset(string content)
     {
         WriteFile(content);
 
         var load = await Store().LoadAsync();
 
-        load.Settings.ComparerStripHidden.Should().BeFalse();
+        load.Settings.ComparerBar.Should().Be(CompareBar.Shown);
         load.Settings.Channel.Should().Be(UpdateChannel.Preview);
         load.WasReset.Should().BeFalse();
     }
 
     [Fact]
-    public async Task SaveComparerStripHidden_never_replaces_an_unusable_file()
+    public async Task SaveComparerBar_never_replaces_an_unusable_file()
     {
         WriteFile("[]");
 
-        await FluentActions.Awaiting(() => Store().SaveComparerStripHiddenAsync(true)).Should().ThrowAsync<InvalidDataException>();
+        await FluentActions.Awaiting(() => Store().SaveComparerBarAsync(CompareBar.Hidden)).Should().ThrowAsync<InvalidDataException>();
         File.ReadAllText(SettingsPath).Should().Be("[]");
     }
 

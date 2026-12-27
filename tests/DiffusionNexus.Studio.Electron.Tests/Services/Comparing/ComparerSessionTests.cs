@@ -767,46 +767,45 @@ public sealed class ComparerSessionTests : IDisposable
     }
 
     [Fact]
-    public async Task TheHiddenBar_IsReadOnce_AndSaved()
+    public async Task TheBar_IsReadOnce_AndSaved()
     {
-        _bench.Settings.Settings = _bench.Settings.Settings with { ComparerStripHidden = true };
+        _bench.Settings.Settings = _bench.Settings.Settings with { ComparerBar = CompareBar.Hidden };
         var changes = 0;
         Session.Changed += () => changes++;
         await Session.ShowAsync();
-        Session.IsStripHidden.Should().BeTrue();
+        Session.Bar.Should().Be(CompareBar.Hidden);
         changes.Should().BePositive("the page was drawn with the bar");
 
-        await Session.SetStripHiddenAsync(false);
-        await Session.SetStripHiddenAsync(false);
+        await Session.SetBarAsync(CompareBar.AutoHide);
+        await Session.SetBarAsync(CompareBar.AutoHide);
 
-        _bench.Settings.SavedComparerStripHidden.Should().Equal(false);
+        _bench.Settings.SavedComparerBars.Should().Equal(CompareBar.AutoHide);
         Session.Hide();
-        _bench.Settings.Settings = _bench.Settings.Settings with { ComparerStripHidden = true };
+        _bench.Settings.Settings = _bench.Settings.Settings with { ComparerBar = CompareBar.Hidden };
         await Session.ShowAsync();
-        Session.IsStripHidden.Should().BeFalse();
+        Session.Bar.Should().Be(CompareBar.AutoHide);
     }
 
     // Each of the two is read for itself: a click while the settings are being read settles only what was clicked.
     [Fact]
     public async Task AChoiceBeforeTheSettingsAreRead_CountsForItselfOnly()
     {
-        _bench.Settings.Settings = _bench.Settings.Settings with { ComparerView = CompareLayout.SideBySide, ComparerStripHidden = false };
-        await Session.SetStripHiddenAsync(true);
-        _bench.Settings.Settings = _bench.Settings.Settings with { ComparerStripHidden = false };
+        await Session.SetBarAsync(CompareBar.Hidden);
+        _bench.Settings.Settings = _bench.Settings.Settings with { ComparerView = CompareLayout.SideBySide, ComparerBar = CompareBar.Shown };
 
         await Session.ShowAsync();
 
-        (Session.Layout, Session.IsStripHidden).Should().Be((CompareLayout.SideBySide, true));
+        (Session.Layout, Session.Bar).Should().Be((CompareLayout.SideBySide, CompareBar.Hidden));
     }
 
     [Fact]
-    public async Task ABarThatCannotBeSaved_IsHiddenAllTheSame()
+    public async Task ABarThatCannotBeSaved_CountsAllTheSame()
     {
         _bench.Settings.SaveError = new IOException("The file is held.");
 
-        await Session.SetStripHiddenAsync(true);
+        await Session.SetBarAsync(CompareBar.AutoHide);
 
-        Session.IsStripHidden.Should().BeTrue();
+        Session.Bar.Should().Be(CompareBar.AutoHide);
         Session.LayoutProblem.Should().Be("The view could not be saved: The file is held.");
     }
 }

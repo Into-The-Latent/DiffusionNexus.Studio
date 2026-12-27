@@ -62,12 +62,12 @@
                 }
                 else
                 {
-                    <p>@ComparerWords.MissingText(state, Session.IsStripHidden)</p>
+                    <p>@ComparerWords.MissingText(state, Session.Bar)</p>
                 }
             </CompareStage>
             @if (!state.IsEmpty)
             {
-                <ComparerStrip State="state" IsHidden="Session.IsStripHidden" />
+                <ComparerStrip @ref="_strip" State="state" Bar="Session.Bar" />
             }
         </DropArea>
     }
@@ -76,7 +76,16 @@
 @code {
     private const string KeepAs = "comparer";
 
+    // What the bar of pictures below does: one switch, so that no two controls can say two things.
+    private static readonly (CompareBar Value, string Text, string Title)[] Bars =
+    [
+        (CompareBar.Shown, "Show bar", "The pictures to choose from stay in sight"),
+        (CompareBar.AutoHide, "Auto-hide", "They slide up when the mouse is at the lower edge, and go again"),
+        (CompareBar.Hidden, "Hide bar", "They are away, for more room. The arrows still go from pair to pair."),
+    ];
+
     private RenderFragment? _header;
+    private ComparerStrip? _strip;
     private IDisposable? _narrowing;
     private string? _path;
     private bool _disposed;
@@ -116,7 +125,7 @@
         {
             <p class="cmp-problem" role="alert">@notSaved</p>
         }
-        @if (ComparerWords.NoPairsText(state, Session.IsStripHidden) is { } noPairs)
+        @if (ComparerWords.NoPairsText(state, Session.Bar) is { } noPairs)
         {
             <p>@noPairs</p>
         }
@@ -161,9 +170,12 @@
             <button type="button" class="@(state.ShowsAll ? null : "on")" title="Pictures that belong together by their names" disabled="@(!state.HasPairs)" @onclick="() => ShowPicturesAsync(all: false)">Pairs @LibraryText.Number(state.Pairs.Count)</button>
             <button type="button" class="@(state.ShowsAll ? "on" : null)" title="Choose Before and After by hand" @onclick="() => ShowPicturesAsync(all: true)">All pictures@(state.Unpaired > 0 ? $" · {LibraryText.Number(state.Unpaired)} unpaired" : null)</button>
         </div>
-        <button type="button" class="cmp-button cmp-bar" aria-expanded="@(Session.IsStripHidden ? "false" : "true")"
-                title="@(Session.IsStripHidden ? "Brings back the pictures to choose from" : "Hides the pictures below, for more room. The arrows still go from pair to pair.")"
-                @onclick="() => Session.SetStripHiddenAsync(!Session.IsStripHidden)">@(Session.IsStripHidden ? "Show bar" : "Hide bar")</button>
+        <div class="seg cmp-bar">
+            @foreach (var (bar, text, title) in Bars)
+            {
+                <button type="button" class="@(Session.Bar == bar ? "on" : null)" title="@title" @onclick="() => Session.SetBarAsync(bar)">@text</button>
+            }
+        </div>
     </text>;
 
     // ---------- the page comes and goes ----------
@@ -248,10 +260,11 @@
     }
 
     // The two only say what is in the bar: whoever clicks one wants to see it.
-    private Task ShowPicturesAsync(bool all)
+    private async Task ShowPicturesAsync(bool all)
     {
         Session.ShowAllPictures(all);
-        return Session.SetStripHiddenAsync(false);
+        if (Session.Bar != CompareBar.AutoHide) await Session.SetBarAsync(CompareBar.Shown);
+        else if (_strip is not null) await _strip.OpenAsync();
     }
 
     // The zoom is for the next pair of a set, not for what is opened next.

@@ -10,6 +10,17 @@ public enum CompareLayout
     SideBySide
 }
 
+/// <summary>What the bar of pictures below the two does. Always the user's choice.</summary>
+public enum CompareBar
+{
+    Shown,
+
+    /// <summary>It is away, and slides up while the mouse is at the lower edge.</summary>
+    AutoHide,
+
+    Hidden
+}
+
 /// <summary>How large the pictures are before anybody zooms.</summary>
 public enum CompareFit
 {

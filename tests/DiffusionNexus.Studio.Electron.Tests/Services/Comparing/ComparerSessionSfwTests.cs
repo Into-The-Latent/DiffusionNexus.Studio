@@ -1,3 +1,4 @@
+using DiffusionNexus.Studio.Core.Comparing;
 using DiffusionNexus.Studio.Core.Content;
 using DiffusionNexus.Studio.Data.Store;
 using DiffusionNexus.Studio.Electron.Services.Comparing;
@@ -536,15 +537,17 @@ public sealed class ComparerSessionSfwTests : IDisposable
         await _bench.Mode.SetModeAsync(ContentMode.Sfw);
         (State.Pictures, State.HiddenPairs).Should().Be((2, 1));
 
-        ComparerWords.MissingText(State, false).Should().Be("SFW mode hides all of these pairs. The other pictures are under \"All pictures\".");
-        ComparerWords.MissingText(State, true).Should().Be("SFW mode hides all of these pairs. The other pictures are under \"All pictures\".");
+        ComparerWords.MissingText(State, CompareBar.Shown).Should().Be("SFW mode hides all of these pairs. The other pictures are under \"All pictures\".");
+        ComparerWords.MissingText(State, CompareBar.Hidden).Should().Be("SFW mode hides all of these pairs. The other pictures are under \"All pictures\".");
         Session.ShowAllPictures(true);
-        ComparerWords.MissingText(State, false).Should().Be("SFW mode hides all of these pairs. Choose from the pictures below.");
-        ComparerWords.MissingText(State, true).Should().Be("SFW mode hides all of these pairs. The other pictures are under \"Show bar\".");
+        ComparerWords.MissingText(State, CompareBar.Shown).Should().Be("SFW mode hides all of these pairs. Choose from the pictures below.");
+        ComparerWords.MissingText(State, CompareBar.Hidden).Should().Be("SFW mode hides all of these pairs. The other pictures are under \"Show bar\".");
+        ComparerWords.MissingText(State, CompareBar.AutoHide).Should().Be("SFW mode hides all of these pairs. The other pictures are in the bar at the lower edge.");
 
         Session.Pick(Before, State.BeforePictures[0]);
-        ComparerWords.MissingText(State, false).Should().Be("Choose the other picture in the row below.");
-        ComparerWords.MissingText(State, true).Should().Be("Choose the other picture under \"Show bar\".");
+        ComparerWords.MissingText(State, CompareBar.Shown).Should().Be("Choose the other picture in the row below.");
+        ComparerWords.MissingText(State, CompareBar.Hidden).Should().Be("Choose the other picture under \"Show bar\".");
+        ComparerWords.MissingText(State, CompareBar.AutoHide).Should().Be("Choose the other picture in the bar at the lower edge.");
     }
 
     [Fact]

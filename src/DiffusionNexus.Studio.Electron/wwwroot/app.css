@@ -7562,6 +7562,7 @@ button.rp-title:hover {
 
 .cmp-content {
     flex-direction: column;
+    overflow: hidden;
 }
 
 .cmp-head {
@@ -7824,6 +7825,78 @@ button.rp-title:hover {
     line-height: 16px;
     text-overflow: ellipsis;
     white-space: nowrap;
+}
+
+/* The bar that hides itself: its edge stays, and it slides up over the stage. What stands above it, the tools and the search's line, goes up with it. shell.js
+   (compareTray) writes data-open and --cmp-rise. */
+.cmp-tray {
+    position: relative;
+    flex: none;
+    height: 12px;
+    background: var(--panel);
+}
+
+.cmp-grip {
+    display: block;
+    width: 100%;
+    height: 100%;
+    padding: 0;
+    border: 0;
+    background: none;
+    cursor: pointer;
+}
+
+.cmp-grip::before {
+    content: "";
+    display: block;
+    width: 48px;
+    height: 4px;
+    margin: 0 auto;
+    border-radius: 2px;
+    background: #5a5a5a;
+}
+
+.cmp-grip:hover::before,
+.cmp-grip:focus-visible::before {
+    background: var(--accent);
+}
+
+.cmp-tray > .cmp-strip {
+    position: absolute;
+    inset: auto 0 0;
+    z-index: 11;
+    visibility: hidden;
+    transform: translateY(100%);
+    transition: transform .16s ease-out, visibility 0s .16s;
+}
+
+.cmp-tray[data-open] > .cmp-strip {
+    visibility: visible;
+    transform: none;
+    transition: transform .16s ease-out;
+}
+
+.cmp-content:has(> .cmp-tray) > .cmp > .cmp-tools,
+.cmp-content:has(> .cmp-tray) > .cmp-strip {
+    position: relative;
+    z-index: 10;
+    background: var(--panel);
+    transition: transform .16s ease-out;
+}
+
+.cmp-content:has(> .cmp-tray[data-open]) > .cmp > .cmp-tools,
+.cmp-content:has(> .cmp-tray[data-open]) > .cmp-strip {
+    transform: translateY(calc(-1 * var(--cmp-rise, 0px)));
+}
+
+/* The system asks for less motion: it is there or not. */
+@media (prefers-reduced-motion: reduce) {
+    .cmp-tray > .cmp-strip,
+    .cmp-tray[data-open] > .cmp-strip,
+    .cmp-content:has(> .cmp-tray) > .cmp > .cmp-tools,
+    .cmp-content:has(> .cmp-tray) > .cmp-strip {
+        transition: none;
+    }
 }
 
 /* A low window: the pictures on the stage need the room more. */

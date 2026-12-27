@@ -1003,7 +1003,7 @@ index file, and reading writes nothing into them.
 - `ComparerSession` (scoped, one per window) holds the two sources, the pairs, what is on the stage and what SFW mode leaves of that. **The page draws
   `ComparerState`, one value that is worked out under the lock and replaced as a whole**, and works nothing out itself: the header, the line under
   the sources and the strip can only agree. What is open stays while the user visits other pages; nothing but `comparerView` (Slider or Side by side)
-  and `comparerStripHidden` is saved.
+  and `comparerBar` is saved.
   - The first choice of an empty comparer fills both sides. Another source keeps the picture on the stage when it is there too (`ComparerSet.StayAt`).
   - **Each side has its own last choice** (`_beforeChoice`, `_afterChoice`): a later one for the same side drops the answer of the older one, and so does Clear; one for the
     other side drops nothing, and Swap takes both along.
@@ -1026,9 +1026,12 @@ index file, and reading writes nothing into them.
     menu, its fold button and the mode switch, which keep the focus after a click. Never a text box. Space stays a button's own when it was reached with Tab.
 - **The strip** (`ComparerRow`) draws only the tiles near the view: 2,000 pairs cost what 40 do. It is no `SelectableGrid`, because it has a current pair and no selection. Its
   tiles have one width, which stands in app.css (`.cmp-tile`) **and** in `ComparerStrip` (`PairPitch`, `PicturePitch`): change both.
-  - **The user can hide it ("Hide bar", "Show bar"), and it never comes back by itself:** only by its button, or by a click on "Pairs" or "All pictures", which say what is
-    in it. A sentence that sends the user to the pictures below asks `IsStripHidden` and names "Show bar" then (`ComparerWords`). A search is said also while it is hidden,
-    because it narrows what the arrows go through.
+  - **What it does is one switch, `CompareBar`: "Show bar", "Auto-hide", "Hide bar"** (one control, so that no two can say two things). A hidden one comes back only by the
+    switch, or by a click on "Pairs" or "All pictures", which say what is in it. A sentence that sends the user to the pictures asks `Bar` and names the way there
+    (`ComparerWords`). A search is said also while the bar is away, because it narrows what the arrows go through.
+  - **Auto-hide** (`ComparerTray`, `compareTray` in `shell.js`): the bar slides up over the stage and takes the tools with it, so **the pictures never change their size for it**.
+    It opens at its edge and at the window's footer below it, where a thrown mouse ends, not at the tools, which are used all the time. The script alone writes `data-open` and
+    `--cmp-rise`, and hears no mouse while a button is held: a slider that is dragged to the edge opens nothing. Tab opens it too.
 - **Sent here:** "Send To… → Comparer" in the bars of the Gallery and of a dataset's Images step, and in the viewer of both (`Destinations.ToComparer`). One picture is enough:
   its partner is looked for in the version its own was made from, then in its own folder. Videos are left out and counted, and so are files that
   are gone or cannot be read; their names go to the Console.

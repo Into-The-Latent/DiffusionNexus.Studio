@@ -1,0 +1,41 @@
+@implements IAsyncDisposable
+@inject IJSRuntime JS
+
+@* The bar that hides itself (#113). Only its edge is there; while the mouse is at the lower edge of the page the bar slides up over the pictures, and the tools
+   above it with it, so nothing on the stage changes its size. shell.js (compareTray) hears the mouse and writes data-open; C# never does. *@
+<div class="cmp-tray" @ref="_root">
+    <button type="button" class="cmp-grip" aria-label="Show the pictures to choose from" title="The pictures to choose from slide up here"></button>
+    <div class="cmp-strip">@ChildContent</div>
+</div>
+
+@code {
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+
+    private ElementReference _root;
+    private bool _isThere;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+
+        _isThere = true;
+        await JS.InvokeVoidAsync("dnShell.compareTray", _root);
+    }
+
+    /// <summary>The user asked for what is in it: it slides up, and goes when the mouse goes.</summary>
+    public ValueTask OpenAsync() => JS.InvokeVoidAsync("dnShell.compareTrayOpen", _root);
+
+    public async ValueTask DisposeAsync()
+    {
+        if (!_isThere) return;
+
+        try
+        {
+            await JS.InvokeVoidAsync("dnShell.uncompareTray", _root);
+        }
+        catch (Exception ex) when (ex is JSDisconnectedException or TaskCanceledException)
+        {
+            // The window is closing, or its page was reloaded and nobody answers any more; the listeners go with the page.
+        }
+    }
+}

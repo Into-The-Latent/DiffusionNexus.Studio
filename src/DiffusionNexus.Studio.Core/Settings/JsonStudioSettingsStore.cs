@@ -44,7 +44,7 @@ public sealed class JsonStudioSettingsStore(string path, ILogger<JsonStudioSetti
     private const string BrowseCivitaiFilterKey = "browseCivitaiFilter";
     private const string GalleryLayoutKey = "galleryLayout";
     private const string ComparerViewKey = "comparerView";
-    private const string ComparerStripHiddenKey = "comparerStripHidden";
+    private const string ComparerBarKey = "comparerBar";
     private const string GalleryViewKey = "galleryView";
 
     // Inside galleryView.
@@ -154,7 +154,7 @@ public sealed class JsonStudioSettingsStore(string path, ILogger<JsonStudioSetti
             ReadEnum(settingsObject, GalleryLayoutKey, missing: GalleryLayout.Showcase, unusable: GalleryLayout.Showcase),
             ReadGalleryView(settingsObject),
             ReadEnum(settingsObject, ComparerViewKey, missing: CompareLayout.Slider, unusable: CompareLayout.Slider),
-            ReadFlag(settingsObject, ComparerStripHiddenKey));
+            ReadEnum(settingsObject, ComparerBarKey, missing: CompareBar.Shown, unusable: CompareBar.Shown));
         return new SettingsLoad(settings, WasReset: hasChannel && channel is null);
     }
 
@@ -215,8 +215,8 @@ public sealed class JsonStudioSettingsStore(string path, ILogger<JsonStudioSetti
     public Task SaveComparerViewAsync(CompareLayout layout, CancellationToken ct = default) =>
         SaveKeyAsync(ComparerViewKey, layout.ToString(), replaceUnusableFile: false, ct);
 
-    public Task SaveComparerStripHiddenAsync(bool hidden, CancellationToken ct = default) =>
-        SaveKeyAsync(ComparerStripHiddenKey, hidden, replaceUnusableFile: false, ct);
+    public Task SaveComparerBarAsync(CompareBar bar, CancellationToken ct = default) =>
+        SaveKeyAsync(ComparerBarKey, bar.ToString(), replaceUnusableFile: false, ct);
 
     public Task SaveGalleryViewAsync(GalleryViewSetting view, CancellationToken ct = default)
     {

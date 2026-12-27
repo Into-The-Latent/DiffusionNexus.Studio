@@ -148,16 +148,16 @@ internal sealed class FakeStudioSettingsStore : IStudioSettingsStore
         return Task.CompletedTask;
     }
 
-    /// <summary>Whether the Image Comparer's bar was hidden at each save, in order.</summary>
-    public List<bool> SavedComparerStripHidden { get; } = [];
+    /// <summary>What the Image Comparer's bar did at each save, in order.</summary>
+    public List<CompareBar> SavedComparerBars { get; } = [];
 
-    public Task SaveComparerStripHiddenAsync(bool hidden, CancellationToken ct = default)
+    public Task SaveComparerBarAsync(CompareBar bar, CancellationToken ct = default)
     {
         if (SaveError is not null)
             return Task.FromException(SaveError);
 
-        SavedComparerStripHidden.Add(hidden);
-        Settings = Settings with { ComparerStripHidden = hidden };
+        SavedComparerBars.Add(bar);
+        Settings = Settings with { ComparerBar = bar };
         return Task.CompletedTask;
     }
 

@@ -1,4 +1,5 @@
 using DiffusionNexus.Studio.Electron.Components.Pages.LoraViewer;
+using DiffusionNexus.Studio.Core.Comparing;
 using DiffusionNexus.Studio.Core.Datasets;
 using DiffusionNexus.Studio.Electron.Services.Gallery;
 
@@ -58,8 +59,8 @@ internal static class ComparerWords
     }
 
     /// <summary>What the stage says in the place of a picture it does not have.</summary>
-    /// <param name="isStripHidden">The bar is hidden: there is no row below to choose from.</param>
-    public static string MissingText(ComparerState state, bool isStripHidden)
+    /// <param name="bar">Only the bar that is shown has a row below to choose from.</param>
+    public static string MissingText(ComparerState state, CompareBar bar)
     {
         ArgumentNullException.ThrowIfNull(state);
 
@@ -67,7 +68,7 @@ internal static class ComparerWords
         if ((state.ShownBefore ?? state.ShownAfter) is null)
         {
             return state.NotAnswered > 0 ? NotAnsweredText(state.Knowledge)
-                : state.HiddenPairs + state.HiddenPictures > 0 ? HiddenStageText(state, isStripHidden)
+                : state.HiddenPairs + state.HiddenPictures > 0 ? HiddenStageText(state, bar)
                 : isOneOpen ? OtherPlaceText
                 : "There are no pictures here any more.";
         }
@@ -75,26 +76,29 @@ internal static class ComparerWords
         return isOneOpen ? OtherPlaceText
             : state.Pictures == 1 ? "This is the only picture here. Choose another place for Before or After."
             : !state.ShowsAll ? "Choose the other picture under \"All pictures\"."
-            : isStripHidden ? "Choose the other picture under \"Show bar\"."
-            : "Choose the other picture in the row below.";
+            : bar == CompareBar.Shown ? "Choose the other picture in the row below."
+            : $"Choose the other picture {WhereText(bar)}.";
     }
 
     // Pictures without a partner may be left while every pair is hidden.
-    private static string HiddenStageText(ComparerState state, bool isStripHidden) =>
+    private static string HiddenStageText(ComparerState state, CompareBar bar) =>
         state.Pictures == 0 ? "SFW mode hides all of these pictures."
         : !state.ShowsAll ? "SFW mode hides all of these pairs. The other pictures are under \"All pictures\"."
-        : isStripHidden ? "SFW mode hides all of these pairs. The other pictures are under \"Show bar\"."
-        : "SFW mode hides all of these pairs. Choose from the pictures below.";
+        : bar == CompareBar.Shown ? "SFW mode hides all of these pairs. Choose from the pictures below."
+        : $"SFW mode hides all of these pairs. The other pictures are {WhereText(bar)}.";
 
     /// <summary>Why "All pictures" is open by itself; null when it is not, or when there are no two pictures to choose.</summary>
-    /// <param name="isStripHidden">The bar is hidden: there is no row to click in.</param>
-    public static string? NoPairsText(ComparerState state, bool isStripHidden)
+    /// <param name="bar">Only the bar that is shown has rows to click in.</param>
+    public static string? NoPairsText(ComparerState state, CompareBar bar)
     {
         ArgumentNullException.ThrowIfNull(state);
         return state is not { HasPairs: false, Before: not null, After: not null, Pictures: > 1 } ? null
-            : isStripHidden ? "No two names belong together: choose the two pictures under \"Show bar\"."
-            : "No two names belong together: click a picture in each row to compare the two.";
+            : bar == CompareBar.Shown ? "No two names belong together: click a picture in each row to compare the two."
+            : $"No two names belong together: choose the two pictures {WhereText(bar)}.";
     }
+
+    // Where the pictures to choose from are, while the bar is away.
+    private static string WhereText(CompareBar bar) => bar == CompareBar.AutoHide ? "in the bar at the lower edge" : "under \"Show bar\"";
 
     /// <summary>What stands between the two arrows: "Pair 12 of 48".</summary>
     /// <param name="index">The pair's place in the strip; -1 when it is not in it.</param>

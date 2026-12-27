@@ -532,6 +532,73 @@ window.dnShell = (() => {
         on(window, 'resize', place);
     };
 
+    // ---------- the comparer's bar that hides itself (#113) ----------
+    // It opens a moment after the mouse came to the lower edge, so that one passing by does not open it, and stays a little longer than the mouse, which may leave it
+    // by mistake. data-open and --cmp-rise are written here alone.
+    const trays = new Map();
+    const trayOpensAfter = 120, trayClosesAfter = 400;
+
+    const listenToTray = root => {
+        const area = root.closest('.cmp-content'), strip = root.querySelector('.cmp-strip');
+        const undo = [];
+        const on = (target, name, listener) => {
+            target.addEventListener(name, listener);
+            undo.push(() => target.removeEventListener(name, listener));
+        };
+
+        let timer = 0, wanted = false;
+        const isOpen = () => root.hasAttribute('data-open');
+        // How far the tools go up: they stand on the bar.
+        const measure = () => area.style.setProperty('--cmp-rise', `${Math.max(0, strip.offsetHeight - root.offsetHeight)}px`);
+        const set = open => {
+            clearTimeout(timer);
+            wanted = open;
+            measure();
+            root.toggleAttribute('data-open', open);
+        };
+        const want = (open, after) => {
+            if (wanted === open) return;
+            wanted = open;
+            clearTimeout(timer);
+            if (isOpen() !== open) timer = setTimeout(() => set(open), after);
+        };
+
+        // The bar's edge and what is below it, the window's footer too: a mouse that is thrown to the lower edge ends there. The console between the two is not
+        // meant. While the bar is open, the tools above it count as well: they went up with it.
+        const isNear = e => {
+            if (!e.target.closest || !e.target.closest('.cmp-content, .footer')) return false;
+            const box = area.getBoundingClientRect(), footer = document.querySelector('.footer');
+            if (e.clientX < box.left || e.clientX > box.right) return false;
+            if (e.clientY > box.bottom && !(footer && Math.abs(footer.getBoundingClientRect().top - box.bottom) < 2)) return false;
+            const upper = isOpen() && area.querySelector('.cmp-tools') || root;
+            return e.clientY >= upper.getBoundingClientRect().top;
+        };
+        // Whoever came with Tab is in it without a mouse.
+        const hasKeys = () => !!root.querySelector(':focus-visible');
+
+        on(document, 'pointermove', e => {
+            // Something is being dragged: the slider, the picture, the bar's scroll box.
+            if (e.pointerType === 'touch' || e.buttons) return;
+            const near = isNear(e) || hasKeys();
+            want(near, near ? trayOpensAfter : trayClosesAfter);
+        });
+        on(document.documentElement, 'pointerleave', () => { if (!hasKeys()) want(false, trayClosesAfter); });
+        on(document, 'pointerdown', e => { if (isOpen() && !isNear(e)) set(false); });
+        on(root.querySelector('.cmp-grip'), 'click', () => set(true));
+        on(root, 'focusin', e => { if (e.target.matches(':focus-visible')) set(true); });
+        on(root, 'focusout', e => { if (!root.contains(e.relatedTarget)) want(false, trayClosesAfter); });
+
+        // Two rows are higher than one.
+        const sizes = new ResizeObserver(measure);
+        sizes.observe(strip);
+        undo.push(() => {
+            clearTimeout(timer);
+            sizes.disconnect();
+            area.style.removeProperty('--cmp-rise');
+        });
+        return { set, undo };
+    };
+
     const dropAreas = new Map();
     const dialogs = new Map();
 
@@ -836,6 +903,24 @@ window.dnShell = (() => {
         compareReset(root) {
             const state = stages.get(root);
             if (state) resetStage(state);
+        },
+
+        // The Image Comparer's bar that hides itself (#113): from here on the mouse opens and closes it.
+        compareTray(root) {
+            if (root && root.closest('.cmp-content') && !trays.has(root)) trays.set(root, listenToTray(root));
+        },
+
+        // The user asked for what is in it.
+        compareTrayOpen(root) {
+            const tray = trays.get(root);
+            if (tray) tray.set(true);
+        },
+
+        uncompareTray(root) {
+            const tray = trays.get(root);
+            if (!tray) return;
+            trays.delete(root);
+            for (const undo of tray.undo) undo();
         },
 
         // A row of tiles of one width (#113): C# draws those near the view and hears of the view only when others are near. A row has

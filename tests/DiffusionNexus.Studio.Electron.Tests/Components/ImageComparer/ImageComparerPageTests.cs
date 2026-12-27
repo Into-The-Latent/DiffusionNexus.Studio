@@ -376,17 +376,18 @@ public class ImageComparerPageTests : DatasetPagesContext
 
     // ---------- the bar at the bottom ----------
 
+    private static string Bar(IRenderedComponent<IComponent> cut) => cut.Find(".cmp-bar .on").TextContent;
+
     [Fact]
     public async Task TheBar_IsHidden_AndTheArrowsStillStep()
     {
         var cut = await RenderPairsAsync("a", "b", "c");
-        Button(cut, "Hide bar").GetAttribute("aria-expanded").Should().Be("true");
+        Bar(cut).Should().Be("Show bar");
 
         Do(cut, () => Button(cut, "Hide bar").Click());
 
         cut.WaitForAssertion(() => cut.FindAll(".cmp-strip").Should().BeEmpty());
-        Button(cut, "Show bar").GetAttribute("aria-expanded").Should().Be("false");
-        Settings.SavedComparerStripHidden.Should().Equal(true);
+        Bar(cut).Should().Be("Hide bar");
         await KeyAsync(cut, "ArrowRight");
         cut.WaitForAssertion(() => Position(cut).Should().Be("Pair 2 of 3"));
         Stage(cut).Should().Be("P V1/b.png > P V2/b.png");
@@ -394,7 +395,31 @@ public class ImageComparerPageTests : DatasetPagesContext
         Do(cut, () => Button(cut, "Show bar").Click());
         cut.WaitForAssertion(() => Tiles(cut).Should().Equal("a.png", "b.png", "c.png"));
         cut.Find(".cmp-tile.on em").TextContent.Should().Be("b.png");
-        Settings.SavedComparerStripHidden.Should().Equal(true, false);
+        Settings.SavedComparerBars.Should().Equal(CompareBar.Hidden, CompareBar.Shown);
+    }
+
+    // shell.js opens and closes it, and only while it is there.
+    [Fact]
+    public async Task TheBar_HidesItself_AndIsTurnedOffAgain()
+    {
+        var cut = await RenderPairsAsync("a", "b");
+        JSInterop.VerifyNotInvoke("dnShell.compareTray");
+
+        Do(cut, () => Button(cut, "Auto-hide").Click());
+
+        cut.WaitForAssertion(() => cut.FindAll(".cmp-tray > .cmp-strip .cmp-tile em").Select(e => e.TextContent).Should().Equal("a.png", "b.png"));
+        cut.FindAll(".cmp-strip").Should().ContainSingle();
+        cut.FindAll(".cmp-tray > .cmp-grip").Should().ContainSingle();
+        Bar(cut).Should().Be("Auto-hide");
+        JSInterop.VerifyInvoke("dnShell.compareTray", 1);
+        JSInterop.VerifyNotInvoke("dnShell.uncompareTray");
+
+        Do(cut, () => Button(cut, "Show bar").Click());
+
+        cut.WaitForAssertion(() => cut.FindAll(".cmp-tray").Should().BeEmpty());
+        Tiles(cut).Should().Equal("a.png", "b.png");
+        JSInterop.VerifyInvoke("dnShell.uncompareTray", 1);
+        Settings.SavedComparerBars.Should().Equal(CompareBar.AutoHide, CompareBar.Shown);
     }
 
     // Both only change what is in the bar: with the bar hidden the click would do nothing.
@@ -410,36 +435,62 @@ public class ImageComparerPageTests : DatasetPagesContext
         Do(cut, () => Button(cut, button).Click());
 
         cut.WaitForAssertion(() => Tiles(cut).Should().Equal(tiles));
-        Button(cut, "Hide bar");
-        Settings.SavedComparerStripHidden.Should().Equal(true, false);
+        Bar(cut).Should().Be("Show bar");
+        Settings.SavedComparerBars.Should().Equal(CompareBar.Hidden, CompareBar.Shown);
     }
 
-    [Fact]
-    public async Task TheHiddenBar_StaysHidden_ForWhatIsOpenedNext_AndTheTextNamesTheWayToThePictures()
+    // The one that hides itself slides up instead, and goes on hiding itself.
+    [Theory]
+    [InlineData("Pairs 2", 2)]
+    [InlineData("All pictures", 4)]
+    public async Task AClickOnWhatTheBarShows_OpensTheOneThatHidesItself(string button, int tiles)
     {
-        Settings.Settings = Settings.Settings with { ComparerStripHidden = true };
+        var cut = await RenderPairsAsync("a", "b");
+        Do(cut, () => Button(cut, "Auto-hide").Click());
+        cut.WaitForAssertion(() => cut.FindAll(".cmp-tray").Should().ContainSingle());
+        JSInterop.VerifyNotInvoke("dnShell.compareTrayOpen");
+
+        Do(cut, () => Button(cut, button).Click());
+
+        cut.WaitForAssertion(() => cut.FindAll(".cmp-tray .cmp-tile").Should().HaveCount(tiles));
+        JSInterop.VerifyInvoke("dnShell.compareTrayOpen", 1);
+        Bar(cut).Should().Be("Auto-hide");
+        Settings.SavedComparerBars.Should().Equal(CompareBar.AutoHide);
+    }
+
+    [Theory]
+    [InlineData(CompareBar.Shown, "click a picture in each row to compare the two.")]
+    [InlineData(CompareBar.AutoHide, "choose the two pictures in the bar at the lower edge.")]
+    [InlineData(CompareBar.Hidden, "choose the two pictures under \"Show bar\".")]
+    public async Task TheBar_StaysAsItWasLeft_AndTheTextNamesTheWayToThePictures(CompareBar bar, string text)
+    {
+        Settings.Settings = Settings.Settings with { ComparerBar = bar };
         Shell.PickedFolder = Folder("Tests", "x", "y", "z");
         var cut = RenderPage();
         await cut.InvokeAsync(() => Button(cut, "Choose a folder…").ClickAsync(new MouseEventArgs()));
 
-        cut.WaitForAssertion(() => cut.Find(".cmp-notes").TextContent.Should().Contain("No two names belong together: choose the two pictures under \"Show bar\"."));
-        cut.FindAll(".cmp-strip").Should().BeEmpty();
+        cut.WaitForAssertion(() => cut.Find(".cmp-notes").TextContent.Should().Contain("No two names belong together: " + text));
+        cut.FindAll(".cmp-content > .cmp-strip").Should().HaveCount(bar == CompareBar.Shown ? 1 : 0);
+        cut.FindAll(".cmp-tray").Should().HaveCount(bar == CompareBar.AutoHide ? 1 : 0);
         Stage(cut).Should().Be("Tests/x.png > Tests/y.png");
     }
 
     // It narrows what the arrows go through: that must not happen unsaid.
-    [Fact]
-    public async Task WithTheBarHidden_ASearchIsStillSaid()
+    [Theory]
+    [InlineData("Hide bar", 0)]
+    [InlineData("Auto-hide", 1)]
+    public async Task WithTheBarAway_ASearchIsStillSaid(string button, int tiles)
     {
         var cut = await RenderPairsAsync("cat_1", "cat_2", "dog_1");
-        Do(cut, () => Button(cut, "Hide bar").Click());
+        Do(cut, () => Button(cut, button).Click());
 
         await cut.InvokeAsync(() => Search.SetText("dog"));
 
-        cut.WaitForAssertion(() => cut.Find(".search-note").TextContent.Should().Contain("1 of 3 pairs matches \"dog\""));
-        cut.FindAll(".cmp-tile").Should().BeEmpty();
+        cut.WaitForAssertion(() => cut.Find(".cmp-content > .cmp-strip .search-note").TextContent.Should().Contain("1 of 3 pairs matches \"dog\""));
+        cut.FindAll(".search-note").Should().ContainSingle();
+        cut.FindAll(".cmp-tile").Should().HaveCount(tiles);
         await cut.InvokeAsync(Search.Clear);
-        cut.WaitForAssertion(() => cut.FindAll(".cmp-strip").Should().BeEmpty());
+        cut.WaitForAssertion(() => cut.FindAll(".cmp-content > .cmp-strip").Should().BeEmpty());
     }
 
     // ---------- the search ----------
