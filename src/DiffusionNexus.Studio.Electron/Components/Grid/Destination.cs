@@ -35,7 +35,7 @@ public static class Destinations
     public static readonly Destination Dataset = new("dataset", "Dataset");
     public static readonly Destination TrainingRun = new("training-run", "Training run");
     public static readonly Destination ImageEditor = new("image-editor", "Image Editor", 1, 1);
-    public static readonly Destination Comparer = new("comparer", "Comparer", 2);
+    public static readonly Destination Comparer = new("comparer", "Comparer");
     public static readonly Destination BatchUpscale = new("batch-upscale", "Batch Upscale");
     public static readonly Destination BatchCrop = new("batch-crop", "Batch Crop");
     public static readonly Destination Captioning = new("captioning", "Captioning");
@@ -48,6 +48,9 @@ public static class Destinations
 
     /// <summary>The user's own word on a gallery file (#75); the last one takes it back.</summary>
     public static IReadOnlyList<Destination> MarkAs { get; } = [MarkNsfw, MarkSafe, MarkNone];
+
+    /// <summary>For the pages that can send pictures to the Image Comparer and nowhere else yet (#113). One is enough: it looks for the other one.</summary>
+    public static IReadOnlyList<Destination> ToComparer { get; } = [Comparer];
 
     public static IReadOnlyList<Destination> SendTo { get; } = [ImageEditor, Comparer, BatchUpscale, BatchCrop, Captioning];
 }

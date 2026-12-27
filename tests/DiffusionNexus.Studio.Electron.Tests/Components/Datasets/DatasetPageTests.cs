@@ -8,6 +8,7 @@ using DiffusionNexus.Studio.Electron.Components.Pages.Datasets;
 using DiffusionNexus.Studio.Electron.Components.Viewer;
 using DiffusionNexus.Studio.Electron.Services;
 using DiffusionNexus.Studio.Electron.Services.Viewer;
+using DiffusionNexus.Studio.Electron.Tests.Support;
 using FluentAssertions;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Sections;
@@ -533,6 +534,52 @@ public class DatasetPageTests : DatasetPagesContext
         viewer.WaitForAssertion(() => viewer.Find(".viewer-title").TextContent.Should().Be("clip.mp4"), Patience);
         viewer.Markup.Should().NotContain("SFW");
         viewer.Find("video").GetAttribute("src").Should().StartWith("datasets-media/");
+    }
+
+    // ---------- "Send To…" (#113) ----------
+
+    private Electron.Services.Comparing.ComparerSession Comparer => Services.GetRequiredService<Electron.Services.Comparing.ComparerSession>();
+
+    [Fact]
+    public async Task SendTo_TheSelectedPictures_OpensTheComparer()
+    {
+        Seed();
+        var cut = RenderPage("datasets/Robot?v=3");
+        cut.Find(".ds-send .dest-btn").HasAttribute("disabled").Should().BeTrue("nothing is selected");
+        Click(cut, "clip.mp4");
+        cut.WaitForAssertion(() => cut.Find(".ds-send .dest-btn").GetAttribute("title").Should().Be("The Image Comparer takes pictures only."), Patience);
+        Click(cut, "a.png", ctrl: true);
+        Click(cut, "c.png", ctrl: true);
+
+        cut.WaitForAssertion(() => cut.Find(".ds-send .dest-btn").HasAttribute("disabled").Should().BeFalse(), Patience);
+        Do(cut, () => cut.Find(".ds-send .dest-btn").Click());
+        Do(cut, () => cut.FindAll(".ds-send .dest-item").Single(i => i.TextContent == "Comparer").Click());
+
+        Uri.Should().Be("image-comparer");
+        await Wait.Until(() => Comparer.State.Pairs.Count == 1, "the two pictures");
+        Comparer.State.Videos.Should().Be(1);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SendTo_FromTheViewer_FindsThePictureOfTheOtherVersion(bool isUndocked)
+    {
+        Seed();
+        Fixture.Picture(@"Robot\V1\a.png");
+        var cut = RenderPage("datasets/Robot?v=3");
+        Do(cut, () => Tile(cut, "a.png").DoubleClick());
+        var session = Services.GetRequiredService<DockedViewerHost>().Session!;
+        var viewer = Render<ImageViewer>(p => p.Add(v => v.Session, session));
+        if (isUndocked) session.Placement = ViewerPlacement.Undocked;
+
+        Do(viewer, () => viewer.Find(".viewer-bar .dest-btn").Click());
+        Do(viewer, () => viewer.FindAll(".viewer-bar .dest-item").Should().ContainSingle().Which.Click());
+
+        cut.WaitForAssertion(() => Uri.Should().Be("image-comparer"), Patience);
+        await Wait.Until(() => Comparer.State.IsPair, "the pair");
+        (Comparer.State.ShownBefore!.Place, Comparer.State.ShownAfter!.Place).Should().Be(("Robot V1", "Robot V3"));
+        Shell.MainWindowFocused.Should().Be(isUndocked ? 1 : 0);
     }
 
     // ---------- the side panel ----------

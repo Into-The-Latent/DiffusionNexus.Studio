@@ -665,6 +665,16 @@ public sealed class GallerySession(
         });
     }
 
+    /// <summary>The user chose to see this very file, though nobody has checked it: where it is sent, it is not blurred again (#113).</summary>
+    internal bool IsUnblurred(GalleryItem item)
+    {
+        ArgumentNullException.ThrowIfNull(item);
+
+        lock (_gate) return IsChosen(item);
+    }
+
+    private bool IsChosen(GalleryItem item) => _chosen.TryGetValue(item.Key, out var chosen) && chosen == Stamp(item.File);
+
     /// <summary>Takes <see cref="Unblur"/> back for these files.</summary>
     public void BlurAgain(IReadOnlyList<GalleryItem> items)
     {
@@ -709,8 +719,7 @@ public sealed class GallerySession(
         if (mode != ContentMode.Sfw) return item.SetBlurred(false);
         if (!_knowledge.IsKnown || item.Verdict.IsNsfw) return false;
 
-        return item.SetBlurred(item.Verdict.Source == GalleryVerdictSource.NotChecked
-            && !(_chosen.TryGetValue(item.Key, out var chosen) && chosen == Stamp(item.File)));
+        return item.SetBlurred(item.Verdict.Source == GalleryVerdictSource.NotChecked && !IsChosen(item));
     }
 
     /// <summary>

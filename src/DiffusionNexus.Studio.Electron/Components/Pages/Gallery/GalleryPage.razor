@@ -6,12 +6,14 @@
 @using DiffusionNexus.Studio.Core.Settings
 @using DiffusionNexus.Studio.Electron.Components.Pages.LoraViewer
 @using DiffusionNexus.Studio.Electron.Services
+@using DiffusionNexus.Studio.Electron.Services.Comparing
 @using DiffusionNexus.Studio.Electron.Services.Gallery
 @using DiffusionNexus.Studio.Electron.Services.Gallery.Tagging
 @using Microsoft.AspNetCore.Components.Sections
 @inject GallerySession Session
 @inject IContentModeService ContentModes
 @inject PageSearch Search
+@inject ComparerSession Comparer
 @inject WindowFocus Focus
 @inject NavigationManager Navigation
 @inject ViewerSessions ViewerSessions
@@ -100,6 +102,10 @@
                         <button type="button" class="ga-add" disabled="@(Session.Selection.Count == 0)" @onclick="() => FromTheBar(() => StartAdd(Session.Selection.SelectedInOrder, inViewer: null))">Add to dataset…</button>
                         <button type="button" class="ga-explorer" disabled="@(Session.Selection.Count == 0)" @onclick="ShowInExplorerAsync">Show in Explorer</button>
                         <button type="button" class="ga-delete" disabled="@(Session.Selection.Count == 0)" @onclick="() => FromTheBar(() => StartDelete(Session.Selection.SelectedInOrder))">Delete…</button>
+                        <div class="ga-send">
+                            <DestinationMenu Label="Send To…" Destinations="Destinations.ToComparer" Count="Session.Selection.Count" OnPick="_ => FromTheBar(() => SendToComparer(Session.Selection.SelectedInOrder))"
+                                             WhyOff="@(HasOnlyVideos(Session.Selection.SelectedInOrder) ? ComparerWords.NotForVideosText : null)" />
+                        </div>
                     </SelectionBar>
                     <SelectableGrid @ref="_grid" TItem="GalleryItem" Windowed="true" Items="view.Shown" Selection="Session.Selection" SelectionChanged="ForgetNotes"
                                     Layout="GridLayoutOf(Session.Layout)" Prepare="Session.PrepareAsync"
@@ -421,7 +427,7 @@
         // The static prerender reads nothing: neither the settings nor the folders.
         if (!RendererInfo.IsInteractive) return;
 
-        _viewer = new ViewerLink<GalleryItem>(Session.Selection, ViewerSessions, DockedViewer, ViewerWindows, [Destinations.Dataset],
+        _viewer = new ViewerLink<GalleryItem>(Session.Selection, ViewerSessions, DockedViewer, ViewerWindows, [Destinations.Dataset, Destinations.Comparer],
             work => InvokeAsync(work), ex => DispatchExceptionAsync(ex), WhyGone, WhyEmpty);
         _viewer.MarkRequested += OnMarkRequested;
         _viewer.FavoriteRequested += OnFavoriteRequested;
@@ -823,10 +829,21 @@
 
     private void OnViewerSend(Destination destination, GalleryItem item)
     {
-        if (destination != Destinations.Dataset) return;
-
         ComeToTheFront();
-        StartAdd([item], item);
+        if (destination == Destinations.Comparer) SendToComparer([item]);
+        else if (destination == Destinations.Dataset) StartAdd([item], item);
+    }
+
+    // ---------- "Send To…" the Image Comparer (#113) ----------
+
+    private static bool HasOnlyVideos(IReadOnlyList<GalleryItem> items) => items.Count > 0 && items.All(i => i.File.Media.IsVideo);
+
+    /// <summary>It reads them itself: the page does not wait for it.</summary>
+    private void SendToComparer(IReadOnlyList<GalleryItem> items)
+    {
+        SentPicture[] pictures = [.. items.Where(i => !i.File.Media.IsVideo).Select(i => new SentPicture(i.File.Media, Session.IsUnblurred(i)))];
+        _ = Comparer.SendAsync(pictures, items.Count - pictures.Length);
+        Navigation.NavigateTo("image-comparer");
     }
 
     private void EndAdd(GalleryAdded? added)

@@ -1,3 +1,4 @@
+@using DiffusionNexus.Studio.Electron.Services.Comparing
 @using DiffusionNexus.Studio.Electron.Services.Datasets
 
 @* Step 1: collect and sort. Built on the shared grid, bar and rating: no selection code of its own. *@
@@ -16,6 +17,10 @@
         <SelectionBar Selection="Selection">
             <RatingBar Disabled="@(Selection.Count == 0)" OnRate="r => RateAsync(Selection.SelectedInOrder, r)" />
             <button type="button" class="ds-delete" disabled="@(Selection.Count == 0)" @onclick="() => OnDelete.InvokeAsync(Selection.SelectedInOrder)">Delete…</button>
+            <div class="ds-send">
+                <DestinationMenu Label="Send To…" Destinations="Destinations.ToComparer" Count="Selection.Count" OnPick="_ => OnCompare.InvokeAsync(Selection.SelectedInOrder)"
+                                 WhyOff="@(Selection.Count > 0 && Selection.SelectedInOrder.All(i => i.Media.IsVideo) ? ComparerWords.NotForVideosText : null)" />
+            </div>
         </SelectionBar>
 
         <SelectableGrid TItem="DatasetPictureItem" Items="Items" Selection="Selection" Layout="GridLayout.Grid" Title="i => i.Media.Name"
@@ -45,6 +50,9 @@
     [Parameter] public EventCallback<(IReadOnlyList<DatasetPictureItem> Items, ImageRating Rating)> OnRate { get; set; }
 
     [Parameter] public EventCallback<IReadOnlyList<DatasetPictureItem>> OnDelete { get; set; }
+
+    /// <summary>The user wants to see them in the Image Comparer (#113).</summary>
+    [Parameter] public EventCallback<IReadOnlyList<DatasetPictureItem>> OnCompare { get; set; }
 
     [Parameter] public EventCallback<(MouseEventArgs At, DatasetPictureItem Item)> OnMore { get; set; }
 
