@@ -27,5 +27,7 @@
   <ItemGroup>
     <Compile Include="..\DiffusionNexus.Studio.Core.Tests\Support\TestLog.cs" Link="Support\TestLog.cs" />
     <Compile Include="..\DiffusionNexus.Studio.Electron.Tests\Support\ManualClock.cs" Link="Support\ManualClock.cs" />
+    <Compile Include="..\DiffusionNexus.Studio.Electron.Tests\Support\FakeDownloads.cs" Link="Support\FakeDownloads.cs" />
+    <Compile Include="..\DiffusionNexus.Studio.Electron.Tests\Support\FakeStudioSettingsStore.cs" Link="Support\FakeStudioSettingsStore.cs" />
   </ItemGroup>
 </Project>

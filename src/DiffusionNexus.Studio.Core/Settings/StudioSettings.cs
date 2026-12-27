@@ -351,6 +351,17 @@ public static class StudioPaths
     /// </summary>
     public static string ToolModelsFolder { get; } = Path.Combine(Folder, "models");
 
+    /// <summary>
+    /// <c>…\engine</c>: Studio's own ComfyUI (#117), unless the user chose another folder (<see cref="StudioSettings.EngineFolder"/>).
+    /// </summary>
+    public static string EngineFolder { get; } = Path.Combine(Folder, "engine");
+
+    /// <summary><c>…\cache\engine</c>: the pictures the engine is given to look at, small copies. Empty when no captions are being written.</summary>
+    public static string EngineInputFolder { get; } = Path.Combine(Folder, "cache", "engine");
+
+    /// <summary><c>…\catalog</c>: the catalog Studio brought along, unpacked. Never the one the installer and the old app share.</summary>
+    public static string CatalogFolder { get; } = Path.Combine(Folder, "catalog");
+
     /// <summary><c>…\logs</c>: the Unified Console's files (#99), one per day. Only the running app writes there, never a resolved service.</summary>
     public static string LogsFolder { get; } = Path.Combine(Folder, "logs");
 }

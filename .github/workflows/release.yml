@@ -76,6 +76,15 @@ jobs:
           }
           exit $failed
 
+      # The engine is installed from the catalog this build carries (#117): one without the engine's entry must not go out. Exit 3 is an older
+      # stable catalog, which is fine: the catalog is released more often than Studio, and mostly for the installer.
+      - name: The catalog this build carries
+        shell: pwsh
+        run: |
+          pwsh -NoProfile -File Scripts/Test-CatalogSeed.ps1 -RequireWorkload 450db240-24f8-4372-a16f-03a624c49b19
+          if ($LASTEXITCODE -eq 3) { Write-Host '::warning::This build carries an older stable catalog.'; exit 0 }
+          exit $LASTEXITCODE
+
       # The Installer SDK packages live under the Little-God1983 account while this repo is under Into-The-Latent, so the
       # read is cross-account: the built-in GITHUB_TOKEN cannot do it, only a PAT with read:packages. Without it the
       # restore dies on "Value cannot be null or empty string. (Parameter 'password')", which names no cause.

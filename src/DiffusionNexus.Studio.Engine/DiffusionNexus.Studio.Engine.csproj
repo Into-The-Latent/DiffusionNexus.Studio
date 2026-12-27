@@ -13,6 +13,7 @@
 
   <ItemGroup>
     <!-- From GitHub Packages (nuget.config, GITHUB_PACKAGES_TOKEN). -->
+    <PackageReference Include="DiffusionNexus.Installer.SDK.Catalog" Version="2.8.1" />
     <PackageReference Include="DiffusionNexus.Installer.SDK.Services" Version="2.8.1" />
   </ItemGroup>
 
@@ -20,6 +21,12 @@
     <ProjectReference Include="../DiffusionNexus.Studio.Core/DiffusionNexus.Studio.Core.csproj" />
     <!-- The caption model is fetched by the one queue. -->
     <ProjectReference Include="../DiffusionNexus.Studio.Downloads/DiffusionNexus.Studio.Downloads.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The catalog Studio brings along: Scripts/Update-CatalogSeed.ps1 replaces both, Scripts/Test-CatalogSeed.ps1 judges them. -->
+    <EmbeddedResource Include="Assets/Catalog/catalog.zip" LogicalName="catalog.zip" />
+    <EmbeddedResource Include="Assets/Catalog/manifest.json" LogicalName="manifest.json" />
   </ItemGroup>
 
   <ItemGroup>

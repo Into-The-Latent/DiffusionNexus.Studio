@@ -1,0 +1,725 @@
+{
+  "schemaVersion": 1,
+  "catalogVersion": 10,
+  "channel": "Stable",
+  "commit": "565b356ac2eea17f27d630dd65d92d15c1aa4bed",
+  "generatedAt": "2026-12-26T11:50:18.8992157+00:00",
+  "sharedHash": "5772ffdc3786e6c41bebbc8d87ef5bf1c0511c5a2776b53ab30c34506fca5416",
+  "hashVersion": 1,
+  "archive": {
+    "name": "catalog.zip",
+    "sha256": "26e598c6d6102a2638c41f103281f0b90d65271a1fd6ad788baebcb20434f7ec",
+    "bytes": 2600792
+  },
+  "workloads": [
+    {
+      "id": "08a686b2-42c4-4aeb-bd59-0321455d06e1",
+      "name": "Ernie-Image-Turbo",
+      "version": 2,
+      "subVersion": 3,
+      "isReleaseConfig": true,
+      "target": "Installer",
+      "hash": "299fb2dc5a5ebe5c934269c232e0bdde85322c1c27252720535ecba8425cd203"
+    },
+    {
+      "id": "0b64e913-d0f0-4e06-83bb-39a37a611b30",
+      "name": "Inpaint Krea2",
+      "version": 1,
+      "subVersion": 0,
+      "isReleaseConfig": true,
+      "target": "Installer",
+      "hash": "71bd72cc91bf2792d67ce931d00399874a39ebda6bf315d75b28cff3f8ed5b62"
+    },
+    {
+      "id": "0d7a24d9-80ae-443b-9ff3-497cd54f5b7b",
+      "name": "Wan 2.2 - GGUF",
+      "version": 1,
+      "subVersion": 6,
+      "isReleaseConfig": true,
+      "target": "Installer",
+      "hash": "695ffc27327dc7a84662657a4e905b0943f12a39bc868a54b0823326a1b23d4f"
+    },
+    {
+      "id": "137929e4-5c05-4304-80d4-5d785d45fd3f",
+      "name": "Outpainting-Qwen 2512",
+      "version": 1,
+      "subVersion": 22,
+      "isReleaseConfig": true,
+      "target": "DiffusionNexusCore",
+      "hash": "b6c11018433c538d544d10b1f1c360be9b9d1f6392f7c7a7ee2d01309d02acd4"
+    },
+    {
+      "id": "1d06c317-1555-4071-95a1-e13a317d96f3",
+      "name": "MOSS-Image",
+      "version": 1,
+      "subVersion": 0,
+      "isReleaseConfig": true,
+      "target": "Installer",
+      "hash": "495481c47ac742dbd418d3f23466bb4884109b3b843fac5b889f1e0532b85b4f"
+    },
+    {
+      "id": "1f0a3aef-15d9-4b8a-80dc-b03f318e414f",
+      "name": "Blank ComfyUI \u002B Manager \u002B Triton \u0026 SageAttention",
+      "version": 2,
+      "subVersion": 1,
+      "isReleaseConfig": true,
+      "target": "Installer",
+      "hash": "43d62743ac5742e153cfa3a556ea72ace34496ec361db25009539277b0cd83ad"
+    },
+    {
+      "id": "3b463f60-a862-4135-ac0f-0ab18d8e3eb8",
+      "name": "Qwen-Image-Edit-2511 - Deprecated",
+      "version": 1,
+      "subVersion": 8,
+      "isReleaseConfig": false,
+      "target": "Installer",
+      "hash": "a364cbcddb218897471266640f3a1e6d08b3236ea7aa2acb89ac7f0e5e0502ff"
+    },
+    {
+      "id": "3f207e2b-b0d3-439e-82cf-53901f3904e1",
+      "name": "Fooocus",
+      "version": 1,
+      "subVersion": 4,
+      "isReleaseConfig": true,
+      "target": "Installer",
+      "hash": "a4869bb7c5f991cea7e93ec6df9e1f922686580f2988b15b8a2377d5c5e8a30f"
+    },
+    {
+      "id": "4c486765-a4c1-4e94-acc2-bbac0e405b6a",
+      "name": "Inpainting-Qwen 2512",
+      "version": 1,
+      "subVersion": 17,
+      "isReleaseConfig": true,
+      "target": "DiffusionNexusCore",
+      "hash": "a06f8ccdee8a66fd5397009c02ff65187b1372a3ed1f28222c1d635399ae8229"
+    },
+    {
+      "id": "4d911bbc-4898-49da-960e-92cb2c545622",
+      "name": "ACE Music V1 Flash",
+      "version": 1,
+      "subVersion": 0,
+      "isReleaseConfig": true,
+      "target": "Installer",
+      "hash": "cfdde8a9d7fe5f1b56fea19ed3a3d954799599169ea5cdd582a476ed80c98031"
+    },
+    {
+      "id": "5a0e080a-2dc3-4d48-98db-28c3b3aff7a7",
+      "name": "ACE-Step-1.5",
+      "version": 1,
+      "subVersion": 4,
+      "isReleaseConfig": true,
+      "target": "Installer",
+      "hash": "82c1e9a055a85ad9c0a1e86806622ad9b828edac95b3e1ffc882ae70d141b3e2"
+    },
+    {
+      "id": "6bc68a3f-2e93-4866-9827-25d666d4249a",
+      "name": "Ideogram-4.0",
+      "version": 2,
+      "subVersion": 3,
+      "isReleaseConfig": true,
+      "target": "Installer",
+      "hash": "215608b0f055bb3e853e1cd3640f9b26699538cbcf28cd3d47a1d971ec71f15e"
+    },
+    {
+      "id": "6e7dfafd-1261-4f9a-a63b-c79cd69a1267",
+      "name": "ComfyUI Llama Cpp test",
+      "version": 1,
+      "subVersion": 2,
+      "isReleaseConfig": false,
+      "target": "Installer",
+      "hash": "e9758bb2e4170640200622fbe1c23b4f771e9a81b4d5eb28d243ec778a61816b"
+    },
+    {
+      "id": "701da214-2b25-44b4-a904-e4b036621564",
+      "name": "Captioning-Qwen-3-VL",
+      "version": 1,
+      "subVersion": 4,
+      "isReleaseConfig": true,
+      "target": "DiffusionNexusCore",
+      "hash": "4b8d843f5caf007b911ff9a610eeb34cd8644ccb8f7fcc3a427d756271efa1a5"
+    },
+    {
+      "id": "713496d3-6bf4-405f-97c5-1f4d4c22c11a",
+      "name": "LTX-2-3-GGUF",
+      "version": 1,
+      "subVersion": 8,
+      "isReleaseConfig": true,
+      "target": "Installer",
+      "hash": "b9db80a30fc6325a2d3aae950dcbcc06aa26362d88b0edd1c48374055f968a5a"
+    },
+    {
+      "id": "725ffdfb-22b6-436f-905a-ce678bda287d",
+      "name": "Qwen-Image-Edit-2511 - 2512 - Layered",
+      "version": 2,
+      "subVersion": 3,
+      "isReleaseConfig": true,
+      "target": "Installer",
+      "hash": "207c4723d7718ce53b07fa887de2751c90973a0c6586948e842458b911086f66"
+    },
+    {
+      "id": "737be0cb-5349-4d18-a058-82ea3ef61aae",
+      "name": "AI-Toolkit",
+      "version": 1,
+      "subVersion": 5,
+      "isReleaseConfig": true,
+      "target": "Installer",
+      "hash": "ccd6590c0f8c014e0c9295de1ea326dfc8d257d9c03073645b93fd3919b3aeef"
+    },
+    {
+      "id": "8063df6d-2cdd-4535-bc7c-d3fddbef05ab",
+      "name": "FlashVSR-Video\u0026Image Upscale",
+      "version": 2,
+      "subVersion": 2,
+      "isReleaseConfig": true,
+      "target": "Installer",
+      "hash": "e94996702dc2bbc027038a93c68c44e5c432004276901997fa0a517a2f00a327"
+    },
+    {
+      "id": "8819a1f9-09bf-48d7-9da0-214127852ab3",
+      "name": "Stable Diffusion WebUI Forge",
+      "version": 1,
+      "subVersion": 0,
+      "isReleaseConfig": true,
+      "target": "Installer",
+      "hash": "05350bf583afac33659642a45cf60d9615757220724a64aa2f29cab42735c20c"
+    },
+    {
+      "id": "a229c02e-2586-47df-8be2-b342defc78ec",
+      "name": "MiniMax H3",
+      "version": 1,
+      "subVersion": 8,
+      "isReleaseConfig": true,
+      "target": "Installer",
+      "hash": "097c6c3e7cd1f39a40b7028f21d8daa49b949ce4d311bc2115f610e37502b26a"
+    },
+    {
+      "id": "a6d086d1-0347-45fe-adab-432c7dd5b52a",
+      "name": "Config535",
+      "version": 1,
+      "subVersion": 2,
+      "isReleaseConfig": false,
+      "target": "Installer",
+      "hash": "7f8d7a0e601ba8ca534abd041371a4589357b0d0afc5e0a996f8c828e3c694a9"
+    },
+    {
+      "id": "b62b0806-39a2-4184-b830-c948b1a02126",
+      "name": "Stable Diffusion web UI",
+      "version": 1,
+      "subVersion": 2,
+      "isReleaseConfig": true,
+      "target": "Installer",
+      "hash": "4405418eb38403324bdb14482466820d4ed337834161dcf398166ce848de5f2c"
+    },
+    {
+      "id": "b853eb7c-0a0e-48a6-985e-e32b2f8848f5",
+      "name": "Upscaling-Z-Image-Turbo",
+      "version": 1,
+      "subVersion": 7,
+      "isReleaseConfig": true,
+      "target": "DiffusionNexusCore",
+      "hash": "ab92cdbaf128f052356293aedc37806e1d0efb399bbccb6503b2b4386b986aba"
+    },
+    {
+      "id": "be99376d-c213-4375-94d0-2a9a4a4dc92c",
+      "name": "LTX2 - GGUF - Legacy",
+      "version": 2,
+      "subVersion": 1,
+      "isReleaseConfig": true,
+      "target": "Installer",
+      "hash": "a54d9f447bf541b8be138f7827c8b78000425672408084f8c85e895392521b1c"
+    },
+    {
+      "id": "c56c7ff7-3ca0-4420-bc72-a1ac6f537824",
+      "name": "Qwen-Image-2.1",
+      "version": 1,
+      "subVersion": 2,
+      "isReleaseConfig": true,
+      "target": "Installer",
+      "hash": "d6250005b9478b3bf8dde0dc5da4029e8d3821b9f4d0b1b5a4c8619075625a4a"
+    },
+    {
+      "id": "e358f5aa-5204-4c5f-a1ed-266265c1f413",
+      "name": "LTX-2-3-V1.1-Director-GGUF",
+      "version": 2,
+      "subVersion": 2,
+      "isReleaseConfig": true,
+      "target": "Installer",
+      "hash": "7553bbf05fd6f974d09e4bb31cd8788c191142116a178c4acdf9464954f6dc8b"
+    },
+    {
+      "id": "e4b40bf4-7cb1-4765-8ff2-24e663b6a271",
+      "name": "Blanck-ComfyUI",
+      "version": 2,
+      "subVersion": 1,
+      "isReleaseConfig": false,
+      "target": "Installer",
+      "hash": "4729d39abe23e57edfba6783344841360be808a44acd248ec8952efa713fafef"
+    },
+    {
+      "id": "e79c079a-2fd7-4fe7-8086-23731092555d",
+      "name": "Krea-2-Turbo",
+      "version": 2,
+      "subVersion": 2,
+      "isReleaseConfig": true,
+      "target": "Installer",
+      "hash": "8c691b724c05950d1214d0cd269cb4665866df5c408ae0c4a0a0400f924cb394"
+    },
+    {
+      "id": "f07ee6e0-742f-47a5-9828-b48d2601ccf3",
+      "name": "Flux-Klein 9b \u002B 4b",
+      "version": 2,
+      "subVersion": 2,
+      "isReleaseConfig": true,
+      "target": "Installer",
+      "hash": "dec19f472f28a6d4220cf85ad161d24ef7c8bc59dc5160f7e6ed17280a0cda0c"
+    },
+    {
+      "id": "fe2e7606-ac36-470e-a7c5-7f8cc23ecc98",
+      "name": "Upscaling-Z-Image-Turbo Vision",
+      "version": 1,
+      "subVersion": 0,
+      "isReleaseConfig": true,
+      "target": "DiffusionNexusCore",
+      "hash": "563ca118d2d68baa828ce3c2027b779b300a0eeeaafafe4eed42d29f6545643b"
+    }
+  ],
+  "workflows": [
+    {
+      "id": "040b2ad6-f131-4084-bb92-25fb7446fff0",
+      "name": "Text-2-Image-Flux2-Klein-4b\u002B9b-by IntoTheLatent",
+      "version": 1,
+      "subVersion": 2,
+      "workloads": [
+        "f07ee6e0-742f-47a5-9828-b48d2601ccf3"
+      ],
+      "hash": "1579fd65ccf87a2b5d99c78ddc1787757f1d31d151fc852b4c2ead8bd4ad3eb3"
+    },
+    {
+      "id": "0be5b4d9-516d-40de-9ad7-ec5de5e4cd70",
+      "name": "WAN 2.2 I2V by IntoTheLatent-GGUF",
+      "version": 1,
+      "subVersion": 2,
+      "workloads": [
+        "0d7a24d9-80ae-443b-9ff3-497cd54f5b7b"
+      ],
+      "hash": "6a7233076c088b89444680f7ab2266a16a6f9f10aab5890c5868e62c2fae2d17"
+    },
+    {
+      "id": "123719f7-e1d3-48df-b415-392a052c2701",
+      "name": "2.ACE-Music-V1-Flash-Edit-the-Score by IntoTheLatent",
+      "version": 1,
+      "subVersion": 0,
+      "workloads": [
+        "4d911bbc-4898-49da-960e-92cb2c545622"
+      ],
+      "hash": "41745a343838ae30bb71dc4ec6b742479f459dd6a1806f605829af8bbf07a7b0"
+    },
+    {
+      "id": "19b40e7a-1e36-4e3b-b7d8-588ab2ac7237",
+      "name": "Image\u002BAudio2Video-LTX2-By IntoTheLatent",
+      "version": 1,
+      "subVersion": 1,
+      "workloads": [
+        "be99376d-c213-4375-94d0-2a9a4a4dc92c"
+      ],
+      "hash": "0a0b91be505b9aa1c8987e4962b8b09f753b64d3843eed5fb07f2fdd311f4b6e"
+    },
+    {
+      "id": "257e4c0a-31f5-477e-9e6a-618eeb75260e",
+      "name": "Krea2-Turbo-Inpaint Canvas by IntoTheLatent",
+      "version": 1,
+      "subVersion": 0,
+      "workloads": [
+        "0b64e913-d0f0-4e06-83bb-39a37a611b30"
+      ],
+      "hash": "0cf8db11d158f28b4afd4b51bbf4de730d2251220ac633ff3ee215701bff2394"
+    },
+    {
+      "id": "287a4e71-2821-42cf-a62d-253ed0a13527",
+      "name": "Video-Upscale-FlashVSR Ultra - by IntoTheLatent",
+      "version": 1,
+      "subVersion": 1,
+      "workloads": [
+        "8063df6d-2cdd-4535-bc7c-d3fddbef05ab"
+      ],
+      "hash": "fe2c69b1459a1fa018d171d5e80a4c84ae5ac84d442b790183d7f1ee08b4d8a2"
+    },
+    {
+      "id": "3c393d66-b4fa-4f81-ad18-594b99bb84d9",
+      "name": "3. Text\u002BAudio2Video-LTX2-3-By IntoTheLatent",
+      "version": 1,
+      "subVersion": 2,
+      "workloads": [
+        "713496d3-6bf4-405f-97c5-1f4d4c22c11a",
+        "e358f5aa-5204-4c5f-a1ed-266265c1f413"
+      ],
+      "hash": "5db75a6801ff5e89fee5038b00b713da1bff8855cefc388369f144e3117dcd07"
+    },
+    {
+      "id": "4448a798-dbc7-49f4-9a8d-b74e81e844cf",
+      "name": "Image2Video-LTX2-By IntoTheLatent",
+      "version": 1,
+      "subVersion": 2,
+      "workloads": [
+        "be99376d-c213-4375-94d0-2a9a4a4dc92c"
+      ],
+      "hash": "1f5e63a7052bf2b61cd40a32f65a2ca802412c202b4d11a1ebccc313df934012"
+    },
+    {
+      "id": "47433e78-a8b2-40c8-b0b8-5e4b087bcca4",
+      "name": "1.ACE-Music-V1-Flash-Text-to-Music by IntoTheLatent",
+      "version": 1,
+      "subVersion": 0,
+      "workloads": [
+        "4d911bbc-4898-49da-960e-92cb2c545622"
+      ],
+      "hash": "499ae7db9b84ae9f93eb42590e45d071b1cea1d1ced89163da694376d9e23cf7"
+    },
+    {
+      "id": "589b0ba3-00a4-4073-807b-1d30d556e9b3",
+      "name": "Qwen2-1- 3. Text 2 Image \u002B OpenPose by IntoTheLatent",
+      "version": 1,
+      "subVersion": 2,
+      "workloads": [
+        "c56c7ff7-3ca0-4420-bc72-a1ac6f537824"
+      ],
+      "hash": "ca59ae3e8fdaf2987e946aedae6f0f954e6ed59eaf80b10dbfe7d45f097b58cb"
+    },
+    {
+      "id": "63436b9f-8cb9-4c24-adbf-d7c8f3109eff",
+      "name": "Qwen_image_edit_2511-By IntoTheLatent",
+      "version": 1,
+      "subVersion": 2,
+      "workloads": [
+        "3b463f60-a862-4135-ac0f-0ab18d8e3eb8",
+        "725ffdfb-22b6-436f-905a-ce678bda287d"
+      ],
+      "hash": "0e051c5cd5559e3cdbc14dca5f2aeb073e9b3ea64d94084cd3ca923fceb5d6e2"
+    },
+    {
+      "id": "67333b63-66d4-49a3-8256-b243d4668183",
+      "name": "Qwen2-1- 1. Text 2 Image by IntoTheLatent",
+      "version": 1,
+      "subVersion": 1,
+      "workloads": [
+        "c56c7ff7-3ca0-4420-bc72-a1ac6f537824"
+      ],
+      "hash": "44ec2d26b5a91bc3fc895c9ca0f70b24aa09f0c45523b16b48dfae039a2f505d"
+    },
+    {
+      "id": "67ed1c80-9af6-44dd-ba65-916cc1204398",
+      "name": "Image-Upscale-FlashVSR Ultra - by IntoTheLatent",
+      "version": 1,
+      "subVersion": 1,
+      "workloads": [
+        "8063df6d-2cdd-4535-bc7c-d3fddbef05ab"
+      ],
+      "hash": "31f82731097914551c23b30ec63f9e50d2c32c307c05357fe04221eca32ef868"
+    },
+    {
+      "id": "76b8b734-2991-4d70-a89a-8d70dff93320",
+      "name": "2.Moss-Text2Image-BoundingBoxes by IntoTheLatent",
+      "version": 1,
+      "subVersion": 0,
+      "workloads": [
+        "1d06c317-1555-4071-95a1-e13a317d96f3"
+      ],
+      "hash": "c552ea1e5c42de09c8e0326039916f8fbbc2c1376cfcedba7872494117cb68d6"
+    },
+    {
+      "id": "7a1cbc59-16b6-4ed5-9be4-86d86d6d0aef",
+      "name": "Inpaint-Qwen-2512",
+      "version": 1,
+      "subVersion": 0,
+      "workloads": [
+        "137929e4-5c05-4304-80d4-5d785d45fd3f",
+        "4c486765-a4c1-4e94-acc2-bbac0e405b6a"
+      ],
+      "hash": "48a662a9cd913c336f0f2862d1ca964b6bd16ba02b478e675cb7b7e179d45bc1"
+    },
+    {
+      "id": "7a4ca951-f4d5-4956-b9b5-d65cee77f862",
+      "name": "Z-Image-Turbo-Upscale",
+      "version": 1,
+      "subVersion": 0,
+      "workloads": [
+        "b853eb7c-0a0e-48a6-985e-e32b2f8848f5"
+      ],
+      "hash": "4ccd0b709b8b96137e559c46e6b9225e506017a94e983dcc1587201861b73f9b"
+    },
+    {
+      "id": "7ce1fe25-8896-4aa3-921b-7f3bd3a5934d",
+      "name": "5. Director-LTX2-3-V2-By IntoTheLatent",
+      "version": 1,
+      "subVersion": 1,
+      "workloads": [
+        "e358f5aa-5204-4c5f-a1ed-266265c1f413"
+      ],
+      "hash": "9a5ce5f10ab590b3fa427527d9c6384f5111b1c34edfa8ebb01db641fe0d645a"
+    },
+    {
+      "id": "81d7bc1b-a937-4052-8f2a-062d6108711b",
+      "name": "4.Krea2-Turbo-Image Edit by IntoTheLatent",
+      "version": 1,
+      "subVersion": 1,
+      "workloads": [
+        "e79c079a-2fd7-4fe7-8086-23731092555d"
+      ],
+      "hash": "b6063953d6159b9bc95d221236d0fa08fcacdbfe84025403b7151bf9cd1fe1cb"
+    },
+    {
+      "id": "84cdc695-fe5f-4750-b1ac-df1966f16ac4",
+      "name": "Qwen-Image-To-Layers-By IntoTheLatent",
+      "version": 1,
+      "subVersion": 2,
+      "workloads": [
+        "725ffdfb-22b6-436f-905a-ce678bda287d"
+      ],
+      "hash": "9ebfb49cedc0f06516346d7433167fd406ab59d719a8a937356655874f907f7d"
+    },
+    {
+      "id": "858c0909-c1b9-4a27-8268-e9e32392f1aa",
+      "name": "Qwen2-1- 2. Image-edit by IntoTheLatent",
+      "version": 1,
+      "subVersion": 2,
+      "workloads": [
+        "c56c7ff7-3ca0-4420-bc72-a1ac6f537824"
+      ],
+      "hash": "cfeb28aa13f48f84a4f1dc996de8b2704d5629886b4c993fd78ff4921ac95a62"
+    },
+    {
+      "id": "86627cff-f0be-421a-bd67-f514470d4f80",
+      "name": "2.Krea2-Turbo-Upscale Only by IntoTheLatent",
+      "version": 1,
+      "subVersion": 1,
+      "workloads": [
+        "e79c079a-2fd7-4fe7-8086-23731092555d"
+      ],
+      "hash": "6ae182557042a6672d0513bc2f10899fc9b476ed4b5957b4ed7aa3fde47c4240"
+    },
+    {
+      "id": "8e03ae41-0bdd-4338-a478-fd97fb4c48db",
+      "name": "1.Krea2-Turbo-Text2Image\u002BUpscale by IntoTheLatent",
+      "version": 1,
+      "subVersion": 2,
+      "workloads": [
+        "e79c079a-2fd7-4fe7-8086-23731092555d"
+      ],
+      "hash": "79b4947decd849565082e4c691c925173941b69b677fc93daf2e176143233378"
+    },
+    {
+      "id": "93be39fb-57e7-4d40-95b3-c20d490d4b51",
+      "name": "Qwen-Text-To-Layers-By IntoTheLatent",
+      "version": 1,
+      "subVersion": 2,
+      "workloads": [
+        "725ffdfb-22b6-436f-905a-ce678bda287d"
+      ],
+      "hash": "b287108ea0c30a3a37f03247e1616569b9c8af5c355c67316fc4a5b0a38b23dd"
+    },
+    {
+      "id": "94f9d7d8-f3e5-4330-8f57-57683cc1c7c7",
+      "name": "Image-Edit-Flux-2-Klein-4B\u002B9B-By IntoTheLatent",
+      "version": 1,
+      "subVersion": 2,
+      "workloads": [
+        "f07ee6e0-742f-47a5-9828-b48d2601ccf3"
+      ],
+      "hash": "840750a8ef4fa512418813d27d386768528222f25e1ba05e4bda360b1fa0d869"
+    },
+    {
+      "id": "96a64e5f-a6fa-4cbe-8f46-157255df006a",
+      "name": "Ernie-Image-Turbo Upscale by IntoTheLatent",
+      "version": 1,
+      "subVersion": 1,
+      "workloads": [
+        "08a686b2-42c4-4aeb-bd59-0321455d06e1"
+      ],
+      "hash": "a241ec5a220786d4da9c7cf49998cb1cb5cf202e48b2d47a521e06e90e0216c8"
+    },
+    {
+      "id": "96f0b0e0-91f0-45c5-aedf-cd0d198dadc0",
+      "name": "Minimax-H3-Image-2Video-GGUF",
+      "version": 1,
+      "subVersion": 1,
+      "workloads": [
+        "a229c02e-2586-47df-8be2-b342defc78ec"
+      ],
+      "hash": "74cb4b5b0e05f85e70d5d83a386923f224c62ee4f2dcbf0264894e44660dde30"
+    },
+    {
+      "id": "9b07811b-804b-4d9c-99d0-a74126970123",
+      "name": "3.Moss-Text2Image-Batch-Prompt by IntoTheLatent",
+      "version": 1,
+      "subVersion": 0,
+      "workloads": [
+        "1d06c317-1555-4071-95a1-e13a317d96f3"
+      ],
+      "hash": "9efb2b454c024e7b31f50af93663e3b34eec8e7a32d39c927569c881dc6360a7"
+    },
+    {
+      "id": "a4a7ffd9-88a5-4206-948a-f24c5e8a44c6",
+      "name": "Qwen-3VL-autocaption",
+      "version": 1,
+      "subVersion": 0,
+      "workloads": [
+        "701da214-2b25-44b4-a904-e4b036621564"
+      ],
+      "hash": "975ad7c57b39b29e732d5d9f3254c29a4ccbc38971df757f06829356cdc05db6"
+    },
+    {
+      "id": "b13ede2f-e2f5-44dd-94a0-87020e1a6395",
+      "name": "Text2Video-LTX2-By IntoTheLatent",
+      "version": 1,
+      "subVersion": 2,
+      "workloads": [
+        "be99376d-c213-4375-94d0-2a9a4a4dc92c"
+      ],
+      "hash": "578041be7bdc8be7ef9dd334ca077e3473d76db0d206afc1ffdf48e7ec17b2e8"
+    },
+    {
+      "id": "b42ea117-0c0a-40fd-b916-170660713b75",
+      "name": "Minimax-H3-Text-2Video-GGUF",
+      "version": 1,
+      "subVersion": 1,
+      "workloads": [
+        "a229c02e-2586-47df-8be2-b342defc78ec"
+      ],
+      "hash": "31de758f63367d634cd904d2097d59ec6fa10a1dc7906750341ceab10008a655"
+    },
+    {
+      "id": "bb78bdbe-0641-4ab8-baef-888c3d2812d5",
+      "name": "Flux-klein-9b-Anime-To-Real-by IntoTheLatent",
+      "version": 1,
+      "subVersion": 1,
+      "workloads": [
+        "f07ee6e0-742f-47a5-9828-b48d2601ccf3"
+      ],
+      "hash": "87ea239702a46a4d13b59c3ae99e932e676b71c155b25594e5c7f40ae979336d"
+    },
+    {
+      "id": "bcca98b3-3b32-44df-b225-044b640638c4",
+      "name": "Ernie-Image-Turbo by IntoTheLatent",
+      "version": 1,
+      "subVersion": 1,
+      "workloads": [
+        "08a686b2-42c4-4aeb-bd59-0321455d06e1"
+      ],
+      "hash": "b3f1c55e2b89240890e0e46f623a0f613ade660aecb5042393c5134054906a4a"
+    },
+    {
+      "id": "c85d1989-a1ba-4e0e-a331-8899bac0b3a5",
+      "name": "Ideogram-text2Image-by-IntoTheLatent",
+      "version": 1,
+      "subVersion": 2,
+      "workloads": [
+        "6bc68a3f-2e93-4866-9827-25d666d4249a"
+      ],
+      "hash": "ea33881893e4c768b9891905645546108c200892c693c3bb5537d69b227e1c4a"
+    },
+    {
+      "id": "ceb60d99-c8f3-4f10-8f19-6b572a55e9ce",
+      "name": "WAN 2.2 T2V by IntoTheLatent-GGUF",
+      "version": 1,
+      "subVersion": 2,
+      "workloads": [
+        "0d7a24d9-80ae-443b-9ff3-497cd54f5b7b"
+      ],
+      "hash": "d0390b243df55c8c95e21c7b97651b743feca9b8c188cc19ce5c1b1a84d44b89"
+    },
+    {
+      "id": "d5ed74da-9edd-44d2-ab2f-a1d20991f63d",
+      "name": "2. Image2Video-LTX2-3-By IntoTheLatent",
+      "version": 1,
+      "subVersion": 2,
+      "workloads": [
+        "713496d3-6bf4-405f-97c5-1f4d4c22c11a",
+        "e358f5aa-5204-4c5f-a1ed-266265c1f413"
+      ],
+      "hash": "b85df8306995143192fac49accf8f69be90d0e90ea82945a59ccab61fef3ac6b"
+    },
+    {
+      "id": "d91ce49b-f07c-4e44-9107-9565f14702cd",
+      "name": "Extend Video - WAN 2.2 I2V by IntoTheLatent-GGUF",
+      "version": 1,
+      "subVersion": 1,
+      "workloads": [
+        "0d7a24d9-80ae-443b-9ff3-497cd54f5b7b"
+      ],
+      "hash": "05ebce1f37be8c2812c0bee73c8c4ffad9c9cb79f8437d7e75996a4325f4aa2d"
+    },
+    {
+      "id": "dca8b461-2116-4c4f-9532-b8df15182d8a",
+      "name": "Text\u002BAudio2Video-LTX2-By IntoTheLatent",
+      "version": 1,
+      "subVersion": 1,
+      "workloads": [
+        "be99376d-c213-4375-94d0-2a9a4a4dc92c"
+      ],
+      "hash": "e432ab3e8f44320c846c59d5d23e5fcc58384ef55712b513ec0e0d0b2f171bdd"
+    },
+    {
+      "id": "e3242702-c5e3-46a1-aad9-78f05d67b74f",
+      "name": "Qwen-2512-Text2Image-By IntoTheLatent",
+      "version": 1,
+      "subVersion": 2,
+      "workloads": [
+        "725ffdfb-22b6-436f-905a-ce678bda287d"
+      ],
+      "hash": "4a1a9af4474e8727d257701d7bff7859754111d2456115ea141ddbcf184daf12"
+    },
+    {
+      "id": "ec5679c1-dbb7-40e7-8177-24b82ea3313c",
+      "name": "1.Moss-Text2Image-Simple by IntoTheLatent",
+      "version": 1,
+      "subVersion": 0,
+      "workloads": [
+        "1d06c317-1555-4071-95a1-e13a317d96f3"
+      ],
+      "hash": "fe53719cc5dbf110dcf2046846319d6672fbb7cab6de842e275d7ba4e1c9f112"
+    },
+    {
+      "id": "ec65ce05-29b9-48a2-93ae-6d93535f29fd",
+      "name": "Qwen_image_edit_2511-ControlNet-By IntoTheLatent",
+      "version": 1,
+      "subVersion": 2,
+      "workloads": [
+        "3b463f60-a862-4135-ac0f-0ab18d8e3eb8",
+        "725ffdfb-22b6-436f-905a-ce678bda287d"
+      ],
+      "hash": "fa9aff190c6b747bd723b130e907e5d8df4d07570065495c23fe7922d5a5e2ca"
+    },
+    {
+      "id": "f1e4e47d-1457-42df-963e-28633f66331d",
+      "name": "4. Image\u002BAudio2Video-LTX2-3-By IntoTheLatent",
+      "version": 1,
+      "subVersion": 2,
+      "workloads": [
+        "713496d3-6bf4-405f-97c5-1f4d4c22c11a",
+        "e358f5aa-5204-4c5f-a1ed-266265c1f413"
+      ],
+      "hash": "c80548519ac08ab1eb15c3ee7125c357411d84c80632fd6ac97c8fc16fa280ff"
+    },
+    {
+      "id": "f41a8fcb-c6d0-4983-b8c1-0bd970e4d567",
+      "name": "3.Krea2-Turbo-Batch-Text2Image\u002BUpscale by IntoTheLatent",
+      "version": 1,
+      "subVersion": 2,
+      "workloads": [
+        "e79c079a-2fd7-4fe7-8086-23731092555d"
+      ],
+      "hash": "1cef93a832482d25d68ea5192b2cb944bde33bc1c8a1d7e31360d40a7cff2427"
+    },
+    {
+      "id": "f9bf2611-1e3a-4fae-9966-146f5b9ea8e8",
+      "name": "1. Text2Video-LTX2-3-By IntoTheLatent",
+      "version": 1,
+      "subVersion": 2,
+      "workloads": [
+        "713496d3-6bf4-405f-97c5-1f4d4c22c11a",
+        "e358f5aa-5204-4c5f-a1ed-266265c1f413"
+      ],
+      "hash": "fc4536bc5b87365e79701b2d63b8c67aa5d21d901b522a9fa5998a0cac9579c4"
+    }
+  ]
+}
