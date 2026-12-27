@@ -6,7 +6,7 @@
 //                                itself (C#) selects all its tiles;
 //   End inside a windowed grid   jumps to its last tile (windowGrid).
 // And what C# cannot do: scroll a marked row or a tile into view, keep a list's place, follow the console's end, and find out which files were
-// dropped.
+// dropped, and lay the Image Comparer's two pictures over each other under the mouse (compareStage).
 // MainLayout registers itself once its first interactive render is done and unregisters on dispose.
 window.dnShell = (() => {
     let handler = null;
@@ -258,6 +258,265 @@ window.dnShell = (() => {
         // With the number of the cut the blocks are of: by the time this arrives the list may be cut elsewhere, and then nobody takes
         // it; windowGridRendered asks for the next look. Refused when the grid went meanwhile: nothing is left to draw then.
         state.dotNetRef.invokeMethodAsync('NearAsync', Number(grid.dataset.cut), first, last, perItem, width).catch(() => { });
+    };
+
+    // ---------- the Image Comparer's stage (#113) ----------
+
+    // By their root (.cmp). C# draws the pictures and says how (data-view, data-fit, data-blurred); where they lie is written here.
+    const stages = new Map();
+
+    // Zoom, place and slider by the stage's data-keep: they stay for the next pair, and for the way back to the page. The place is how far the
+    // picture is moved from the middle, in parts of its own size, so that the same spot stays in view at any size.
+    const compared = new Map();
+    const startOfStage = () => ({ zoom: 1, x: 0, y: 0, slider: 50 });
+
+    const between = (value, low, high) => Math.max(low, Math.min(high, value));
+    const isDrawn = img => img && img.naturalWidth > 0;
+
+    // Everything there is to know of a layer to place it; null while none of its pictures is loaded.
+    const measureLayer = (state, layer) => {
+        const imgs = ['before', 'after'].map(side => layer.querySelector(`.cmp-half.${side} img`));
+        const [before, after] = imgs.map(img => (isDrawn(img) ? img : null));
+        if (!before && !after) return null;
+
+        // The picture with more pixels is the frame; After when they are equal.
+        const pixels = img => (img ? img.naturalWidth * img.naturalHeight : 0);
+        const frame = pixels(before) > pixels(after) ? before : after;
+        const [fw, fh] = [frame.naturalWidth, frame.naturalHeight];
+        const isSide = layer.dataset.view === 'side';
+        const isBlurred = layer.hasAttribute('data-blurred');
+        const full = state.stage.clientWidth;
+        const [width, height] = [isSide ? full / 2 : full, state.stage.clientHeight];
+        const fit = Math.min(width / fw, height / fh);
+        const chosen = isBlurred ? 'fit' : state.stage.dataset.fit;
+        const start = chosen === 'one' ? 1 / devicePixelRatio : chosen === 'fill' ? Math.max(width / fw, height / fh) : fit;
+
+        // From a tenth of Fit to ten times its own pixels, or where it starts when that is beyond.
+        const [least, most] = [Math.min(fit * 0.1, start), Math.max(10 / devicePixelRatio, start)];
+        const scale = isBlurred ? start : between(start * state.kept.zoom, least, most);
+        const [w, h] = [fw * scale, fh * scale];
+
+        // Only as far as its edge is at the stage's edge.
+        const limit = (value, size, room) => { const most = Math.max(0, (size - room) / 2); return between(value, -most, most); };
+        const x = isBlurred ? 0 : limit(state.kept.x * w, w, width);
+        const y = isBlurred ? 0 : limit(state.kept.y * h, h, height);
+        return { imgs, fw, fh, isSide, isBlurred, full, width, height, start, least, most, scale, w, h, x, y };
+    };
+
+    const placeLayer = (state, layer) => {
+        const m = measureLayer(state, layer);
+        if (!m) return null;
+
+        const at = m.full * state.kept.slider / 100;
+        // Space is held: the picture of which less is to be seen, in full.
+        const only = !state.other || m.isSide || m.isBlurred ? null : at < m.full / 2 ? 'before' : 'after';
+        if (only) layer.dataset.only = only;
+        else delete layer.dataset.only;
+
+        m.imgs.forEach((img, index) => {
+            const isAfter = index === 1;
+            const half = layer.querySelector(`.cmp-half.${isAfter ? 'after' : 'before'}`);
+            if (!half) return;
+            const side = isAfter ? 'after' : 'before';
+            const [left, width] = m.isSide ? [isAfter ? m.width : 0, m.width]
+                : only ? [0, only === side ? m.full : 0]
+                : isAfter ? [at, m.full - at] : [0, at];
+            half.style.left = `${left}px`;
+            half.style.width = `${width}px`;
+            if (!isDrawn(img)) return;
+
+            // It fills the frame when only rounding is between their proportions (StagePicture has the same limit), else it lies whole in its middle.
+            const [ow, oh] = [img.naturalWidth, img.naturalHeight];
+            const isSame = Math.abs(ow * m.fh / (oh * m.fw) - 1) <= 0.01;
+            const own = Math.min(m.w / ow, m.h / oh);
+            const [w, h] = isSame ? [m.w, m.h] : [ow * own, oh * own];
+            img.style.width = `${w}px`;
+            img.style.height = `${h}px`;
+            img.style.left = `${(m.width - w) / 2 + m.x - (m.isSide ? 0 : left)}px`;
+            img.style.top = `${(m.height - h) / 2 + m.y}px`;
+        });
+
+        const line = layer.querySelector('.cmp-line');
+        if (line) line.style.left = `${at}px`;
+        return m;
+    };
+
+    // Only when it is something else: the stage's classes are watched (listenToStage).
+    const mark = (element, name, isSet) => {
+        if (element.classList.contains(name) !== isSet) element.classList.toggle(name, isSet);
+    };
+
+    // The layer the user sees; the other one only waits.
+    const shownLayer = state => state.stage.querySelector('.cmp-layer.shown');
+
+    const placeStage = state => {
+        for (const layer of state.stage.querySelectorAll('.cmp-layer.waiting')) placeLayer(state, layer);
+        const shown = shownLayer(state);
+        const m = shown && placeLayer(state, shown);
+        mark(state.stage, 'can-pan', Boolean(m) && !m.isBlurred && (m.w > m.width + 1 || m.h > m.height + 1));
+        const zoom = state.root.querySelector('.cmp-zoom');
+        const text = m && !m.isBlurred ? `${Math.round(m.scale * devicePixelRatio * 100)} %` : '';
+        if (zoom && zoom.textContent !== text) zoom.textContent = text;
+        return m;
+    };
+
+    // What the user can move now; null while nothing is there, and of a blurred pair.
+    const movable = state => {
+        const shown = shownLayer(state);
+        const m = shown && measureLayer(state, shown);
+        return m && !m.isBlurred ? m : null;
+    };
+
+    // The point (x, y) of the stage stays where it is. Without one, the middle.
+    const zoomStage = (state, factor, x, y) => {
+        const m = movable(state);
+        if (!m) return;
+        const scale = between(m.scale * factor, m.least, m.most);
+        const by = scale / m.scale;
+        const dx = (x === undefined ? m.width / 2 : x % m.width) - m.width / 2 - m.x;
+        const dy = (y === undefined ? m.height / 2 : y) - m.height / 2 - m.y;
+        state.kept.zoom = scale / m.start;
+        state.kept.x = (m.x - dx * (by - 1)) / (m.w * by);
+        state.kept.y = (m.y - dy * (by - 1)) / (m.h * by);
+        placeStage(state);
+    };
+
+    const resetStage = state => {
+        Object.assign(state.kept, startOfStage());
+        placeStage(state);
+    };
+
+    // The page's own controls: its buttons in the header are outside of it.
+    const comparerPart = element => element && element.closest && element.closest('.cmp-page, .cmp-head');
+
+    const listenToStage = state => {
+        const { root, stage } = state;
+        const tell = key => state.dotNetRef.invokeMethodAsync('Key', key).catch(() => { });
+        const on = (target, name, listener, options) => {
+            target.addEventListener(name, listener, options);
+            state.undo.push(() => target.removeEventListener(name, listener, options));
+        };
+
+        // ---------- the mouse ----------
+        let drag = null;
+        const toSlider = e => {
+            const { left, width } = stage.getBoundingClientRect();
+            state.kept.slider = between((e.clientX - left) / width * 100, 0, 100);
+            placeStage(state);
+        };
+        on(stage, 'wheel', e => {
+            if (!movable(state)) return;
+            e.preventDefault();
+            const { left, top } = stage.getBoundingClientRect();
+            // One notch of a wheel is 100 and zooms by 15 %; a touch pad sends many small ones.
+            const delta = between(e.deltaY * (e.deltaMode === 1 ? 33 : 1), -300, 300);
+            zoomStage(state, Math.exp(-delta * 0.0014), e.clientX - left, e.clientY - top);
+        }, { passive: false });
+        on(stage, 'pointerdown', e => {
+            if (drag || e.button > 1 || e.target.closest('button, a, input, select, .cmp-rest')) return;
+            const m = movable(state);
+            if (!m) return;
+            const isPan = e.button === 1 || m.isSide || (stage.classList.contains('can-pan') && !e.target.classList.contains('cmp-line'));
+            drag = { isPan, id: e.pointerId, button: e.button, x: e.clientX, y: e.clientY, px: m.x, py: m.y, moved: false, canClick: !m.isSide && e.button === 0 };
+            stage.setPointerCapture(e.pointerId);
+            if (!isPan) toSlider(e);
+        });
+        on(stage, 'pointermove', e => {
+            if (!drag || e.pointerId !== drag.id) return;
+            const [dx, dy] = [e.clientX - drag.x, e.clientY - drag.y];
+            if (Math.abs(dx) + Math.abs(dy) > 3) drag.moved = true;
+            if (!drag.isPan) {
+                toSlider(e);
+                return;
+            }
+            const m = drag.moved && movable(state);
+            if (!m) return;
+            mark(stage, 'is-panning', true);
+            state.kept.x = (drag.px + dx) / m.w;
+            state.kept.y = (drag.py + dy) / m.h;
+            placeStage(state);
+        });
+        const endDrag = e => {
+            if (!drag || e.pointerId !== drag.id) return;
+            // A click on a picture that could be moved puts the slider there.
+            const isClick = e.type === 'pointerup' && drag.isPan && !drag.moved && drag.canClick;
+            drag = null;
+            mark(stage, 'is-panning', false);
+            if (isClick) toSlider(e);
+        };
+        for (const name of ['pointerup', 'pointercancel', 'lostpointercapture']) on(stage, name, endDrag);
+        // The middle button moves the picture; the browser would start to scroll.
+        on(stage, 'mousedown', e => { if (e.button === 1) e.preventDefault(); });
+        // Another fit, and the same one again, starts without a zoom.
+        on(root, 'click', e => {
+            if (!e.target.closest('.cmp-fit button')) return;
+            Object.assign(state.kept, { zoom: 1, x: 0, y: 0 });
+            placeStage(state);
+        });
+
+        // ---------- the keys ----------
+        // They step through the pairs wherever the user clicked last on the page: a button that is clicked does not keep the focus, and neither does a list
+        // that was opened with the mouse. One that was reached with Tab does.
+        on(document, 'mousedown', e => {
+            if (!comparerPart(e.target)) return;
+            const list = e.target.closest('select');
+            if (list) list.dnByMouse = true;
+            if (list || !e.target.closest('button')) return;
+            e.preventDefault();
+            if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
+        });
+        on(document, 'change', e => {
+            if (e.target.dnByMouse && comparerPart(e.target)) e.target.blur();
+        });
+        on(document, 'focusout', e => { e.target.dnByMouse = false; });
+
+        const other = isHeld => {
+            if (state.other === isHeld) return;
+            state.other = isHeld;
+            placeStage(state);
+        };
+        on(document, 'keydown', e => {
+            if (e.ctrlKey || e.altKey || e.metaKey || e.defaultPrevented) return;
+            const focused = document.activeElement;
+            const isFree = !focused || focused === document.body;
+            if (!isFree && !comparerPart(focused)) return;
+            if (!isFree && focused.matches('input, textarea, [contenteditable]')) return;
+            if (!isFree && focused.tagName === 'SELECT') {
+                // Its list was closed without another choice: the arrows would change the source.
+                if (!focused.dnByMouse || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return;
+                focused.blur();
+            }
+
+            switch (e.key) {
+                case 'ArrowLeft': case 'ArrowRight': case 'Home': case 'End': tell(e.key); break;
+                case 'x': case 'X': if (!e.repeat) tell('x'); break;
+                case '+': case '=': zoomStage(state, 1.25); break;
+                case '-': zoomStage(state, 0.8); break;
+                case '0': resetStage(state); tell('0'); break;
+                case ' ':
+                    // On a button that was reached with Tab it is that button's.
+                    if (!isFree && focused.matches('button, a')) return;
+                    other(true);
+                    break;
+                default: return;
+            }
+            e.preventDefault();
+        });
+        on(document, 'keyup', e => { if (e.key === ' ') other(false); });
+        on(window, 'blur', () => other(false));
+
+        // ---------- what changes the place ----------
+        const place = () => placeStage(state);
+        // Told in the same task as the markup, so nothing is painted before it lies where it belongs.
+        const drawn = new MutationObserver(place);
+        drawn.observe(stage, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'data-view', 'data-fit', 'data-blurred'] });
+        const sizes = new ResizeObserver(place);
+        sizes.observe(stage);
+        state.undo.push(() => drawn.disconnect(), () => sizes.disconnect());
+        // Not bubbling, so heard on the way down.
+        on(stage, 'load', place, true);
+        // Another screen may have other pixels.
+        on(window, 'resize', place);
     };
 
     const dropAreas = new Map();
@@ -520,6 +779,30 @@ window.dnShell = (() => {
             }).observe(list, { childList: true, subtree: true });
             new ResizeObserver(follow).observe(list);
             follow();
+        },
+
+        // The Image Comparer's stage (#113): from here on its pictures lie where they belong, and the mouse and the keys move them.
+        compareStage(root, dotNetRef) {
+            const stage = root && root.querySelector('.cmp-stage');
+            if (!stage || stages.has(root)) return;
+            const key = root.dataset.keep || '';
+            if (!compared.has(key)) compared.set(key, startOfStage());
+            const state = { root, stage, dotNetRef, kept: compared.get(key), other: false, undo: [] };
+            stages.set(root, state);
+            listenToStage(state);
+            placeStage(state);
+        },
+
+        uncompareStage(root) {
+            const state = stages.get(root);
+            if (!state) return;
+            stages.delete(root);
+            for (const undo of state.undo) undo();
+        },
+
+        compareReset(root) {
+            const state = stages.get(root);
+            if (state) resetStage(state);
         },
 
         // A list that keeps its place when its page is left and opened again in the same window (Browse Civitai, #44):

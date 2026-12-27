@@ -7199,3 +7199,319 @@ button.rp-title:hover {
 .mock-page.wide .hidden-note {
     margin: 14px 0 0;
 }
+
+/* ---------------------------------------------------------------------------
+   The Image Comparer's stage (Components/Comparing, #113). Left, top, width and height of the halves, the pictures and the slider are
+   written by shell.js (compareStage).
+   --------------------------------------------------------------------------- */
+.cmp {
+    --cmp-before: #8fb8ff;
+    --cmp-after: #ffbe85;
+    flex: 1 1 auto;
+    min-height: 0;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+}
+
+.cmp-stage {
+    flex: 1 1 auto;
+    min-height: 0;
+    position: relative;
+    overflow: hidden;
+    background: #131313;
+    user-select: none;
+    touch-action: none;
+    container-type: size;
+}
+
+.cmp-stage.can-pan {
+    cursor: grab;
+}
+
+.cmp-stage.is-panning,
+.cmp-stage.is-panning .cmp-line {
+    cursor: grabbing;
+}
+
+.cmp-layer {
+    position: absolute;
+    inset: 0;
+}
+
+/* Loading, unseen, above the pair that is still shown. */
+.cmp-layer.waiting {
+    visibility: hidden;
+    pointer-events: none;
+}
+
+.cmp-half {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    overflow: hidden;
+}
+
+.cmp-half img {
+    position: absolute;
+    max-width: none;
+    pointer-events: none;
+    -webkit-user-drag: none;
+}
+
+/* In SFW mode, two pictures of which nobody has checked one. */
+.cmp-half img.cmp-blur {
+    filter: blur(9cqmin) saturate(.7);
+}
+
+.cmp-failed {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    margin: 0;
+    padding: 0 24px;
+    color: var(--muted);
+    font-size: 13px;
+    text-align: center;
+}
+
+.cmp-line {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 24px;
+    margin-left: -12px;
+    cursor: ew-resize;
+}
+
+.cmp-line::before {
+    content: "";
+    position: absolute;
+    left: 11px;
+    top: 0;
+    bottom: 0;
+    width: 2px;
+    background: #fffc;
+    box-shadow: 0 0 4px #000a;
+}
+
+.cmp-line::after {
+    content: "⇄";
+    position: absolute;
+    left: -10px;
+    top: calc(50% - 22px);
+    width: 40px;
+    height: 40px;
+    display: grid;
+    place-items: center;
+    border: 2px solid #fffc;
+    border-radius: 50%;
+    background: #1d1d1dd9;
+    color: #fff;
+    font-size: 17px;
+}
+
+.cmp-split {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: calc(50% - 1px);
+    width: 2px;
+    background: #3a3a3a;
+}
+
+.cmp-label {
+    position: absolute;
+    top: 12px;
+    max-width: 44%;
+    box-sizing: border-box;
+    padding: 6px 10px;
+    border-radius: 6px;
+    background: #000a;
+    font-size: 12px;
+    line-height: 1.45;
+    overflow: hidden;
+}
+
+.cmp-label.before {
+    left: 12px;
+}
+
+.cmp-label.after {
+    right: 12px;
+    text-align: right;
+}
+
+.cmp-label small {
+    display: block;
+    color: #bbb;
+    font-size: 11px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.cmp-label b {
+    display: block;
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.cmp-label i {
+    font-style: normal;
+    font-weight: 600;
+}
+
+.cmp-label.before i {
+    color: var(--cmp-before);
+}
+
+.cmp-label.after i {
+    color: var(--cmp-after);
+}
+
+/* Space is held: one picture alone, and only its name. */
+.cmp-layer[data-only] .cmp-line,
+.cmp-layer[data-only="before"] .cmp-label.after,
+.cmp-layer[data-only="after"] .cmp-label.before {
+    visibility: hidden;
+}
+
+.cmp-proportions,
+.cmp-loading {
+    position: absolute;
+    bottom: 12px;
+    left: 50%;
+    transform: translateX(-50%);
+    margin: 0;
+    padding: 4px 10px;
+    border-radius: 6px;
+    background: #000a;
+    color: #ddd;
+    font-size: 12px;
+    white-space: nowrap;
+    pointer-events: none;
+}
+
+/* A pair is there in a moment, as a rule. */
+.cmp-loading {
+    animation: cmp-loading 0s .6s both;
+}
+
+@keyframes cmp-loading {
+    from {
+        visibility: hidden;
+    }
+
+    to {
+        visibility: visible;
+    }
+}
+
+.cmp-cover {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    padding: 0 24px;
+    text-align: center;
+}
+
+.cmp-cover p {
+    margin: 0;
+    padding: 6px 12px;
+    border-radius: 6px;
+    background: #000b;
+    font-size: 13px;
+}
+
+/* Where a picture is missing: the page says what can be done. */
+.cmp-rest {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    color: var(--muted);
+    font-size: 13px;
+    text-align: center;
+}
+
+.cmp-rest.before {
+    right: 50%;
+}
+
+.cmp-rest.after {
+    left: 50%;
+}
+
+.cmp-tools {
+    flex: none;
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 6px 12px;
+    padding: 7px 14px;
+    border-top: 1px solid var(--border);
+    font-size: 12.5px;
+}
+
+.cmp-tools-start,
+.cmp-tools-zoom,
+.cmp-tools-end {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.cmp-tools .seg {
+    margin-left: 0;
+}
+
+.cmp-tools .seg button:disabled {
+    opacity: .45;
+    cursor: default;
+}
+
+.cmp-zoom {
+    min-width: 52px;
+    color: var(--muted);
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+}
+
+.cmp-button {
+    height: 26px;
+    box-sizing: border-box;
+    padding: 0 10px;
+    border: 1px solid #3a3a3a;
+    border-radius: 6px;
+    background: #1f1f1f;
+    color: var(--text);
+    font: inherit;
+    font-size: 12px;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.cmp-button:hover:not(:disabled) {
+    border-color: #6a6a6a;
+}
+
+.cmp-button:disabled {
+    opacity: .4;
+    cursor: default;
+}
+
+.cmp-button.primary {
+    border-color: var(--accent);
+    background: var(--accent);
+    color: #05221f;
+    font-weight: 600;
+}
