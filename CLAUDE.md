@@ -1868,7 +1868,8 @@ after the error that ended its download brings "Downloading" back until a check 
 
 **After a channel switch an answer counts only once "checking" came since the switch** (#116, the installer's PR #85): a check given up on
 after 90 s runs on in electron-updater, which hands it to the next check without a "checking". Its answer is the old channel's; it ends the
-waiting check's turn and nothing more. The page then says "Not checked yet.": a switch drops the old channel's result.
+waiting check's turn and nothing more. The page then says "Not checked yet.": a switch drops the old channel's result. Known and left: an
+error of the old channel's check or download that comes after the switch is still shown as a failed check, until the next press.
 
 Rules: no update deadlock (a check never blocks startup or the page), no downgrade.
 
