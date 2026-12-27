@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using DiffusionNexus.Studio.Core.Datasets;
 using DiffusionNexus.Studio.Core.Comparing;
 using DiffusionNexus.Studio.Core.Content;
 using DiffusionNexus.Studio.Core.Gallery;
@@ -1384,6 +1385,70 @@ public class JsonStudioSettingsStoreTests : IDisposable
         foreach (var save in new Func<Task>[]
                  {
                      () => Store().SaveDatasetsFlattenedAsync(true), () => Store().SaveAiToolkitFolderAsync("x"), () => Store().SaveDatasetFolderAsync("x")
+                 })
+        {
+            await save.Should().ThrowAsync<InvalidDataException>();
+        }
+
+        File.ReadAllText(SettingsPath).Should().Be("{ broken");
+    }
+
+    // ---------- the engine and the caption dialog (#117) ----------
+
+    [Fact]
+    public async Task Engine_and_captions_round_trip()
+    {
+        await Store().SaveEngineFolderAsync(@"X:\DiffusionNexusEngine");
+        await Store().SaveCaptionDialogAsync(new CaptionDialogSetting("Describe it.", 40, "watermark, text"));
+
+        var settings = (await Store().LoadAsync()).Settings;
+        settings.EngineFolder.Should().Be(@"X:\DiffusionNexusEngine");
+        settings.CaptionDialog.Should().Be(new CaptionDialogSetting("Describe it.", 40, "watermark, text"));
+
+        await Store().SaveEngineFolderAsync(null);
+        await Store().SaveCaptionDialogAsync(settings.CaptionDialog with { MostWords = null });
+
+        settings = (await Store().LoadAsync()).Settings;
+        settings.EngineFolder.Should().BeNull();
+        settings.CaptionDialog.Should().Be(new CaptionDialogSetting("Describe it.", null, "watermark, text"));
+        JsonNode.Parse(File.ReadAllText(SettingsPath))!.AsObject().ContainsKey("engineFolder").Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData("""{"channel":"Preview"}""")]
+    [InlineData("""{"channel":"Preview","engineFolder":7,"captionDialog":"yes"}""")]
+    [InlineData("""{"channel":"Preview","engineFolder":null,"captionDialog":{"instruction":3,"mostWords":"4","leaveOut":[]}}""")]
+    [InlineData("""{"channel":"Preview","captionDialog":{"mostWords":0}}""")]
+    [InlineData("""{"channel":"Preview","captionDialog":{"instruction":"a","instruction":"b"}}""")]
+    public async Task Engine_and_captions_missing_or_unusable_is_the_default_without_a_reset(string content)
+    {
+        WriteFile(content);
+
+        var load = await Store().LoadAsync();
+
+        (load.Settings.EngineFolder, load.Settings.CaptionDialog, load.WasReset).Should().Be((null, CaptionDialogSetting.Default, false));
+        load.Settings.Channel.Should().Be(UpdateChannel.Preview);
+        CaptionDialogSetting.Default.Should().Be(new CaptionDialogSetting(CaptionStyles.All[0].Instruction, null, ""));
+    }
+
+    // One value nobody can read does not cost the others.
+    [Fact]
+    public async Task CaptionDialog_is_read_part_by_part()
+    {
+        WriteFile("""{"captionDialog":{"instruction":"Describe it.","mostWords":"many","leaveOut":"text"}}""");
+
+        (await Store().LoadAsync()).Settings.CaptionDialog.Should().Be(new CaptionDialogSetting("Describe it.", null, "text"));
+    }
+
+    [Fact]
+    public async Task Engine_and_captions_saves_never_replace_an_unusable_file()
+    {
+        WriteFile("{ broken");
+
+        foreach (var save in new Func<Task>[]
+                 {
+                     () => Store().SaveEngineFolderAsync("x"), () => Store().SaveEngineFolderAsync(null),
+                     () => Store().SaveCaptionDialogAsync(CaptionDialogSetting.Default)
                  })
         {
             await save.Should().ThrowAsync<InvalidDataException>();

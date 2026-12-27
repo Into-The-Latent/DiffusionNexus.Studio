@@ -442,6 +442,19 @@ public sealed class DatasetEditorTests : IDisposable
         Items(1)[2].Caption.Should().Be("new words");
     }
 
+    // Two at once find the same text (#117): comparing and writing are one step, or the second would write over the first.
+    [Fact]
+    public async Task SaveCaptionIfStill_TwoAtOnce_OnlyOneWrites()
+    {
+        Seed();
+        var media = Media("c.png");
+
+        var saved = await Task.WhenAll(Enumerable.Range(0, 20).Select(i => _editor.SaveCaptionIfStillAsync(media, $"text {i}", expected: "")));
+
+        saved.Count(s => s).Should().Be(1);
+        Items(1)[2].Caption.Should().Be($"text {Array.IndexOf(saved, true)}");
+    }
+
     // ---------- review round 1 ----------
 
     // An old dataset gets its "V1" only when the copy is complete: the page still has the old paths after a cancel.

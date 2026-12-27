@@ -304,6 +304,16 @@ public sealed class DatasetEditor(DatasetReader reader, IRecycleBin bin)
             () => Task.FromResult(DatasetCaptions.Save(media.Path, text, expected)), "The caption could not be saved", ct);
     }
 
+    /// <inheritdoc cref="DatasetCaptions.SaveIfStill"/>
+    public Task<bool> SaveCaptionIfStillAsync(DatasetMedia media, string text, string expected, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(media);
+
+        // The same gate as the user's save: comparing and writing are one step.
+        return LockedAsync(Path.GetDirectoryName(media.Path)!,
+            () => Task.FromResult(DatasetCaptions.SaveIfStill(media.Path, text, expected)), "The caption could not be saved", ct);
+    }
+
     /// <summary>The folder of the dataset a version belongs to: what the changes of one dataset wait for.</summary>
     internal static string DatasetFolder(DatasetVersion version) =>
         version.IsDatasetRoot ? version.Folder : Path.GetDirectoryName(version.Folder)!;

@@ -132,4 +132,59 @@ public sealed class DatasetCaptionsTests : IDisposable
 
         File.ReadAllBytes(_caption).Should().Equal(Encoding.UTF8.GetBytes(text + "!"));
     }
+
+    // ---------- only when nobody changed it (#117) ----------
+
+    [Fact]
+    public void SaveIfStill_WritesOverTheExpectedText()
+    {
+        File.WriteAllText(_caption, "one\r\ntwo");
+
+        DatasetCaptions.SaveIfStill(_picture, "mine", expected: "one\ntwo").Should().BeTrue("line ends are no change");
+
+        File.ReadAllText(_caption).Should().Be("mine");
+    }
+
+    [Fact]
+    public void SaveIfStill_NoFileYet_IsAnEmptyCaption()
+    {
+        DatasetCaptions.SaveIfStill(_picture, "mine", expected: "").Should().BeTrue();
+
+        File.ReadAllText(_caption).Should().Be("mine");
+    }
+
+    [Theory]
+    [InlineData("typed meanwhile", "")]
+    [InlineData("typed meanwhile", "what was there")]
+    [InlineData("", "what was there")]
+    public void SaveIfStill_AnotherText_StaysAsItIs(string inFile, string expected)
+    {
+        File.WriteAllText(_caption, inFile);
+        File.SetLastWriteTimeUtc(_caption, new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+
+        DatasetCaptions.SaveIfStill(_picture, "mine", expected).Should().BeFalse();
+
+        File.ReadAllText(_caption).Should().Be(inFile);
+        File.GetLastWriteTimeUtc(_caption).Year.Should().Be(2026);
+        File.GetLastWriteTimeUtc(_caption).Month.Should().Be(1, "it was not even written with the same text");
+    }
+
+    [Fact]
+    public void SaveIfStill_TheFileWasDeleted_StaysAway()
+    {
+        DatasetCaptions.SaveIfStill(_picture, "mine", expected: "what was there").Should().BeFalse();
+
+        File.Exists(_caption).Should().BeFalse();
+    }
+
+    [Fact]
+    public void SaveIfStill_ThePictureIsGone_IsRefused()
+    {
+        File.Delete(_picture);
+
+        var save = () => DatasetCaptions.SaveIfStill(_picture, "mine", expected: "");
+
+        save.Should().Throw<DatasetFileException>();
+        File.Exists(_caption).Should().BeFalse();
+    }
 }
