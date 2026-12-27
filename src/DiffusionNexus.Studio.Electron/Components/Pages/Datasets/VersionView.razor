@@ -2,6 +2,7 @@
 @using DiffusionNexus.Studio.Core.Datasets
 @using DiffusionNexus.Studio.Electron.Components.Pages.LoraViewer
 @using DiffusionNexus.Studio.Electron.Services
+@using DiffusionNexus.Studio.Electron.Services.Comparing
 @using DiffusionNexus.Studio.Electron.Services.Datasets
 @inject DatasetReader Reader
 @inject DatasetEditor Editor
@@ -10,6 +11,8 @@
 @inject DatasetPreviews Previews
 @inject IDesktopShell Desktop
 @inject WindowFocus Focus
+@inject ComparerSession Comparer
+@inject NavigationManager Navigation
 @inject ViewerSessions ViewerSessions
 @inject DockedViewerHost DockedViewer
 @inject IViewerWindowHost ViewerWindows
@@ -38,7 +41,7 @@ else
                 <TrainStep Dataset="Dataset" Version="Version" Items="_items" OnExport="() => _exporting = true" />
                 break;
             default:
-                <ImagesStep Items="_items" Selection="_selection" OnOpen="Open" OnRate="RateAsync" OnDelete="StartDelete" OnMore="OpenMenu"
+                <ImagesStep Items="_items" Selection="_selection" OnOpen="Open" OnRate="RateAsync" OnDelete="StartDelete" OnMore="OpenMenu" OnCompare="SendToComparer"
                             OnAdd="() => StartAdding(null)" OnDropped="StartAdding" IsAdding="_adding is not null" />
                 break;
         }
@@ -115,10 +118,11 @@ else
 
     protected override void OnInitialized()
     {
-        _viewer = new ViewerLink<DatasetPictureItem>(_selection, ViewerSessions, DockedViewer, ViewerWindows, [],
+        _viewer = new ViewerLink<DatasetPictureItem>(_selection, ViewerSessions, DockedViewer, ViewerWindows, Destinations.ToComparer,
             work => InvokeAsync(work), ex => DispatchExceptionAsync(ex), whyGone: _ => null);
         _viewer.Edited += item => _ = InvokeAsync(() => SaveWhatChangedAsync(item));
         _viewer.DeleteRequested += OnViewerDelete;
+        _viewer.SendRequested += OnViewerSend;
         Focus.Returned += OnReturned;
     }
 
@@ -417,8 +421,30 @@ else
     private void OnViewerDelete(DatasetPictureItem item)
     {
         // An undocked viewer is another window: the question is asked here.
-        if (_viewer.Session?.Placement == ViewerPlacement.Undocked) _ = Desktop.FocusMainWindowAsync();
+        ComeToTheFront();
         StartDelete([item]);
+    }
+
+    // An undocked viewer is another window: the question, or the page it leads to, is here.
+    private void ComeToTheFront()
+    {
+        if (_viewer.Session?.Placement == ViewerPlacement.Undocked) _ = Desktop.FocusMainWindowAsync();
+    }
+
+    // ---------- "Send To…" the Image Comparer (#113) ----------
+
+    private void OnViewerSend(Destination destination, DatasetPictureItem item)
+    {
+        ComeToTheFront();
+        SendToComparer([item]);
+    }
+
+    /// <summary>It reads them itself: the page does not wait for it. A dataset's pictures are never blurred, so there is nothing to say about that.</summary>
+    private void SendToComparer(IReadOnlyList<DatasetPictureItem> items)
+    {
+        SentPicture[] pictures = [.. items.Where(i => !i.Media.IsVideo).Select(i => new SentPicture(i.Media, IsUnblurred: false))];
+        _ = Comparer.SendAsync(pictures, items.Count - pictures.Length);
+        Navigation.NavigateTo("image-comparer");
     }
 
     private async Task DeletedAsync((string Message, string? Problem) done)

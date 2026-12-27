@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using DiffusionNexus.Studio.Core.Comparing;
 using DiffusionNexus.Studio.Core.Content;
 using DiffusionNexus.Studio.Core.Gallery;
 using DiffusionNexus.Studio.Core.Library;
@@ -42,6 +43,8 @@ public sealed class JsonStudioSettingsStore(string path, ILogger<JsonStudioSetti
     private const string DownloadsAtOnceKey = "downloadsAtOnce";
     private const string BrowseCivitaiFilterKey = "browseCivitaiFilter";
     private const string GalleryLayoutKey = "galleryLayout";
+    private const string ComparerViewKey = "comparerView";
+    private const string ComparerBarKey = "comparerBar";
     private const string GalleryViewKey = "galleryView";
 
     // Inside galleryView.
@@ -149,7 +152,9 @@ public sealed class JsonStudioSettingsStore(string path, ILogger<JsonStudioSetti
             ReadDownloadsAtOnce(settingsObject),
             ReadBrowseFilter(settingsObject),
             ReadEnum(settingsObject, GalleryLayoutKey, missing: GalleryLayout.Showcase, unusable: GalleryLayout.Showcase),
-            ReadGalleryView(settingsObject));
+            ReadGalleryView(settingsObject),
+            ReadEnum(settingsObject, ComparerViewKey, missing: CompareLayout.Slider, unusable: CompareLayout.Slider),
+            ReadEnum(settingsObject, ComparerBarKey, missing: CompareBar.Shown, unusable: CompareBar.Shown));
         return new SettingsLoad(settings, WasReset: hasChannel && channel is null);
     }
 
@@ -206,6 +211,12 @@ public sealed class JsonStudioSettingsStore(string path, ILogger<JsonStudioSetti
 
     public Task SaveGalleryLayoutAsync(GalleryLayout layout, CancellationToken ct = default) =>
         SaveKeyAsync(GalleryLayoutKey, layout.ToString(), replaceUnusableFile: false, ct);
+
+    public Task SaveComparerViewAsync(CompareLayout layout, CancellationToken ct = default) =>
+        SaveKeyAsync(ComparerViewKey, layout.ToString(), replaceUnusableFile: false, ct);
+
+    public Task SaveComparerBarAsync(CompareBar bar, CancellationToken ct = default) =>
+        SaveKeyAsync(ComparerBarKey, bar.ToString(), replaceUnusableFile: false, ct);
 
     public Task SaveGalleryViewAsync(GalleryViewSetting view, CancellationToken ct = default)
     {

@@ -2,8 +2,9 @@
 @inject IJSRuntime JS
 
 @* Files dropped from Explorer on this part of the page. shell.js finds the paths (only Electron knows them) and marks the
-   area while something is dragged over it; everywhere else in Studio a dropped file is ignored. *@
-<div class="drop-area @Class" data-drop="@Text" @ref="_root">@ChildContent</div>
+   area while something is dragged over it; everywhere else in Studio a dropped file is ignored. With RightText the area has
+   two halves, and what is dropped on the right one is OnRightPaths' (#113). *@
+<div class="drop-area @Class" data-drop="@Text" data-drop-right="@RightText" @ref="_root">@ChildContent</div>
 
 @code {
     [Parameter] public RenderFragment? ChildContent { get; set; }
@@ -13,8 +14,14 @@
     /// <summary>What the area says while files are over it.</summary>
     [Parameter] public string Text { get; set; } = "Drop to add";
 
+    /// <summary>What the right half says; null: the area is one.</summary>
+    [Parameter] public string? RightText { get; set; }
+
     /// <summary>The full paths of the dropped files and folders.</summary>
     [Parameter] public EventCallback<IReadOnlyList<string>> OnPaths { get; set; }
+
+    /// <summary>The same for the right half.</summary>
+    [Parameter] public EventCallback<IReadOnlyList<string>> OnRightPaths { get; set; }
 
     /// <summary>A drop does nothing (e.g. while files are being added).</summary>
     [Parameter] public bool Disabled { get; set; }
@@ -33,15 +40,16 @@
 
     /// <summary>Called by shell.js, for many files in several parts.</summary>
     /// <param name="last">The drop is complete with this part.</param>
+    /// <param name="right">On the right half. All parts of a drop say the same.</param>
     [JSInvokable]
-    public Task Dropped(string[] paths, bool last)
+    public Task Dropped(string[] paths, bool last, bool right = false)
     {
         _parts.AddRange(paths);
         if (!last) return Task.CompletedTask;
 
         string[] all = [.. _parts];
         _parts.Clear();
-        return Disabled || all.Length == 0 ? Task.CompletedTask : OnPaths.InvokeAsync(all);
+        return Disabled || all.Length == 0 ? Task.CompletedTask : (right ? OnRightPaths : OnPaths).InvokeAsync(all);
     }
 
     public async ValueTask DisposeAsync()

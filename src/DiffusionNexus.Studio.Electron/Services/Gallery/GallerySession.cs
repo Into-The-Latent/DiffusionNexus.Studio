@@ -120,7 +120,7 @@ public sealed class GallerySession(
     internal const string SettingsNotReadText = "Studio's settings could not be read.";
 
     /// <summary>The waits before a failed read of an open library is tried again, as Browse Civitai does.</summary>
-    internal static readonly TimeSpan[] RetryWaits = [TimeSpan.FromMilliseconds(250), TimeSpan.FromMilliseconds(500), TimeSpan.FromSeconds(1)];
+    internal static readonly TimeSpan[] RetryWaits = GalleryKnowledgeReader.RetryWaits;
 
     // Nobody here calls it. That it is there is enough (#101): it exists from the first Gallery window on, and finds out by itself which rated
     // pictures are still. What it finds comes back as a change of the library.
@@ -337,7 +337,7 @@ public sealed class GallerySession(
         tagIndex.Changed += OnTagsChanged;
         lock (_gate)
         {
-            _knowledge = KnowledgeWithoutAnAnswer();
+            _knowledge = GalleryKnowledgeReader.WithoutAnAnswer(database);
             if (!_disposed) _midnight = clock.CreateTimer(_ => OnMidnight(), null, LocalMidnight.In(clock), Timeout.InfiniteTimeSpan);
         }
 
@@ -665,6 +665,16 @@ public sealed class GallerySession(
         });
     }
 
+    /// <summary>The user chose to see this very file, though nobody has checked it: where it is sent, it is not blurred again (#113).</summary>
+    internal bool IsUnblurred(GalleryItem item)
+    {
+        ArgumentNullException.ThrowIfNull(item);
+
+        lock (_gate) return IsChosen(item);
+    }
+
+    private bool IsChosen(GalleryItem item) => _chosen.TryGetValue(item.Key, out var chosen) && chosen == Stamp(item.File);
+
     /// <summary>Takes <see cref="Unblur"/> back for these files.</summary>
     public void BlurAgain(IReadOnlyList<GalleryItem> items)
     {
@@ -709,8 +719,7 @@ public sealed class GallerySession(
         if (mode != ContentMode.Sfw) return item.SetBlurred(false);
         if (!_knowledge.IsKnown || item.Verdict.IsNsfw) return false;
 
-        return item.SetBlurred(item.Verdict.Source == GalleryVerdictSource.NotChecked
-            && !(_chosen.TryGetValue(item.Key, out var chosen) && chosen == Stamp(item.File)));
+        return item.SetBlurred(item.Verdict.Source == GalleryVerdictSource.NotChecked && !IsChosen(item));
     }
 
     /// <summary>
@@ -1212,14 +1221,6 @@ public sealed class GallerySession(
         return true;
     }
 
-    private GalleryKnowledgeState KnowledgeWithoutAnAnswer()
-    {
-        var status = database.Status;
-        return status.IsOpening() ? new GalleryKnowledgeState(GalleryKnowledgeStatus.Opening)
-            : status == DatabaseStatus.Ready ? new GalleryKnowledgeState(GalleryKnowledgeStatus.NotRead)
-            : new GalleryKnowledgeState(GalleryKnowledgeStatus.Unavailable, database.Error);
-    }
-
     // On any thread: the library's status, its ratings or its marks changed.
     private void AskTheLibrary()
     {
@@ -1266,42 +1267,16 @@ public sealed class GallerySession(
         }
     }
 
-    /// <summary>
-    /// What the library knows now. A failed read of an open one is tried again by itself: no event would ever ask again. What was
-    /// known stands meanwhile. Never throws.
-    /// </summary>
+    /// <summary>What the library knows now (<see cref="GalleryKnowledgeReader"/>). What was known stands meanwhile. Never throws.</summary>
     /// <returns><c>Read</c>: which read of the library this is the answer of, counted from 1 as they start.</returns>
     private async Task<(GalleryKnowledgeState State, GalleryKnowledge? Known, int Read)> AnswerAsync()
     {
-        for (var attempt = 0; ; attempt++)
+        var read = 0;
+        var (state, known) = await GalleryKnowledgeReader.AskAsync(marks, database, () =>
         {
-            var without = KnowledgeWithoutAnAnswer();
-            if (without.Status != GalleryKnowledgeStatus.NotRead) return (without, null, 0);
-
-            int read;
             lock (_gate) read = ++_readsStarted;
-            try
-            {
-                return (new GalleryKnowledgeState(GalleryKnowledgeStatus.Known), await marks.GetAsync(_life.Token), read);
-            }
-            catch (Exception ex) when (attempt >= RetryWaits.Length || _life.IsCancellationRequested)
-            {
-                return (new GalleryKnowledgeState(GalleryKnowledgeStatus.Unreadable, ex.GetBaseException().Message), null, 0);
-            }
-            catch (Exception)
-            {
-                // Tried again below.
-            }
-
-            try
-            {
-                await RetryWait(RetryWaits[attempt], _life.Token);
-            }
-            catch (OperationCanceledException)
-            {
-                // The window went: the next try ends it.
-            }
-        }
+        }, (wait, ct) => RetryWait(wait, ct), _life.Token);
+        return (state, known, read);
     }
 
     private IReadOnlyList<GalleryItem> ItemsOf(GalleryListState state, ContentMode mode)

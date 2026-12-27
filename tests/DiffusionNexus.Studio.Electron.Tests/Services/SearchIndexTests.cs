@@ -219,6 +219,7 @@ public class SearchIndexTests
     [InlineData(SearchKind.Loras, "LoRAs", "LoRAs")]
     [InlineData(SearchKind.Recipes, "Recipes", "recipes")]
     [InlineData(SearchKind.Gallery, "Gallery", "files")]
+    [InlineData(SearchKind.Comparer, "Pairs", "pairs")]
     public void Every_kind_has_its_words(SearchKind kind, string heading, string noun)
     {
         SearchKinds.Heading(kind).Should().Be(heading);

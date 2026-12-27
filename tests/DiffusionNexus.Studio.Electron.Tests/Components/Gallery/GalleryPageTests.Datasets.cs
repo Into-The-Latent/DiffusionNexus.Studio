@@ -229,7 +229,7 @@ public partial class GalleryPageTests
     private static void SendToDataset(IRenderedComponent<ImageViewer> viewer)
     {
         Do(viewer, () => viewer.Find(".viewer-bar .dest-btn").Click());
-        viewer.FindAll(".viewer-bar .dest-item").Select(i => i.TextContent).Should().Equal("Dataset");
+        viewer.FindAll(".viewer-bar .dest-item").Select(i => i.TextContent).Should().Equal("Dataset", "Comparer");
         Do(viewer, () => viewer.Find(".viewer-bar .dest-item").Click());
     }
 

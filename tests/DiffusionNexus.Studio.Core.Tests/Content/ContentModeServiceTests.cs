@@ -182,6 +182,9 @@ public class ContentModeServiceTests : IDisposable
         public Task SaveLoraViewerBaseModelsAsync(IReadOnlyList<string> baseModels, CancellationToken ct = default) => Task.CompletedTask;
         public Task SaveLoraViewerSortAsync(LoraSort sort, CancellationToken ct = default) => Task.CompletedTask;
 
+        public Task SaveComparerViewAsync(DiffusionNexus.Studio.Core.Comparing.CompareLayout layout, CancellationToken ct = default) => Task.CompletedTask;
+        public Task SaveComparerBarAsync(DiffusionNexus.Studio.Core.Comparing.CompareBar bar, CancellationToken ct = default) => Task.CompletedTask;
+
         public Task SaveGalleryLayoutAsync(GalleryLayout layout, CancellationToken ct = default) => Task.CompletedTask;
         public Task SaveGalleryViewAsync(GalleryViewSetting view, CancellationToken ct = default) => Task.CompletedTask;
         public Task SaveBrowseCivitaiFilterAsync(BrowseFilterSetting filter, CancellationToken ct = default) => Task.CompletedTask;

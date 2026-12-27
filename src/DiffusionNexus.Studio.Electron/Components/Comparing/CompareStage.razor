@@ -1,0 +1,246 @@
+@implements IAsyncDisposable
+@using DiffusionNexus.Studio.Core.Comparing
+@inject IJSRuntime JS
+
+@* Two pictures over each other or side by side, with the slider, the fit and the zoom (#113). It knows two pictures and nothing of where they come from.
+   A pair is a layer: the next one is drawn unseen beside the old one, and takes its place once both of its pictures are loaded, names included.
+   What stands where is shell.js' work (compareStage): it writes the styles, and the number into .cmp-zoom, and C# writes neither. *@
+<div class="cmp" @ref="_root" data-keep="@KeepAs">
+    <div class="cmp-stage" data-fit="@FitValue(Fit)">
+        @foreach (var layer in Layers)
+        {
+            <div class="cmp-layer @(ReferenceEquals(layer, _shown) ? "shown" : "waiting")" @key="layer" data-view="@(layer.IsPair && Layout == CompareLayout.Slider ? "slider" : "side")"
+                 data-blurred="@layer.IsBlurred">
+                @foreach (var side in layer.Sides)
+                {
+                    <div class="cmp-half @side.Class">
+                        @if (side.IsFailed)
+                        {
+                            <p class="cmp-failed">@ViewerWords.CannotBeShown</p>
+                        }
+                        else
+                        {
+                            <img class="@(layer.IsBlurred ? "cmp-blur" : null)" src="@side.Picture.Url" alt="@side.Picture.Name" draggable="false" decoding="sync"
+                                 @onload="() => Ended(layer, side, isFailed: false)" @onerror="() => Ended(layer, side, isFailed: true)" />
+                        }
+                    </div>
+                }
+                @if (layer.IsPair && Layout == CompareLayout.Slider)
+                {
+                    <div class="cmp-line"></div>
+                }
+                else
+                {
+                    <div class="cmp-split"></div>
+                }
+                @foreach (var side in layer.Sides)
+                {
+                    <div class="cmp-label @side.Class">
+                        <small><i>@side.Title</i> · @side.Picture.Place</small>
+                        <b title="@side.Picture.Name">@side.Picture.Name</b>
+                        @if (side.Picture.Size is { } size)
+                        {
+                            <small>@size.Width × @size.Height</small>
+                        }
+                    </div>
+                }
+                @if (StagePicture.HaveDifferentProportions(layer.Before?.Picture, layer.After?.Picture))
+                {
+                    <p class="cmp-proportions">Different proportions: the smaller picture is centred in the larger one.</p>
+                }
+                @if (layer.IsBlurred)
+                {
+                    <div class="cmp-cover">
+                        <p>@ViewerWords.WhyBlurred(isVideo: false)</p>
+                        <button type="button" class="cmp-button cmp-show" @onclick="OnUnblur">Show</button>
+                    </div>
+                }
+            </div>
+        }
+        @if (_waiting is not null)
+        {
+            @* Seen only when it takes long. *@
+            <p class="cmp-loading" @key="(_waiting, true)">Loading…</p>
+        }
+        @if (Before is null || After is null)
+        {
+            <div class="cmp-rest @(Before is not null ? "after" : After is not null ? "before" : null)">@ChildContent</div>
+        }
+        @if (!IsBlurred && RendererInfo.IsInteractive)
+        {
+            @foreach (var address in Ahead.Distinct())
+            {
+                <img class="cmp-ahead" @key="address" src="@address" alt="" hidden />
+            }
+        }
+    </div>
+    @if (Start is not null || End is not null || Before is not null || After is not null)
+    {
+        <div class="cmp-tools">
+            <div class="cmp-tools-start">@Start</div>
+            <div class="cmp-tools-zoom">
+                <div class="seg cmp-fit">
+                    @foreach (var (value, text, title) in Fits)
+                    {
+                        <button type="button" class="@(Fit == value ? "on" : null)" title="@title" disabled="@HasNoZoom" @onclick="() => FitChanged.InvokeAsync(value)">@text</button>
+                    }
+                </div>
+                <span class="cmp-zoom" title="Of the larger picture's own pixels"></span>
+                <button type="button" class="cmp-button cmp-reset" title="The whole picture, no zoom, the slider in the middle (0)" disabled="@HasNoZoom" @onclick="ResetAsync">Reset</button>
+            </div>
+            <div class="cmp-tools-end">@End</div>
+        </div>
+    }
+</div>
+
+@code {
+    private static readonly (CompareFit Value, string Text, string Title)[] Fits =
+    [
+        (CompareFit.Fit, "Fit", "The whole picture"),
+        (CompareFit.Fill, "Fill", "No empty space: edges are cut off"),
+        (CompareFit.One, "1:1", "One pixel of the larger picture is one pixel of the screen"),
+    ];
+
+    [Parameter] public StagePicture? Before { get; set; }
+
+    [Parameter] public StagePicture? After { get; set; }
+
+    [Parameter] public CompareLayout Layout { get; set; }
+
+    [Parameter] public CompareFit Fit { get; set; }
+
+    [Parameter] public EventCallback<CompareFit> FitChanged { get; set; }
+
+    /// <summary>SFW mode, and nobody has checked the two: both are blurred, and there is no zoom.</summary>
+    [Parameter] public bool IsBlurred { get; set; }
+
+    /// <summary>The user wants to see the two all the same.</summary>
+    [Parameter] public EventCallback OnUnblur { get; set; }
+
+    /// <summary>A key for whoever knows the pairs: "ArrowLeft", "ArrowRight", "Home", "End", "x".</summary>
+    [Parameter] public EventCallback<string> OnKey { get; set; }
+
+    /// <summary>Addresses that are likely to come next.</summary>
+    [Parameter] public IReadOnlyList<string> Ahead { get; set; } = [];
+
+    /// <summary>Under this name the window remembers zoom, place and slider, also while no stage is there.</summary>
+    [Parameter] public string? KeepAs { get; set; }
+
+    /// <summary>What the stage says where a picture is missing.</summary>
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+
+    /// <summary>In the tools row, before the fit and the zoom.</summary>
+    [Parameter] public RenderFragment? Start { get; set; }
+
+    [Parameter] public RenderFragment? End { get; set; }
+
+    /// <summary>One picture of a layer.</summary>
+    private sealed class Side(string title, StagePicture picture)
+    {
+        public string Title => title;
+        public string Class { get; } = title.ToLowerInvariant();
+        public StagePicture Picture { get; set; } = picture;
+        public bool IsDone { get; set; }
+        public bool IsFailed { get; set; }
+    }
+
+    /// <summary>What is on the stage together.</summary>
+    private sealed class Layer(StagePicture? before, StagePicture? after)
+    {
+        public Side? Before { get; } = before is null ? null : new Side("Before", before);
+        public Side? After { get; } = after is null ? null : new Side("After", after);
+        public bool IsBlurred { get; set; }
+        public bool IsPair => Before is not null && After is not null;
+        public bool IsDone => Before?.IsDone != false && After?.IsDone != false;
+        public IEnumerable<Side> Sides => ((Side?[])[Before, After]).OfType<Side>();
+
+        public bool IsOf(StagePicture? before, StagePicture? after) => Before?.Picture.Url == before?.Url && After?.Picture.Url == after?.Url;
+
+        /// <summary>The same two, with what is known of them now.</summary>
+        public void Take(StagePicture? before, StagePicture? after, bool isBlurred)
+        {
+            if (Before is not null && before is not null) Before.Picture = before;
+            if (After is not null && after is not null) After.Picture = after;
+            IsBlurred = isBlurred;
+        }
+    }
+
+    private Layer? _shown;
+    private Layer? _waiting;
+    private ElementReference _root;
+    private DotNetObjectReference<CompareStage>? _self;
+
+    // The new one after the old one: it lies above it when it is shown.
+    private IEnumerable<Layer> Layers => ((Layer?[])[_shown, _waiting]).OfType<Layer>();
+
+    private bool HasNoZoom => IsBlurred || (Before is null && After is null);
+
+    private static string FitValue(CompareFit fit) => fit switch
+    {
+        CompareFit.Fill => "fill",
+        CompareFit.One => "one",
+        _ => "fit"
+    };
+
+    protected override void OnParametersSet()
+    {
+        if (!RendererInfo.IsInteractive || (Before is null && After is null))
+        {
+            (_shown, _waiting) = (null, null);
+            return;
+        }
+
+        if (_shown?.IsOf(Before, After) == true) _waiting = null;
+        else if (_waiting?.IsOf(Before, After) != true) _waiting = new Layer(Before, After);
+        (_waiting ?? _shown)!.Take(Before, After, IsBlurred);
+    }
+
+    // Loaded, or it never will be: both count, or a broken file would keep the other one from the stage.
+    private void Ended(Layer layer, Side side, bool isFailed)
+    {
+        (side.IsDone, side.IsFailed) = (true, isFailed);
+        if (ReferenceEquals(layer, _waiting) && layer.IsDone) (_shown, _waiting) = (layer, null);
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            _self = DotNetObjectReference.Create(this);
+            await JS.InvokeVoidAsync("dnShell.compareStage", _root, _self);
+        }
+    }
+
+    /// <summary>
+    /// What the window remembers under this name (<see cref="KeepAs"/>) starts anew: for the owner of the stage, when what was zoomed is gone. By the name,
+    /// not by a stage: the one that is there by then may be another one.
+    /// </summary>
+    public static ValueTask ForgetAsync(IJSRuntime js, string keepAs) => js.InvokeVoidAsync("dnShell.compareForget", keepAs);
+
+    /// <summary>Called by shell.js, which hears the keys wherever the focus is on the page. The zoom's keys and Space stay there.</summary>
+    [JSInvokable]
+    public Task Key(string key) => key == "0" ? FitChanged.InvokeAsync(CompareFit.Fit) : OnKey.InvokeAsync(key);
+
+    private async Task ResetAsync()
+    {
+        await JS.InvokeVoidAsync("dnShell.compareReset", _root);
+        await FitChanged.InvokeAsync(CompareFit.Fit);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        // Prerendered only: there is no browser side to let go of.
+        if (_self is null) return;
+
+        try
+        {
+            await JS.InvokeVoidAsync("dnShell.uncompareStage", _root);
+        }
+        catch (Exception ex) when (ex is JSDisconnectedException or TaskCanceledException)
+        {
+            // The window is closing, or its page was reloaded and nobody answers any more; the listeners go with the page.
+        }
+
+        _self.Dispose();
+    }
+}

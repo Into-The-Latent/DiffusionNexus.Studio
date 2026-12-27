@@ -95,6 +95,8 @@ public partial class GalleryPageTests : BunitContext
         Services.AddSingleton<DatasetEditor>();
         Services.AddSingleton(sp => new DatasetImport(sp.GetRequiredService<DatasetEditor>(), _fixture.PathOf("import")));
         Services.AddSingleton<IDatasetList, DatasetList>();
+        // For "Send To…" (#113).
+        Services.AddScoped<Electron.Services.Comparing.ComparerSession>();
         SetRendererInfo(new RendererInfo("Server", isInteractive: true));
     }
 
@@ -2759,7 +2761,7 @@ public partial class GalleryPageTests : BunitContext
     // ---------- the viewer ----------
 
     [Fact]
-    public async Task ADoubleClick_OpensTheViewer_WithTheFile_AndOnlyADatasetToSendItTo()
+    public async Task ADoubleClick_OpensTheViewer_WithTheFile_AndWhereItCanBeSent()
     {
         _fixture.Picture("a.png", minutes: 1, width: 10, height: 20);
         _fixture.Picture("b.png", minutes: 2, width: 30, height: 10);
@@ -2774,7 +2776,7 @@ public partial class GalleryPageTests : BunitContext
         var viewer = Render<ImageViewer>(p => p.Add(v => v.Session, session));
         var style = viewer.Find(".viewer-pic").GetAttribute("style");
         style.Should().Contain("aspect-ratio:3;", "its proportions were read before the viewer opened").And.Contain("?size=full");
-        viewer.FindAll(".dest-btn").Should().ContainSingle().Which.TextContent.Should().Be("Send To… ▾", "a dataset (#80) is the one place");
+        viewer.FindAll(".dest-btn").Should().ContainSingle().Which.TextContent.Should().Be("Send To… ▾", "to a dataset (#80) and to the comparer (#113)");
         viewer.FindAll(".viewer-delete").Should().HaveCount(1);
 
         // The neighbour's proportions are there for the next step, and the grid follows.

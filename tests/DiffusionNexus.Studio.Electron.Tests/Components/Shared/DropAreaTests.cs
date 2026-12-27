@@ -50,6 +50,26 @@ public class DropAreaTests : BunitContext
         _dropped.Should().BeEmpty();
     }
 
+    // #113: the Image Comparer takes one half as Before and the other as After.
+    [Fact]
+    public async Task Dropped_OnAnAreaOfTwoHalves_GoesToTheHalf()
+    {
+        JSInterop.Mode = JSRuntimeMode.Loose;
+        var right = new List<IReadOnlyList<string>>();
+        var area = Render<DropArea>(p => p
+            .Add(d => d.Text, "Use as Before").Add(d => d.RightText, "Use as After")
+            .Add(d => d.OnPaths, (IReadOnlyList<string> paths) => _dropped.Add(paths))
+            .Add(d => d.OnRightPaths, (IReadOnlyList<string> paths) => right.Add(paths)));
+        area.Find(".drop-area").GetAttribute("data-drop-right").Should().Be("Use as After");
+
+        await area.InvokeAsync(() => area.Instance.Dropped([@"X:\a.png"], last: false, right: true));
+        await area.InvokeAsync(() => area.Instance.Dropped([@"X:\b.png"], last: true, right: true));
+        await area.InvokeAsync(() => area.Instance.Dropped([@"X:\c.png"], last: true));
+
+        right.Should().ContainSingle().Which.Should().Equal(@"X:\a.png", @"X:\b.png");
+        _dropped.Should().ContainSingle().Which.Should().Equal(@"X:\c.png");
+    }
+
     [Fact]
     public async Task Dispose_LetsGoOfTheElement()
     {

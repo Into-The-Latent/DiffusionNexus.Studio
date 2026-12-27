@@ -129,8 +129,7 @@ public class SelectionBarTests : BunitContext
     {
         var one = RenderMenu(1);
         one.Find("button.dest-btn").Click();
-        Item(one, "Comparer").HasAttribute("disabled").Should().BeTrue();
-        Item(one, "Comparer").GetAttribute("title").Should().Be("Needs at least 2 images");
+        Item(one, "Comparer").HasAttribute("disabled").Should().BeFalse("it looks for the other picture itself (#113)");
         Item(one, "Image Editor").HasAttribute("disabled").Should().BeFalse();
 
         var two = RenderMenu(2);
@@ -222,7 +221,8 @@ public class SelectionBarTests : BunitContext
         Destinations.MarkAs.Select(d => d.Label).Should().Equal("NSFW", "Safe", "As the tagger says");
         Destinations.SendTo.Select(d => d.Label).Should().Equal("Image Editor", "Comparer", "Batch Upscale", "Batch Crop", "Captioning");
         Destinations.ImageEditor.Should().Be(new Destination("image-editor", "Image Editor", 1, 1));
-        Destinations.Comparer.MinItems.Should().Be(2);
+        Destinations.Comparer.Should().Be(new Destination("comparer", "Comparer"));
+        Destinations.ToComparer.Should().Equal(Destinations.Comparer);
     }
 
     // Review round 1 of #12: an emptied selection closes the menu; it never reopens by itself.

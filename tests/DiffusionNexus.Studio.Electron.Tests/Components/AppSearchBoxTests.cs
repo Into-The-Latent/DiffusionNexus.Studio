@@ -149,6 +149,7 @@ public class AppSearchBoxTests : BunitContext
     [InlineData(SearchKind.Loras, "Search LoRAs…")]
     [InlineData(SearchKind.Datasets, "Search datasets…")]
     [InlineData(SearchKind.Recipes, "Search recipes, or paste a link…")]
+    [InlineData(SearchKind.Comparer, "Search these pictures…")]
     public async Task ThePlaceholder_NamesWhatTypingNarrows(SearchKind? kind, string expected)
     {
         var cut = RenderBox(withList: false);

@@ -1,0 +1,123 @@
+@using DiffusionNexus.Studio.Core.Content
+@using DiffusionNexus.Studio.Core.Datasets
+@using DiffusionNexus.Studio.Electron.Components.Pages.LoraViewer
+@using DiffusionNexus.Studio.Electron.Services.Comparing
+@using DiffusionNexus.Studio.Electron.Services.Datasets
+@inject ComparerSession Session
+
+@* Where one side's pictures come from (#113): a dataset and its version, or a folder. A folder, and pictures that were dropped or sent, stand as the first
+   entry of the datasets' list. What SFW mode hides is counted there and never named. *@
+<div class="cmp-side @Title.ToLowerInvariant()">
+    <b>@Title</b>
+    @{
+        var offered = ContentRules.Filter(Datasets.Datasets ?? [], d => d.IsNsfw, Mode);
+        var chosen = _choosing is { Version: null } choosing ? choosing.Dataset : Open?.Dataset;
+        var first = FirstEntry(offered.Items);
+    }
+    <select class="cmp-dataset" aria-label="@($"{Title}: dataset")" title="@FolderPath" disabled="@(offered.Items.Count == 0)"
+            @bind:get="@(first is null ? chosen : "")" @bind:set="name => ChooseAsync(name, null)">
+        @if (first is not null)
+        {
+            <option value="">@first</option>
+        }
+        @foreach (var dataset in offered.Items)
+        {
+            <option @key="dataset.Name" value="@dataset.Name">@dataset.Name</option>
+        }
+        @if (offered.HiddenCount > 0)
+        {
+            <option disabled>@HiddenText(offered.HiddenCount)</option>
+        }
+    </select>
+    @if (Open is { } open && Find(offered.Items, open.Dataset) is { } current)
+    {
+        var versions = ContentRules.Filter(current.Versions.Reverse(), v => v.IsNsfw, Mode);
+        <select class="cmp-version" aria-label="@($"{Title}: version")" @bind:get="@(Text(_choosing?.Version ?? open.Version))" @bind:set="number => ChooseAsync(open.Dataset, number)">
+            @foreach (var version in versions.Items)
+            {
+                <option @key="version.Number" value="@Text(version.Number)" disabled="@(version.Pictures == 0 && version.Number != open.Version)">V@(Text(version.Number)) · @ComparerWords.Pictures(version.Pictures)</option>
+            }
+            @if (versions.HiddenCount > 0)
+            {
+                <option disabled>@HiddenText(versions.HiddenCount)</option>
+            }
+        </select>
+    }
+    <button type="button" class="cmp-button" title="Take the pictures of a folder on your disk. Its sub-folders are not read." @onclick="OnFolder">Folder…</button>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public ComparerSide Side { get; set; }
+
+    /// <summary>What is open on this side; null for nothing.</summary>
+    [Parameter, EditorRequired] public ComparerOpened? Opened { get; set; }
+
+    [Parameter, EditorRequired] public DatasetListState Datasets { get; set; } = default!;
+
+    [Parameter, EditorRequired] public ContentMode Mode { get; set; }
+
+    /// <summary>The user wants to choose a folder.</summary>
+    [Parameter] public EventCallback OnFolder { get; set; }
+
+    private sealed record Choice(string Dataset, int? Version);
+
+    // What is being read. The lists show it meanwhile; when it is refused they go back to what is open.
+    private Choice? _choosing;
+    private ComparerOpened? _openedBefore;
+
+    private string Title => Side == ComparerSide.Before ? "Before" : "After";
+
+    private DatasetSource? Open => Opened is { IsHidden: false, Source: DatasetSource source } ? source : null;
+
+    private string? FolderPath => Opened is { IsHidden: false, Source: FolderSource source } ? source.Folder : null;
+
+    protected override void OnParametersSet()
+    {
+        // Something else was opened, or the comparer was cleared, while a choice was still being read.
+        if (_openedBefore == Opened) return;
+
+        (_openedBefore, _choosing) = (Opened, null);
+    }
+
+    /// <summary>What stands in the list of datasets while none of them is open; null when one is.</summary>
+    private string? FirstEntry(IReadOnlyList<Dataset> offered)
+    {
+        if (_choosing is { Version: null }) return null;
+        return Opened switch
+        {
+            null when !Datasets.IsKnown => "Reading the datasets…",
+            null when Datasets.Datasets is not { Count: > 0 } => "No datasets",
+            null => "Choose a dataset…",
+            { IsHidden: true } => "Hidden by SFW mode",
+            { Source: FolderSource source } => $"Folder: {NameOf(source.Folder)}",
+            // Its folder is gone, or cannot be read right now.
+            { Source: DatasetSource source } => Find(offered, source.Dataset) is null ? $"{source.Dataset} V{Text(source.Version)}" : null,
+            _ => ComparerWords.Pictures(Opened.Pictures)
+        };
+    }
+
+    private async Task ChooseAsync(string? dataset, string? version)
+    {
+        if (string.IsNullOrEmpty(dataset)) return;
+
+        int? number = int.TryParse(version, System.Globalization.CultureInfo.InvariantCulture, out var parsed) ? parsed : null;
+        var choice = _choosing = new Choice(dataset, number);
+        try
+        {
+            await Session.ChooseDatasetAsync(Side, dataset, number);
+        }
+        finally
+        {
+            if (ReferenceEquals(choice, _choosing)) _choosing = null;
+        }
+    }
+
+    private static Dataset? Find(IReadOnlyList<Dataset> datasets, string name) => datasets.FirstOrDefault(d => string.Equals(d.Name, name, StringComparison.OrdinalIgnoreCase));
+
+    // A drive has no name of its own.
+    private static string NameOf(string folder) => System.IO.Path.GetFileName(System.IO.Path.TrimEndingDirectorySeparator(folder)) is { Length: > 0 } name ? name : folder;
+
+    private static string HiddenText(int count) => $"{LibraryText.Number(count)} hidden by SFW mode";
+
+    private static string Text(int number) => number.ToString(System.Globalization.CultureInfo.InvariantCulture);
+}

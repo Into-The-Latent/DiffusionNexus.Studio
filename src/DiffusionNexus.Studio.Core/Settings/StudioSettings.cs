@@ -1,4 +1,5 @@
 using System.Text;
+using DiffusionNexus.Studio.Core.Comparing;
 using DiffusionNexus.Studio.Core.Content;
 using DiffusionNexus.Studio.Core.Gallery;
 using DiffusionNexus.Studio.Core.Library;
@@ -23,6 +24,8 @@ namespace DiffusionNexus.Studio.Core.Settings;
 /// <param name="BrowseCivitaiFilter">Browse Civitai's saved filter (#44). Missing or unusable: null, no saved filter.</param>
 /// <param name="GalleryLayout">How the Gallery lays its tiles out (#74). Missing or unusable: Showcase.</param>
 /// <param name="GalleryView">What the Gallery's toolbar was left at (#76). Null here means the first start's: the property is never null.</param>
+/// <param name="ComparerView">How the Image Comparer shows a pair (#113). Missing or unusable: Slider.</param>
+/// <param name="ComparerBar">What the Image Comparer's bar of pictures does (#113). Missing or unusable: Shown.</param>
 public sealed record StudioSettings(
     UpdateChannel Channel,
     bool SidebarCollapsed = false,
@@ -40,7 +43,9 @@ public sealed record StudioSettings(
     int DownloadsAtOnce = StudioSettings.DefaultDownloadsAtOnce,
     BrowseFilterSetting? BrowseCivitaiFilter = null,
     GalleryLayout GalleryLayout = GalleryLayout.Showcase,
-    GalleryViewSetting? GalleryView = null)
+    GalleryViewSetting? GalleryView = null,
+    CompareLayout ComparerView = CompareLayout.Slider,
+    CompareBar ComparerBar = CompareBar.Shown)
 {
     /// <summary>Two downloads at a time unless the user picks another number (owner decision, 2026-12-18).</summary>
     public const int DefaultDownloadsAtOnce = 2;
@@ -175,6 +180,12 @@ public interface IStudioSettingsStore
 
     /// <summary>Sets the Gallery's layout (#74). Throws InvalidDataException for a file that is there but unusable.</summary>
     Task SaveGalleryLayoutAsync(GalleryLayout layout, CancellationToken ct = default);
+
+    /// <summary>Sets how the Image Comparer shows a pair (#113). Throws InvalidDataException for a file that is there but unusable.</summary>
+    Task SaveComparerViewAsync(CompareLayout layout, CancellationToken ct = default);
+
+    /// <summary>Sets what the Image Comparer's bar of pictures does (#113). Throws InvalidDataException for a file that is there but unusable.</summary>
+    Task SaveComparerBarAsync(CompareBar bar, CancellationToken ct = default);
 
     /// <summary>
     /// Sets everything the Gallery's toolbar holds, in one key (#76). Throws InvalidDataException for a file that is there but
