@@ -260,7 +260,7 @@ internal sealed class EngineInstaller(
         {
             await ComfyJobs.RunAsync(client, CaptionJob.Unload(), clock, ct).ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             _log.Debug("The caption model could not be unloaded.", ex.Message);
         }

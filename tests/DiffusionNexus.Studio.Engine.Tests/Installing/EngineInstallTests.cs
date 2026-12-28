@@ -234,6 +234,15 @@ public sealed class EngineInstallTests : IDisposable
         _bench.Process.Works.Should().Be(0);
     }
 
+    // A request that got no answer in time ends as a cancel, although nobody cancelled anything. The caption was right all the same.
+    [Fact]
+    public async Task A_model_that_does_not_leave_the_card_in_time_does_not_spoil_the_installation()
+    {
+        _bench.Process.Comfy.Answer = (_, workflow) => IsUnload(workflow) ? throw new TaskCanceledException("HttpClient.Timeout") : new ComfyAnswer("A red house.", null);
+
+        (await _bench.InstalledAsync()).Stage.Should().Be(EngineStage.Ready);
+    }
+
     [Theory]
     [InlineData(InstallationStep.CloneMainRepository, 2)]
     [InlineData(InstallationStep.InstallTorch, 4)]
