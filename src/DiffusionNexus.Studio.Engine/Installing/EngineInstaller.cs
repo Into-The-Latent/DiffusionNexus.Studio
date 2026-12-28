@@ -24,6 +24,8 @@ internal sealed class EngineInstaller(
     internal const string NotRemovedText = "What the last try left could not be removed. Another program may use it; the Console says which file.";
     internal const string NoCaptionText = "The engine is there, but its test caption did not work. The Console says why.";
 
+    internal const string NotWrittenText = "The engine is there, but Studio could not write into its folder. The Console says why.";
+
     private const string TestInstruction = "Describe this picture in one sentence.";
 
     /// <summary>What each step is called, on the page and in the log.</summary>
@@ -88,10 +90,11 @@ internal sealed class EngineInstaller(
             await process.StopAsync(StopReason.NotGood).ConfigureAwait(false);
             TryWrite(run, run.Note with
             {
-                End = NoteEnd.Failed, Reason = run.Full is { } full ? SentenceOf(full) : problem?.Message ?? SentenceOf(run.Note.Step),
+                End = NoteEnd.Failed,
+                Reason = run.Full is { } full ? SentenceOf(full) : problem?.Message ?? (run.IsTried ? NotWrittenText : SentenceOf(run.Note.Step)),
 
                 // On a full card it says nothing about the parts, and new ones would not help.
-                FailedTests = run.Note.FailedTests + (run.HasBegun(7) && run.Full is null ? 1 : 0),
+                FailedTests = run.Note.FailedTests + (run.IsTrying && run.Full is null ? 1 : 0),
             });
 
             all ??= _log.Step("Installing the engine", folder, clock, LogLevel.Information);
@@ -233,28 +236,21 @@ internal sealed class EngineInstaller(
     private async Task TryOutAsync(Run run, ModelFiles files, CancellationToken ct)
     {
         run.Begin(7);
-
-        // It is tried all the same: a card that is always this full would never get an engine.
-        if (check.LastCard?.Card is { } card && await memory.TooFullAsync(card, files, _log, ct).ConfigureAwait(false) is { } full) run.IsFull(full);
-
         using var work = process.Work();
         var client = await process.NeedAsync(ct).ConfigureAwait(false);
-        ComfyAnswer answer;
-        try
-        {
-            var seed = (uint)Random.Shared.NextInt64(1L << 32);
-            answer = CaptionJob.Judge(await ComfyJobs.RunAsync(client, CaptionJob.Describe(CaptionJob.TestPicture, TestInstruction, seed, files), clock, ct).ConfigureAwait(false));
-        }
-        finally
-        {
-            // The card's memory back, whatever came of it. When the engine is stopped next, it is free anyway.
-            if (!ct.IsCancellationRequested) await UnloadAsync(client, ct).ConfigureAwait(false);
-        }
+
+        // It is tried all the same: a card that is always this full would never get an engine. Asked only now: an engine that does not start has other reasons.
+        if (check.LastCard?.Card is { } card && await memory.TooFullAsync(card, files, _log, ct).ConfigureAwait(false) is { } full) run.IsFull(full);
+
+        var seed = (uint)Random.Shared.NextInt64(1L << 32);
+        var answer = CaptionJob.Judge(await ComfyJobs.RunAsync(client, CaptionJob.Describe(CaptionJob.TestPicture, TestInstruction, seed, files), clock, ct).ConfigureAwait(false));
 
         // "…" is a text as well, and no caption.
         if (answer.Text is not { } text || !text.Any(char.IsLetter))
             throw new EngineProblemException(NoCaptionText, string.Join('\n', new[] { answer.Error ?? answer.Text, process.LastLines }.OfType<string>()));
 
+        // The card's memory back. After a failure the engine is stopped, and with a model that hangs this would wait for five minutes more.
+        await UnloadAsync(client, ct).ConfigureAwait(false);
         run.End($"a test caption of {LogText.Count(CaptionText.Words(text), "word", "words")}", text);
     }
 
@@ -292,7 +288,7 @@ internal sealed class EngineInstaller(
             next.Write(Folder);
         }
 
-        /// <summary>The card had too little room for the test caption.</summary>
+        /// <summary>The card has too little room for the test caption that is under way.</summary>
         public CardIsFull? Full { get; private set; }
 
         public void IsFull(CardIsFull full)
@@ -301,8 +297,11 @@ internal sealed class EngineInstaller(
             Report(0, 0);
         }
 
-        /// <summary>In this run; the note may name a step of an earlier one.</summary>
-        public bool HasBegun(int step) => _step == step;
+        /// <summary>The last step is under way in this run; the note may name a step of an earlier one.</summary>
+        public bool IsTrying => _step == InstallState.Steps && Log is not null;
+
+        /// <summary>The test caption was right.</summary>
+        public bool IsTried => _step == InstallState.Steps && Log is null;
 
         public void Begin(int step)
         {
@@ -317,7 +316,7 @@ internal sealed class EngineInstaller(
         {
             _took[Note.Step - 1] = clock.GetElapsedTime(_began);
             Log?.Done(result, detail);
-            Log = null;
+            (Log, Full) = (null, null);
         }
 
         /// <summary>Of the caption model.</summary>

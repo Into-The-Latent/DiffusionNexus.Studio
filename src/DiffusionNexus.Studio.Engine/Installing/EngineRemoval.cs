@@ -10,7 +10,8 @@ namespace DiffusionNexus.Studio.Engine.Installing;
 
 /// <summary>
 /// Deletes an engine's folder. Only one with Studio's note in it, and never a drive. It is renamed first: Windows refuses that when a program has a file in
-/// it open, and then nothing is deleted at all.
+/// it open or works in it, and then nothing is deleted at all. A program that only runs from it (its python.exe, from a folder elsewhere) does not keep
+/// Windows from renaming: its files stay, and the page says so.
 /// </summary>
 internal sealed partial class EngineRemoval(IEngineSdk sdk, ICaptionModel model, TimeProvider clock, ILogger<EngineRemoval>? logger = null)
 {

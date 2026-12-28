@@ -12,7 +12,11 @@ namespace DiffusionNexus.Studio.Engine
 
     /// <summary>The card's memory now.</summary>
     /// <param name="Programs">The ones that hold the most, the largest first. Windows' numbers: together they can be more than the card has.</param>
-    public sealed record CardMemory(long FreeBytes, IReadOnlyList<MemoryUser> Programs);
+    public sealed record CardMemory(long FreeBytes, IReadOnlyList<MemoryUser> Programs)
+    {
+        /// <summary>What Studio's own engine holds already; not among the programs, which the user could close.</summary>
+        public long EngineBytes { get; init; }
+    }
 }
 
 namespace DiffusionNexus.Studio.Engine.Machine
@@ -28,13 +32,15 @@ namespace DiffusionNexus.Studio.Engine.Machine
     /// ("[N/A]").
     /// </summary>
     internal sealed class GraphicsMemory(
-        IProcessRunner programs, Func<IReadOnlyList<(int ProcessId, long Bytes)>?>? counters = null, Func<int, string?>? nameOf = null) : IGraphicsMemory
+        IProcessRunner programs, Func<IReadOnlyList<(int ProcessId, long Bytes)>?>? counters = null, Func<int, string?>? nameOf = null, Func<int, bool>? isEngine = null)
+        : IGraphicsMemory
     {
         // Every window holds a little. Only what is worth closing is named.
         private const long WorthNaming = 200L << 20;
 
         private readonly Func<IReadOnlyList<(int ProcessId, long Bytes)>?> _counters = counters ?? GpuCounters.Read;
         private readonly Func<int, string?> _nameOf = nameOf ?? NameOf;
+        private readonly Func<int, bool> _isEngine = isEngine ?? (_ => false);
 
         public async Task<CardMemory?> LookAsync(GraphicsCard card, CancellationToken ct)
         {
@@ -44,15 +50,18 @@ namespace DiffusionNexus.Studio.Engine.Machine
             var answer = await NvidiaSmi.AskAsync(programs, $"--id={id} --query-gpu=memory.free --format=csv,noheader,nounits", ct).ConfigureAwait(false);
             if (answer.Count == 0 || !long.TryParse(answer[0], NumberStyles.None, CultureInfo.InvariantCulture, out var mebibytes)) return null;
 
+            var all = _counters() ?? [];
+
             // A browser is many processes and one program.
-            var users = (_counters() ?? [])
+            var users = all
+                .Where(c => !_isEngine(c.ProcessId))
                 .Select(c => (Name: _nameOf(c.ProcessId), c.Bytes))
                 .Where(c => c.Name is not null)
                 .GroupBy(c => c.Name!, StringComparer.OrdinalIgnoreCase)
                 .Select(g => new MemoryUser(g.Key, g.Sum(c => c.Bytes)))
                 .Where(u => u.Bytes >= WorthNaming)
                 .OrderByDescending(u => u.Bytes);
-            return new CardMemory(mebibytes << 20, [.. users]);
+            return new CardMemory(mebibytes << 20, [.. users]) { EngineBytes = all.Where(c => _isEngine(c.ProcessId)).Sum(c => c.Bytes) };
         }
 
         /// <summary>Null: it has ended since.</summary>

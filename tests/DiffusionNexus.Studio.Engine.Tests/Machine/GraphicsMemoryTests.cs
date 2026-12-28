@@ -15,7 +15,7 @@ public sealed class GraphicsMemoryTests
     private List<(int ProcessId, long Bytes)>? _counters = [];
     private readonly Dictionary<int, string> _names = new() { [10] = "blender", [11] = "chrome", [12] = "chrome", [13] = "dwm" };
 
-    private GraphicsMemory Memory() => new(_programs, () => _counters, id => _names.GetValueOrDefault(id));
+    private GraphicsMemory Memory() => new(_programs, () => _counters, id => _names.GetValueOrDefault(id), id => id is 20 or 21);
 
     [Fact]
     public async Task Look_names_the_programs_that_hold_the_most()
@@ -27,6 +27,18 @@ public sealed class GraphicsMemoryTests
         memory!.FreeBytes.Should().Be(3072 * Mebibyte);
         memory.Programs.Should().Equal(new MemoryUser("blender", 10000 * Mebibyte), new MemoryUser("chrome", 450 * Mebibyte));
         _programs.Runs.Should().ContainSingle().Which.Arguments.Should().Be("--id=1 --query-gpu=memory.free --format=csv,noheader,nounits");
+    }
+
+    [Fact]
+    public async Task Look_counts_what_the_engine_holds_and_does_not_name_it()
+    {
+        _names[20] = _names[21] = "python";
+        _counters = [(20, 400 * Mebibyte), (10, 9000 * Mebibyte), (21, 100 * Mebibyte)];
+
+        var memory = await Memory().LookAsync(Card, CancellationToken.None);
+
+        memory!.EngineBytes.Should().Be(500 * Mebibyte);
+        memory.Programs.Should().Equal(new MemoryUser("blender", 9000 * Mebibyte));
     }
 
     [Fact]

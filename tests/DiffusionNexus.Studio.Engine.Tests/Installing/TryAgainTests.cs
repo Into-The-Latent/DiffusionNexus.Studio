@@ -154,6 +154,48 @@ public sealed class TryAgainTests : IDisposable
         _bench.Sdk.Installs.Should().ContainSingle();
     }
 
+    // The card is full as well, but that is not why: no caption was tried. New parts may help here, and closing a program does not.
+    [Fact]
+    public async Task An_engine_that_does_not_start_is_not_put_down_to_a_full_card()
+    {
+        _bench.Memory.Answer = new CardMemory(1L << 30, [new MemoryUser("UnrealEditor", 26L << 30)]);
+        _bench.Process.Comfy.Answer = (_, _) => new ComfyAnswer("…", null);
+        await _bench.InstalledAsync();
+        _bench.Process.Fails = "The engine did not start: it gave no answer for 2 minutes.";
+
+        _bench.Host.TryAgain();
+        (await _bench.EndedAsync()).Problem.Should().Be("The engine did not start: it gave no answer for 2 minutes.");
+        _bench.Host.TryAgain();
+        await _bench.EndedAsync();
+        _bench.Note.FailedTests.Should().Be(2);
+
+        _bench.Process.Fails = null;
+        await TryAgainAsync();
+        _bench.Sdk.Installs.Should().HaveCount(2);
+        _bench.Host.Current.Stage.Should().Be(EngineStage.Ready);
+    }
+
+    // The caption was written, and then Windows does not let Studio write its note.
+    [Fact]
+    public async Task A_note_that_cannot_be_written_is_not_put_down_to_the_test_caption()
+    {
+        _bench.Memory.Answer = new CardMemory(1L << 30, []);
+        FileStream? held = null;
+        _bench.Process.Comfy.Answer = (_, _) =>
+        {
+            held ??= new FileStream(Path.Combine(_bench.Host.Current.Folder!, EngineNote.FileName), FileMode.Open, FileAccess.Read, FileShare.Read);
+            return new ComfyAnswer("A red house.", null);
+        };
+
+        var state = await _bench.InstalledAsync();
+        held!.Dispose();
+
+        (state.Stage, state.Problem).Should().Be((EngineStage.Stopped, "The engine is there, but Studio could not write into its folder. The Console says why."));
+        await TryAgainAsync();
+        _bench.Host.Current.Stage.Should().Be(EngineStage.Ready);
+        _bench.Sdk.Installs.Should().ContainSingle();
+    }
+
     [Fact]
     public async Task What_an_earlier_try_left_does_not_count_as_missing_space()
     {

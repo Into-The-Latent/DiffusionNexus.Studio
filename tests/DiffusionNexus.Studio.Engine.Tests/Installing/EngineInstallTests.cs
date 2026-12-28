@@ -202,6 +202,9 @@ public sealed class EngineInstallTests : IDisposable
 
         (state.Stage, state.Install!.Step, state.Problem).Should().Be((EngineStage.Stopped, 7, "The engine is there, but its test caption did not work. The Console says why."));
         (_bench.Note.Step, _bench.Note.FailedTests).Should().Be((7, 1));
+
+        // It is stopped next. A model that hangs would hold up another job for five more minutes.
+        _bench.Process.Comfy.Queued.Select(q => IsUnload(q.Workflow)).Should().Equal(false);
     }
 
     // It would work, only slowly: a card that is always this full must not be locked out.

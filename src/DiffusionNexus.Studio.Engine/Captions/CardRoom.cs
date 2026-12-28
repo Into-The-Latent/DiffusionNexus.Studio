@@ -16,13 +16,14 @@ internal static class CardRoom
     /// <returns>Null: there is room, or nobody knows.</returns>
     public static async Task<CardIsFull?> TooFullAsync(this IGraphicsMemory memory, GraphicsCard card, ModelFiles files, ILogger log, CancellationToken ct)
     {
-        var needed = Length(files.Model) + Length(files.Projector) + BesideTheModel;
         if (await memory.LookAsync(card, ct).ConfigureAwait(false) is not { } now)
         {
             log.Info("Nobody knows how much memory of the graphics card is free");
             return null;
         }
 
+        // What the engine holds since its start is a part of what it needs.
+        var needed = Length(files.Model) + Length(files.Projector) + BesideTheModel - now.EngineBytes;
         if (now.FreeBytes >= needed) return null;
 
         log.Warning($"The graphics card is nearly full ({SizeText.Of(now.FreeBytes)} free, about {SizeText.Of(needed)} needed)",

@@ -15,7 +15,7 @@ namespace DiffusionNexus.Studio.Engine.Machine;
 internal sealed unsafe partial class ChildProcesses : IDisposable
 {
     private const uint KillOnJobClose = 0x2000, QueryLimitedInformation = 0x1000, SnapProcesses = 2;
-    private const int BasicAccountingInformation = 1, ExtendedLimitInformation = 9;
+    private const int BasicAccountingInformation = 1, ExtendedLimitInformation = 9, BasicProcessInformation = 0;
 
     private readonly SafeFileHandle _job;
     private readonly ILogger _log;
@@ -45,18 +45,23 @@ internal sealed unsafe partial class ChildProcesses : IDisposable
         if (!Assign(process)) return false;
 
         // One after the other: once a program is in the job, nothing new of its own can stay outside, so what it had before is all there is to look for.
-        var parents = new Queue<(int Id, DateTime StartedAt)>();
-        if (StartedAt(process) is { } at) parents.Enqueue((process.Id, at));
-        while (parents.TryDequeue(out var parent))
+        // Each stays open until the end: Windows gives the number of a program that somebody holds to no other.
+        List<Process> family = [process];
+        try
         {
-            foreach (var id in ChildrenOf(parent.Id, parent.StartedAt, All(), StartedAt))
+            for (var i = 0; i < family.Count; i++)
             {
-                if (Holds(id) || Find(id) is not { } child) continue;
-                using (child)
+                foreach (var id in NumbersOfChildren(family[i].Id))
                 {
-                    if (Assign(child) && StartedAt(child) is { } childAt) parents.Enqueue((id, childAt));
+                    if (Find(id) is not { } child) continue;
+                    if (IsChild(child, family[i]) && !Holds(id) && Assign(child)) family.Add(child);
+                    else child.Dispose();
                 }
             }
+        }
+        finally
+        {
+            foreach (var child in family.Skip(1)) child.Dispose();
         }
 
         return true;
@@ -80,39 +85,40 @@ internal sealed unsafe partial class ChildProcesses : IDisposable
         }
     }
 
-    /// <summary>The ones it has started. A number is given again: one that is older than its parent belongs to a former process of that number.</summary>
-    /// <param name="startedAt">Null: it has ended, or is not the user's.</param>
-    internal static IEnumerable<int> ChildrenOf(int parent, DateTime parentStarted, IEnumerable<(int Id, int Parent)> all, Func<int, DateTime?> startedAt) =>
-        all.Where(p => p.Parent == parent && startedAt(p.Id) >= parentStarted).Select(p => p.Id);
-
     private static Process? Find(int id)
     {
         try { return Process.GetProcessById(id); }
         catch (ArgumentException) { return null; }
     }
 
-    private static DateTime? StartedAt(int id)
+    // Asked of the program itself, by the handle it is added with: between the list and here its number may have gone to a program that is not Studio's.
+    private static bool IsChild(Process process, Process parent)
     {
-        using var process = Find(id);
-        return process is null ? null : StartedAt(process);
+        try { return IsChild(ParentOf(process), process.StartTime, parent.Id, parent.StartTime); }
+        catch (Exception ex) when (ex is InvalidOperationException or Win32Exception) { return false; }
     }
 
-    private static DateTime? StartedAt(Process process)
-    {
-        try { return process.StartTime.ToUniversalTime(); }
-        catch (Exception ex) when (ex is InvalidOperationException or Win32Exception) { return null; }
-    }
+    /// <summary>A number is given again: a program that is older than the one with its parent's number was started by a former one of that number.</summary>
+    internal static bool IsChild(int? itsParent, DateTime itsStart, int parent, DateTime parentStart) => itsParent == parent && itsStart >= parentStart;
 
-    /// <summary>Every program that is running now, with the number of the one that started it.</summary>
-    private static List<(int Id, int Parent)> All()
+    /// <summary>The number of the one that started it; null: Windows does not say.</summary>
+    internal static int? ParentOf(Process process) =>
+        NtQueryInformationProcess(process.SafeHandle, BasicProcessInformation, out var it, (uint)sizeof(BasicInformation), 0) == 0 ? (int)it.Parent : null;
+
+    /// <summary>Of the programs that are running now, the ones with this number as their parent's.</summary>
+    private static List<int> NumbersOfChildren(int parent)
     {
-        List<(int, int)> all = [];
+        List<int> children = [];
         using var now = CreateToolhelp32Snapshot(SnapProcesses, 0);
-        if (now.IsInvalid) return all;
+        if (now.IsInvalid) return children;
 
         var entry = new ProcessEntry { Size = (uint)sizeof(ProcessEntry) };
-        for (var isOne = Process32First(now, ref entry); isOne; isOne = Process32Next(now, ref entry)) all.Add(((int)entry.Id, (int)entry.Parent));
-        return all;
+        for (var isOne = Process32First(now, ref entry); isOne; isOne = Process32Next(now, ref entry))
+        {
+            if (entry.Parent == parent) children.Add((int)entry.Id);
+        }
+
+        return children;
     }
 
     /// <summary>How many of them are running now, their own children included.</summary>
@@ -179,6 +185,18 @@ internal sealed unsafe partial class ChildProcesses : IDisposable
         public uint Flags;
         public fixed ushort Name[260];
     }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct BasicInformation
+    {
+        public nint ExitStatus, Block;
+        public nuint Affinity;
+        public nint Priority;
+        public nuint Id, Parent;
+    }
+
+    [LibraryImport("ntdll.dll")]
+    private static partial int NtQueryInformationProcess(SafeProcessHandle process, int what, out BasicInformation it, uint length, nint returned);
 
     [LibraryImport("kernel32.dll", SetLastError = true)]
     private static partial SafeFileHandle CreateToolhelp32Snapshot(uint what, uint processId);

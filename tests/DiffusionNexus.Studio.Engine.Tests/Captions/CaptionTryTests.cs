@@ -118,6 +118,17 @@ public sealed class CaptionTryTests : IDisposable
         _bench.Log.Line("Nobody knows how much memory of the graphics card is free").Level.Should().Be(LineLevel.Info);
     }
 
+    // ComfyUI takes half a gigabyte for itself as soon as it is on. That is a part of what is needed, not a part of what is missing.
+    [Fact]
+    public async Task What_the_engine_itself_holds_already_is_not_needed_again()
+    {
+        _bench.Memory.Answer = new CardMemory(Gigabyte, []) { EngineBytes = Gigabyte / 2 + 1100 };
+        (await _bench.Writer.TooFullAsync()).Should().BeNull();
+
+        _bench.Memory.Answer = new CardMemory(Gigabyte, []) { EngineBytes = Gigabyte / 2 };
+        (await _bench.Writer.TooFullAsync())!.NeededBytes.Should().Be(Gigabyte + 1100);
+    }
+
     [Fact]
     public async Task Write_anyway_holds()
     {

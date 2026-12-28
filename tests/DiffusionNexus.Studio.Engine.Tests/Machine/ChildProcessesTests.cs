@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
 using DiffusionNexus.Studio.Engine.Machine;
@@ -18,7 +19,7 @@ public sealed class ChildProcessesTests : IDisposable
         _children.Dispose();
         if (_program is null) return;
         try { _program.Kill(entireProcessTree: true); }
-        catch (InvalidOperationException) { }
+        catch (Exception ex) when (ex is InvalidOperationException or Win32Exception or AggregateException) { }
         _program.Dispose();
     }
 
@@ -33,6 +34,8 @@ public sealed class ChildProcessesTests : IDisposable
         var said = await _program.StandardOutput.ReadLineAsync().WaitAsync(Wait.Guard);
         using var last = Process.GetProcessById(int.Parse(said!, CultureInfo.InvariantCulture));
 
+        ChildProcesses.ParentOf(last).Should().NotBeNull().And.NotBe(_program.Id, "there is a second cmd between them");
+
         _children.Add(_program).Should().BeTrue();
 
         _children.Holds(last.Id).Should().BeTrue();
@@ -41,13 +44,35 @@ public sealed class ChildProcessesTests : IDisposable
     }
 
     // Windows gives a process number again, and a program keeps the number of the one that started it, also when that one is long gone.
-    [Fact]
-    public void A_program_that_only_has_the_number_of_a_former_one_is_not_a_child()
+    [Theory]
+    [InlineData(7, 0, true)]
+    [InlineData(7, 5, true)]
+    [InlineData(7, -1, false)]
+    [InlineData(8, 5, false)]
+    [InlineData(null, 5, false)]
+    public void A_program_that_only_has_the_number_of_a_former_one_is_not_a_child(int? itsParent, int millisecondsLater, bool isChild)
     {
         var began = new DateTime(2026, 12, 28, 12, 0, 0, DateTimeKind.Utc);
-        (int Id, int Parent)[] all = [(10, 7), (11, 7), (12, 7), (13, 8), (7, 1)];
-        var started = new Dictionary<int, DateTime> { [10] = began.AddMilliseconds(5), [11] = began.AddHours(-3), [13] = began.AddSeconds(1), [7] = began };
 
-        ChildProcesses.ChildrenOf(7, began, all, id => started.TryGetValue(id, out var at) ? at : null).Should().Equal(10);
+        ChildProcesses.IsChild(itsParent, began.AddMilliseconds(millisecondsLater), 7, began).Should().Be(isChild);
+    }
+
+    [Fact]
+    public void Studio_itself_and_what_else_it_started_stay_outside()
+    {
+        using var other = Process.Start(new ProcessStartInfo("ping.exe", "-n 600 127.0.0.1") { UseShellExecute = false, CreateNoWindow = true })!;
+        try
+        {
+            _program = Process.Start(new ProcessStartInfo("cmd.exe", "/c ping -n 600 127.0.0.1") { UseShellExecute = false, CreateNoWindow = true })!;
+
+            _children.Add(_program).Should().BeTrue();
+
+            _children.Holds(Environment.ProcessId).Should().BeFalse();
+            _children.Holds(other.Id).Should().BeFalse();
+        }
+        finally
+        {
+            other.Kill();
+        }
     }
 }

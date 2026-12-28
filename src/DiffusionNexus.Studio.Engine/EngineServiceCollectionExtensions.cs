@@ -42,10 +42,7 @@ public static class EngineServiceCollectionExtensions
 
         // The engine's own python is not a program the user could close.
         services.AddSingleton<IGraphicsMemory>(sp =>
-        {
-            var children = sp.GetRequiredService<ChildProcesses>();
-            return new GraphicsMemory(sp.GetRequiredService<ProgramRunner>(), nameOf: id => children.Holds(id) ? null : GraphicsMemory.NameOf(id));
-        });
+            new GraphicsMemory(sp.GetRequiredService<ProgramRunner>(), isEngine: sp.GetRequiredService<ChildProcesses>().Holds));
         services.AddSingleton<ICaptionWriter>(sp => new CaptionWriter(
             sp.GetRequiredService<IEngine>(), sp.GetRequiredService<IEngineProcess>(), sp.GetRequiredService<IGraphicsMemory>(), sp.GetRequiredService<DatasetEditor>(),
             sp.GetRequiredService<IEnginePictures>(), StudioPaths.EngineInputFolder, sp.GetRequiredService<TimeProvider>(),
