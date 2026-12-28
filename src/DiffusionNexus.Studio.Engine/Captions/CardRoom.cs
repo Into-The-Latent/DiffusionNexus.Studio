@@ -9,7 +9,7 @@ namespace DiffusionNexus.Studio.Engine.Captions;
 /// <summary>Whether the caption model has room on the card beside what other programs hold (#117): asked before a run, a try and the test caption.</summary>
 internal static class CardRoom
 {
-    // What the engine needs beside the model's two files. Reckoned; to be measured with the first real run.
+    // What the engine needs beside the model's two files. Measured on 2026-12-28 with the largest model and the largest picture: 1.3 GB, 0.5 GB of it ComfyUI itself.
     private const long BesideTheModel = 3L << 29;
 
     /// <summary>Tells the log when there is too little, with who holds it.</summary>

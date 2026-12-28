@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using DiffusionNexus.Studio.Core.Logging;
@@ -11,9 +12,9 @@ namespace DiffusionNexus.Studio.Engine.Machine;
 /// The programs Studio started, and whatever they start: Windows ends all of them when Studio ends, also when it crashes or is ended in the Task
 /// Manager (a job object that ends its processes with its last handle). A ComfyUI or a pip must never go on without the app that shows it.
 /// </summary>
-internal sealed partial class ChildProcesses : IDisposable
+internal sealed unsafe partial class ChildProcesses : IDisposable
 {
-    private const uint KillOnJobClose = 0x2000, QueryLimitedInformation = 0x1000;
+    private const uint KillOnJobClose = 0x2000, QueryLimitedInformation = 0x1000, SnapProcesses = 2;
     private const int BasicAccountingInformation = 1, ExtendedLimitInformation = 9;
 
     private readonly SafeFileHandle _job;
@@ -33,11 +34,36 @@ internal sealed partial class ChildProcesses : IDisposable
             throw new InvalidOperationException($"Windows did not take the job object's rule (error {Marshal.GetLastPInvokeError()}).");
     }
 
+    /// <summary>
+    /// Adds a program, and what it has started by now: it runs before Studio can add it, and Windows adds by itself only what is started after that. The
+    /// python.exe of an environment starts the real one at once.
+    /// </summary>
     /// <returns>False: it has ended already, or Windows does not allow it.</returns>
     public bool Add(Process process)
     {
         ArgumentNullException.ThrowIfNull(process);
+        if (!Assign(process)) return false;
 
+        // One after the other: once a program is in the job, nothing new of its own can stay outside, so what it had before is all there is to look for.
+        var parents = new Queue<(int Id, DateTime StartedAt)>();
+        if (StartedAt(process) is { } at) parents.Enqueue((process.Id, at));
+        while (parents.TryDequeue(out var parent))
+        {
+            foreach (var id in ChildrenOf(parent.Id, parent.StartedAt, All(), StartedAt))
+            {
+                if (Holds(id) || Find(id) is not { } child) continue;
+                using (child)
+                {
+                    if (Assign(child) && StartedAt(child) is { } childAt) parents.Enqueue((id, childAt));
+                }
+            }
+        }
+
+        return true;
+    }
+
+    private bool Assign(Process process)
+    {
         try
         {
             if (!_job.IsClosed && AssignProcessToJobObject(_job, process.SafeHandle)) return true;
@@ -48,10 +74,45 @@ internal sealed partial class ChildProcesses : IDisposable
                 _log.Warning("Windows does not end a program of Studio's when Studio is ended", $"{process.ProcessName}, process {process.Id}, error {error}");
             return false;
         }
-        catch (Exception ex) when (ex is InvalidOperationException or ObjectDisposedException)
+        catch (Exception ex) when (ex is InvalidOperationException or ObjectDisposedException or Win32Exception)
         {
             return false;
         }
+    }
+
+    /// <summary>The ones it has started. A number is given again: one that is older than its parent belongs to a former process of that number.</summary>
+    /// <param name="startedAt">Null: it has ended, or is not the user's.</param>
+    internal static IEnumerable<int> ChildrenOf(int parent, DateTime parentStarted, IEnumerable<(int Id, int Parent)> all, Func<int, DateTime?> startedAt) =>
+        all.Where(p => p.Parent == parent && startedAt(p.Id) >= parentStarted).Select(p => p.Id);
+
+    private static Process? Find(int id)
+    {
+        try { return Process.GetProcessById(id); }
+        catch (ArgumentException) { return null; }
+    }
+
+    private static DateTime? StartedAt(int id)
+    {
+        using var process = Find(id);
+        return process is null ? null : StartedAt(process);
+    }
+
+    private static DateTime? StartedAt(Process process)
+    {
+        try { return process.StartTime.ToUniversalTime(); }
+        catch (Exception ex) when (ex is InvalidOperationException or Win32Exception) { return null; }
+    }
+
+    /// <summary>Every program that is running now, with the number of the one that started it.</summary>
+    private static List<(int Id, int Parent)> All()
+    {
+        List<(int, int)> all = [];
+        using var now = CreateToolhelp32Snapshot(SnapProcesses, 0);
+        if (now.IsInvalid) return all;
+
+        var entry = new ProcessEntry { Size = (uint)sizeof(ProcessEntry) };
+        for (var isOne = Process32First(now, ref entry); isOne; isOne = Process32Next(now, ref entry)) all.Add(((int)entry.Id, (int)entry.Parent));
+        return all;
     }
 
     /// <summary>How many of them are running now, their own children included.</summary>
@@ -107,6 +168,28 @@ internal sealed partial class ChildProcesses : IDisposable
         public long TotalUserTime, TotalKernelTime, ThisPeriodUserTime, ThisPeriodKernelTime;
         public uint TotalPageFaults, TotalProcesses, ActiveProcesses, TerminatedProcesses;
     }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ProcessEntry
+    {
+        public uint Size, Usage, Id;
+        public nuint Heap;
+        public uint Module, Threads, Parent;
+        public int Priority;
+        public uint Flags;
+        public fixed ushort Name[260];
+    }
+
+    [LibraryImport("kernel32.dll", SetLastError = true)]
+    private static partial SafeFileHandle CreateToolhelp32Snapshot(uint what, uint processId);
+
+    [LibraryImport("kernel32.dll", EntryPoint = "Process32FirstW", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool Process32First(SafeFileHandle snapshot, ref ProcessEntry entry);
+
+    [LibraryImport("kernel32.dll", EntryPoint = "Process32NextW", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool Process32Next(SafeFileHandle snapshot, ref ProcessEntry entry);
 
     [LibraryImport("kernel32.dll", EntryPoint = "CreateJobObjectW", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
     private static partial SafeFileHandle CreateJobObject(nint attributes, string? name);

@@ -37,6 +37,10 @@ public class CaptionRunBarTests : EngineContext
         cut.Render(p => p.Add(b => b.Run, EngineStates.Run(3, 14, left: TimeSpan.FromSeconds(43.6))));
         cut.Find(".txt").TextContent.Trim().Should().Be("Writing 4 of 14 · about 44 s left");
 
+        // The last picture took longer than the others, or its memory is just being given back.
+        cut.Render(p => p.Add(b => b.Run, EngineStates.Run(13, 14, left: TimeSpan.Zero)));
+        cut.Find(".txt").TextContent.Trim().Should().Be("Writing 14 of 14");
+
         Click(cut, "Stop");
         _pressed.Should().Equal("stop");
     }

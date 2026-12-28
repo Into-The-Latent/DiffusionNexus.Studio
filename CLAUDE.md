@@ -1062,7 +1062,8 @@ installs, starts, stops and removes a ComfyUI of its own; its first job is capti
   nothing. Links are never followed: a link in the folder, or a part of the engine that is one, is removed itself. This is the one place that deletes for good without the recycle bin: gigabytes of packages, after a dialog that names them.
   - Who holds a file or works in a folder is asked with the right to **delete**, never to read (`EngineFolder.IsHeld`): before a read the virus scanner looks at
     every one of 65,000 files, and that took minutes. What a download has loaded is what its part takes on the disk (`EngineFolder.Bytes`), not its length.
-- **Processes:** every program Studio starts for it is in `ChildProcesses` (a job object): it ends with Studio, also after a crash. Exceptions are the setup
+- **Processes:** every program Studio starts for it is in `ChildProcesses` (a job object): it ends with Studio, also after a crash. `Add` also takes
+  what the program has started before it could be added: Windows does that only for later ones, and an environment's python.exe starts the real one at once. Exceptions are the setup
   programs of Git and of Microsoft's runtime, which must not be killed halfway. The engine starts when something needs it (`IEngineProcess.NeedAsync`), listens on
   127.0.0.1 on a free port that is never 8188, and is stopped after 10 minutes without work. One the user stopped is not started again by a run, nor by
   anything that only cleans up (`IEngineProcess.Running` instead of `NeedAsync`). Waiting counts by steps with an upper limit each: a PC that slept has not waited.

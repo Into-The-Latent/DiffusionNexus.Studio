@@ -81,7 +81,26 @@ internal sealed class EngineHost : IEngine, IDisposable
     // Of an engine that is ready: why it did not start, or cannot.
     private string? ProblemOf(CardVerdict? card) => _process.Problem ?? (card is { Card: null } ? card.Problem : null);
 
-    public Task StartAsync(CancellationToken ct = default) => LookAsync(goesOn: true, ct);
+    public async Task StartAsync(CancellationToken ct = default)
+    {
+        await Task.Run(ForgetPictures, ct).ConfigureAwait(false);
+        await LookAsync(goesOn: true, ct).ConfigureAwait(false);
+    }
+
+    // Copies of the user's pictures, left when Studio was ended in the middle of a run. No engine outlives Studio, so nobody looks at them any more.
+    private void ForgetPictures()
+    {
+        try
+        {
+            if (!Directory.Exists(_inputFolder)) return;
+            foreach (var copy in Directory.GetFiles(_inputFolder, "studio-*")) File.Delete(copy);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // The next start of the engine empties the folder.
+            _log.Debug("The copy of a picture could not be deleted.", ex.Message);
+        }
+    }
 
     public Task LookAgainAsync(CancellationToken ct = default) => LookAsync(goesOn: false, ct);
 

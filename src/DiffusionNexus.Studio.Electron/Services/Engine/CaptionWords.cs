@@ -16,7 +16,7 @@ internal static class CaptionWords
         if (isStarting) return "The engine starts, about 20 seconds";
         if (EngineWords.At(run) is not { } at || at.Of == 1) return "Writing one caption";
 
-        var left = run.Left is { } time ? $" · about {EngineWords.Since(TimeSpan.FromSeconds(Math.Ceiling(time.TotalSeconds)))} left" : null;
+        var left = run.Left is { } time && time > TimeSpan.Zero ? $" · about {EngineWords.Since(TimeSpan.FromSeconds(Math.Ceiling(time.TotalSeconds)))} left" : null;
         return $"Writing {at.Number} of {at.Of}{left}";
     }
 

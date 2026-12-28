@@ -26,6 +26,17 @@ public sealed class EngineStartUpTests : IDisposable
         _bench.Process.Starts.Should().Be(0);
     }
 
+    // Studio was ended in the middle of a picture, and the engine may never start again: it may have been uninstalled since.
+    [Fact]
+    public async Task Copies_of_pictures_that_were_left_behind_are_gone_after_the_start()
+    {
+        var copy = _bench.Folder.File(@"input\studio-38.png");
+
+        await _bench.Host.StartAsync();
+
+        File.Exists(copy).Should().BeFalse();
+    }
+
     [Fact]
     public async Task An_engine_is_there_again_and_off()
     {
