@@ -356,6 +356,10 @@ public class DatasetCaptionsTests : DatasetPagesContext
         TheEngine.Current = EngineStates.Ready(EnginePower.On);
 
         cut.WaitForAssertion(() => cut.FindAll(".cap-write").Should().HaveCount(3));
+
+        TheEngine.Current = EngineStates.Ready() with { IsRemoving = true };
+
+        cut.WaitForAssertion(() => cut.FindAll(".cap-write").Should().BeEmpty());
     }
 
     // ---------- the cursor ----------

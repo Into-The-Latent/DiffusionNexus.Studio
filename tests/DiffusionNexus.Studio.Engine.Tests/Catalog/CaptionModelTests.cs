@@ -6,6 +6,7 @@ using DiffusionNexus.Studio.Engine.Catalog;
 using DiffusionNexus.Studio.Engine.Tests.Support;
 using DiffusionNexus.Studio.Tests.Support;
 using FluentAssertions;
+using Moq;
 using Xunit;
 
 namespace DiffusionNexus.Studio.Engine.Tests.Catalog;
@@ -212,6 +213,83 @@ public sealed class CaptionModelTests : IDisposable
 
         here.FetchModel!.Key.Should().NotBe(there.FetchModel!.Key);
         (await LookAsync()).FetchModel!.Key.Should().Be(here.FetchModel.Key, "a download that was stopped goes on");
+    }
+
+    [Fact]
+    public async Task What_is_being_fetched_for_an_engine_that_goes_is_paused_and_has_let_go_of_its_file()
+    {
+        var answer = await LookAsync();
+        var path = Path.Combine(Target, FileName("Q8_0"));
+        var part = _folder.File($@"Engine\ComfyUI\models\LLM\{FileName("Q8_0")}.part", 100);
+        _downloads.Current = _downloads.Current with
+        {
+            Jobs =
+            [
+                FakeDownloads.Job(answer.FetchModel!, DownloadState.Running, finalPath: path), FakeDownloads.Job(answer.FetchProjector!),
+                FakeDownloads.Job(FakeDownloads.Request(folder: Target)),
+            ],
+        };
+        Task pausing;
+        using (new FileStream(part, FileMode.Open, FileAccess.Write, FileShare.Read))
+        {
+            pausing = _model.PauseAsync(Engine, default);
+            await Wait.Until(() => _downloads.Calls.Count == 2, "both to be paused");
+            pausing.IsCompleted.Should().BeFalse("the transfer still writes");
+        }
+
+        await pausing.WaitAsync(Wait.Guard);
+
+        _downloads.Calls.Should().Equal(("Pause", _downloads.Current.Jobs[0].Id), ("Pause", _downloads.Current.Jobs[1].Id));
+        _downloads.Starts.Should().Be(1, "after a restart the list has to be read first");
+        File.Exists(part).Should().BeTrue();
+    }
+
+    // With the real queue; only the bytes are the test's.
+    [Fact]
+    public async Task A_removal_in_the_middle_of_a_download_gets_the_folder_and_then_the_list()
+    {
+        var transport = new OpenPart();
+        using var queue = new DownloadQueue(transport, _settings, Mock.Of<IApiKeys>(), [], new DownloadsOptions(_folder.At("downloads.json")) { FreeSpace = _ => null });
+        var model = new CaptionModel(queue, _offers, _settings);
+        await queue.StartAsync();
+        await queue.AddAsync((await model.LookAsync(Entry, 32 * Gigabyte, Engine, default)).ToFetch);
+        await Wait.Until(() => transport.Open == 2, "both transfers");
+
+        await model.PauseAsync(Engine, default).WaitAsync(Wait.Guard);
+        Directory.Move(Engine, $"{Engine}.deleting-1");
+        await model.ForgetAsync(Engine, default).WaitAsync(Wait.Guard);
+
+        queue.Current.Jobs.Should().BeEmpty();
+        Directory.Exists(Engine).Should().BeFalse();
+    }
+
+    /// <summary>Has its part open like the real one, until it is cancelled and a moment longer.</summary>
+    private sealed class OpenPart : IFileTransport
+    {
+        private int _open;
+
+        public int Open => Volatile.Read(ref _open);
+
+        public async Task<TransportResult> FetchAsync(TransportRequest request, IProgress<TransportProgress> progress, CancellationToken ct)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(request.DestinationPath)!);
+            await using var part = new FileStream($"{request.DestinationPath}.part", FileMode.Create, FileAccess.Write, FileShare.None);
+            Interlocked.Increment(ref _open);
+            try
+            {
+                await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+            }
+            finally
+            {
+                await Task.Delay(300, CancellationToken.None);
+            }
+
+            throw new InvalidOperationException("It is always cancelled.");
+        }
+
+        public void DeletePartial(string destinationPath) => File.Exists($"{destinationPath}.part").Should().BeFalse("it went with the folder");
+
+        public long PartialBytes(string destinationPath) => 0;
     }
 
     [Fact]

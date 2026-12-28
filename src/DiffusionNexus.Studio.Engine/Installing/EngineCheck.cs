@@ -31,6 +31,7 @@ internal sealed class EngineCheck
     private readonly string? _preset;
     private readonly string _pipFolder;
     private readonly ILogger _log;
+    private CardVerdict? _lastCard;
 
     public EngineCheck(IEngineSdk sdk, IGraphicsCards cards, ICaptionModel model, IFreeSpace space, ILogger<EngineCheck> logger)
         : this(sdk, cards, model, space, StudioPaths.TestEngineFolder, Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), logger)
@@ -43,11 +44,16 @@ internal sealed class EngineCheck
         IEngineSdk sdk, IGraphicsCards cards, ICaptionModel model, IFreeSpace space, string? preset, string pipFolder, ILogger<EngineCheck>? logger = null) =>
         (_sdk, _cards, _model, _space, _preset, _pipFolder, _log) = (sdk, cards, model, space, preset, pipFolder, logger ?? NullLogger<EngineCheck>.Instance);
 
+    /// <summary>What <see cref="CardAsync"/> said last; null: nobody has asked.</summary>
+    public CardVerdict? LastCard => Volatile.Read(ref _lastCard);
+
     /// <summary>The card the engine would use, and how many there are.</summary>
     public async Task<(CardVerdict Verdict, int Count)> CardAsync(CancellationToken ct)
     {
         var answer = await _cards.LookAsync(ct).ConfigureAwait(false);
-        return (CardVerdict.Of(answer), answer.Nvidia.Count);
+        var verdict = CardVerdict.Of(answer);
+        Volatile.Write(ref _lastCard, verdict);
+        return (verdict, answer.Nvidia.Count);
     }
 
     /// <param name="folder">As the user chose it; null: Studio's own proposal.</param>

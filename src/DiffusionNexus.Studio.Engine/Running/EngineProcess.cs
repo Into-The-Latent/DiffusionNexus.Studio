@@ -383,11 +383,15 @@ internal sealed class EngineProcess : IEngineProcess, IDisposable
 
     private void WorkEnded()
     {
+        bool isLast;
         lock (_gate)
         {
-            _works--;
+            isLast = --_works == 0;
             StartIdling();
         }
+
+        // Whoever was told that it is at work may want to know.
+        if (isLast) Changed?.Invoke();
     }
 
     // Under the lock.

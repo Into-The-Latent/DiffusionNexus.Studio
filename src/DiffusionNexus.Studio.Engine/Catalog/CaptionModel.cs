@@ -39,7 +39,10 @@ internal interface ICaptionModel
     /// <param name="progress">Bytes that are there, and all of them.</param>
     Task<ModelFiles> FetchAsync(ModelAnswer answer, Action<long, long> progress, CancellationToken ct);
 
-    /// <summary>Takes every download into an engine's folder out of the list, because the folder is about to be deleted.</summary>
+    /// <summary>Pauses every download into an engine's folder and waits until none has its file open. What has arrived is kept.</summary>
+    Task PauseAsync(string engineFolder, CancellationToken ct);
+
+    /// <summary>Takes every download into an engine's folder out of the list, with what has arrived of it.</summary>
     Task ForgetAsync(string engineFolder, CancellationToken ct);
 }
 
@@ -186,16 +189,28 @@ internal sealed class CaptionModel(IDownloads downloads, IHuggingFaceOffers offe
         return names.Any(name => IsNameOrSuffixed(file, name));
     }
 
+    public async Task PauseAsync(string engineFolder, CancellationToken ct)
+    {
+        var jobs = (await IntoAsync(engineFolder, ct).ConfigureAwait(false)).Where(j => j.State != DownloadState.Done).ToList();
+        foreach (var job in jobs) downloads.Pause(job.Id);
+
+        // The list says "paused" at once; the transfer saves what it has and closes its part last. Half a minute at most: then Windows refuses the removal.
+        var parts = jobs.Select(j => j.FinalPath).OfType<string>().Select(path => $"{path}.part").ToList();
+        for (var look = 0; look < 300 && parts.Any(EngineFolder.IsHeld); look++) await Task.Delay(100, ct).ConfigureAwait(false);
+    }
+
     public async Task ForgetAsync(string engineFolder, CancellationToken ct)
+    {
+        foreach (var job in await IntoAsync(engineFolder, ct).ConfigureAwait(false)) await downloads.RemoveAsync(job.Id, ct).ConfigureAwait(false);
+    }
+
+    private async Task<IReadOnlyList<DownloadJob>> IntoAsync(string engineFolder, CancellationToken ct)
     {
         // The list of downloads knows what went on after a restart.
         await downloads.StartAsync(ct).ConfigureAwait(false);
         var target = EngineFolder.Models(engineFolder);
-        foreach (var job in downloads.Current.Jobs.Where(j =>
-            j.Request.Key.StartsWith(Mine, StringComparison.Ordinal) && j.Request.TargetDirectory.Equals(target, StringComparison.OrdinalIgnoreCase)))
-        {
-            await downloads.RemoveAsync(job.Id, ct).ConfigureAwait(false);
-        }
+        return [.. downloads.Current.Jobs.Where(j =>
+            j.Request.Key.StartsWith(Mine, StringComparison.Ordinal) && j.Request.TargetDirectory.Equals(target, StringComparison.OrdinalIgnoreCase))];
     }
 
     public async Task<ModelFiles> FetchAsync(ModelAnswer answer, Action<long, long> progress, CancellationToken ct)

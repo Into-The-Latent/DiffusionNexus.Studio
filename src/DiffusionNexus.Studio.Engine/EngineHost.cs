@@ -68,11 +68,18 @@ internal sealed class EngineHost : IEngine, IDisposable
     }
 
     // In an installation its steps are the news, and a start that fails there is told as the reason of its end.
-    private void PowerChanged() => Set(s => s with
+    private void PowerChanged() => Set(s =>
     {
-        Power = _process.Power, Problem = s.Stage == EngineStage.Ready ? _process.Problem : s.Problem,
-        RemovalProblem = _process.Power == EnginePower.Starting ? null : s.RemovalProblem,
+        var isOver = _process.Power == EnginePower.Starting || (s.RemovalProblem == AtWorkText && !_process.HasWork);
+        var next = s with
+        {
+            Power = _process.Power, Problem = s.Stage == EngineStage.Ready ? ProblemOf(s.Card) : s.Problem, RemovalProblem = isOver ? null : s.RemovalProblem,
+        };
+        return next == s ? null : next;
     });
+
+    // Of an engine that is ready: why it did not start, or cannot.
+    private string? ProblemOf(CardVerdict? card) => _process.Problem ?? (card is { Card: null } ? card.Problem : null);
 
     public Task StartAsync(CancellationToken ct = default) => LookAsync(goesOn: true, ct);
 
@@ -124,7 +131,10 @@ internal sealed class EngineHost : IEngine, IDisposable
             {
                 if (card.Card is { } it)
                     _process.Use(new EngineStart(EngineFolder.Python(folder), EngineFolder.Comfy(folder), _inputFolder, it.Index, count));
-                Show(EngineStage.Ready, folder, note, _process.Problem ?? (card.Card is null ? card.Problem : null));
+
+                // Once, not at every look: nothing has changed since.
+                if (card.Card is null && Current is not { Stage: EngineStage.Ready, Card.Card: null }) _log.Warning("The graphics card does not answer.", card.Problem);
+                Show(EngineStage.Ready, folder, note, ProblemOf(card));
                 return;
             }
 
@@ -243,12 +253,13 @@ internal sealed class EngineHost : IEngine, IDisposable
             _note = note;
         }
 
+        // Its steps have asked the card: it may be awake since, or silent. That it is being installed is no reason any more.
         Set(s => note switch
         {
             null => StateOf(s, EngineStage.None, null, null, problem),
             { End: NoteEnd.Done } => StateOf(s, EngineStage.Ready, folder, note, null),
             _ => StateOf(s, EngineStage.Stopped, folder, note, note.End == NoteEnd.Running ? ClosedText : note.Reason),
-        });
+        } with { Card = _check.LastCard ?? s.Card, RemovalProblem = null });
     }
 
     public void StopInstalling()
@@ -274,24 +285,34 @@ internal sealed class EngineHost : IEngine, IDisposable
     public async Task<string?> RemoveAsync(CancellationToken ct = default)
     {
         await _looking.WaitAsync(ct).ConfigureAwait(false);
-        string? problem = null;
         try
         {
+            // Under the lock: the end of what is in the way takes the sentence away again, and must not come before it.
+            string? inTheWay = null;
             Set(s =>
             {
-                problem = _run is not null ? InstallingText : _process.HasWork ? AtWorkText : null;
-                return s with { IsRemoving = problem is null, RemovalProblem = null };
+                inTheWay = _run is not null ? InstallingText : _process.HasWork ? AtWorkText : null;
+                return s with { IsRemoving = inTheWay is null, RemovalProblem = inTheWay };
             });
-            return problem ??= await RemoveItAsync(ct).ConfigureAwait(false);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            _log.Error("The engine could not be removed.", ex, Current.Folder);
-            return problem = NotRemovedText;
+            if (inTheWay is not null) return inTheWay;
+
+            string? problem = null;
+            try
+            {
+                return problem = await RemoveItAsync(ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _log.Error("The engine could not be removed.", ex, Current.Folder);
+                return problem = NotRemovedText;
+            }
+            finally
+            {
+                Set(s => s with { IsRemoving = false, RemovalProblem = problem });
+            }
         }
         finally
         {
-            Set(s => s with { IsRemoving = false, RemovalProblem = problem });
             _looking.Release();
         }
     }

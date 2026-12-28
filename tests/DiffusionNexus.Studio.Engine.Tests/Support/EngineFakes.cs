@@ -188,7 +188,7 @@ internal sealed class FakeEngineProcess : IEngineProcess
         {
             if (_isOver) return;
             _isOver = true;
-            engine.Works--;
+            if (--engine.Works == 0) engine.Changed?.Invoke();
         }
     }
 }
@@ -227,13 +227,22 @@ internal sealed class FakeModel : ICaptionModel
     /// <summary>What happens while it is fetched.</summary>
     public Func<Action<long, long>, CancellationToken, Task>? While { get; set; }
 
-    /// <summary>The engines whose downloads were taken out of the list, and whether their folder was still there then.</summary>
-    public List<(string Folder, bool WasThere)> Forgotten { get; } = [];
+    /// <summary>What became of the downloads into an engine's folder, in order, and whether the folder was still there then.</summary>
+    public List<(string What, string Folder, bool WasThere)> Downloads { get; } = [];
 
-    public Task ForgetAsync(string engineFolder, CancellationToken ct)
+    /// <summary>The download queue cannot do it.</summary>
+    public Exception? PauseFails { get; set; }
+
+    public Exception? ForgetFails { get; set; }
+
+    public Task PauseAsync(string engineFolder, CancellationToken ct) => Did("paused", engineFolder, PauseFails);
+
+    public Task ForgetAsync(string engineFolder, CancellationToken ct) => Did("forgotten", engineFolder, ForgetFails);
+
+    private Task Did(string what, string engineFolder, Exception? fails)
     {
-        Forgotten.Add((engineFolder, Directory.Exists(engineFolder)));
-        return Task.CompletedTask;
+        Downloads.Add((what, engineFolder, Directory.Exists(engineFolder)));
+        return fails is null ? Task.CompletedTask : Task.FromException(fails);
     }
 
     public Task<ModelAnswer> LookAsync(EngineEntry entry, long cardBytes, string engineFolder, CancellationToken ct)

@@ -32,5 +32,6 @@
     <InternalsVisibleTo Include="DiffusionNexus.Studio.Electron.Tests" />
     <!-- The engine's check asks which drive a folder really lies on (#117). -->
     <InternalsVisibleTo Include="DiffusionNexus.Studio.Engine" />
+    <InternalsVisibleTo Include="DiffusionNexus.Studio.Engine.Tests" />
   </ItemGroup>
 </Project>

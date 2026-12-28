@@ -120,25 +120,23 @@ internal static partial class EngineFolder
     }
 
     /// <summary>The files another program has open, ten at most.</summary>
-    public static IReadOnlyList<string> Held(string folder)
-    {
-        return [.. Files(folder).Select(f => f.FullName).Where(IsHeld).Take(10)];
+    public static IReadOnlyList<string> Held(string folder) => [.. Files(folder).Select(f => f.FullName).Where(IsHeld).Take(10)];
 
-        static bool IsHeld(string path)
+    /// <summary>Whether somebody has it open. Not one that is not there.</summary>
+    public static bool IsHeld(string path)
+    {
+        try
         {
-            try
-            {
-                using var alone = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None);
-                return false;
-            }
-            catch (UnauthorizedAccessException)
-            {
-                return false;
-            }
-            catch (IOException)
-            {
-                return true;
-            }
+            using var alone = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None);
+            return false;
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or FileNotFoundException or DirectoryNotFoundException)
+        {
+            return false;
+        }
+        catch (IOException)
+        {
+            return true;
         }
     }
 

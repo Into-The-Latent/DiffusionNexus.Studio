@@ -97,8 +97,8 @@ internal sealed partial class EngineRemoval(IEngineSdk sdk, ICaptionModel model,
         var step = _log.Step("Uninstalling the engine", folder, clock);
         try
         {
-            // A download that runs has its file open, and one that waits would fill the folder again.
-            await model.ForgetAsync(folder, ct).ConfigureAwait(false);
+            // A download that runs has its file open. Only paused: what has arrived must still be there when Windows refuses.
+            await model.PauseAsync(folder, ct).ConfigureAwait(false);
             var bytes = await Task.Run(() => EngineFolder.Measure(folder, ct), ct).ConfigureAwait(false);
             var away = AwayOf(folder);
             try
@@ -156,6 +156,16 @@ internal sealed partial class EngineRemoval(IEngineSdk sdk, ICaptionModel model,
     private async Task<IReadOnlyList<string>> FinishAsync(string folder, string away)
     {
         await sdk.ForgetSafeDirectoryAsync(EngineFolder.Comfy(folder), CancellationToken.None).ConfigureAwait(false);
+        try
+        {
+            // One that stayed in the list would fill the folder again.
+            await model.ForgetAsync(folder, CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _log.Warning("The engine's downloads could not be taken out of the list.", folder, ex);
+        }
+
         return await Task.Run(() => EngineFolder.Delete(away, EngineNote.FileName)).ConfigureAwait(false);
     }
 

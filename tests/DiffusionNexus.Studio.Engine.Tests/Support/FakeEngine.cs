@@ -36,11 +36,14 @@ internal sealed class FakeEngine : IEngine
     /// <summary>What it finds when it looks once more.</summary>
     public Action? OnLook { get; set; }
 
+    /// <summary>How long a look takes.</summary>
+    public Func<CancellationToken, Task>? Looking { get; set; }
+
     public Task LookAgainAsync(CancellationToken ct = default)
     {
         var called = Called("look");
         OnLook?.Invoke();
-        return called;
+        return Looking?.Invoke(ct) ?? called;
     }
 
     public Task<EngineOffer> OfferAsync(string? folder, CancellationToken ct = default)
@@ -72,7 +75,14 @@ internal sealed class FakeEngine : IEngine
         return problem;
     }
 
-    public Task TurnOnAsync() => Called("on");
+    /// <summary>How long it takes to start.</summary>
+    public Func<Task>? TurningOn { get; set; }
+
+    public Task TurnOnAsync()
+    {
+        var called = Called("on");
+        return TurningOn?.Invoke() ?? called;
+    }
 
     public Task TurnOffAsync() => Called("off");
 

@@ -361,15 +361,17 @@ public sealed class EngineProcessTests : IDisposable
     [Fact]
     public async Task Whoever_wants_to_delete_it_can_ask_whether_somebody_works_with_it()
     {
+        var told = 0;
+        _engine.Changed += () => told++;
         var first = _engine.Work();
         var second = _engine.Work();
         first.Dispose();
         first.Dispose();
-        _engine.HasWork.Should().BeTrue("the second one still does");
+        (_engine.HasWork, told).Should().Be((true, 0), "the second one still does");
 
         second.Dispose();
 
-        _engine.HasWork.Should().BeFalse();
+        (_engine.HasWork, told).Should().Be((false, 1), "a page may be saying that it is at work");
         await _engine.StopAsync(StopReason.ByUser);
     }
 

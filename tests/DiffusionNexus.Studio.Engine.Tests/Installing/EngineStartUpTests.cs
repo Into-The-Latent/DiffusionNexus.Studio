@@ -1,4 +1,5 @@
 using DiffusionNexus.Installer.SDK.Services;
+using DiffusionNexus.Studio.Core.Logging;
 using DiffusionNexus.Studio.Engine.Installing;
 using DiffusionNexus.Studio.Engine.Running;
 using DiffusionNexus.Studio.Engine.Tests.Support;
@@ -156,10 +157,33 @@ public sealed class EngineStartUpTests : IDisposable
 
         await _bench.Host.TurnOnAsync();
         (_bench.Host.Current.Power, _bench.Host.Current.Problem).Should().Be((EnginePower.Off, state.Problem));
+        _bench.Process.Work().Dispose();
+        (_bench.Host.Current.Power, _bench.Host.Current.Problem).Should().Be((EnginePower.Off, state.Problem), "a run that could not begin has not woken the card");
+
+        // Said once, however often it is looked at.
+        var line = _bench.Log.Line("The graphics card does not answer.");
+        (line.Level, line.Detail).Should().Be((LineLevel.Warning, state.Problem));
 
         _bench.Cards.Answer = new([FakeCards.Rtx5090], [], false);
         await _bench.Host.TurnOnAsync();
         (_bench.Host.Current.Power, _bench.Host.Current.Problem).Should().Be((EnginePower.On, null));
+    }
+
+    [Fact]
+    public async Task A_card_that_answers_during_the_installation_is_known_afterwards()
+    {
+        _bench.Sdk.Fails = (InstallationStep.InstallTorch, "x");
+        await _bench.InstalledAsync();
+        _bench.Cards.Answer = new([], [], true);
+        await _bench.Restart().StartAsync();
+        _bench.Host.Current.Card!.Card.Should().BeNull();
+
+        _bench.Cards.Answer = new([FakeCards.Rtx5090], [], false);
+        _bench.Sdk.Fails = null;
+        _bench.Host.TryAgain();
+
+        var state = await _bench.EndedAsync();
+        (state.Stage, state.Card!.Card).Should().Be((EngineStage.Ready, FakeCards.Rtx5090));
     }
 
     [Fact]

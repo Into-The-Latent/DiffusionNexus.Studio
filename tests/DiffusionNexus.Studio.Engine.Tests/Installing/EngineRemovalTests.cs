@@ -91,15 +91,68 @@ public sealed class EngineRemovalTests : IDisposable
         (contents.OtherFiles, contents.Parts.Single(p => p.Part.StartsWith("Caption model")).Bytes).Should().Be((0, 30L));
     }
 
-    // A download that runs has its file open, and one that waits would fill the folder again.
+    // A download that runs has its file open, and one that stays in the list would fill the folder again.
     [Fact]
-    public async Task What_is_still_being_fetched_into_it_leaves_the_list_of_downloads_first()
+    public async Task What_is_still_being_fetched_into_it_is_paused_before_and_leaves_the_list_when_the_folder_is_gone()
     {
         await _bench.InstalledAsync();
 
         await _bench.Host.RemoveAsync();
 
-        _bench.Model.Forgotten.Should().Equal((_bench.Engine, true));
+        _bench.Model.Downloads.Should().Equal(("paused", _bench.Engine, true), ("forgotten", _bench.Engine, false));
+    }
+
+    // Out of the list means that what has arrived is deleted: gigabytes, after a page that says nothing was deleted.
+    [Fact]
+    public async Task What_has_arrived_of_the_model_stays_when_Windows_refuses()
+    {
+        _bench.Model.While = (_, _) => throw new EngineProblemException("The download failed.");
+        await _bench.InstalledAsync();
+        using var held = new FileStream(Path.Combine(_bench.Comfy, "main.py"), FileMode.Open, FileAccess.Read, FileShare.Read);
+
+        (await _bench.Host.RemoveAsync()).Should().Contain("Nothing was deleted");
+
+        _bench.Model.Downloads.Should().Equal(("paused", _bench.Engine, true));
+    }
+
+    [Fact]
+    public async Task A_download_that_cannot_leave_the_list_does_not_keep_the_engine()
+    {
+        await _bench.InstalledAsync();
+        _bench.Model.ForgetFails = new IOException("The list is held.");
+
+        (await _bench.Host.RemoveAsync()).Should().BeNull();
+
+        Directory.GetFileSystemEntries(_bench.Folder.Path).Should().BeEmpty();
+        _bench.Log.Line("The engine's downloads could not be taken out of the list.").Level.Should().Be(LineLevel.Warning);
+    }
+
+    [Fact]
+    public async Task A_removal_that_breaks_off_is_a_sentence_and_the_engine_stays()
+    {
+        await _bench.InstalledAsync();
+        _bench.Model.PauseFails = new IOException("The list is held.");
+
+        (await _bench.Host.RemoveAsync()).Should().Be("The engine could not be removed. The Console says why.");
+
+        var state = _bench.Host.Current;
+        (state.Stage, state.IsRemoving, state.RemovalProblem).Should().Be((EngineStage.Ready, false, "The engine could not be removed. The Console says why."));
+        Directory.Exists(_bench.Engine).Should().BeTrue();
+        _bench.Log.Line("The engine could not be removed.").Level.Should().Be(LineLevel.Error);
+    }
+
+    // The next start says that its folder cannot be found.
+    [Fact]
+    public async Task Settings_that_cannot_be_saved_do_not_bring_a_removed_engine_back()
+    {
+        await _bench.InstalledAsync();
+        _bench.Settings.SaveError = new IOException("The disk is full.");
+
+        (await _bench.Host.RemoveAsync()).Should().BeNull();
+
+        (_bench.Host.Current.Stage, _bench.Host.Current.RemovalProblem).Should().Be((EngineStage.None, null));
+        Directory.Exists(_bench.Engine).Should().BeFalse();
+        _bench.Log.Line("The settings still name the engine that was removed.").Level.Should().Be(LineLevel.Warning);
     }
 
     [Fact]
@@ -108,8 +161,6 @@ public sealed class EngineRemovalTests : IDisposable
         await _bench.InstalledAsync();
         var during = new List<bool>();
         _bench.Sdk.WhileForgetting = () => during.Add(_bench.Host.Current.IsRemoving);
-        using (_bench.Process.Work()) await _bench.Host.RemoveAsync();
-        (_bench.Host.Current.IsRemoving, _bench.Host.Current.RemovalProblem).Should().Be((false, "The engine is at work. Wait for it, or stop that first."));
 
         await _bench.Host.RemoveAsync();
 
@@ -118,11 +169,42 @@ public sealed class EngineRemovalTests : IDisposable
     }
 
     [Fact]
+    public async Task That_it_is_at_work_is_said_as_long_as_it_is()
+    {
+        await _bench.InstalledAsync();
+        using (_bench.Process.Work())
+        {
+            await _bench.Host.RemoveAsync();
+            (_bench.Host.Current.IsRemoving, _bench.Host.Current.RemovalProblem).Should().Be((false, "The engine is at work. Wait for it, or stop that first."));
+
+            await _bench.Host.LookAgainAsync();
+            _bench.Host.Current.RemovalProblem.Should().NotBeNull();
+        }
+
+        _bench.Host.Current.RemovalProblem.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task That_it_is_being_installed_is_said_as_long_as_it_is()
+    {
+        // It ends before the engine is started for the first time.
+        var at = new TaskCompletionSource();
+        (_bench.Sdk.At, _bench.Sdk.Fails) = ((_, _, _) => at.Task, (InstallationStep.InstallTorch, "x"));
+        await _bench.InstallAsync();
+
+        (await _bench.Host.RemoveAsync()).Should().Be("The engine is being installed. Stop that first.");
+        _bench.Host.Current.RemovalProblem.Should().NotBeNull();
+
+        at.SetResult();
+        (await _bench.EndedAsync()).RemovalProblem.Should().BeNull();
+    }
+
+    [Fact]
     public async Task Why_it_could_not_be_removed_is_said_until_something_else_begins()
     {
         await _bench.InstalledAsync();
         await _bench.Host.TurnOffAsync();
-        using (_bench.Process.Work()) await _bench.Host.RemoveAsync();
+        using (new FileStream(Path.Combine(_bench.Comfy, "main.py"), FileMode.Open, FileAccess.Read, FileShare.Read)) await _bench.Host.RemoveAsync();
 
         await _bench.Host.LookAgainAsync();
         _bench.Host.Current.RemovalProblem.Should().NotBeNull("another page may be the one that shows it");
@@ -136,6 +218,9 @@ public sealed class EngineRemovalTests : IDisposable
     {
         await _bench.InstalledAsync();
         await _bench.Host.TurnOffAsync();
+
+        // Its card is known, so nothing but the removal is in the way of the start.
+        await _bench.Host.LookAgainAsync();
         var starts = _bench.Process.Starts;
         _bench.Sdk.WhileForgetting = () => _ = _bench.Host.TurnOnAsync();
 
@@ -233,6 +318,7 @@ public sealed class EngineRemovalTests : IDisposable
         _bench.Host.Current.Stage.Should().Be(EngineStage.None);
         await Wait.Until(() => !Directory.Exists(_bench.Engine + ".deleting-1"), "the rest to go");
         _bench.Settings.Settings.EngineFolder.Should().BeNull();
+        _bench.Model.Downloads.Should().Equal(("forgotten", _bench.Engine, false));
     }
 
     [Fact]

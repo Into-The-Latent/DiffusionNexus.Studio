@@ -268,7 +268,7 @@ internal sealed class CaptionWriter : ICaptionWriter, IDisposable
     private async Task WriteAllAsync(Run run)
     {
         var (order, ct) = (run.Order, run.Stop.Token);
-        var model = await ReadyAsync().ConfigureAwait(false);
+        var model = await ReadyAsync(ct).ConfigureAwait(false);
         var queue = new Queue<int>(Enumerable.Range(0, order.Targets.Count));
         var putOff = new HashSet<int>();
         var files = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -384,9 +384,10 @@ internal sealed class CaptionWriter : ICaptionWriter, IDisposable
     /// The model of an engine that can begin. Throws <see cref="RunEndedException"/> when something is missing. Then the engine is looked at once more first:
     /// the drive may be back or the card's driver awake, and if not, every page knows it from now on.
     /// </summary>
-    private async Task<ModelFiles> ReadyAsync()
+    private async Task<ModelFiles> ReadyAsync(CancellationToken ct)
     {
-        if (Missing() is not null) await _engine.LookAgainAsync(CancellationToken.None).ConfigureAwait(false);
+        // A look would wait until the removal is over.
+        if (!_engine.Current.IsRemoving && Missing() is not null) await _engine.LookAgainAsync(ct).ConfigureAwait(false);
         if (Missing() is { } missing) throw missing;
         return _engine.Current.Installed!.Model;
 
@@ -573,7 +574,7 @@ internal sealed class CaptionWriter : ICaptionWriter, IDisposable
         try
         {
             using var work = _process.Work();
-            var model = await ReadyAsync().ConfigureAwait(false);
+            var model = await ReadyAsync(stop.Token).ConfigureAwait(false);
             var client = await _process.NeedAsync(stop.Token).ConfigureAwait(false);
             var answer = await DescribeAsync(client, media, wish, model, stop.Token).ConfigureAwait(false);
             if (answer.Text is not { } text)

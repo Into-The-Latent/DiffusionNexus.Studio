@@ -1053,7 +1053,7 @@ installs, starts, stops and removes a ComfyUI of its own; its first job is capti
   `DIFFUSIONNEXUS_CATALOG_PATH` names a checkout for a try; `tests/DiffusionNexus.Studio.Engine.Tests/TestData/Catalog` is a complete small one.
 - **The installation is the Installer SDK's** (`IEngineSdk`), in seven steps the user sees (`EngineInstaller.StepNames`). The caption model is fetched by Studio's
   own queue, like every other file; its key names the engine's folder, because the queue has one job for a key and that one keeps its folder, and a removal
-  takes the jobs out of the list first (`ICaptionModel.ForgetAsync`). The step under way is written into `studio-engine.json` in the engine's folder **before** it begins: whatever
+  pauses the jobs before it renames the folder and takes them out of the list after it (`ICaptionModel.PauseAsync`, `ForgetAsync`): out of the list means that what has arrived is deleted. The step under way is written into `studio-engine.json` in the engine's folder **before** it begins: whatever
   ends Studio, the next start knows where it was. An engine counts as installed only after it has written a test caption.
 - **Who may delete:** `EngineRemoval` alone, and only a folder with Studio's note in it, never a drive. It renames first, so Windows refuses all or
   nothing. Links are never followed: a link in the folder, or a part of the engine that is one, is removed itself. This is the one place that deletes for good without the recycle bin: gigabytes of packages, after a dialog that names them.

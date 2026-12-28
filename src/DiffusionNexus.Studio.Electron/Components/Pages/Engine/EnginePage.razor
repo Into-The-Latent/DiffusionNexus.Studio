@@ -135,12 +135,14 @@ else if (_asks == Question.Remove)
 
     private RedrawLimit? _redraw;
     private Question _asks;
+    private bool _isLooking;
+    private bool _isStarting;
     private bool _isDisposed;
 
     // What there is to press in each state, the likely one first.
     private RenderFragment Buttons(EngineState state) => state.Stage switch
     {
-        EngineStage.None when EngineWords.CannotRun(state) => @<button type="button" class="eng-btn" @onclick="LookAgainAsync">Look again</button>,
+        EngineStage.None when EngineWords.CannotRun(state) => LookAgain(state, "eng-btn"),
         EngineStage.None => @<button type="button" class="eng-btn go" disabled="@state.IsRemoving" @onclick="() => _asks = Question.SetUp">Set up the engine…</button>,
         EngineStage.Installing => @<button type="button" class="eng-btn" disabled="@(state.Install?.IsStopping == true)" @onclick="Engine.StopInstalling">@(state.Install?.IsStopping == true ? "Stopping…" : "Stop")</button>,
         EngineStage.Stopped =>
@@ -151,18 +153,18 @@ else if (_asks == Question.Remove)
             </text>,
         EngineStage.FolderGone =>
             @<text>
-                <button type="button" class="eng-btn go" disabled="@state.IsRemoving" @onclick="LookAgainAsync">Look again</button>
+                @LookAgain(state, "eng-btn go")
                 <button type="button" class="eng-btn" disabled="@state.IsRemoving" @onclick="() => _asks = Question.SetUp">Set up a new one…</button>
             </text>,
         _ =>
             @<text>
-                @if (state.Problem is not null)
+                @if (state.Problem is { } why && why != state.Card?.Problem)
                 {
                     <button type="button" class="eng-btn" disabled="@state.IsRemoving" @onclick="ShowErrors">Show in the Console</button>
                 }
                 @if (state.Power == EnginePower.Off)
                 {
-                    <button type="button" class="eng-btn" disabled="@state.IsRemoving" @onclick="Engine.TurnOnAsync">Start</button>
+                    <button type="button" class="eng-btn" disabled="@(state.IsRemoving || _isStarting)" @onclick="StartAsync">@(_isStarting ? "Starting…" : "Start")</button>
                 }
                 else
                 {
@@ -170,6 +172,9 @@ else if (_asks == Question.Remove)
                 }
             </text>,
     };
+
+    private RenderFragment LookAgain(EngineState state, string look) =>
+        @<button type="button" class="@look" disabled="@(state.IsRemoving || _isLooking)" @onclick="LookAgainAsync">@(_isLooking ? "Looking…" : "Look again")</button>;
 
     private static string? ModelFolder(EngineInstalled engine) => Path.GetDirectoryName(engine.Model.Model);
 
@@ -183,10 +188,36 @@ else if (_asks == Question.Remove)
 
         // The drive may be back, the driver new or awake, or the settings readable again.
         if (Engine.Current is { Stage: EngineStage.NotLooked or EngineStage.None or EngineStage.FolderGone } or { Stage: EngineStage.Ready, Card.Card: null })
-            _ = LookAgainAsync();
+            _ = Engine.LookAgainAsync();
     }
 
-    private Task LookAgainAsync() => Engine.LookAgainAsync();
+    // The card's driver may take many seconds to answer, or to say nothing.
+    private async Task LookAgainAsync()
+    {
+        _isLooking = true;
+        try
+        {
+            await Engine.LookAgainAsync();
+        }
+        finally
+        {
+            _isLooking = false;
+        }
+    }
+
+    // The engine's state shows a start from the moment its program begins; the card is asked before.
+    private async Task StartAsync()
+    {
+        _isStarting = true;
+        try
+        {
+            await Engine.TurnOnAsync();
+        }
+        finally
+        {
+            _isStarting = false;
+        }
+    }
 
     private void ShowErrors() => Console.OpenFrom(LineLevel.Error);
 

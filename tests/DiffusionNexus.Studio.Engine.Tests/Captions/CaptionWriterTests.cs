@@ -1,6 +1,7 @@
 using DiffusionNexus.Studio.Core.Logging;
 using DiffusionNexus.Studio.Engine.Captions;
 using DiffusionNexus.Studio.Engine.Running;
+using DiffusionNexus.Studio.Engine.Tests.Support;
 using FluentAssertions;
 using Xunit;
 
@@ -361,6 +362,34 @@ public sealed class CaptionWriterTests : IDisposable
         var run = await _bench.RunAsync(_bench.Pictures3());
 
         (run.End, run.Problem, _bench.Process.Starts).Should().Be((CaptionRunEnd.Failed, "The engine is being removed.", 0));
+        _bench.Engine.Calls.Should().BeEmpty("a look waits until the removal is over");
+    }
+
+    // The card's driver may take many seconds to answer.
+    [Fact]
+    public async Task A_run_can_be_stopped_while_the_engine_is_looked_at()
+    {
+        _bench.Engine.Current = _bench.Engine.Current with { Card = new CardVerdict(null, "Its driver does not answer.", "x") };
+        _bench.Engine.Looking = ct => Task.Delay(Timeout.InfiniteTimeSpan, ct);
+        _bench.Writer.Start(_bench.Order(_bench.Pictures3()));
+        await Wait.Until(() => _bench.Engine.Calls.Contains("look"), "the look");
+
+        _bench.Writer.Stop();
+
+        await Wait.Until(() => !_bench.Writer.IsRunning, "the run's end");
+        (_bench.Writer.Current!.End, _bench.Writer.Current.Problem).Should().Be((CaptionRunEnd.Stopped, null));
+    }
+
+    // Its first news is out before it begins: in this moment the engine could be removed, or stopped for having nothing to do.
+    [Fact]
+    public async Task From_the_first_moment_of_a_run_the_engine_has_work()
+    {
+        bool? atFirst = null;
+        _bench.Writer.Changed += () => atFirst ??= _bench.Process.HasWork;
+
+        await _bench.RunAsync(_bench.Pictures3());
+
+        (atFirst, _bench.Process.HasWork).Should().Be((true, false));
     }
 
     // The drive of the copies is full: no picture is at fault, and the next one would not work either.

@@ -174,7 +174,7 @@ The entry installs PyTorch for CUDA 13.0, and that decides:
 
 ### Uninstall
 
-- Refused while a run is going on. Downloads into the folder leave the list first. The dialog names the folder, its parts and their measured size, and what in it is not from Studio ("3 other files, 2.1 GB").
+- Refused while a run is going on. Downloads into the folder are paused first and leave the list once Windows has let the folder go: when it refuses, nothing is lost. The dialog names the folder, its parts and their measured size, and what in it is not from Studio ("3 other files, 2.1 GB").
 - Only a folder with Studio's own note in it (`studio-engine.json`) is ever deleted. It is renamed first, then deleted for good; what Windows keeps is named.
 - The SDK adds ComfyUI's folder to `safe.directory` in the user's Git settings. That one line is taken out again.
 - Captions, datasets and the models in the user's own folders stay. So do Git, Python and the Visual C++ runtime: other programs may use them.
@@ -237,6 +237,7 @@ done without its lines and their test.
 | | Warning | `Triton could not be installed; captions do not need it` | the reason |
 | | Info | `This PC cannot run the engine (the card has 6 GB, 8 GB are needed)` | card, driver |
 | | Info | `Uninstalling the engine: done in 8.4 s (14.3 GB)` | the folder |
+| | Warning | `The graphics card does not answer.` (once, for an engine that is installed) | what to do about it |
 | `EngineProcess` | Info | `Starting the engine: started` / `… done in 19 s` | folder, address, process number |
 | | Error | `Starting the engine: failed after 2 min 0 s (it did not answer)` | the last 50 lines |
 | | Warning | `The engine ended by itself` | exit code, the last 50 lines |

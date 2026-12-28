@@ -329,7 +329,30 @@ public class EnginePageTests : EngineContext
 
         cut.Find("[role=alert]").TextContent.Should().Contain("its driver does not answer");
         TheEngine.Calls.Should().Contain("look");
-        cut.FindAll("button").Select(b => b.TextContent.Trim()).Should().Contain("Start");
+        Buttons(cut).Should().Contain("Start").And.NotContain("Show in the Console", "it is no error, and the page says all there is");
+    }
+
+    // The driver may take many seconds to say nothing.
+    [Fact]
+    public void StartAndLookAgain_ShowThatTheyAreAtWork()
+    {
+        var on = new TaskCompletionSource();
+        var cut = Page(EngineStates.NoCard);
+        TheEngine.TurningOn = () => on.Task;
+        Click(cut, "Start");
+        cut.WaitForAssertion(() => cut.Find(".eng-head button").TextContent.Trim().Should().Be("Starting…"));
+        cut.Find(".eng-head button").HasAttribute("disabled").Should().BeTrue();
+        on.SetResult();
+        cut.WaitForAssertion(() => cut.Find(".eng-head button").TextContent.Trim().Should().Be("Start"));
+
+        var look = new TaskCompletionSource();
+        cut = Page(EngineStates.CannotRun);
+        TheEngine.Looking = _ => look.Task;
+        Click(cut, "Look again");
+        cut.WaitForAssertion(() => cut.Find(".eng-head button").TextContent.Trim().Should().Be("Looking…"));
+        cut.Find(".eng-head button").HasAttribute("disabled").Should().BeTrue();
+        look.SetResult();
+        cut.WaitForAssertion(() => cut.Find(".eng-head button").TextContent.Trim().Should().Be("Look again"));
     }
 
     [Fact]

@@ -130,7 +130,7 @@ public class SetUpEngineDialogTests : EngineContext
 
         cut.WaitForAssertion(() => cut.Find(".eng-path input").GetAttribute("value").Should().Be(@"Y:\Games\DiffusionNexusEngine"));
         TheEngine.Calls.Should().Equal("offer", @"offer Y:\Games");
-        cut.Find(".eng-inside").TextContent.Should().Contain("one of its own");
+        cut.Find(".eng-inside").TextContent.Should().Be("The engine gets a folder of its own in the one you chose.", "that one may be empty: ComfyUI, or a drive");
         cut.Find(".eng-free").TextContent.Should().Be("20.0 GB free on Y:");
     }
 
