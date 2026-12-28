@@ -204,6 +204,24 @@ public sealed class EngineInstallTests : IDisposable
         (_bench.Note.Step, _bench.Note.FailedTests).Should().Be((7, 1));
     }
 
+    // It would work, only slowly: a card that is always this full must not be locked out.
+    [Fact]
+    public async Task On_a_card_that_is_nearly_full_the_test_caption_is_tried_all_the_same_and_the_page_knows()
+    {
+        _bench.Memory.Answer = new CardMemory(1L << 30, [new MemoryUser("UnrealEditor", 26L << 30)]);
+        List<(int Step, bool IsFull)> seen = [];
+        _bench.Host.Changed += () =>
+        {
+            if (_bench.Host.Current.Install is { } install) lock (seen) seen.Add((install.Step, install.CardIsFull));
+        };
+
+        (await _bench.InstalledAsync()).Stage.Should().Be(EngineStage.Ready);
+
+        seen.Should().Contain((7, true)).And.NotContain(s => s.Step < 7 && s.IsFull);
+        var line = _bench.Log.Line("The graphics card is nearly full (1.0 GB free, about 1.5 GB needed)");
+        (line.Level, line.Detail).Should().Be((LineLevel.Warning, "UnrealEditor: 26.0 GB"));
+    }
+
     [Fact]
     public async Task After_the_test_caption_the_card_is_free_again()
     {

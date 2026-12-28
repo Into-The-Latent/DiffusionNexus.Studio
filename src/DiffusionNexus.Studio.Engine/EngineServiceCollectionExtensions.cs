@@ -34,7 +34,7 @@ public static class EngineServiceCollectionExtensions
         // By hand: both are told which folder the engine finds its pictures in.
         services.AddSingleton(sp => new EngineInstaller(
             sp.GetRequiredService<IEngineSdk>(), sp.GetRequiredService<IEngineProcess>(), sp.GetRequiredService<ICaptionModel>(), sp.GetRequiredService<EngineCheck>(),
-            StudioPaths.EngineInputFolder, sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<ILogger<EngineInstaller>>()));
+            sp.GetRequiredService<IGraphicsMemory>(), StudioPaths.EngineInputFolder, sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<ILogger<EngineInstaller>>()));
         services.AddSingleton<IEngine>(sp => new EngineHost(
             sp.GetRequiredService<EngineCheck>(), sp.GetRequiredService<EngineInstaller>(), sp.GetRequiredService<EngineRemoval>(),
             sp.GetRequiredService<IEngineProcess>(), sp.GetRequiredService<IStudioSettingsStore>(), StudioPaths.EngineInputFolder,

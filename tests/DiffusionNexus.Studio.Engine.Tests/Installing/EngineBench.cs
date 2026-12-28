@@ -1,5 +1,6 @@
 using DiffusionNexus.Studio.Electron.Tests.Support;
 using DiffusionNexus.Studio.Engine.Installing;
+using DiffusionNexus.Studio.Engine.Tests.Captions;
 using DiffusionNexus.Studio.Engine.Tests.Support;
 using DiffusionNexus.Studio.Tests.Support;
 
@@ -16,6 +17,7 @@ internal sealed class EngineBench : IDisposable
     public FakeCards Cards { get; } = new();
     public FakeModel Model { get; } = new();
     public FakeSpace Space { get; } = new();
+    public FakeMemory Memory { get; } = new();
     public FakeStudioSettingsStore Settings { get; } = new();
     public EngineHost Host { get; private set; }
 
@@ -35,7 +37,7 @@ internal sealed class EngineBench : IDisposable
     private EngineHost NewHost()
     {
         var check = new EngineCheck(Sdk, Cards, Model, Space, Folder.At("DiffusionNexusEngine"), @"C:\Windows-Test", Log.For<EngineCheck>());
-        return new EngineHost(check, new EngineInstaller(Sdk, Process, Model, check, Folder.At("input"), Clock, Log.For<EngineInstaller>()),
+        return new EngineHost(check, new EngineInstaller(Sdk, Process, Model, check, Memory, Folder.At("input"), Clock, Log.For<EngineInstaller>()),
             new EngineRemoval(Sdk, Model, Clock, Log.For<EngineRemoval>()), Process, Settings, Folder.At("input"), Clock, Log.For<EngineHost>());
     }
 

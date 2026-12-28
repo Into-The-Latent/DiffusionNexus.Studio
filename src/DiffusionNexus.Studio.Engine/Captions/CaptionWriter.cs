@@ -33,9 +33,6 @@ internal sealed class CaptionWriter : ICaptionWriter, IDisposable
     // The longer side of the copy: at most 1,600 tokens of the engine's room.
     private const int LongSide = 1280;
 
-    // What the engine needs beside the model's two files. Reckoned; to be measured with the first real run.
-    private const long BesideTheModel = 3L << 29;
-
     private const int MostInARow = 3;
 
     private static readonly TimeSpan MostToLetGo = TimeSpan.FromSeconds(10), MostToBeSeen = TimeSpan.FromSeconds(2), BetweenLooks = TimeSpan.FromSeconds(0.1);
@@ -97,20 +94,7 @@ internal sealed class CaptionWriter : ICaptionWriter, IDisposable
         var state = _engine.Current;
         if (_anyway || IsLoaded || state.Installed is not { } installed || state.Card?.Card is not { } card) return null;
 
-        var needed = Length(installed.Model.Model) + Length(installed.Model.Projector) + BesideTheModel;
-        if (await _memory.LookAsync(card, ct).ConfigureAwait(false) is not { } now)
-        {
-            _log.Info("Nobody knows how much memory of the graphics card is free");
-            return null;
-        }
-
-        if (now.FreeBytes >= needed) return null;
-
-        _log.Warning($"The graphics card is nearly full ({SizeText.Of(now.FreeBytes)} free, about {SizeText.Of(needed)} needed)",
-            LogText.List(now.Programs.Select(p => $"{p.Program}: {SizeText.Of(p.Bytes)}")));
-        return new CardIsFull(needed, now);
-
-        static long Length(string file) => new FileInfo(file) is { Exists: true } it ? it.Length : 0;
+        return await _memory.TooFullAsync(card, installed.Model, _log, ct).ConfigureAwait(false);
     }
 
     public void WriteAnyway() => _anyway = true;

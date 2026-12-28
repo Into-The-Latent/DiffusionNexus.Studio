@@ -128,6 +128,32 @@ public sealed class TryAgainTests : IDisposable
         _bench.Sdk.Installs.Should().ContainSingle();
     }
 
+    // Another program holds the card's memory. That says nothing about PyTorch either, and the user can do something about it.
+    [Fact]
+    public async Task A_test_caption_that_failed_on_a_full_card_says_so_and_does_not_count()
+    {
+        _bench.Memory.Answer = new CardMemory(1L << 30, [new MemoryUser("UnrealEditor", 26L << 30)]);
+        _bench.Process.Comfy.Answer = (_, _) => new ComfyAnswer("…", null);
+
+        var state = await _bench.InstalledAsync();
+        for (var again = 0; again < 2; again++)
+        {
+            _bench.Host.TryAgain();
+            state = await _bench.EndedAsync();
+        }
+
+        (state.Stage, state.Install!.Step).Should().Be((EngineStage.Stopped, 7));
+        state.Problem.Should().Be(
+            "The test caption did not work, and the graphics card is nearly full: 1.0 GB are free, about 1.5 GB are needed. Close what you do not need and try it again.");
+        _bench.Note.FailedTests.Should().Be(0);
+        _bench.Sdk.Installs.Should().ContainSingle();
+
+        _bench.Memory.Answer = new CardMemory(20L << 30, []);
+        await TryAgainAsync();
+        _bench.Host.Current.Stage.Should().Be(EngineStage.Ready);
+        _bench.Sdk.Installs.Should().ContainSingle();
+    }
+
     [Fact]
     public async Task What_an_earlier_try_left_does_not_count_as_missing_space()
     {

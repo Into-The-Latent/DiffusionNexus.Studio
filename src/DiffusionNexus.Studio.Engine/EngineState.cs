@@ -40,6 +40,9 @@ public sealed record EngineState(
 public sealed record InstallState(int Step, IReadOnlyList<TimeSpan?> Took, DateTimeOffset StepSince, long BytesDone, long BytesOfAll, bool IsStopping)
 {
     public const int Steps = 7;
+
+    /// <summary>In step 7: other programs hold the memory the caption model needs, so the test caption can take minutes.</summary>
+    public bool CardIsFull { get; init; }
 }
 
 /// <summary>The engine that is there.</summary>

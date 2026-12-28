@@ -127,6 +127,19 @@ public class EnginePageTests : EngineContext
         cut.Find(".eng-steps li.now small").TextContent.Should().Contain("Downloads list");
     }
 
+    // The user can wait, close another program, or stop.
+    [Fact]
+    public void ATestCaptionOnAFullCard_SaysThatItCanTakeMinutes()
+    {
+        var installing = EngineStates.Installing(7, Clock.GetUtcNow());
+        var cut = Page(installing with { Install = installing.Install! with { CardIsFull = true } });
+
+        cut.Find(".eng-steps li.now small").TextContent.Should().Be("The graphics card is nearly full, so this can take minutes");
+
+        Becomes(EngineStates.Installing(7, Clock.GetUtcNow()));
+        cut.WaitForAssertion(() => cut.Find(".eng-steps li.now small").TextContent.Should().Be("So you know that it works"));
+    }
+
     [Fact]
     public void Stop_EndsTheInstallation_AndIsOffUntilItHasEnded()
     {

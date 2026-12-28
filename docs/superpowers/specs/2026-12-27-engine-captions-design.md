@@ -212,6 +212,7 @@ The entry installs PyTorch for CUDA 13.0, and that decides:
 - Before a run Studio compares what is free with what is needed (the size of the two files and 1.5 GB: 6.9 GB for the smallest size, 10.7 GB for the largest). Too little: the dialog says so, with the programs that hold the most, and asks. "Write anyway" holds until Studio closes.
 - `nvidia-smi` names the free memory, but on Windows not how much each program holds ("[N/A]", tried on 2026-12-27). That comes from Windows' own counters (`GPU Process Memory`, `Dedicated Usage`). Their sum can be more than the
   card has, so the dialog says "about" and shows no line for "the rest".
+- The installation's test caption is tried on a full card too, or a card that is always this full would never get an engine. The step says that it can take minutes. When it fails there, the page names the memory as the reason, and it does not count as one of the two failures after which the parts are installed anew.
 - When neither answers, the run begins without a question, and the log says that nobody knows. The 1.5 GB are reckoned; the first real run measures them.
 
 ## SFW mode

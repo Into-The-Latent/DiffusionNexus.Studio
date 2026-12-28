@@ -4,6 +4,7 @@ using DiffusionNexus.Installer.SDK.Services;
 using DiffusionNexus.Studio.Core;
 using DiffusionNexus.Studio.Core.Datasets;
 using DiffusionNexus.Studio.Core.Logging;
+using DiffusionNexus.Studio.Engine.Captions;
 using DiffusionNexus.Studio.Engine.Catalog;
 using DiffusionNexus.Studio.Engine.Machine;
 using DiffusionNexus.Studio.Engine.Running;
@@ -17,7 +18,7 @@ namespace DiffusionNexus.Studio.Engine.Installing;
 /// so whatever ends Studio, the next start knows where it was.
 /// </summary>
 internal sealed class EngineInstaller(
-    IEngineSdk sdk, IEngineProcess process, ICaptionModel model, EngineCheck check, string inputFolder, TimeProvider clock, ILogger<EngineInstaller>? logger = null)
+    IEngineSdk sdk, IEngineProcess process, ICaptionModel model, EngineCheck check, IGraphicsMemory memory, string inputFolder, TimeProvider clock, ILogger<EngineInstaller>? logger = null)
 {
     internal const string StoppedText = "The installation was stopped.";
     internal const string NotRemovedText = "What the last try left could not be removed. Another program may use it; the Console says which file.";
@@ -87,7 +88,10 @@ internal sealed class EngineInstaller(
             await process.StopAsync(StopReason.NotGood).ConfigureAwait(false);
             TryWrite(run, run.Note with
             {
-                End = NoteEnd.Failed, Reason = problem?.Message ?? SentenceOf(run.Note.Step), FailedTests = run.Note.FailedTests + (run.HasBegun(7) ? 1 : 0),
+                End = NoteEnd.Failed, Reason = run.Full is { } full ? SentenceOf(full) : problem?.Message ?? SentenceOf(run.Note.Step),
+
+                // On a full card it says nothing about the parts, and new ones would not help.
+                FailedTests = run.Note.FailedTests + (run.HasBegun(7) && run.Full is null ? 1 : 0),
             });
 
             all ??= _log.Step("Installing the engine", folder, clock, LogLevel.Information);
@@ -121,6 +125,10 @@ internal sealed class EngineInstaller(
         6 => "The caption model could not be fetched. The Console says why.",
         _ => NoCaptionText,
     };
+
+    private static string SentenceOf(CardIsFull full) =>
+        $"The test caption did not work, and the graphics card is nearly full: {SizeText.Of(full.Memory.FreeBytes)} are free, about {SizeText.Of(full.NeededBytes)} are needed. "
+        + "Close what you do not need and try it again.";
 
     private async Task InstallPartsAsync(Run run, EngineEntry entry, RetryPlan plan, CancellationToken ct)
     {
@@ -225,6 +233,10 @@ internal sealed class EngineInstaller(
     private async Task TryOutAsync(Run run, ModelFiles files, CancellationToken ct)
     {
         run.Begin(7);
+
+        // It is tried all the same: a card that is always this full would never get an engine.
+        if (check.LastCard?.Card is { } card && await memory.TooFullAsync(card, files, _log, ct).ConfigureAwait(false) is { } full) run.IsFull(full);
+
         using var work = process.Work();
         var client = await process.NeedAsync(ct).ConfigureAwait(false);
         ComfyAnswer answer;
@@ -280,6 +292,15 @@ internal sealed class EngineInstaller(
             next.Write(Folder);
         }
 
+        /// <summary>The card had too little room for the test caption.</summary>
+        public CardIsFull? Full { get; private set; }
+
+        public void IsFull(CardIsFull full)
+        {
+            Full = full;
+            Report(0, 0);
+        }
+
         /// <summary>In this run; the note may name a step of an earlier one.</summary>
         public bool HasBegun(int step) => _step == step;
 
@@ -329,6 +350,6 @@ internal sealed class EngineInstaller(
             _ => (null, null),
         };
 
-        private void Report(long done, long all) => report(new InstallState(Note.Step, [.. _took], _since, done, all, IsStopping: false));
+        private void Report(long done, long all) => report(new InstallState(Note.Step, [.. _took], _since, done, all, IsStopping: false) { CardIsFull = Full is not null });
     }
 }
