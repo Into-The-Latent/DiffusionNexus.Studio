@@ -5,6 +5,7 @@
     <Project Path="src\DiffusionNexus.Studio.Data\DiffusionNexus.Studio.Data.csproj" />
     <Project Path="src\DiffusionNexus.Studio.Downloads\DiffusionNexus.Studio.Downloads.csproj" />
     <Project Path="src\DiffusionNexus.Studio.Electron\DiffusionNexus.Studio.Electron.csproj" />
+    <Project Path="src\DiffusionNexus.Studio.Engine\DiffusionNexus.Studio.Engine.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests\DiffusionNexus.Studio.Civitai.Tests\DiffusionNexus.Studio.Civitai.Tests.csproj" />
@@ -12,5 +13,6 @@
     <Project Path="tests\DiffusionNexus.Studio.Data.Tests\DiffusionNexus.Studio.Data.Tests.csproj" />
     <Project Path="tests\DiffusionNexus.Studio.Downloads.Tests\DiffusionNexus.Studio.Downloads.Tests.csproj" />
     <Project Path="tests\DiffusionNexus.Studio.Electron.Tests\DiffusionNexus.Studio.Electron.Tests.csproj" />
+    <Project Path="tests\DiffusionNexus.Studio.Engine.Tests\DiffusionNexus.Studio.Engine.Tests.csproj" />
   </Folder>
 </Solution>

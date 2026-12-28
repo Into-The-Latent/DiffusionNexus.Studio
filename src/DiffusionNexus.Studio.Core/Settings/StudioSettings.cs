@@ -1,6 +1,7 @@
 using System.Text;
 using DiffusionNexus.Studio.Core.Comparing;
 using DiffusionNexus.Studio.Core.Content;
+using DiffusionNexus.Studio.Core.Datasets;
 using DiffusionNexus.Studio.Core.Gallery;
 using DiffusionNexus.Studio.Core.Library;
 
@@ -26,6 +27,8 @@ namespace DiffusionNexus.Studio.Core.Settings;
 /// <param name="GalleryView">What the Gallery's toolbar was left at (#76). Null here means the first start's: the property is never null.</param>
 /// <param name="ComparerView">How the Image Comparer shows a pair (#113). Missing or unusable: Slider.</param>
 /// <param name="ComparerBar">What the Image Comparer's bar of pictures does (#113). Missing or unusable: Shown.</param>
+/// <param name="EngineFolder">Where Studio's engine is, or is being installed (#117). Missing or unusable: null, there is none.</param>
+/// <param name="CaptionDialog">What the caption dialog was left at (#117). Null here means the first start's: the property is never null.</param>
 public sealed record StudioSettings(
     UpdateChannel Channel,
     bool SidebarCollapsed = false,
@@ -45,7 +48,9 @@ public sealed record StudioSettings(
     GalleryLayout GalleryLayout = GalleryLayout.Showcase,
     GalleryViewSetting? GalleryView = null,
     CompareLayout ComparerView = CompareLayout.Slider,
-    CompareBar ComparerBar = CompareBar.Shown)
+    CompareBar ComparerBar = CompareBar.Shown,
+    string? EngineFolder = null,
+    CaptionDialogSetting? CaptionDialog = null)
 {
     /// <summary>Two downloads at a time unless the user picks another number (owner decision, 2026-12-18).</summary>
     public const int DefaultDownloadsAtOnce = 2;
@@ -58,6 +63,18 @@ public sealed record StudioSettings(
 
     /// <summary>Never null: a file without the key gives the defaults.</summary>
     public GalleryViewSetting GalleryView { get; init; } = GalleryView ?? GalleryViewSetting.Default;
+
+    /// <summary>Never null: a file without the key gives the defaults.</summary>
+    public CaptionDialogSetting CaptionDialog { get; init; } = CaptionDialog ?? CaptionDialogSetting.Default;
+}
+
+/// <summary>What the caption dialog was left at (#117). The trigger word is not in it: it belongs to a dataset.</summary>
+/// <param name="Instruction">The whole text, also a style's: which style it is follows from it.</param>
+/// <param name="MostWords">Null: as many as the model likes.</param>
+/// <param name="LeaveOut">Words separated by commas.</param>
+public sealed record CaptionDialogSetting(string Instruction, int? MostWords, string LeaveOut)
+{
+    public static CaptionDialogSetting Default { get; } = new(CaptionStyles.All[0].Instruction, null, "");
 }
 
 /// <summary>How the Gallery lays its tiles out (#74).</summary>
@@ -186,6 +203,15 @@ public interface IStudioSettingsStore
 
     /// <summary>Sets what the Image Comparer's bar of pictures does (#113). Throws InvalidDataException for a file that is there but unusable.</summary>
     Task SaveComparerBarAsync(CompareBar bar, CancellationToken ct = default);
+
+    /// <summary>Sets the engine's folder (#117); null removes the key. Throws InvalidDataException for a file that is there but unusable.</summary>
+    Task SaveEngineFolderAsync(string? path, CancellationToken ct = default);
+
+    /// <summary>
+    /// Sets what the caption dialog was left at, in one key (#117). Throws InvalidDataException for a file that is there but unusable. A load
+    /// reads each part for itself.
+    /// </summary>
+    Task SaveCaptionDialogAsync(CaptionDialogSetting setting, CancellationToken ct = default);
 
     /// <summary>
     /// Sets everything the Gallery's toolbar holds, in one key (#76). Throws InvalidDataException for a file that is there but
@@ -324,6 +350,18 @@ public static class StudioPaths
     /// deletes them. Never one of the user's model folders.
     /// </summary>
     public static string ToolModelsFolder { get; } = Path.Combine(Folder, "models");
+
+    /// <summary>
+    /// Where a test run of the app proposes to install Studio's own ComfyUI (#117): below its data folder. Null on a user's PC, where the drive with the
+    /// most free space is proposed.
+    /// </summary>
+    public static string? TestEngineFolder { get; } = HasOwnDataFolder ? Path.Combine(Folder, "DiffusionNexusEngine") : null;
+
+    /// <summary><c>…\cache\engine</c>: the pictures the engine is given to look at, small copies. Empty when no captions are being written.</summary>
+    public static string EngineInputFolder { get; } = Path.Combine(Folder, "cache", "engine");
+
+    /// <summary><c>…\catalog</c>: the catalog Studio brought along, unpacked. Never the one the installer and the old app share.</summary>
+    public static string CatalogFolder { get; } = Path.Combine(Folder, "catalog");
 
     /// <summary><c>…\logs</c>: the Unified Console's files (#99), one per day. Only the running app writes there, never a resolved service.</summary>
     public static string LogsFolder { get; } = Path.Combine(Folder, "logs");

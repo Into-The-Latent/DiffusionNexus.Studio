@@ -53,6 +53,29 @@ public static class DatasetCaptions
     }
 
     /// <summary>
+    /// Saves the caption only when the file still holds the expected text, and else writes nothing: for a text no person typed (#117). What was
+    /// typed meanwhile, or deleted, stays. Throws like <see cref="Save"/>.
+    /// </summary>
+    /// <returns>False: the file holds another text.</returns>
+    public static bool SaveIfStill(string mediaPath, string text, string expected)
+    {
+        ArgumentNullException.ThrowIfNull(expected);
+
+        try
+        {
+            // Without its picture the save below says why nothing is written.
+            if (File.Exists(mediaPath) && Read(mediaPath) != ToBox(expected)) return false;
+        }
+        catch (Exception ex) when (AtomicFile.IsIo(ex))
+        {
+            throw new DatasetFileException($"The caption could not be saved: {ex.Message}", ex);
+        }
+
+        Save(mediaPath, text, expected);
+        return true;
+    }
+
+    /// <summary>
     /// Whether a caption file has words in it: the one rule behind every number of captions. Only a tiny file needs a look
     /// inside; nobody writes a page of spaces.
     /// </summary>

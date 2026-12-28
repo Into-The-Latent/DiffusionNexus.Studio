@@ -5,6 +5,8 @@
 | `build.cmd` / `build.ps1` | The next stable build **on this PC**, in `E:\StableVersion`. This page. |
 | `Build-Package.ps1` | A setup program. The release button runs it, see `CLAUDE.md`. |
 | `Resolve-ReleasePlan.ps1` | The version rules of the release button. |
+| `Update-CatalogSeed.ps1` | Replaces the catalog Studio brings along with the latest stable release. Run it after a release of the catalog, then commit the two files. |
+| `Test-CatalogSeed.ps1` | Judges that catalog: a stable release, and the engine's entry is in it. The release button runs it. |
 | `Generate-ThirdPartyNotices.ps1`, `LicensePolicy.ps1` | The licence gate. |
 | `Tests/*.Tests.ps1` | Their tests. CI runs all of them. |
 

@@ -45,6 +45,11 @@ public sealed class JsonStudioSettingsStore(string path, ILogger<JsonStudioSetti
     private const string GalleryLayoutKey = "galleryLayout";
     private const string ComparerViewKey = "comparerView";
     private const string ComparerBarKey = "comparerBar";
+    private const string EngineFolderKey = "engineFolder";
+    private const string CaptionDialogKey = "captionDialog";
+    private const string CaptionInstructionKey = "instruction";
+    private const string CaptionMostWordsKey = "mostWords";
+    private const string CaptionLeaveOutKey = "leaveOut";
     private const string GalleryViewKey = "galleryView";
 
     // Inside galleryView.
@@ -154,7 +159,9 @@ public sealed class JsonStudioSettingsStore(string path, ILogger<JsonStudioSetti
             ReadEnum(settingsObject, GalleryLayoutKey, missing: GalleryLayout.Showcase, unusable: GalleryLayout.Showcase),
             ReadGalleryView(settingsObject),
             ReadEnum(settingsObject, ComparerViewKey, missing: CompareLayout.Slider, unusable: CompareLayout.Slider),
-            ReadEnum(settingsObject, ComparerBarKey, missing: CompareBar.Shown, unusable: CompareBar.Shown));
+            ReadEnum(settingsObject, ComparerBarKey, missing: CompareBar.Shown, unusable: CompareBar.Shown),
+            ReadText(settingsObject, EngineFolderKey),
+            ReadCaptionDialog(settingsObject));
         return new SettingsLoad(settings, WasReset: hasChannel && channel is null);
     }
 
@@ -217,6 +224,22 @@ public sealed class JsonStudioSettingsStore(string path, ILogger<JsonStudioSetti
 
     public Task SaveComparerBarAsync(CompareBar bar, CancellationToken ct = default) =>
         SaveKeyAsync(ComparerBarKey, bar.ToString(), replaceUnusableFile: false, ct);
+
+    public Task SaveEngineFolderAsync(string? path, CancellationToken ct = default) =>
+        path is null
+            ? UpdateAsync(document => document.Remove(EngineFolderKey), replaceUnusableFile: false, ct)
+            : SaveKeyAsync(EngineFolderKey, path, replaceUnusableFile: false, ct);
+
+    public Task SaveCaptionDialogAsync(CaptionDialogSetting setting, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(setting);
+        return SaveKeyAsync(CaptionDialogKey, new JsonObject
+        {
+            [CaptionInstructionKey] = setting.Instruction,
+            [CaptionMostWordsKey] = setting.MostWords,
+            [CaptionLeaveOutKey] = setting.LeaveOut,
+        }, replaceUnusableFile: false, ct);
+    }
 
     public Task SaveGalleryViewAsync(GalleryViewSetting view, CancellationToken ct = default)
     {
@@ -546,6 +569,28 @@ public sealed class JsonStudioSettingsStore(string path, ILogger<JsonStudioSetti
         catch (ArgumentException)
         {
             // A choice that is there twice: the object throws at its first use.
+            return defaults;
+        }
+    }
+
+    // Part by part, like the Gallery's toolbar. Never a reset.
+    private static CaptionDialogSetting ReadCaptionDialog(JsonObject document)
+    {
+        var defaults = CaptionDialogSetting.Default;
+        if (document[CaptionDialogKey] is not JsonObject dialog) return defaults;
+
+        try
+        {
+            return new CaptionDialogSetting(
+                ReadText(dialog, CaptionInstructionKey) ?? defaults.Instruction,
+                dialog[CaptionMostWordsKey] is JsonValue most && most.GetValueKind() == JsonValueKind.Number && most.TryGetValue<int>(out var words) && words > 0
+                    ? words
+                    : defaults.MostWords,
+                ReadText(dialog, CaptionLeaveOutKey) ?? defaults.LeaveOut);
+        }
+        catch (ArgumentException)
+        {
+            // A part that is there twice: the object throws at its first use.
             return defaults;
         }
     }

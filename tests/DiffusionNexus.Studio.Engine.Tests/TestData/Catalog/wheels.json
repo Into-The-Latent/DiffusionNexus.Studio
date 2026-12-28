@@ -1,0 +1,11 @@
+[
+  {
+    "id": "4e3cd08d-94e0-4a96-8f33-a72d34a3594b",
+    "name": "JamePeng cu130",
+    "isGPU": true,
+    "pythonVersion": "3.12",
+    "cudaVersion": "13.0",
+    "url": "https://github.com/JamePeng/llama-cpp-python/releases/download/v0.4.10-cu130-win-20261205/llama_cpp_python-0.4.10+cu130-cp312-cp312-win_amd64.whl",
+    "sha256": "sha256:ebee290a4f15daa641b6fd798889a8ea9895e906b593380ed57b803eebdd1e9c"
+  }
+]

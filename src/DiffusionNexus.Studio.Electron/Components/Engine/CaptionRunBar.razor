@@ -1,0 +1,82 @@
+@implements IDisposable
+@using DiffusionNexus.Studio.Electron.Components.Pages.LoraViewer
+@using DiffusionNexus.Studio.Electron.Services.Console
+@using DiffusionNexus.Studio.Electron.Services.Engine
+@using DiffusionNexus.Studio.Engine
+@using DiffusionNexus.Studio.Engine.Captions
+@using DiffusionNexus.Studio.Engine.Running
+@inject IEngine Engine
+@inject TimeProvider Clock
+
+@* Above the captions (#117): how far the run is, and at its end what became of it. *@
+<div class="cw-run">
+    @if (Run.End == CaptionRunEnd.None)
+    {
+        <span class="txt" role="status"><span class="cw-dot" aria-hidden="true"></span>@CaptionWords.Progress(Run, Engine.Current.Power == EnginePower.Starting)</span>
+        <span class="eng-bar"><i style="@EngineWords.Width(Run.Entries.Count(e => e.Step is not (CaptionStep.Waiting or CaptionStep.Writing)), Run.Entries.Count)"></i></span>
+        <button type="button" class="eng-btn" disabled="@Run.IsStopping" @onclick="OnStop">@(Run.IsStopping ? "Stopping…" : "Stop")</button>
+    }
+    else
+    {
+        var (failed, kept) = (CaptionWords.Count(Run, CaptionStep.Failed), CaptionWords.Count(Run, CaptionStep.Skipped));
+        @if (Run.Problem is { } problem)
+        {
+            <span class="txt bad" role="alert">@problem @CaptionWords.Summary(Run)</span>
+        }
+        else
+        {
+            <span class="txt" role="status">@CaptionWords.Summary(Run)</span>
+        }
+        @if (failed > 0)
+        {
+            <span class="bad">@LibraryText.Number(failed) did not work</span>
+            <button type="button" class="eng-btn" @onclick="OnShow">Show</button>
+        }
+        @if (kept > 0)
+        {
+            <span class="kept">@(kept == 1 ? "1 left as it is" : $"{LibraryText.Number(kept)} left as they are")</span>
+        }
+        <span class="push"></span>
+        @if (CaptionWords.CanTakeBack(Run))
+        {
+            <button type="button" class="eng-btn" @onclick="OnTakeBack">@(CaptionWords.Count(Run, CaptionStep.Written) == 1 ? "Take it back" : "Take them all back")</button>
+        }
+        <button type="button" class="eng-btn" title="Close" @onclick="OnClose">✕</button>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public CaptionRun Run { get; set; } = null!;
+
+    [Parameter] public EventCallback OnStop { get; set; }
+
+    /// <summary>Shows the pictures that did not work.</summary>
+    [Parameter] public EventCallback OnShow { get; set; }
+
+    [Parameter] public EventCallback OnTakeBack { get; set; }
+
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    private RedrawLimit? _redraw;
+
+    // The run says nothing while the engine starts.
+    protected override void OnInitialized()
+    {
+        _redraw = new RedrawLimit(Clock, Redraw);
+        Engine.Changed += _redraw.Ask;
+    }
+
+    private void Redraw()
+    {
+        try { _ = InvokeAsync(StateHasChanged); }
+        catch (ObjectDisposedException) { }
+    }
+
+    public void Dispose()
+    {
+        if (_redraw is null) return;
+
+        Engine.Changed -= _redraw.Ask;
+        _redraw.Dispose();
+    }
+}

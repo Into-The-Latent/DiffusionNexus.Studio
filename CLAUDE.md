@@ -21,11 +21,13 @@ dotnet run --project src/DiffusionNexus.Studio.Electron                         
 | `src/DiffusionNexus.Studio.Data` | Everything EF: Studio's SQLite library, the import from the old app, the library queries |
 | `src/DiffusionNexus.Studio.Civitai` | The one door to Civitai's API: client, gateway (pacer, cooldown, cache), DTOs, link parser, `CivitaiNsfw`, the base-model catalog; a port of the old app's |
 | `src/DiffusionNexus.Studio.Downloads` | The one way in for downloads: the queue, its file, the transport seam, the kind handlers, `Civitai/` (offers, LoRA handler, `Browse/`: the searching of Browse Civitai) |
+| `src/DiffusionNexus.Studio.Engine` | Studio's own ComfyUI (#117): the check of the PC, the installation (Installer SDK), the process, the caption runs. No UI |
 | `src/DiffusionNexus.Studio.Electron` | Electron.NET + Blazor Server host, updater, the shell, pages |
 | `tests/DiffusionNexus.Studio.Core.Tests` | xUnit |
 | `tests/DiffusionNexus.Studio.Data.Tests` | xUnit, on temp-file SQLite databases |
 | `tests/DiffusionNexus.Studio.Civitai.Tests` | xUnit: the old app's Civitai tests, ported |
 | `tests/DiffusionNexus.Studio.Downloads.Tests` | xUnit: the queue on a fake transport and temp folders; the offers on a fake client |
+| `tests/DiffusionNexus.Studio.Engine.Tests` | xUnit: the engine on fake programs, a fake ComfyUI and temp folders; nothing is installed or started |
 | `tests/DiffusionNexus.Studio.Electron.Tests` | xUnit + bunit: updater, shell, pages, mockups |
 
 - .NET SDK pinned in `global.json` (10.0.405). All projects `net10.0`, Nullable + ImplicitUsings.
@@ -1036,6 +1038,46 @@ index file, and reading writes nothing into them.
 - **Sent here:** "Send To… → Comparer" in the bars of the Gallery and of a dataset's Images step, and in the viewer of both (`Destinations.ToComparer`). One picture is enough:
   its partner is looked for in the version its own was made from, then in its own folder. Videos are left out and counted, and so are files that
   are gone or cannot be read; their names go to the Console.
+
+## The engine
+
+#117 (design `docs/superpowers/specs/2026-12-27-engine-captions-design.md`, plan `docs/superpowers/plans/2026-12-27-engine-captions.md`). Studio
+installs, starts, stops and removes a ComfyUI of its own; its first job is captions for datasets. A ComfyUI the user has is never touched.
+
+- **Two doors, and no other:** `IEngine` (set up, start, stop, remove) and, for each job, a door of its own (`ICaptionWriter`). A page never talks to
+  ComfyUI, starts a program or looks into the engine's folder. Neither throws for what goes wrong: it is a sentence in the state, and the log has the reason.
+- **State, not events:** pages show `IEngine.Current` and `ICaptionWriter.Current` (records, never changed, always replaced) and hear `Changed` from any thread,
+  several times a second during a download. They redraw through `RedrawLimit` and `InvokeAsync`. What asks the disk or the driver runs in `Task.Run`.
+- **What belongs into the engine stands in the catalog**, in its own entry (`EngineEntry`), not in the code. Studio brings a catalog along
+  (`Assets/Catalog`, embedded): `Scripts/Update-CatalogSeed.ps1` replaces it, `Test-CatalogSeed.ps1` stops a release whose catalog lacks the entry.
+  `DIFFUSIONNEXUS_CATALOG_PATH` names a checkout for a try; `tests/DiffusionNexus.Studio.Engine.Tests/TestData/Catalog` is a complete small one.
+  - **The node pack and the llama.cpp wheel belong together.** The SDK always takes a pack's newest state, and the pack's `requirements.txt` names the
+    llama.cpp it needs: with an older wheel pip refuses the whole list and the pack does not load (2026-12-28: V4.0 of the pack asks for 0.4.10, the entry
+    had 0.4.2). Compare the two whenever the entry changes or step 5 fails.
+- **The installation is the Installer SDK's** (`IEngineSdk`), in seven steps the user sees (`EngineInstaller.StepNames`). The caption model is fetched by Studio's
+  own queue, like every other file; its key names the engine's folder, because the queue has one job for a key and that one keeps its folder, and a removal
+  pauses the jobs before it renames the folder and takes them out of the list after it (`ICaptionModel.PauseAsync`, `ForgetAsync`): out of the list means that what has arrived is deleted. The step under way is written into `studio-engine.json` in the engine's folder **before** it begins: whatever
+  ends Studio, the next start knows where it was. An engine counts as installed only after it has written a test caption.
+- **Who may delete:** `EngineRemoval` alone, and only a folder with Studio's note in it, never a drive. It renames first: Windows refuses that
+  while a file of it is open or a program works in one of its folders, and then nothing is deleted. A program that only runs from it (its python.exe, from a folder elsewhere) keeps its own files, and the page says so. Links are never followed: a link in the folder, or a part of the engine that is one, is removed itself. This is the one place that deletes for good without the recycle bin: gigabytes of packages, after a dialog that names them.
+  - Who holds a file or works in a folder is asked with the right to **delete**, never to read (`EngineFolder.IsHeld`): before a read the virus scanner looks at
+    every one of 65,000 files, and that took minutes. What a download has loaded is what its part takes on the disk (`EngineFolder.Bytes`), not its length.
+- **Processes:** every program Studio starts for it is in `ChildProcesses` (a job object): it ends with Studio, also after a crash. `Add` also takes
+  what the program has started before it could be added: Windows does that only for later ones, and an environment's python.exe starts the real one at once. Exceptions are the setup
+  programs of Git and of Microsoft's runtime, which must not be killed halfway. The engine starts when something needs it (`IEngineProcess.NeedAsync`), listens on
+  127.0.0.1 on a free port that is never 8188, and is stopped after 10 minutes without work. One the user stopped is not started again by a run, nor by
+  anything that only cleans up (`IEngineProcess.Running` instead of `NeedAsync`). Waiting counts by steps with an upper limit each: a PC that slept has not waited.
+- **Resolving a service starts nothing.** `StartAsync` in `Program.cs` only looks whether there is an engine.
+- **Captions:** one run in the whole app, one picture one job.
+  - **What the user typed wins, always:** a text is saved with `DatasetEditor.SaveCaptionIfStillAsync`, which writes only when the file still holds what it
+    held when the run began. `SaveCaptionAsync` is for the person at the keyboard and never for a program.
+  - `CaptionBox` tells where the cursor is (`ICaptionedItem.StartTyping`), in the viewer too; a new box for a caption has to do that as well.
+  - The node pack reports its errors as a **text**: `CaptionJob.Judge` decides what is a caption. Nothing else may save an answer of the engine.
+  - `VersionView` takes a run over by comparing it with the state it saw last, and never writes the texts of a run it meets when it is opened: the files are right.
+  - After a run, and when the dialog closes after a try, the model is taken out of the card's memory (`DoneTrying`).
+- **The caption dialog** opens as it was left (`StudioSettings.CaptionDialog`), in every dataset. The trigger word is not kept.
+- **SFW mode:** outside its own page a run has no name: "another dataset", in the footer only numbers. File names and texts are in the detail of the log's lines.
+- **Tests** use `FakeEngine` and `FakeCaptionWriter`; no test installs, starts or downloads anything. A real installation is a hand test and needs the owner's word.
 
 ## Settings: folders and keys
 

@@ -1,0 +1,113 @@
+@implements IDisposable
+@using DiffusionNexus.Studio.Electron.Services.Console
+@using DiffusionNexus.Studio.Electron.Services.Engine
+@using DiffusionNexus.Studio.Engine
+@using DiffusionNexus.Studio.Engine.Captions
+@inject IEngine Engine
+@inject ICaptionWriter Writer
+@inject TimeProvider Clock
+
+@* What the Captions step's side panel begins with (#117): the button that writes captions, or what is in the way. Always one of them. It draws itself:
+   the download of the model reports many times a second. *@
+@{ var state = Engine.Current; }
+<div class="cw-block">
+    @switch (state.Stage)
+    {
+        case var _ when state.IsRemoving:
+            <p>The engine is being removed.</p>
+            <a href="engine">Show the engine</a>
+            break;
+        case EngineStage.Installing when state.Install is { } install:
+            <p>Step @install.Step of @InstallState.Steps: @EngineWords.Steps[install.Step - 1].Name</p>
+            <span class="eng-bar"><i style="@EngineWords.Width(EngineWords.StepsDone(install), InstallState.Steps)"></i></span>
+            <p class="cw-quiet">@(install.BytesOfAll > 0 ? EngineWords.Loaded(install) : "The engine is being installed. You can go on with your work.")</p>
+            <a href="engine">Show the steps</a>
+            break;
+        case EngineStage.Stopped:
+            <p class="cw-title">The installation stopped</p>
+            <p>@state.Problem</p>
+            <button type="button" class="eng-btn go wide" @onclick="Engine.TryAgain">Try again</button>
+            <a href="engine">Show the steps</a>
+            break;
+        case EngineStage.FolderGone:
+            <p>@state.Problem</p>
+            <a href="engine">Show the engine</a>
+            break;
+        case EngineStage.None when EngineWords.CannotRun(state):
+            <p class="cw-title">Not possible on this PC</p>
+            <p>@state.Card?.Problem</p>
+            <p class="cw-quiet">Typing works as before.</p>
+            break;
+        case EngineStage.Ready when state.Installed is { ModelIsThere: false }:
+            <p>The caption model is not there any more.</p>
+            <button type="button" class="eng-btn go wide" @onclick="Engine.FetchModel">Fetch it</button>
+            <a href="engine">Show the engine</a>
+            break;
+        default:
+            <button type="button" class="eng-btn go wide" disabled="@(!HasPictures || Writer.IsRunning || state.Stage == EngineStage.NotLooked)" @onclick="AskAsync">@(Writer.IsRunning && IsWritingHere ? "Writing…" : "Write captions…")</button>
+            @if (state is { Stage: EngineStage.None, Problem: { } problem })
+            {
+                <p class="cw-problem" role="alert">@problem</p>
+            }
+            @if (Writer.IsRunning && !IsWritingHere)
+            {
+                <p class="cw-quiet">Studio is writing captions for another dataset.</p>
+            }
+            break;
+    }
+</div>
+@if (_isSettingUp && state.Stage == EngineStage.None)
+{
+    <SetUpEngineDialog OnClose="() => _isSettingUp = false" />
+}
+
+@code {
+    /// <summary>The engine is there and the user wants captions.</summary>
+    [Parameter, EditorRequired] public EventCallback OnWrite { get; set; }
+
+    [Parameter] public bool HasPictures { get; set; }
+
+    /// <summary>The run that goes on is about the open version.</summary>
+    [Parameter] public bool IsWritingHere { get; set; }
+
+    private RedrawLimit? _redraw;
+    private bool _isSettingUp;
+
+    protected override void OnInitialized()
+    {
+        _redraw = new RedrawLimit(Clock, Redraw);
+        Engine.Changed += _redraw.Ask;
+        Writer.Changed += _redraw.Ask;
+    }
+
+    private Task AskAsync()
+    {
+        if (Engine.Current.Stage == EngineStage.Ready) return OnWrite.InvokeAsync();
+
+        _isSettingUp = true;
+        return Task.CompletedTask;
+    }
+
+    private void Redraw()
+    {
+        try
+        {
+            _ = InvokeAsync(() =>
+            {
+                // Installed from the Engine page meanwhile: the dialog must not come back later by itself.
+                if (Engine.Current.Stage != EngineStage.None) _isSettingUp = false;
+                StateHasChanged();
+            });
+        }
+        catch (ObjectDisposedException) { }
+    }
+
+    public void Dispose()
+    {
+        if (_redraw is null) return;
+
+        Engine.Changed -= _redraw.Ask;
+        Writer.Changed -= _redraw.Ask;
+        _redraw.Dispose();
+    }
+}

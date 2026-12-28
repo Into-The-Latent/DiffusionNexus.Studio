@@ -1,0 +1,30 @@
+@using DiffusionNexus.Studio.Core
+@using DiffusionNexus.Studio.Engine.Captions
+
+@* Before a run (#117): other programs hold the card's memory. Windows' numbers for each of them are not exact, so none is given for the rest. *@
+<Dialog Title="The graphics card is nearly full" ConfirmLabel="Write anyway" OnConfirm="OnWriteAnyway" OnCancel="OnClose">
+    <div class="eng-no" role="alert"><b aria-hidden="true">!</b><div><strong>It would work, but very slowly</strong>Writing captions needs about @SizeText.Of(Full.NeededBytes) of the card's memory, and @SizeText.Of(Full.Memory.FreeBytes) are free now. Expect minutes instead of seconds per picture.</div></div>
+    @if (Full.Memory.Programs.Count > 0)
+    {
+        <h4>What holds the memory</h4>
+        <table class="eng-list">
+            <tbody>
+                @foreach (var program in Full.Memory.Programs.Take(MostPrograms))
+                {
+                    <tr><td>@program.Program</td><td>about @SizeText.Of(program.Bytes)</td></tr>
+                }
+            </tbody>
+        </table>
+    }
+    <p>Close what you do not need and try it again. When you write anyway, Studio does not ask again until you close it.</p>
+</Dialog>
+
+@code {
+    private const int MostPrograms = 5;
+
+    [Parameter, EditorRequired] public CardIsFull Full { get; set; } = null!;
+
+    [Parameter, EditorRequired] public EventCallback OnWriteAnyway { get; set; }
+
+    [Parameter, EditorRequired] public EventCallback OnClose { get; set; }
+}

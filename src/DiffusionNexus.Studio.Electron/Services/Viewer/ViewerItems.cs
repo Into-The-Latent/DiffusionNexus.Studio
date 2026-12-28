@@ -33,6 +33,12 @@ public interface ICaptionedItem
 
     /// <summary>What became of the last change; null when there is nothing to say about it.</summary>
     CaptionNote? CaptionNote { get; }
+
+    /// <summary>What the engine does with it; null: nothing.</summary>
+    CaptionMark? CaptionMark => null;
+
+    /// <summary>The cursor is in its box: until this is disposed, nobody else writes its caption. Null: nobody would.</summary>
+    IDisposable? StartTyping() => null;
 }
 
 /// <summary>Can be deleted: the viewer shows the button (and key Delete). It only asks; the page that opened it deletes.</summary>

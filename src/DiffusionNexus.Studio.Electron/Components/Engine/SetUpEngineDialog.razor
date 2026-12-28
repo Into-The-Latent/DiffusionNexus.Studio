@@ -1,0 +1,148 @@
+@implements IDisposable
+@using DiffusionNexus.Studio.Core
+@using DiffusionNexus.Studio.Core.Logging
+@using DiffusionNexus.Studio.Electron.Services
+@using DiffusionNexus.Studio.Electron.Services.Engine
+@using DiffusionNexus.Studio.Engine
+@inject IEngine Engine
+@inject IDesktopShell Desktop
+@inject ILogger<SetUpEngineDialog> Logger
+
+@* "Set up the engine" (#117): whether it will work on this PC, what gets installed and where, before anything is. From the Engine page and from the
+   Captions step. *@
+<Dialog Title="Set up the engine" ConfirmLabel="Install" ConfirmDisabled="@(_isAsking || _offer?.Problem is not null)"
+        ShowConfirm="@(!CannotBe)" CancelLabel="@(CannotBe ? "Close" : "Cancel")" Summary="@Total" OnConfirm="InstallAsync" OnCancel="OnClose">
+    <p>The engine is a ComfyUI that belongs to Studio. Studio installs it, starts it and stops it; you never have to open it. Your own ComfyUI installs are not touched.</p>
+    @if (_hasFailed)
+    {
+        <p class="dlg-error" role="alert">This PC could not be checked. The Console says why.</p>
+    }
+    else if (_offer is not { } offer)
+    {
+        <p class="eng-asking" role="status">Studio looks at this PC…</p>
+    }
+    else if (!offer.Card.Fits)
+    {
+        <div class="eng-no" role="alert"><b aria-hidden="true">!</b><div><strong>Not possible on this PC</strong>@offer.Card.Problem</div></div>
+    }
+    else
+    {
+        <div class="eng-ok"><b aria-hidden="true">✓</b><div><strong>This will work on your PC</strong>@(offer.Card.Card is { } card ? $"{card.Name} with {card.Gigabytes} GB." : null)</div></div>
+        <table class="eng-list">
+            <tbody>
+                <tr><td>ComfyUI, Python and PyTorch<small>What the engine is made of</small></td><td>@SizeText.Of(offer.EngineBytes)</td></tr>
+                @if (offer.ModelName.Length > 0)
+                {
+                    <tr>
+                        <td>Caption model Qwen3-VL 8B<small>@ModelText(offer)</small></td>
+                        <td>@(offer.ModelBytes == 0 ? "nothing to download" : SizeText.Of(offer.ModelBytes))</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+        @if (EngineWords.AlsoInstalled(offer.NeedsGit, offer.NeedsVcRuntime) is { } also)
+        {
+            <p class="eng-also">@also</p>
+        }
+        <div class="dlg-field">
+            <label for="@_folderId">Folder</label>
+            <span class="eng-path">
+                <input type="text" id="@_folderId" value="@offer.Folder" title="@offer.Folder" readonly />
+                <button type="button" class="eng-btn" @onclick="ChangeAsync">Change…</button>
+            </span>
+        </div>
+        @if (_isAsking)
+        {
+            <p class="eng-asking" role="status">Studio looks at this folder…</p>
+        }
+        else if (offer.Problem is { } problem)
+        {
+            <p class="dlg-error" role="alert">@problem</p>
+        }
+        else if (offer.FreeBytes is { } free)
+        {
+            <p class="eng-free">@SizeText.Of(free) free on @Path.GetPathRoot(offer.Folder)?.TrimEnd('\\')</p>
+        }
+        @if (!_isAsking && IsInside(offer.Folder))
+        {
+            <p class="eng-free eng-inside">The engine gets a folder of its own in the one you chose.</p>
+        }
+    }
+</Dialog>
+
+@code {
+    /// <summary>It was answered, one way or the other.</summary>
+    [Parameter, EditorRequired] public EventCallback OnClose { get; set; }
+
+    private readonly string _folderId = $"eng-folder-{Guid.NewGuid():N}";
+    private readonly CancellationTokenSource _closed = new();
+    private EngineOffer? _offer;
+    private string? _chosen;
+    private bool _isAsking;
+    private bool _hasFailed;
+    private int _asked;
+
+    private bool CannotBe => _hasFailed || _offer is { Card.Fits: false };
+
+    private string? Total => !_isAsking && !CannotBe && _offer is { ModelName.Length: > 0 } offer ? SizeText.Of(offer.EngineBytes + offer.ModelBytes) : null;
+
+    protected override Task OnInitializedAsync() => AskAsync();
+
+    private async Task AskAsync()
+    {
+        // Kept here: another folder may be chosen before the question is put.
+        var (mine, folder) = (++_asked, _chosen);
+        _isAsking = true;
+        try
+        {
+            // It asks the driver, the disks and Hugging Face: never on the window's thread.
+            var offer = await Task.Run(() => Engine.OfferAsync(folder, _closed.Token), _closed.Token);
+
+            // Another folder was chosen meanwhile: this answer is about the one before.
+            if (mine == _asked) _offer = offer;
+        }
+        catch (OperationCanceledException) when (_closed.IsCancellationRequested)
+        {
+            // Closed before the answer came.
+        }
+        catch (Exception ex)
+        {
+            Logger.Error("This PC could not be checked for the engine.", ex, folder);
+            if (mine == _asked) _hasFailed = true;
+        }
+        finally
+        {
+            if (mine == _asked) _isAsking = false;
+        }
+    }
+
+    private async Task ChangeAsync()
+    {
+        if (await Desktop.PickFolderAsync("Choose where the engine goes", _chosen ?? Path.GetPathRoot(_offer?.Folder)) is not { } folder) return;
+
+        _chosen = folder;
+        await AskAsync();
+    }
+
+    private Task InstallAsync()
+    {
+        if (_offer is not { Problem: null } offer || _isAsking) return Task.CompletedTask;
+
+        Engine.Install(offer);
+        return OnClose.InvokeAsync();
+    }
+
+    private static string ModelText(EngineOffer offer) => offer switch
+    {
+        { ModelBytes: 0, ModelIsAt: { } at } => $"Already on this PC. It is used from {at}",
+        { ModelIsAt: { } at } => $"A part of it is on this PC already, in {at}",
+        _ => "The largest size that fits your card. It describes every picture, also adult ones",
+    };
+
+    // The folder Studio took is not the one that was chosen, but lies in it.
+    private bool IsInside(string folder) =>
+        _chosen is not null && Path.GetDirectoryName(folder) is { } parent && Path.GetPathRoot(_chosen) != _chosen
+        && string.Equals(Path.TrimEndingDirectorySeparator(_chosen), parent, StringComparison.OrdinalIgnoreCase);
+
+    public void Dispose() => _closed.Cancel();
+}

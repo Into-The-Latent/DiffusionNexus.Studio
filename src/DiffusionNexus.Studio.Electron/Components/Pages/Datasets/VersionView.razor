@@ -1,9 +1,14 @@
 @implements IDisposable
 @using DiffusionNexus.Studio.Core.Datasets
+@using DiffusionNexus.Studio.Core.Settings
+@using DiffusionNexus.Studio.Electron.Components.Engine
 @using DiffusionNexus.Studio.Electron.Components.Pages.LoraViewer
 @using DiffusionNexus.Studio.Electron.Services
 @using DiffusionNexus.Studio.Electron.Services.Comparing
 @using DiffusionNexus.Studio.Electron.Services.Datasets
+@using DiffusionNexus.Studio.Electron.Services.Engine
+@using DiffusionNexus.Studio.Engine
+@using DiffusionNexus.Studio.Engine.Captions
 @inject DatasetReader Reader
 @inject DatasetEditor Editor
 @inject IDatasetList List
@@ -16,6 +21,9 @@
 @inject ViewerSessions ViewerSessions
 @inject DockedViewerHost DockedViewer
 @inject IViewerWindowHost ViewerWindows
+@inject IEngine Engine
+@inject ICaptionWriter Writer
+@inject IStudioSettingsStore Settings
 
 @* The open version: its pictures, their ratings and captions, shared by the steps, the side panel and the viewer. It
    stays while the step changes, so a selection, the undo steps and a text that could not be saved stay too. *@
@@ -35,7 +43,14 @@ else
         @switch (Step)
         {
             case "captions":
-                <CaptionsStep Items="_items" OnOpen="Open" OnCommitted="SaveCaptionAsync" />
+                <CaptionsStep @ref="_captions" Items="_items" OnOpen="Open" OnCommitted="SaveCaptionAsync" OnWrite="WriteOneAsync" CanWrite="_canWrite">
+                    <Above>
+                        @if (_run is { } run && (run.End == CaptionRunEnd.None || run.Entries.Count > 1 || run.Problem is not null))
+                        {
+                            <CaptionRunBar Run="run" OnStop="Writer.Stop" OnShow="ShowFailedAsync" OnTakeBack="TakeBackAsync" OnClose="Writer.Dismiss" />
+                        }
+                    </Above>
+                </CaptionsStep>
                 break;
             case "train":
                 <TrainStep Dataset="Dataset" Version="Version" Items="_items" OnExport="() => _exporting = true" />
@@ -50,7 +65,14 @@ else
         {
             <DatasetSidePanel Dataset="Dataset" Version="Version" Items="_items" Categories="Categories"
                               OnSelect="@(Step == "images" ? EventCallback.Factory.Create<ImageRating>(this, Select) : default)"
-                              OnChange="ChangeSettingsAsync" OnOpenFolder="() => Desktop.OpenFolderAsync(Version.Folder)" />
+                              OnChange="ChangeSettingsAsync" OnOpenFolder="() => Desktop.OpenFolderAsync(Version.Folder)">
+                <Top>
+                    @if (Step == "captions")
+                    {
+                        <CaptionEngineBlock HasPictures="@_items.Any(i => !i.Media.IsVideo)" IsWritingHere="@(_run is { End: CaptionRunEnd.None })" OnWrite="AskWhatToWriteAsync" />
+                    }
+                </Top>
+            </DatasetSidePanel>
         }
     </div>
 }
@@ -67,6 +89,14 @@ else
 @if (_deleting is not null)
 {
     <DeletePicturesDialog Version="Version" Items="_deleting" All="_items ?? []" OnDeleted="DeletedAsync" OnCancel="() => _deleting = null" />
+}
+@if (_captionSetting is { } setting && _items is not null)
+{
+    <WriteCaptionsDialog Items="_items" Selected="_selection.Selected" Setting="setting" OnWrite="WriteCaptionsAsync" OnClose="() => _captionSetting = null" />
+}
+@if (_full is { } full)
+{
+    <CardIsFullDialog Full="full.Card" OnWriteAnyway="WriteAnyway" OnClose="() => _full = null" />
 }
 
 @code {
@@ -116,8 +146,21 @@ else
     private int _writing;
     private int _writes;
 
+    // What the engine writes for this version, or wrote last (#117): the run as this view has taken it over.
+    private CaptionRun? _run;
+    private CaptionsStep? _captions;
+    private CaptionDialogSetting? _captionSetting;
+    private (CardIsFull Card, CaptionChoice Choice)? _full;
+    private bool _canWrite;
+    private bool _isBeginning;
+
     protected override void OnInitialized()
     {
+        // What is written from here on changes the boxes; what was written before is in the files this view is about to read.
+        _run = Mine(Writer.Current);
+        _canWrite = CanWrite;
+        Writer.Changed += OnWriter;
+        Engine.Changed += OnEngine;
         _viewer = new ViewerLink<DatasetPictureItem>(_selection, ViewerSessions, DockedViewer, ViewerWindows, Destinations.ToComparer,
             work => InvokeAsync(work), ex => DispatchExceptionAsync(ex), whyGone: _ => null);
         _viewer.Edited += item => _ = InvokeAsync(() => SaveWhatChangedAsync(item));
@@ -139,6 +182,8 @@ else
     {
         _disposed = true;
         Focus.Returned -= OnReturned;
+        Writer.Changed -= OnWriter;
+        Engine.Changed -= OnEngine;
         _viewer.Dispose();
     }
 
@@ -205,7 +250,7 @@ else
             }
             else
             {
-                var item = new DatasetPictureItem(fresh, Keys, Previews);
+                var item = new DatasetPictureItem(fresh, Keys, Previews) { Typing = Writer.Typing };
                 if (known is not null || _missing.Remove(fresh.Media.Name, out known)) item.TakeCaptionOver(known, fresh);
                 items.Add(item);
             }
@@ -224,6 +269,7 @@ else
             if (items.Count == 0) _viewer.Session?.Close();
         }
 
+        MarkCaptions();
         _viewer.Session?.Refresh();
     }
 
@@ -250,6 +296,7 @@ else
             _writing--;
             if (!_disposed)
             {
+                MarkCaptions();
                 StateHasChanged();
                 _viewer.Session?.Refresh();
                 if (_writing == 0 && _lookAgain) _ = LookAsync();
@@ -328,8 +375,10 @@ else
 
     private static string CaptionFile(DatasetPictureItem item) => DatasetFiles.BaseName(item.Media.Name).ToUpperInvariant();
 
-    internal static bool SharesCaption(DatasetPictureItem a, DatasetPictureItem b) =>
-        string.Equals(DatasetFiles.BaseName(a.Media.Name), DatasetFiles.BaseName(b.Media.Name), StringComparison.OrdinalIgnoreCase);
+    internal static bool SharesCaption(DatasetPictureItem a, DatasetPictureItem b) => SharesCaption(a.Media, b.Media);
+
+    private static bool SharesCaption(DatasetMedia a, DatasetMedia b) =>
+        string.Equals(DatasetFiles.BaseName(a.Name), DatasetFiles.BaseName(b.Name), StringComparison.OrdinalIgnoreCase);
 
     // The viewer changes the picture itself and says which one: what differs from the disk is saved.
     private async Task SaveWhatChangedAsync(DatasetPictureItem item)
@@ -354,6 +403,155 @@ else
 
         await List.RefreshAsync();
     });
+
+    // ---------- the engine writes captions (#117) ----------
+
+    private bool CanWrite => Engine.Current is { Stage: EngineStage.Ready, Installed.ModelIsThere: true, IsRemoving: false } && !Writer.IsRunning;
+
+    private CaptionRun? Mine(CaptionRun? run) =>
+        run is not null && string.Equals(run.Order.Version.Folder, Version.Folder, StringComparison.OrdinalIgnoreCase) ? run : null;
+
+    private void OnWriter() => _ = InvokeAsync(() =>
+    {
+        if (_disposed) return;
+
+        TakeRun();
+        StateHasChanged();
+        _viewer.Session?.Refresh();
+    });
+
+    // Many times a second while the model is loaded: the page is drawn only when its buttons change.
+    private void OnEngine()
+    {
+        if (CanWrite != _canWrite) OnWriter();
+    }
+
+    private void TakeRun()
+    {
+        var before = _run;
+        _run = Mine(Writer.Current);
+        _canWrite = CanWrite;
+        if (_run is { } run && before?.Id == run.Id)
+        {
+            var isNew = false;
+            foreach (var (was, now) in before.Entries.Zip(run.Entries))
+            {
+                if (now.Step != CaptionStep.Written || (was.Step == CaptionStep.Written && was.IsTakenBack == now.IsTakenBack)) continue;
+
+                isNew = true;
+                var text = now.IsTakenBack ? now.Target.Text : now.Text ?? "";
+                foreach (var item in (_items ?? []).Where(i => SharesCaption(i.Media, now.Target.Media))) item.SharedCaptionSaved(text);
+            }
+
+            if (isNew)
+            {
+                // A look that is under way may have read the files before that.
+                _writes++;
+                _ = List.RefreshAsync();
+            }
+        }
+        else if (before is not null || _run is not null)
+        {
+            // Another run than the one this view knows: what it wrote until now is in the files.
+            _ = LookAsync();
+        }
+
+        MarkCaptions();
+    }
+
+    private void MarkCaptions()
+    {
+        // By the caption's file: a picture that shares it is written along.
+        var entries = _run?.Entries.ToDictionary(e => DatasetFiles.BaseName(e.Target.Media.Name), StringComparer.OrdinalIgnoreCase);
+        foreach (var item in _items ?? [])
+            item.CaptionMark = entries?.GetValueOrDefault(DatasetFiles.BaseName(item.Media.Name)) is { } entry ? CaptionWords.Mark(_run!, entry, item.Caption.Text) : null;
+    }
+
+    private Task ShowFailedAsync() => _captions?.ShowNextFailedAsync() ?? Task.CompletedTask;
+
+    private async Task AskWhatToWriteAsync()
+    {
+        await TypedCaptionsAsync();
+        _captionSetting = await SettingAsync();
+    }
+
+    // The box that was left by this very click is on its way to the disk. Whether that works is told at the box.
+    private async Task TypedCaptionsAsync() =>
+        await Task.WhenAll(_captionSaves.Values).ConfigureAwait(ConfigureAwaitOptions.ContinueOnCapturedContext | ConfigureAwaitOptions.SuppressThrowing);
+
+    private async Task<CaptionDialogSetting> SettingAsync()
+    {
+        try
+        {
+            return (await Settings.LoadAsync()).Settings.CaptionDialog;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            return CaptionDialogSetting.Default;
+        }
+    }
+
+    // One box's "Write": as the dialog was left, with the trigger word the version's captions show.
+    private async Task WriteOneAsync(DatasetPictureItem item)
+    {
+        var setting = await SettingAsync();
+        await WriteCaptionsAsync(new CaptionChoice([item],
+            new CaptionWish(setting.Instruction, CaptionChoice.TriggerOf(_items ?? []), setting.MostWords, setting.LeaveOut)));
+    }
+
+    private async Task WriteCaptionsAsync(CaptionChoice choice)
+    {
+        _captionSetting = null;
+        if (_isBeginning) return;
+
+        _isBeginning = true;
+        try
+        {
+            await TypedCaptionsAsync();
+            if (await Writer.TooFullAsync() is { } card) _full = (card, choice);
+            else Begin(choice);
+        }
+        finally
+        {
+            _isBeginning = false;
+        }
+    }
+
+    private void WriteAnyway()
+    {
+        if (_full is not { } full) return;
+
+        _full = null;
+        Writer.WriteAnyway();
+        Begin(full.Choice);
+    }
+
+    private void Begin(CaptionChoice choice)
+    {
+        // As they are now: a look may have replaced one meanwhile, or the user has typed something that could not be saved.
+        var now = (_items ?? []).ToDictionary(i => i.Key, StringComparer.OrdinalIgnoreCase);
+        CaptionTarget[] targets =
+            [.. CaptionChoice.Writable(choice.Items.Select(i => now.GetValueOrDefault(i.Key)).OfType<DatasetPictureItem>()).Select(i => new CaptionTarget(i.Media, i.SavedCaption))];
+
+        // What the run before wrote last must be taken over before it is forgotten.
+        TakeRun();
+        if (Writer.Start(new CaptionOrder(Dataset.Name, Version, targets, choice.Wish))) return;
+
+        Writer.DoneTrying();
+        Say(targets.Length == 0 ? "Nothing was written: your own text is not saved yet, or the picture is gone." : "Studio is writing captions already.");
+    }
+
+    private async Task TakeBackAsync()
+    {
+        var done = await Writer.TakeBackAsync();
+        Say(CaptionWords.TakenBack(done));
+
+        // The texts from before must be in the boxes before the run is forgotten.
+        if (!_disposed) TakeRun();
+
+        // What did not work can be tried again, when the other program has let go of the file.
+        if (done.Failed == 0) Writer.Dismiss();
+    }
 
     // ---------- adding, replacing, exporting ----------
 

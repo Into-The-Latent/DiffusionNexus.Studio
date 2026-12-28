@@ -161,6 +161,28 @@ internal sealed class FakeStudioSettingsStore : IStudioSettingsStore
         return Task.CompletedTask;
     }
 
+    public Task SaveEngineFolderAsync(string? path, CancellationToken ct = default)
+    {
+        if (SaveError is not null)
+            return Task.FromException(SaveError);
+
+        Settings = Settings with { EngineFolder = path };
+        return Task.CompletedTask;
+    }
+
+    /// <summary>What the caption dialog was left at, at each save, in order.</summary>
+    public List<CaptionDialogSetting> SavedCaptionDialogs { get; } = [];
+
+    public Task SaveCaptionDialogAsync(CaptionDialogSetting setting, CancellationToken ct = default)
+    {
+        if (SaveError is not null)
+            return Task.FromException(SaveError);
+
+        SavedCaptionDialogs.Add(setting);
+        Settings = Settings with { CaptionDialog = setting };
+        return Task.CompletedTask;
+    }
+
     /// <summary>What the Gallery's toolbar held at each save, in order.</summary>
     public List<GalleryViewSetting> SavedGalleryViews { get; } = [];
 

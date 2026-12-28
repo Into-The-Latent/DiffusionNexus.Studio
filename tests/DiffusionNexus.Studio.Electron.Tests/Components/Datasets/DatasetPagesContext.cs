@@ -7,6 +7,7 @@ using DiffusionNexus.Studio.Electron.Services;
 using DiffusionNexus.Studio.Electron.Services.Datasets;
 using DiffusionNexus.Studio.Electron.Services.Viewer;
 using DiffusionNexus.Studio.Electron.Tests.Support;
+using DiffusionNexus.Studio.Engine.Tests.Support;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Sections;
 using Microsoft.Extensions.DependencyInjection;
@@ -28,6 +29,11 @@ public abstract class DatasetPagesContext : BunitContext
     internal FakeGalleryMarks Marks { get; } = new();
 
     internal FakeStudioDatabase Database { get; } = new();
+
+    /// <summary>Studio's engine (#117): none is installed, unless a test says so.</summary>
+    internal FakeEngine TheEngine { get; } = new() { Current = EngineStates.None };
+
+    internal FakeCaptionWriter Writer { get; } = new();
 
     /// <summary>Set before the first page: what the pages get instead of the list that reads the folders.</summary>
     internal IDatasetList? ListInstead { get; set; }
@@ -51,6 +57,9 @@ public abstract class DatasetPagesContext : BunitContext
         Services.AddSingleton<DiffusionNexus.Studio.Data.Library.IGalleryMarks>(Marks);
         Services.AddSingleton<DiffusionNexus.Studio.Data.Store.IStudioDatabase>(Database);
         Services.AddScoped<DiffusionNexus.Studio.Electron.Services.Comparing.ComparerSession>();
+        Services.AddSingleton<DiffusionNexus.Studio.Engine.IEngine>(TheEngine);
+        Services.AddSingleton<DiffusionNexus.Studio.Engine.Captions.ICaptionWriter>(Writer);
+        Services.AddSingleton(TimeProvider.System);
         Services.AddScoped<PageSearch>();
         Services.AddScoped<WindowFocus>();
         Services.AddScoped<DockedViewerHost>();

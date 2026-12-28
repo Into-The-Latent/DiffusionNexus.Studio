@@ -1,6 +1,8 @@
 @using DiffusionNexus.Studio.Electron.Services.Datasets
 
-@* Step 2: a caption per picture, typed by hand. *@
+@* Step 2: a caption per picture, typed by hand or written by Studio's engine (#117). *@
+<div class="cap-main">
+@Above
 <div class="cap-rows">
     @if (Items.Count == 0)
     {
@@ -12,8 +14,8 @@
     @foreach (var item in Items)
     {
         @* Keyed: another list must never reuse a row's text box, or typed text would move to another picture. *@
-        <div class="cap-row" @key="item">
-            <button type="button" class="cap-pic" title="Open in the viewer" @onclick="() => OnOpen.InvokeAsync(item)">
+        <div class="cap-row @RowClass(item)" @key="item">
+            <button type="button" class="cap-pic" title="Open in the viewer" @ref="_pictures[item]" @onclick="() => OnOpen.InvokeAsync(item)">
                 <DatasetThumb Media="item.Media" />
                 @if (item.Rating != ImageRating.None)
                 {
@@ -22,10 +24,12 @@
             </button>
             <div class="cap-text">
                 <div class="cap-name">@item.Media.Name</div>
-                <CaptionBox Item="item" Rows="3" OnCommitted="() => OnCommitted.InvokeAsync(item)" />
+                <CaptionBox Item="item" Rows="3" OnCommitted="() => OnCommitted.InvokeAsync(item)"
+                            OnWrite="@(CanWrite && !item.Media.IsVideo ? EventCallback.Factory.Create(this, () => OnWrite.InvokeAsync(item)) : default)" />
             </div>
         </div>
     }
+</div>
 </div>
 
 @code {
@@ -34,4 +38,38 @@
     [Parameter] public EventCallback<DatasetPictureItem> OnOpen { get; set; }
 
     [Parameter] public EventCallback<DatasetPictureItem> OnCommitted { get; set; }
+
+    /// <summary>The engine is to write this one caption.</summary>
+    [Parameter] public EventCallback<DatasetPictureItem> OnWrite { get; set; }
+
+    /// <summary>Whether it could do so right now.</summary>
+    [Parameter] public bool CanWrite { get; set; }
+
+    /// <summary>What stands above the rows and does not scroll with them.</summary>
+    [Parameter] public RenderFragment? Above { get; set; }
+
+    private readonly Dictionary<DatasetPictureItem, ElementReference> _pictures = [];
+    private DatasetPictureItem? _shownLast;
+
+    protected override void OnParametersSet()
+    {
+        foreach (var gone in _pictures.Keys.Except(Items).ToList()) _pictures.Remove(gone);
+    }
+
+    private static string? RowClass(DatasetPictureItem item) => item.CaptionMark?.Kind switch
+    {
+        CaptionMarkKind.Writing => "now",
+        CaptionMarkKind.Waiting => "queue",
+        _ => null,
+    };
+
+    /// <summary>Brings the next picture into view that the engine has no text for; after the last one the first again.</summary>
+    public async Task ShowNextFailedAsync()
+    {
+        var failed = Items.Where(i => i.CaptionMark?.Kind == CaptionMarkKind.Failed).ToList();
+        if (failed.Count == 0) return;
+
+        _shownLast = failed[(_shownLast is null ? 0 : failed.IndexOf(_shownLast) + 1) % failed.Count];
+        if (_pictures.TryGetValue(_shownLast, out var picture)) await picture.FocusAsync();
+    }
 }

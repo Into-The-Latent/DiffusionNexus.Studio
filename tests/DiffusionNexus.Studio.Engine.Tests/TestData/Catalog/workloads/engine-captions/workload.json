@@ -1,0 +1,137 @@
+{
+  "id": "450db240-24f8-4372-a16f-03a624c49b19",
+  "name": "Studio Engine: Captions",
+  "description": "The engine of **DiffusionNexus Studio**: ComfyUI with the Simple Qwen3-VL GGUF node (llama.cpp), which writes the captions for the datasets with Qwen3-VL 8B Abliterated. Studio installs it by itself.",
+  "version": 1,
+  "subVersion": 0,
+  "isReleaseConfig": true,
+  "isLegacy": false,
+  "workloadTarget": "DiffusionNexusCore",
+  "workflowType": "Image",
+  "repository": {
+    "type": "ComfyUI",
+    "repositoryUrl": "https://github.com/comfyanonymous/ComfyUI",
+    "branch": "",
+    "commitHash": ""
+  },
+  "python": {
+    "pythonVersion": "3.12",
+    "interpreterPathOverride": "",
+    "pythonSource": "Auto",
+    "minimumPatchVersion": "",
+    "createVirtualEnvironment": true,
+    "createVramSettings": false,
+    "virtualEnvironmentName": "venv",
+    "installTriton": true,
+    "installSageAttention": true
+  },
+  "torch": {
+    "torchVersion": "2.11.0",
+    "cudaVersion": "13.0",
+    "indexUrl": ""
+  },
+  "paths": {
+    "rootDirectory": "",
+    "defaultModelDownloadDirectory": "",
+    "logFileName": "install.log",
+    "defaultDiffusionModelFolder": "",
+    "defaultLoraFolder": "",
+    "defaultVAEFolder": "",
+    "defaultCheckpointFolder": "",
+    "defaultEmbeddingFolder": "",
+    "defaultUpscalerFolder": "",
+    "defaultControlNetFolder": "",
+    "defaultTextEncoderFolder": "",
+    "defaultClipFolder": "",
+    "defaultClipVisionFolder": "",
+    "coreModelsDirectory": ""
+  },
+  "vram": {
+    "vramProfiles": "8,12,16,24,32"
+  },
+  "installLamaCpp": true,
+  "selectedLamaCppWheelId": "4e3cd08d-94e0-4a96-8f33-a72d34a3594b",
+  "gitRepositories": [
+    "26d661b8-8cf9-4c48-9b28-09dd6854d6d6"
+  ],
+  "modelDownloads": [
+    {
+      "id": "ab4f5a8b-f471-4911-a265-e73a4d177f75",
+      "name": "Qwen3-VL-8B-Abliterated-Caption-it",
+      "downloadLinks": [
+        {
+          "id": "7d67123c-061a-41e8-88cd-1ca1e02ba8b4",
+          "url": "https://huggingface.co/mradermacher/Qwen3-VL-8B-Abliterated-Caption-it-GGUF/resolve/main/Qwen3-VL-8B-Abliterated-Caption-it.Q4_K_M.gguf",
+          "vramProfile": "VRAM_8GB",
+          "destination": "",
+          "enabled": true
+        },
+        {
+          "id": "d62a2b45-914a-4a74-99eb-24ad37d0f6f1",
+          "url": "https://huggingface.co/mradermacher/Qwen3-VL-8B-Abliterated-Caption-it-GGUF/resolve/main/Qwen3-VL-8B-Abliterated-Caption-it.Q5_K_M.gguf",
+          "vramProfile": "VRAM_12GB",
+          "destination": "",
+          "enabled": true
+        },
+        {
+          "id": "6346f97b-8d2b-42c2-9ee2-2bf03ba74526",
+          "url": "https://huggingface.co/mradermacher/Qwen3-VL-8B-Abliterated-Caption-it-GGUF/resolve/main/Qwen3-VL-8B-Abliterated-Caption-it.Q6_K.gguf",
+          "vramProfile": "VRAM_16GB",
+          "destination": "",
+          "enabled": true
+        },
+        {
+          "id": "5776065b-e96e-4df2-8ade-6eb79230421d",
+          "url": "https://huggingface.co/mradermacher/Qwen3-VL-8B-Abliterated-Caption-it-GGUF/resolve/main/Qwen3-VL-8B-Abliterated-Caption-it.Q8_0.gguf",
+          "vramProfile": "VRAM_24GB",
+          "destination": "",
+          "enabled": true
+        },
+        {
+          "id": "2be0e41f-cd00-4f5f-baa3-9346da856ac6",
+          "url": "https://huggingface.co/mradermacher/Qwen3-VL-8B-Abliterated-Caption-it-GGUF/resolve/main/Qwen3-VL-8B-Abliterated-Caption-it.Q8_0.gguf",
+          "vramProfile": "VRAM_32GB",
+          "destination": "",
+          "enabled": true
+        }
+      ],
+      "url": "",
+      "destination": "models/LLM",
+      "vramProfile": "VRAM_8GB",
+      "enabled": true,
+      "isPlaceholder": false
+    },
+    {
+      "id": "7ee62792-c16b-422a-8902-76d836ccd1c8",
+      "name": "Qwen3-VL-8B-Abliterated-Caption-it mmproj",
+      "downloadLinks": [
+        {
+          "id": "f2bb0419-7320-4b94-a4ac-ab4e07583d03",
+          "url": "https://huggingface.co/mradermacher/Qwen3-VL-8B-Abliterated-Caption-it-GGUF/resolve/main/Qwen3-VL-8B-Abliterated-Caption-it.mmproj-Q8_0.gguf",
+          "vramProfile": "VRAM_8GB",
+          "destination": "",
+          "enabled": true
+        },
+        {
+          "id": "3a416ae4-110f-4ce7-9336-0f06cd6afd75",
+          "url": "https://huggingface.co/mradermacher/Qwen3-VL-8B-Abliterated-Caption-it-GGUF/resolve/main/Qwen3-VL-8B-Abliterated-Caption-it.mmproj-f16.gguf",
+          "vramProfile": "VRAM_12GB",
+          "destination": "",
+          "enabled": true
+        },
+        {
+          "id": "0107b262-767b-4deb-bf1b-01794b65c574",
+          "url": "https://huggingface.co/mradermacher/Qwen3-VL-8B-Abliterated-Caption-it-GGUF/resolve/main/Qwen3-VL-8B-Abliterated-Caption-it.mmproj-f16.gguf",
+          "vramProfile": "VRAM_16GB",
+          "destination": "",
+          "enabled": true
+        }
+      ],
+      "url": "",
+      "destination": "models/LLM",
+      "vramProfile": "VRAM_8GB",
+      "enabled": true,
+      "isPlaceholder": false
+    }
+  ]
+}

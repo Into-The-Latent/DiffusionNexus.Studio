@@ -146,7 +146,7 @@ public class MockPagesTests : BunitContext
 
         cut.WaitForAssertion(() => cut.FindAll(".li-heading").Select(h => h.TextContent).Should().Equal(
             "Datasets", "LoRA folders", "Model folders", "Gallery folders", "Accounts", "Downloads", "Data from DiffusionNexus"));
-        cut.Markup.Should().Contain("The engine and the look of the app.").And.NotContain("the Civitai key");
+        cut.Markup.Should().Contain("The look of the app.").And.NotContain("the Civitai key");
         cut.Find("a[href='licenses']").TextContent.Should().Be("Third-party licences");
     }
 

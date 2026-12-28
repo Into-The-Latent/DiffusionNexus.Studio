@@ -1,7 +1,8 @@
 @using DiffusionNexus.Studio.Electron.Services
 
 <footer class="footer">
-    <span><span class="dot"></span>Ready</span>
+    @* What the engine does now (#117); a click opens its page. *@
+    <DiffusionNexus.Studio.Electron.Components.Engine.EngineFooterCell />
     @* What downloads now (#43); a click opens the Downloads panel. *@
     <DiffusionNexus.Studio.Electron.Components.Downloads.DownloadsFooterCell />
     @* The log (#99); a click opens the drawer above. *@

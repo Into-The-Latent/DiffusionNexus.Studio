@@ -1,11 +1,19 @@
+@implements IDisposable
+
 @* A caption's text box with Undo and Redo, the same in the Captions step and in the viewer. It has no Save button: leaving
    the box commits the text, and whoever uses it saves it (OnCommitted). Keys and clicks stay in here, so a typed "1" never
-   rates the picture. *@
+   rates the picture. Studio's engine writes captions too (#117): the box says what it does here, is locked while its text is being
+   written, and tells as long as the cursor is in it, so nothing is written under the user's hands. *@
 <div class="cap-box" @onkeydown:stopPropagation="true" @onclick:stopPropagation="true" @ondblclick:stopPropagation="true">
-    <textarea class="@BoxClass" rows="@Rows" placeholder="No caption yet" aria-label="Caption" value="@Item.Caption.Text" @onchange="CommitAsync"></textarea>
+    <textarea class="@BoxClass" rows="@Rows" placeholder="No caption yet" aria-label="Caption" value="@Item.Caption.Text" readonly="@IsLocked"
+              @onchange="CommitAsync" @onfocus="StartTyping" @onblur="StopTypingAsync"></textarea>
     <div class="cap-foot">
-        <button type="button" class="cap-undo" title="Undo the last change" disabled="@(!Item.Caption.CanUndo)" @onclick="UndoAsync">↶ Undo</button>
-        <button type="button" class="cap-redo" title="Redo" disabled="@(!Item.Caption.CanRedo)" @onclick="RedoAsync">↷ Redo</button>
+        <button type="button" class="cap-undo" title="Undo the last change" disabled="@(IsLocked || !Item.Caption.CanUndo)" @onclick="UndoAsync">↶ Undo</button>
+        <button type="button" class="cap-redo" title="Redo" disabled="@(IsLocked || !Item.Caption.CanRedo)" @onclick="RedoAsync">↷ Redo</button>
+        @if (OnWrite.HasDelegate)
+        {
+            <button type="button" class="cap-write" title="The engine writes this one caption, as &quot;Write captions…&quot; was left" @onclick="OnWrite">@WriteLabel</button>
+        }
         @if (Item.CaptionNote is { } note)
         {
             <span class="cap-note @(note.Failed ? "failed" : null)" role="status">@note.Text</span>
@@ -13,6 +21,10 @@
             {
                 <button type="button" class="cap-again" @onclick="() => OnCommitted.InvokeAsync()">Try again</button>
             }
+        }
+        else if (Item.CaptionMark is { } mark)
+        {
+            <span class="@MarkClass(mark.Kind)" role="status">@if (IsLocked) { <span class="cw-dot" aria-hidden="true"></span> }@mark.Text</span>
         }
         else
         {
@@ -32,8 +44,51 @@
     /// <summary>The caption's text changed, or the user wants the same text saved again.</summary>
     [Parameter, EditorRequired] public EventCallback OnCommitted { get; set; }
 
+    /// <summary>The engine is to write this caption. Without a handler there is no button.</summary>
+    [Parameter] public EventCallback OnWrite { get; set; }
+
+    // The cursor is in the box, and in which caption.
+    private (ICaptionedItem Item, IDisposable? Token)? _typing;
+    private Task _saving = Task.CompletedTask;
+
+    private bool IsLocked => Item.CaptionMark is { Kind: CaptionMarkKind.Writing };
+
+    private string WriteLabel =>
+        Item.CaptionMark is { Kind: CaptionMarkKind.Failed } ? "Try again" : Item.Caption.Text.Length > 0 ? "Write again" : "Write";
+
+    private static string MarkClass(CaptionMarkKind kind) => kind switch
+    {
+        CaptionMarkKind.Writing or CaptionMarkKind.New => "cap-note new",
+        CaptionMarkKind.Failed => "cap-note failed",
+        _ => "cap-note",
+    };
+
+    protected override void OnParametersSet()
+    {
+        // The viewer shows another picture in the same box, with the cursor still in it.
+        if (_typing is not { } typing || typing.Item == Item) return;
+
+        typing.Token?.Dispose();
+        _typing = (Item, Item.StartTyping());
+    }
+
+    private void StartTyping() => _typing ??= (Item, Item.StartTyping());
+
+    private async Task StopTypingAsync()
+    {
+        if (_typing is not { } typing) return;
+
+        _typing = null;
+
+        // Its text is on its way to the disk: only then may somebody else write there. Whether the save worked is told elsewhere.
+        await _saving.ConfigureAwait(ConfigureAwaitOptions.ContinueOnCapturedContext | ConfigureAwaitOptions.SuppressThrowing);
+        typing.Token?.Dispose();
+    }
+
+    public void Dispose() => _ = StopTypingAsync();
+
     private Task CommitAsync(ChangeEventArgs e) =>
-        Item.Caption.Commit(e.Value?.ToString() ?? "") ? OnCommitted.InvokeAsync() : Task.CompletedTask;
+        Item.Caption.Commit(e.Value?.ToString() ?? "") ? _saving = OnCommitted.InvokeAsync() : Task.CompletedTask;
 
     private Task UndoAsync()
     {

@@ -1,0 +1,87 @@
+using System.Text.Json.Nodes;
+using DiffusionNexus.Studio.Engine.Catalog;
+using DiffusionNexus.Studio.Engine.Running;
+using FluentAssertions;
+using Xunit;
+
+namespace DiffusionNexus.Studio.Engine.Tests.Running;
+
+public sealed class CaptionJobTests
+{
+    private static readonly ModelFiles Model = new(@"D:\Künstliche Bilder\Modelle\Qwen3-VL.Q8_0.gguf", @"D:\Künstliche Bilder\Modelle\Qwen3-VL.mmproj-f16.gguf");
+
+    private static JsonNode Inputs(JsonObject workflow, string type) => workflow.Single(n => (string?)n.Value!["class_type"] == type).Value!["inputs"]!;
+
+    [Fact]
+    public void One_picture_is_loaded_described_and_its_text_shown()
+    {
+        var workflow = CaptionJob.Describe("studio-7.png", "Describe it.\nUse {no} \"quotes\".", 123456789, Model);
+
+        Inputs(workflow, "LoadImage")["image"]!.GetValue<string>().Should().Be("studio-7.png");
+        var write = Inputs(workflow, "SimpleQwenVLggufV2");
+        write["user_prompt"]!.GetValue<string>().Should().Be("Describe it.\nUse {no} \"quotes\".");
+        write["seed"]!.GetValue<uint>().Should().Be(123456789);
+        write["mode"]!.GetValue<string>().Should().Be("keep_vram");
+        write["model_preset"]!.GetValue<string>().Should().Be("None");
+        write["system_preset"]!.GetValue<string>().Should().Be("None");
+        write["unload_all_models"]!.GetValue<bool>().Should().BeFalse();
+        NodeAt(workflow, write["image"]!).Should().Be("LoadImage");
+        NodeAt(workflow, Inputs(workflow, "PreviewAny")["source"]!).Should().Be("SimpleQwenVLggufV2");
+    }
+
+    [Fact]
+    public void The_model_is_given_by_its_two_files_and_fits_a_card_with_8_GB()
+    {
+        var text = Inputs(CaptionJob.Describe("a.png", "x", 1, Model), "SimpleQwenVLggufV2")["config_override"]!.GetValue<string>();
+
+        JsonNode.DeepEquals(JsonNode.Parse(text), new JsonObject
+        {
+            ["model_path"] = Model.Model, ["mmproj_path"] = Model.Projector, ["chat_handler"] = "qwen3", ["n_ctx"] = 4096, ["max_tokens"] = 1024,
+            ["image_max_tokens"] = 1600, ["temperature"] = 0.3, ["repeat_penalty"] = 1.1, ["streaming_mode"] = true,
+        }).Should().BeTrue(text);
+    }
+
+    [Fact]
+    public void Letting_the_model_go_is_a_job_that_leads_to_an_output()
+    {
+        var workflow = CaptionJob.Unload();
+
+        Inputs(workflow, "LoadImage")["image"]!.GetValue<string>().Should().Be(CaptionJob.TestPicture);
+        Inputs(workflow, "SimpleQwenUnload")["target"]!.GetValue<string>().Should().Be("all");
+        NodeAt(workflow, Inputs(workflow, "SimpleQwenUnload")["input"]!).Should().Be("LoadImage");
+        NodeAt(workflow, Inputs(workflow, "PreviewAny")["source"]!).Should().Be("SimpleQwenUnload");
+    }
+
+    [Fact]
+    public void Every_node_of_both_jobs_is_one_the_installation_asks_for()
+    {
+        CaptionJob.Describe("a.png", "x", 1, Model).Concat(CaptionJob.Unload()).Select(n => (string?)n.Value!["class_type"]).Distinct()
+            .Should().BeEquivalentTo(CaptionJob.Nodes);
+    }
+
+    [Theory]
+    [InlineData("A red house.", null)]
+    [InlineData("  A red house.\n", null)]
+    [InlineData("A sign that reads \"❌ closed\".", null)]
+    [InlineData("❌ Inference failed: Failed to load model from file", "Inference failed: Failed to load model from file")]
+    [InlineData("[ERROR] mmproj not found\nTraceback", "[ERROR] mmproj not found\nTraceback")]
+    [InlineData("SimpleQwen [ERROR] x", "SimpleQwen [ERROR] x")]
+    [InlineData("", "It wrote no text.")]
+    [InlineData(" \n ", "It wrote no text.")]
+    [InlineData(null, "It wrote no text.")]
+    public void What_the_node_reports_as_a_text_is_no_caption(string? text, string? error)
+    {
+        var judged = CaptionJob.Judge(new ComfyAnswer(text, null));
+
+        judged.Error.Should().Be(error);
+        judged.Text.Should().Be(error is null ? text!.Trim() : null);
+    }
+
+    [Fact]
+    public void An_error_stays_one()
+    {
+        CaptionJob.Judge(new ComfyAnswer(null, "LoadImage: broken")).Error.Should().Be("LoadImage: broken");
+    }
+
+    private static string? NodeAt(JsonObject workflow, JsonNode link) => (string?)workflow[link[0]!.GetValue<string>()]!["class_type"];
+}

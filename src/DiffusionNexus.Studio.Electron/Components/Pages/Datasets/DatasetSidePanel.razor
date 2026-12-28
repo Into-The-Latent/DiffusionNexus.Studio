@@ -4,6 +4,7 @@
 @* Beside the pictures and the captions: the version in numbers, and what is written down about it. The numbers are counted
    from the same items the tiles show. Each field saves itself when it is left. *@
 <div class="side">
+    @Top
     <div>
         <h5>Version @Version.Number</h5>
         <div class="row" data-side="pictures"><span>Pictures</span><span class="n">@Items.Count(i => !i.Media.IsVideo)</span></div>
@@ -79,6 +80,9 @@
     [Parameter] public EventCallback<Action<DatasetSettingsChange>> OnChange { get; set; }
 
     [Parameter] public EventCallback OnOpenFolder { get; set; }
+
+    /// <summary>What a step puts first.</summary>
+    [Parameter] public RenderFragment? Top { get; set; }
 
     private bool IsOff => Dataset.SettingsError is not null;
 

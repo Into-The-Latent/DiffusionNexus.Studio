@@ -75,6 +75,24 @@ What follows from Eigen's licence:
 **Look at `ThirdPartyNotices.txt` again when this package is updated:** the gate sees what `supplements.json` says of it, not what
 the file names.
 
+## The engine is not in the setup program
+
+Studio can set up a ComfyUI of its own (#117). None of it ships with Studio, so it is in neither of the two generated files. It is downloaded on the user's
+PC when they ask for it, from where its makers publish it, and it runs as a program of its own that Studio talks to over HTTP:
+
+| What | Licence | From |
+|---|---|---|
+| ComfyUI | GPL-3.0 | its GitHub repository |
+| `ComfyUI_Simple_Qwen3-VL-gguf` by KLL535 (the node pack that describes a picture) | MIT | its GitHub repository |
+| `llama-cpp-python`, built by JamePeng (runs the model) | MIT | the releases of that GitHub repository |
+| Python packages, PyTorch among them | their own | PyPI and PyTorch's index |
+| `Qwen3-VL-8B-Abliterated-Caption-it`, as GGUF by mradermacher (the caption model) | Apache-2.0 | Hugging Face |
+
+What follows from that:
+- **No file of ComfyUI's or of a node pack's may be copied into this repo or into the setup program.** GPL-3.0 would then hold for what ships. The job Studio sends
+  (`src/DiffusionNexus.Studio.Engine/Assets/caption.json`) was written for Studio.
+- Another node pack or model is a change of the catalog's entry. Its licence has to allow commercial use; look it up before it goes in.
+
 ## Regenerating
 
 ```powershell

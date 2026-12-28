@@ -47,3 +47,22 @@ public sealed class CaptionHistory(string text)
 /// <summary>What became of the last change of a caption, when it is not simply saved.</summary>
 /// <param name="Failed">The text is only on the screen: it can be saved again.</param>
 public sealed record CaptionNote(string Text, bool Failed);
+
+public enum CaptionMarkKind
+{
+    /// <summary>Its turn comes later. The user may still type a caption: then theirs stays.</summary>
+    Waiting,
+
+    /// <summary>Right now: nobody types in its box.</summary>
+    Writing,
+
+    /// <summary>The text in the box is the engine's, and on the disk.</summary>
+    New,
+
+    /// <summary>The user was faster.</summary>
+    Skipped,
+    Failed
+}
+
+/// <summary>What the engine does with a caption, or did in its last run (#117).</summary>
+public sealed record CaptionMark(CaptionMarkKind Kind, string Text);

@@ -16,7 +16,7 @@
   <ItemGroup>
     <!-- The transfer: FileDownloader.DownloadResumableAsync (pause, continue after a restart, the key, the hash before the
          final name). From GitHub Packages (nuget.config, GITHUB_PACKAGES_TOKEN). -->
-    <PackageReference Include="DiffusionNexus.Installer.SDK.Services" Version="2.8.0" />
+    <PackageReference Include="DiffusionNexus.Installer.SDK.Services" Version="2.8.1" />
   </ItemGroup>
 
   <ItemGroup>
@@ -30,5 +30,8 @@
     <InternalsVisibleTo Include="DiffusionNexus.Studio.Downloads.Tests" />
     <!-- DependencyInjectionTests checks that the app's container has the real transport. -->
     <InternalsVisibleTo Include="DiffusionNexus.Studio.Electron.Tests" />
+    <!-- The engine's check asks which drive a folder really lies on (#117). -->
+    <InternalsVisibleTo Include="DiffusionNexus.Studio.Engine" />
+    <InternalsVisibleTo Include="DiffusionNexus.Studio.Engine.Tests" />
   </ItemGroup>
 </Project>

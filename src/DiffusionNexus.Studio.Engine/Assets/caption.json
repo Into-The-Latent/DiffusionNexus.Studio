@@ -1,0 +1,24 @@
+{
+  "1": {
+    "class_type": "LoadImage",
+    "inputs": { "image": "" }
+  },
+  "2": {
+    "class_type": "SimpleQwenVLggufV2",
+    "inputs": {
+      "model_preset": "None",
+      "system_preset": "None",
+      "user_prompt": "",
+      "seed": 0,
+      "unload_all_models": false,
+      "mode": "keep_vram",
+      "bypass": false,
+      "image": [ "1", 0 ],
+      "config_override": ""
+    }
+  },
+  "3": {
+    "class_type": "PreviewAny",
+    "inputs": { "source": [ "2", 0 ] }
+  }
+}

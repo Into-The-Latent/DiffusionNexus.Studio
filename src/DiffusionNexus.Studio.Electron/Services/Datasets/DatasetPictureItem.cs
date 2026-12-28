@@ -51,6 +51,14 @@ public sealed class DatasetPictureItem : IViewerItem, ICaptionedItem, IRateableI
 
     public CaptionNote? CaptionNote { get; private set; }
 
+    /// <summary>Kept by the page that shows the engine's run (#117).</summary>
+    public CaptionMark? CaptionMark { get; set; }
+
+    /// <summary>Whom to tell that the cursor is in the caption of a file.</summary>
+    public Func<string, IDisposable>? Typing { get; init; }
+
+    public IDisposable? StartTyping() => Typing?.Invoke(Media.Path);
+
     public bool HasCaption => !string.IsNullOrWhiteSpace(SavedCaption);
 
     /// <summary>The folder was looked at again and the file is still the same.</summary>
@@ -95,8 +103,8 @@ public sealed class DatasetPictureItem : IViewerItem, ICaptionedItem, IRateableI
     }
 
     /// <summary>
-    /// The picture that shares the caption file was saved. A text that is not saved yet stays, and its save knows what is in
-    /// the file now.
+    /// The picture that shares the caption file was saved, or the engine wrote it (#117). A text that is not saved yet stays, and its
+    /// save knows what is in the file now.
     /// </summary>
     public void SharedCaptionSaved(string text)
     {

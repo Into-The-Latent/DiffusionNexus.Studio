@@ -1,0 +1,265 @@
+@page "/engine"
+@implements IDisposable
+@using DiffusionNexus.Studio.Core
+@using DiffusionNexus.Studio.Core.Logging
+@using DiffusionNexus.Studio.Electron.Components.Engine
+@using DiffusionNexus.Studio.Electron.Components.Pages.LoraViewer
+@using DiffusionNexus.Studio.Electron.Services
+@using DiffusionNexus.Studio.Electron.Services.Console
+@using DiffusionNexus.Studio.Electron.Services.Engine
+@using DiffusionNexus.Studio.Engine
+@using DiffusionNexus.Studio.Engine.Captions
+@using DiffusionNexus.Studio.Engine.Running
+@inject IEngine Engine
+@inject ICaptionWriter Writer
+@inject IDesktopShell Desktop
+@inject ConsolePanelState Console
+@inject TimeProvider Clock
+
+@* Studio's own ComfyUI (#117): what it does right now, what it is used for, and what of it is on this PC. *@
+<PageTitle>DiffusionNexus Studio</PageTitle>
+<PageHeader Title="Engine" />
+
+@{
+    var state = Engine.Current;
+    var (lamp, text) = EngineWords.Head(state, Writer.Current);
+}
+<div class="eng-page">
+    <section class="li-section" aria-label="What the engine does">
+        @if (state.Stage == EngineStage.NotLooked)
+        {
+            <LibraryWaiting Class="li-quiet" Text="Looking for the engine" />
+        }
+        else
+        {
+            <div class="eng-head">
+                <span class="lamp @lamp" aria-hidden="true"></span>
+                <span class="state" role="status">@text</span>
+                <span class="push">@Buttons(state)</span>
+            </div>
+            @if ((state.RemovalProblem ?? state.Problem) is { } problem)
+            {
+                <p class="eng-problem" role="alert">@problem</p>
+            }
+            @switch (state.Stage)
+            {
+                case EngineStage.None when EngineWords.CannotRun(state):
+                    <p>@state.Card?.Problem</p>
+                    <p class="li-quiet">Everything else in Studio works without it. You can type your captions as before.</p>
+                    break;
+                case EngineStage.None:
+                    <p>The engine does the work that needs your graphics card. The first thing it can do is write the captions of a dataset.</p>
+                    <p class="li-quiet">It is a ComfyUI that belongs to Studio: Studio installs it, starts it and stops it. Your own ComfyUI installs are not touched.</p>
+                    break;
+                case EngineStage.Installing:
+                    <p class="li-quiet">You can go on with your work.</p>
+                    break;
+                case EngineStage.Stopped:
+                    <p class="li-quiet">What is there already is kept until you try again or remove it.</p>
+                    break;
+                case EngineStage.FolderGone:
+                    <p class="li-path">@state.Folder</p>
+                    <p class="li-quiet">When it is on a drive that is off, switch the drive on and look again. A new engine leaves the old folder as it is.</p>
+                    break;
+                default:
+                    <p class="li-quiet">It starts by itself when something needs it, and stops 10 minutes after the last work, so the graphics card is free for training and games.</p>
+                    break;
+            }
+            @if (state.Install is { } install)
+            {
+                <EngineSteps Install="install" HasStopped="@(state.Stage == EngineStage.Stopped)" />
+            }
+        }
+    </section>
+
+    @if (state.Installed is { } engine)
+    {
+        <section class="li-section" aria-labelledby="eng-can">
+            <h2 class="li-heading" id="eng-can">What it can do</h2>
+            <div class="li-part eng-feature">
+                <b>Write captions</b>
+                @if (engine.ModelIsThere)
+                {
+                    <span class="chip">Ready</span>
+                }
+                else
+                {
+                    <span class="chip bad">Its model is missing</span>
+                    <button type="button" class="eng-btn go" disabled="@state.IsRemoving" @onclick="Engine.FetchModel">Fetch it</button>
+                }
+                <span class="eng-model">@engine.ModelName<small>@(engine.ModelIsThere ? ModelFolder(engine) : $"It is not there any more: {ModelFolder(engine)}")</small></span>
+            </div>
+        </section>
+        <section class="li-section" aria-labelledby="eng-here">
+            <h2 class="li-heading" id="eng-here">On this PC</h2>
+            <div class="li-part">
+                <dl class="eng-facts">
+                    <dt>Folder</dt>
+                    <dd class="li-path">@engine.Folder</dd>
+                    <dt>Size</dt>
+                    <dd>@SizeText.Of(engine.Bytes)</dd>
+                    <dt>ComfyUI</dt>
+                    <dd>@(engine.ComfyVersion ?? "–")</dd>
+                    <dt>Graphics card</dt>
+                    <dd>@EngineWords.Card(state.Card?.Card)</dd>
+                </dl>
+            </div>
+            <div class="li-actions">
+                <button type="button" disabled="@state.IsRemoving" @onclick="() => Desktop.OpenFolderAsync(engine.Folder)">Open folder</button>
+                <button type="button" disabled="@(state.IsRemoving || Writer.IsRunning)" @onclick="() => _asks = Question.Remove">Uninstall…</button>
+            </div>
+            @if (Writer.IsRunning)
+            {
+                <p class="li-quiet">It can be uninstalled once the captions are written.</p>
+            }
+        </section>
+    }
+</div>
+
+@if (_asks == Question.SetUp)
+{
+    <SetUpEngineDialog OnClose="Close" />
+}
+else if (_asks == Question.Remove)
+{
+    <RemoveEngineDialog IsUninstall="@(state.Stage == EngineStage.Ready)" OnConfirm="RemoveAsync" OnClose="Close" />
+}
+
+@code {
+    private enum Question
+    {
+        None,
+        SetUp,
+        Remove
+    }
+
+    private RedrawLimit? _redraw;
+    private Question _asks;
+    private bool _isLooking;
+    private bool _isStarting;
+    private bool _isDisposed;
+
+    // What there is to press in each state, the likely one first.
+    private RenderFragment Buttons(EngineState state) => state.Stage switch
+    {
+        EngineStage.None when EngineWords.CannotRun(state) => LookAgain(state, "eng-btn"),
+        EngineStage.None => @<button type="button" class="eng-btn go" disabled="@state.IsRemoving" @onclick="() => _asks = Question.SetUp">Set up the engine…</button>,
+        EngineStage.Installing => @<button type="button" class="eng-btn" disabled="@(state.Install?.IsStopping == true)" @onclick="Engine.StopInstalling">@(state.Install?.IsStopping == true ? "Stopping…" : "Stop")</button>,
+        EngineStage.Stopped =>
+            @<text>
+                <button type="button" class="eng-btn go" disabled="@state.IsRemoving" @onclick="Engine.TryAgain">Try again</button>
+                <button type="button" class="eng-btn" disabled="@state.IsRemoving" @onclick="ShowErrors">Show in the Console</button>
+                <button type="button" class="eng-btn" disabled="@state.IsRemoving" @onclick="() => _asks = Question.Remove">Remove what is there…</button>
+            </text>,
+        EngineStage.FolderGone =>
+            @<text>
+                @LookAgain(state, "eng-btn go")
+                <button type="button" class="eng-btn" disabled="@state.IsRemoving" @onclick="() => _asks = Question.SetUp">Set up a new one…</button>
+            </text>,
+        _ =>
+            @<text>
+                @if (state.Problem is { } why && why != state.Card?.Problem)
+                {
+                    <button type="button" class="eng-btn" disabled="@state.IsRemoving" @onclick="ShowErrors">Show in the Console</button>
+                }
+                @if (state.Power == EnginePower.Off)
+                {
+                    <button type="button" class="eng-btn" disabled="@(state.IsRemoving || _isStarting)" @onclick="StartAsync">@(_isStarting ? "Starting…" : "Start")</button>
+                }
+                else
+                {
+                    <button type="button" class="eng-btn" disabled="@(state.IsRemoving || state.Power == EnginePower.Stopping)" @onclick="Engine.TurnOffAsync">@(state.Power == EnginePower.Stopping ? "Stopping…" : "Stop")</button>
+                }
+            </text>,
+    };
+
+    private RenderFragment LookAgain(EngineState state, string look) =>
+        @<button type="button" class="@look" disabled="@(state.IsRemoving || _isLooking)" @onclick="LookAgainAsync">@(_isLooking ? "Looking…" : "Look again")</button>;
+
+    private static string? ModelFolder(EngineInstalled engine) => Path.GetDirectoryName(engine.Model.Model);
+
+    protected override void OnInitialized()
+    {
+        if (!RendererInfo.IsInteractive) return;
+
+        _redraw = new RedrawLimit(Clock, Redraw);
+        Engine.Changed += _redraw.Ask;
+        Writer.Changed += _redraw.Ask;
+
+        // The drive may be back, the driver new or awake, or the settings readable again.
+        if (Engine.Current is { Stage: EngineStage.NotLooked or EngineStage.None or EngineStage.FolderGone } or { Stage: EngineStage.Ready, Card.Card: null })
+            _ = Engine.LookAgainAsync();
+    }
+
+    // The card's driver may take many seconds to answer, or to say nothing.
+    private async Task LookAgainAsync()
+    {
+        _isLooking = true;
+        try
+        {
+            await Engine.LookAgainAsync();
+        }
+        finally
+        {
+            _isLooking = false;
+        }
+    }
+
+    // The engine's state shows a start from the moment its program begins; the card is asked before.
+    private async Task StartAsync()
+    {
+        _isStarting = true;
+        try
+        {
+            await Engine.TurnOnAsync();
+        }
+        finally
+        {
+            _isStarting = false;
+        }
+    }
+
+    private void ShowErrors() => Console.OpenFrom(LineLevel.Error);
+
+    private void Close() => _asks = Question.None;
+
+    private async Task RemoveAsync()
+    {
+        // The state says how it goes: also to who opens this page meanwhile.
+        _asks = Question.None;
+        await Engine.RemoveAsync();
+    }
+
+    private void Redraw()
+    {
+        try
+        {
+            _ = InvokeAsync(() =>
+            {
+                if (_isDisposed) return;
+
+                // What the open dialog asks about has changed meanwhile, in another window or by itself. Without this it would come back later.
+                var stage = Engine.Current.Stage;
+                var fits = _asks switch
+                {
+                    Question.SetUp => stage is EngineStage.None or EngineStage.FolderGone,
+                    Question.Remove => stage is EngineStage.Ready or EngineStage.Stopped && !Writer.IsRunning,
+                    _ => true,
+                };
+                if (!fits) _asks = Question.None;
+                StateHasChanged();
+            });
+        }
+        catch (ObjectDisposedException) { }
+    }
+
+    public void Dispose()
+    {
+        _isDisposed = true;
+        if (_redraw is null) return;
+
+        Engine.Changed -= _redraw.Ask;
+        Writer.Changed -= _redraw.Ask;
+        _redraw.Dispose();
+    }
+}

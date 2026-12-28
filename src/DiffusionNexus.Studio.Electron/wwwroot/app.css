@@ -7906,3 +7906,576 @@ button.rp-title:hover {
         padding: 6px 14px;
     }
 }
+
+/* ---------- The engine (#117): its page, its two dialogs, its cell in the footer, and the buttons and the bar they share with the Captions step.
+   The page is built on the .li-* panels of Settings. ---------- */
+.eng-btn {
+    padding: 6px 12px;
+    border: 1px solid #4a4a4a;
+    border-radius: 6px;
+    background: none;
+    color: #ddd;
+    font: inherit;
+    font-size: 12.5px;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.eng-btn:hover:not(:disabled) {
+    border-color: #777;
+}
+
+.eng-btn.go {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #05221f;
+    font-weight: 600;
+}
+
+.eng-btn.go:hover:not(:disabled) {
+    background: var(--accent-hover);
+    border-color: var(--accent-hover);
+}
+
+.eng-btn:disabled {
+    opacity: .4;
+    cursor: default;
+}
+
+.eng-bar {
+    display: block;
+    height: 6px;
+    border-radius: 3px;
+    background: #333;
+    overflow: hidden;
+}
+
+.eng-bar i {
+    display: block;
+    height: 100%;
+    background: var(--accent);
+    transition: width .25s linear;
+}
+
+.eng-page {
+    padding: 0 18px 30px;
+}
+
+.eng-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
+    min-height: 32px;
+}
+
+.eng-head .state {
+    font-size: 17px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+}
+
+.eng-head .lamp {
+    flex: none;
+    width: 11px;
+    height: 11px;
+    border-radius: 50%;
+    background: #5a5a5a;
+}
+
+.eng-head .lamp.on {
+    background: var(--accent);
+}
+
+.eng-head .lamp.wait {
+    background: #f0b35e;
+    animation: eng-blink .8s infinite alternate;
+}
+
+.eng-head .lamp.bad {
+    background: #d9534f;
+}
+
+@keyframes eng-blink {
+    to {
+        opacity: .25;
+    }
+}
+
+.eng-head .push {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-left: auto;
+}
+
+.li-section p.eng-problem {
+    margin: .6rem 0;
+    color: #ffb38a;
+}
+
+.eng-steps {
+    list-style: none;
+    margin: 14px 0 0;
+    padding: 0;
+}
+
+.eng-steps li {
+    display: grid;
+    grid-template-columns: 24px 1fr auto;
+    gap: 0 8px;
+    padding: 7px 0;
+    border-top: 1px solid #2a2a2a;
+    color: var(--muted);
+}
+
+.eng-steps b {
+    font-weight: 400;
+}
+
+.eng-steps small {
+    grid-column: 2;
+    font-size: 12px;
+    color: var(--muted);
+}
+
+.eng-steps .took {
+    font-variant-numeric: tabular-nums;
+}
+
+.eng-steps li.done {
+    color: #cfcfcf;
+}
+
+.eng-steps li.done .mark {
+    color: var(--accent);
+}
+
+.eng-steps li.now {
+    color: #fff;
+}
+
+.eng-steps li.now b {
+    font-weight: 600;
+}
+
+.eng-steps li.bad {
+    color: #ffb38a;
+}
+
+.eng-steps .eng-bar {
+    grid-column: 2 / 4;
+    margin-top: 6px;
+}
+
+.eng-feature {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
+}
+
+.eng-feature b {
+    font-weight: 600;
+}
+
+.eng-feature .chip {
+    padding: 1px 8px;
+    border-radius: 9px;
+    background: rgba(31, 184, 166, .16);
+    color: #9fe3d9;
+    font-size: 11.5px;
+}
+
+.eng-feature .chip.bad {
+    background: rgba(217, 83, 79, .2);
+    color: #ffb1ae;
+}
+
+.eng-model {
+    min-width: 0;
+    margin-left: auto;
+    text-align: right;
+    overflow-wrap: anywhere;
+}
+
+.eng-model small {
+    display: block;
+    color: var(--muted);
+    font-size: 12px;
+}
+
+.eng-facts {
+    display: grid;
+    grid-template-columns: 130px 1fr;
+    align-items: baseline;
+    gap: 6px 12px;
+    margin: 0;
+}
+
+.eng-facts dt {
+    color: var(--muted);
+}
+
+.eng-facts dd {
+    min-width: 0;
+    margin: 0;
+    overflow-wrap: anywhere;
+}
+
+/* The dialogs. */
+.eng-ok,
+.eng-no {
+    display: flex;
+    gap: 11px;
+    margin: 12px 0;
+    padding: 10px 12px;
+    border-radius: 8px;
+    line-height: 1.45;
+}
+
+.eng-ok {
+    border: 1px solid #1d6a61;
+    background: rgba(31, 184, 166, .1);
+}
+
+.eng-no {
+    border: 1px solid #7a4b16;
+    background: rgba(122, 75, 22, .25);
+}
+
+.eng-ok > b,
+.eng-no > b {
+    font-size: 16px;
+    line-height: 1.2;
+    color: var(--accent);
+}
+
+.eng-no > b {
+    color: #f0b35e;
+}
+
+.eng-ok strong,
+.eng-no strong {
+    display: block;
+    color: #fff;
+    font-weight: 600;
+}
+
+.eng-list {
+    width: 100%;
+    border-collapse: collapse;
+}
+
+.eng-list td {
+    padding: 7px 0;
+    border-top: 1px solid var(--border);
+    vertical-align: top;
+    overflow-wrap: anywhere;
+}
+
+.eng-list tr:first-child td {
+    border-top: 0;
+}
+
+.eng-list td:last-child {
+    padding-left: 12px;
+    text-align: right;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+}
+
+.eng-list small {
+    display: block;
+    color: var(--muted);
+    font-size: 12px;
+}
+
+.eng-list .eng-others td {
+    color: #ffd68a;
+}
+
+.dlg-body p.eng-also {
+    color: #ffd68a;
+}
+
+.eng-path {
+    display: flex;
+    gap: 8px;
+    margin-top: 4px;
+}
+
+.dlg-body .eng-path input {
+    flex: 1;
+    min-width: 0;
+    margin: 0;
+    font-family: Consolas, "Courier New", monospace;
+    font-size: 12px;
+}
+
+.dlg-body p.eng-free,
+.dlg-body p.eng-asking {
+    color: var(--muted);
+    font-size: 12px;
+}
+
+/* The footer's first cell: a link to the page. */
+.footer .eng-cell {
+    display: flex;
+    align-items: center;
+    height: 100%;
+    margin-left: -8px;
+    padding: 0 8px;
+    color: inherit;
+    text-decoration: none;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+}
+
+.footer .eng-cell:hover {
+    background: #262626;
+    color: #fff;
+}
+
+.footer .eng-cell .dot.off {
+    background: #5a5a5a;
+}
+
+.footer .eng-cell .dot.wait {
+    background: #f0b35e;
+}
+
+.footer .eng-cell .dot.bad {
+    background: #d9534f;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .eng-head .lamp.wait {
+        animation: none;
+    }
+
+    .eng-bar i {
+        transition: none;
+    }
+}
+
+/* ---------- Captions written by the engine (#117): the block in the side panel, the bar above the rows, the marks in a box and the dialog. ---------- */
+.cap-main {
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+}
+
+.cw-dot {
+    display: inline-block;
+    width: 7px;
+    height: 7px;
+    margin-right: 6px;
+    border-radius: 50%;
+    background: var(--accent);
+    animation: eng-blink 1s infinite alternate;
+}
+
+.cw-block {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.cw-block p {
+    margin: 0;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+}
+
+.cw-block a {
+    color: var(--accent);
+}
+
+.cw-title {
+    font-weight: 600;
+    color: #fff;
+}
+
+.cw-problem {
+    color: #ffb38a;
+}
+
+.cw-block .cw-quiet,
+.dlg-body p.cw-quiet {
+    color: var(--muted);
+}
+
+.eng-btn.wide {
+    width: 100%;
+}
+
+.cw-run {
+    flex: none;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 12px;
+    margin: 12px 14px 0;
+    padding: 8px 12px;
+    border: 1px solid #1d6a61;
+    border-radius: 8px;
+    background: rgba(31, 184, 166, .1);
+    color: #dff7f3;
+    font-size: 12.5px;
+}
+
+.cw-run .txt {
+    font-variant-numeric: tabular-nums;
+}
+
+.cw-run .eng-bar {
+    flex: 1;
+    min-width: 60px;
+}
+
+.cw-run .push {
+    margin-left: auto;
+}
+
+.cw-run .bad {
+    color: #ffb38a;
+}
+
+.cw-run .kept {
+    color: var(--muted);
+}
+
+.cw-run .eng-btn {
+    padding: 3px 10px;
+    font-size: 12px;
+}
+
+.cap-row.now,
+.cap-row.now textarea {
+    border-color: var(--accent);
+}
+
+.cap-row.queue .cap-pic {
+    opacity: .6;
+}
+
+.cap-note.new {
+    color: #7fd6c8;
+}
+
+.cap-foot button.cap-write {
+    margin-left: 6px;
+    padding: 1px 10px;
+    border: 1px solid #2c6e65;
+    color: #9fe3d9;
+}
+
+.cap-foot button.cap-write:hover:not(:disabled) {
+    border-color: var(--accent);
+}
+
+/* The dialog: the form, and beside it a picture to try it on. */
+.dlg:has(.cw-cols) {
+    width: 860px;
+}
+
+.cw-cols {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 320px);
+    gap: 0 24px;
+}
+
+.cw-form h4:first-child {
+    margin-top: 2px;
+}
+
+.cw-form textarea,
+.cw-form input[type=number] {
+    display: block;
+    width: 100%;
+    box-sizing: border-box;
+    margin-top: 4px;
+    padding: 6px 8px;
+    border: 1px solid #444;
+    border-radius: 6px;
+    background: #1a1a1b;
+    color: var(--text);
+    font: inherit;
+    font-size: 13px;
+    line-height: 1.4;
+    resize: vertical;
+}
+
+.dlg-body p.cw-warn {
+    margin: 2px 0 0;
+    padding-left: 22px;
+    color: #f0b35e;
+    font-size: 12px;
+}
+
+.dlg-body p.cw-quiet {
+    font-size: 12px;
+}
+
+.cw-try {
+    align-self: start;
+    padding: 12px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: #1d1d1e;
+}
+
+.cw-picture {
+    height: 190px;
+    border-radius: 6px;
+    background: #161617;
+    overflow: hidden;
+}
+
+.cw-picture .ds-thumb img {
+    object-fit: contain;
+}
+
+.cw-try .acts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 9px 0;
+}
+
+.cw-try .out {
+    min-height: 110px;
+    max-height: 210px;
+    overflow: auto;
+    padding: 7px 9px;
+    border: 1px solid #3a3a3a;
+    border-radius: 6px;
+    background: #161617;
+    color: var(--text);
+    font-size: 12.5px;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+}
+
+.cw-try .out.empty {
+    color: var(--muted);
+}
+
+.cw-try .out.bad {
+    color: #ffb38a;
+}
+
+@media (max-width: 760px) {
+    .cw-cols {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .cw-dot {
+        animation: none;
+    }
+}

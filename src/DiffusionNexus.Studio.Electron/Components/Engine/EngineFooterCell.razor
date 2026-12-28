@@ -1,0 +1,39 @@
+@implements IDisposable
+@using DiffusionNexus.Studio.Electron.Services.Console
+@using DiffusionNexus.Studio.Electron.Services.Engine
+@using DiffusionNexus.Studio.Engine
+@using DiffusionNexus.Studio.Engine.Captions
+@inject IEngine Engine
+@inject ICaptionWriter Writer
+@inject TimeProvider Clock
+
+@* The footer's first cell (#117): what Studio's engine does, on every page; a click opens its page. It never names a dataset. The download of the
+   model reports many times a second: it draws four times a second at most, and only itself. *@
+@{ var (lamp, text) = EngineWords.Cell(Engine.Current, Writer.Current); }
+<a class="eng-cell" href="engine" title="The engine"><span class="dot @lamp"></span>@text</a>
+
+@code {
+    private RedrawLimit? _redraw;
+
+    protected override void OnInitialized()
+    {
+        _redraw = new RedrawLimit(Clock, Redraw);
+        Engine.Changed += _redraw.Ask;
+        Writer.Changed += _redraw.Ask;
+    }
+
+    private void Redraw()
+    {
+        try { _ = InvokeAsync(StateHasChanged); }
+        catch (ObjectDisposedException) { }
+    }
+
+    public void Dispose()
+    {
+        if (_redraw is null) return;
+
+        Engine.Changed -= _redraw.Ask;
+        Writer.Changed -= _redraw.Ask;
+        _redraw.Dispose();
+    }
+}

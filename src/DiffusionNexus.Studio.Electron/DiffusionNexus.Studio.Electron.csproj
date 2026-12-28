@@ -159,6 +159,7 @@
     <ProjectReference Include="..\DiffusionNexus.Studio.Core\DiffusionNexus.Studio.Core.csproj" />
     <ProjectReference Include="..\DiffusionNexus.Studio.Data\DiffusionNexus.Studio.Data.csproj" />
     <ProjectReference Include="..\DiffusionNexus.Studio.Downloads\DiffusionNexus.Studio.Downloads.csproj" />
+    <ProjectReference Include="..\DiffusionNexus.Studio.Engine\DiffusionNexus.Studio.Engine.csproj" />
   </ItemGroup>
 
   <ItemGroup>

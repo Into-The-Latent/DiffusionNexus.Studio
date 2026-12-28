@@ -1,0 +1,79 @@
+@implements IDisposable
+@using DiffusionNexus.Studio.Core
+@using DiffusionNexus.Studio.Core.Logging
+@using DiffusionNexus.Studio.Electron.Components.Pages.LoraViewer
+@using DiffusionNexus.Studio.Engine
+@inject IEngine Engine
+@inject ILogger<RemoveEngineDialog> Logger
+
+@* Before the engine is deleted (#117): its folder, what is in it, and what in it is not from Studio. For an installed one and for what an
+   installation that stopped has left. *@
+<Dialog Title="@(IsUninstall ? "Uninstall the engine?" : "Remove what is there?")" ConfirmLabel="@(IsUninstall ? "Uninstall" : "Remove")" Danger="true"
+        ConfirmDisabled="@(_contents is null)" ShowConfirm="@(!_hasFailed)" CancelLabel="@(_hasFailed ? "Close" : "Cancel")" Summary="@Total"
+        OnConfirm="OnConfirm" OnCancel="OnClose">
+    @if (_hasFailed)
+    {
+        <p class="dlg-error" role="alert">The engine's folder could not be read. The Console says why.</p>
+    }
+    else if (_contents is not { } contents)
+    {
+        <p class="eng-asking" role="status">Studio looks at what is in the engine's folder…</p>
+    }
+    else
+    {
+        <p>This folder is deleted for good, with everything in it:</p>
+        <p class="li-path">@contents.Folder</p>
+        <table class="eng-list">
+            <tbody>
+                @foreach (var (part, bytes) in contents.Parts)
+                {
+                    <tr><td>@part</td><td>@SizeText.Of(bytes)</td></tr>
+                }
+                @if (contents.OtherFiles > 0)
+                {
+                    <tr class="eng-others"><td>@LibraryText.Count(contents.OtherFiles, "other file", "other files")<small>Not from Studio. Move out what you want to keep</small></td><td>@SizeText.Of(contents.OtherBytes)</td></tr>
+                }
+            </tbody>
+        </table>
+        <p>Your captions, your datasets and the models in your own folders stay@(IsUninstall ? ". So do Git, Python and Microsoft's runtime: other programs may use them." : ".")</p>
+        @if (IsUninstall)
+        {
+            <p>Studio cannot write captions then, until you set the engine up again.</p>
+        }
+    }
+</Dialog>
+
+@code {
+    /// <summary>An installed engine; false: what an installation that stopped has left.</summary>
+    [Parameter] public bool IsUninstall { get; set; }
+
+    [Parameter, EditorRequired] public EventCallback OnConfirm { get; set; }
+
+    [Parameter, EditorRequired] public EventCallback OnClose { get; set; }
+
+    private readonly CancellationTokenSource _closed = new();
+    private EngineContents? _contents;
+    private bool _hasFailed;
+
+    private string? Total => _contents is { } contents ? $"{SizeText.Of(contents.Parts.Sum(p => p.Bytes) + contents.OtherBytes)} get free" : null;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            // Many thousand files: never on the window's thread.
+            _contents = await Task.Run(() => Engine.LookAtContentsAsync(_closed.Token), _closed.Token);
+        }
+        catch (OperationCanceledException) when (_closed.IsCancellationRequested)
+        {
+            // Closed before it was measured.
+        }
+        catch (Exception ex)
+        {
+            Logger.Error("The engine's folder could not be measured.", ex);
+            _hasFailed = true;
+        }
+    }
+
+    public void Dispose() => _closed.Cancel();
+}
