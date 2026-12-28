@@ -1,6 +1,8 @@
+using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using DiffusionNexus.Installer.SDK.Services.Installation.Utilities;
 using DiffusionNexus.Studio.Engine.Catalog;
+using Microsoft.Win32.SafeHandles;
 
 namespace DiffusionNexus.Studio.Engine.Installing;
 
@@ -48,10 +50,19 @@ internal static partial class EngineFolder
         foreach (var file in Files(folder))
         {
             ct.ThrowIfCancellationRequested();
-            bytes += file.Length;
+            bytes += Bytes(file);
         }
 
         return bytes;
+    }
+
+    /// <summary>What a file takes on the disk. A download's part has the whole file's length from its first byte on.</summary>
+    public static long Bytes(FileInfo file)
+    {
+        if (!file.Extension.Equals(".part", StringComparison.OrdinalIgnoreCase)) return file.Length;
+
+        var low = GetCompressedFileSize(LongPath(file.FullName), out var high);
+        return low == uint.MaxValue && Marshal.GetLastPInvokeError() != 0 ? file.Length : ((long)high << 32) | low;
     }
 
     public static bool HoldsSomething(string folder) => Directory.Exists(folder) && Directory.EnumerateFileSystemEntries(folder).Any();
@@ -119,26 +130,35 @@ internal static partial class EngineFolder
         }
     }
 
-    /// <summary>The files another program has open, ten at most.</summary>
-    public static IReadOnlyList<string> Held(string folder) => [.. Files(folder).Select(f => f.FullName).Where(IsHeld).Take(10)];
+    /// <summary>The files another program has open and the folders it works in, ten at most.</summary>
+    public static IReadOnlyList<string> Held(string folder)
+    {
+        if (!Directory.Exists(folder)) return [];
 
-    /// <summary>Whether somebody has it open. Not one that is not there.</summary>
+        // All names first: the search itself has a folder open while it is in it.
+        var all = new DirectoryInfo(folder).EnumerateFileSystemInfos("*", Everything).Select(e => e.FullName).ToList();
+        return [.. all.Where(IsHeld).Take(10)];
+    }
+
+    /// <summary>
+    /// Whether somebody has it open, a file or a folder. Not one that is not there. It asks only for the right to delete: with the right to read, the virus
+    /// scanner reads every file first, and an engine has 65,000 of them (measured on 2026-12-28: 132 s for the half of them, and 3 s this way).
+    /// </summary>
     public static bool IsHeld(string path)
     {
-        try
-        {
-            using var alone = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None);
-            return false;
-        }
-        catch (Exception ex) when (ex is UnauthorizedAccessException or FileNotFoundException or DirectoryNotFoundException)
-        {
-            return false;
-        }
-        catch (IOException)
-        {
-            return true;
-        }
+        const uint Delete = 0x10000, OpenExisting = 3, FoldersToo = 0x02000000;
+        const int SharingViolation = 32;
+        using var alone = CreateFile(LongPath(path), Delete, 0, 0, OpenExisting, FoldersToo, 0);
+        return alone.IsInvalid && Marshal.GetLastPInvokeError() == SharingViolation;
     }
+
+    private static string LongPath(string path) => $@"\\?\{Path.GetFullPath(path)}";
+
+    [LibraryImport("kernel32.dll", EntryPoint = "CreateFileW", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
+    private static partial SafeFileHandle CreateFile(string name, uint access, uint share, nint security, uint disposition, uint flags, nint template);
+
+    [LibraryImport("kernel32.dll", EntryPoint = "GetCompressedFileSizeW", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
+    private static partial uint GetCompressedFileSize(string name, out uint high);
 
     [GeneratedRegex("""^__version__\s*=\s*["']([^"']+)["']""", RegexOptions.Multiline)]
     private static partial Regex VersionLine();

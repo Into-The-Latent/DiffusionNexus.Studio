@@ -91,6 +91,21 @@ public sealed class EngineRemovalTests : IDisposable
         (contents.OtherFiles, contents.Parts.Single(p => p.Part.StartsWith("Caption model")).Bytes).Should().Be((0, 30L));
     }
 
+    // The part has the whole file's length from its first byte on.
+    [Fact]
+    public async Task Of_half_a_model_only_what_has_arrived_gets_free()
+    {
+        _bench.Sdk.Entry = _bench.Sdk.Entry! with { Sizes = [new(8, new Uri("https://huggingface.co/a/b/resolve/main/Qwen.gguf"), new Uri("https://huggingface.co/a/b/resolve/main/sees.gguf"))] };
+        _bench.Sdk.Fails = (InstallationStep.InstallTorch, "x");
+        await _bench.InstalledAsync();
+        Sparse.Make(Path.Combine(_bench.Folder.Folder(@"DiffusionNexusEngine\ComfyUI\models\LLM"), "Qwen.gguf.part"), 1L << 30, 1 << 20);
+
+        var contents = await _bench.Host.LookAtContentsAsync();
+
+        contents.Parts.Single(p => p.Part.StartsWith("Caption model")).Bytes.Should().BeInRange(1 << 20, 1 << 24);
+        EngineFolder.Measure(_bench.Engine).Should().BeLessThan(1 << 25);
+    }
+
     // A download that runs has its file open, and one that stays in the list would fill the folder again.
     [Fact]
     public async Task What_is_still_being_fetched_into_it_is_paused_before_and_leaves_the_list_when_the_folder_is_gone()

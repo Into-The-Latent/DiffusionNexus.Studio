@@ -40,16 +40,16 @@ internal sealed partial class EngineRemoval(IEngineSdk sdk, ICaptionModel model,
                 ct.ThrowIfCancellationRequested();
                 if (string.Equals(file.DirectoryName, models, StringComparison.OrdinalIgnoreCase) && CaptionModel.IsFetched(file.Name, fetched))
                 {
-                    model += file.Length;
+                    model += EngineFolder.Bytes(file);
                 }
                 else if (IsOther(Path.GetRelativePath(folder, file.FullName).Split(Path.DirectorySeparatorChar), file.Length, packs))
                 {
-                    others += file.Length;
+                    others += EngineFolder.Bytes(file);
                     count++;
                 }
                 else
                 {
-                    parts += file.Length;
+                    parts += EngineFolder.Bytes(file);
                 }
             }
 
@@ -61,7 +61,7 @@ internal sealed partial class EngineRemoval(IEngineSdk sdk, ICaptionModel model,
 
     /// <summary>
     /// What a user puts into a ComfyUI: models, node packs, pictures, workflows, or something beside it. What ComfyUI brings along in these folders are empty
-    /// files, the configs, one example picture and two example nodes.
+    /// files, the configs, one example picture and two example nodes; the SDK leaves the llama.cpp package in the models' folder.
     /// </summary>
     private static bool IsOther(string[] path, long bytes, HashSet<string>? packs)
     {
@@ -71,7 +71,7 @@ internal sealed partial class EngineRemoval(IEngineSdk sdk, ICaptionModel model,
 
         return path[1] switch
         {
-            "models" => bytes > 0 && path[2] != "configs",
+            "models" => bytes > 0 && path[2] is not ("configs" or "wheels"),
             "output" => bytes > 0,
             "input" => bytes > 0 && path[2] != "example.png",
             "user" => path.Contains("workflows"),

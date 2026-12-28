@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.Versioning;
 using DiffusionNexus.Studio.Core.Tests.Support;
 using DiffusionNexus.Studio.Engine.Installing;
@@ -30,6 +31,8 @@ public sealed class EngineFolderTests : IDisposable
         var held = _folder.File(@"Engine\a\b\held.dll");
         var note = _folder.File(@"Engine\note.json");
         var free = _folder.File(@"Engine\a\free.txt");
+        _folder.Folder(@"Engine\empty");
+        _folder.File(@"Engine\many\one\two\free.txt");
         using (new FileStream(held, FileMode.Open, FileAccess.Read, FileShare.Read))
         {
             EngineFolder.Held(_folder.At("Engine")).Should().Equal(held);
@@ -40,6 +43,29 @@ public sealed class EngineFolderTests : IDisposable
         (File.Exists(held), File.Exists(note), File.Exists(free)).Should().Be((true, true, false));
         EngineFolder.Delete(_folder.At("Engine"), "note.json").Should().BeEmpty();
         Directory.Exists(_folder.At("Engine")).Should().BeFalse();
+    }
+
+    // ComfyUI started by hand, or a console somebody opened there: no file is held, and Windows does not rename the folder all the same.
+    [Fact]
+    public async Task A_program_that_works_in_one_of_the_folders_holds_it()
+    {
+        _folder.File(@"Engine\ComfyUI\main.py");
+        var comfy = _folder.At("Engine", "ComfyUI");
+        using var console = Process.Start(new ProcessStartInfo("cmd.exe", "/k")
+        {
+            WorkingDirectory = comfy, RedirectStandardInput = true, RedirectStandardOutput = true, CreateNoWindow = true, UseShellExecute = false,
+        })!;
+        try
+        {
+            await Wait.Until(() => EngineFolder.Held(_folder.At("Engine")).Count > 0, "the folder to be held");
+
+            EngineFolder.Held(_folder.At("Engine")).Should().Equal(comfy);
+        }
+        finally
+        {
+            console.Kill();
+            await console.WaitForExitAsync();
+        }
     }
 
     // A node pack or the Python folder the user replaced with a link to one of their own.

@@ -23,9 +23,9 @@ public sealed class ProgramRunnerTests : IDisposable
         {
             Directory.Delete(_folder, recursive: true);
         }
-        catch (IOException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            // A process that is just ending still has its folder open: Windows tidies the temporary folder.
+            // A process that is just ending still has its folder and its own file open: Windows tidies the temporary folder.
         }
     }
 

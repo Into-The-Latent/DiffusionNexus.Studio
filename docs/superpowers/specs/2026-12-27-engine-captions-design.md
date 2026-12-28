@@ -291,7 +291,7 @@ the model is Apache-2.0. `docs/third-party-licenses.md` gets a section that says
 ## The entry in the catalog
 
 - **A new entry,** not the existing "Captioning-Qwen-3-VL": the old app uses that one for its own captions, and another node pack in it would break the old app's check. Its id is fixed here, so Studio's code can name it: `450db240-24f8-4372-a16f-03a624c49b19`.
-- In it: ComfyUI, Python 3.12, PyTorch 2.11.0 with CUDA 13.0, Triton and SageAttention (as the base workload has them), the wheel "JamePeng cu130", the one node pack `ComfyUI_Simple_Qwen3-VL-gguf`, and the model with its projector as in "Upscaling-Z-Image-Turbo Vision".
+- In it: ComfyUI, Python 3.12, PyTorch 2.11.0 with CUDA 13.0, Triton and SageAttention (as the base workload has them), the wheel "JamePeng cu130" (0.4.10: the version the node pack asks for since its V4.0 of 2026-12-22; with the older 0.4.2 the first real installation failed at step 5), the one node pack `ComfyUI_Simple_Qwen3-VL-gguf`, and the model with its projector as in "Upscaling-Z-Image-Turbo Vision".
 - ComfyUI is not pinned to a version, like in every other entry. The proof at the end of step 5 and the test caption show whether what came is good.
 - **When:** building, the automatic tests and the first real installation work with a checkout that has the entry. Studio's release needs the catalog's release first, because that is what is packed into Studio.
 

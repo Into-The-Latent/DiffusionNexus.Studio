@@ -73,6 +73,7 @@ internal sealed class FakeSdk : IEngineSdk
             }
 
             if (Order[i] == InstallationStep.CreateVirtualEnvironment) Write(root, @"ComfyUI\venv\Scripts\python.exe");
+            if (Order[i] == InstallationStep.InstallLlamaCpp) Write(root, @"ComfyUI\models\wheels\llama_cpp_python-0.4.10-cp312-win_amd64.whl");
             if (Order[i] == InstallationStep.CloneAdditionalRepositories) Write(root, @"ComfyUI\custom_nodes\ComfyUI_Simple_Qwen3-VL-gguf\__init__.py");
         }
 
