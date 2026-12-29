@@ -1,18 +1,19 @@
 <#
 .SYNOPSIS
-    Replaces the embedded catalog seed with the latest stable catalog release.
+    Replaces the embedded catalog seed with the latest stable catalog release, or with the Preview one.
 
 .DESCRIPTION
     Studio brings a catalog along: it says what belongs into the engine (#117). Downloads manifest.json and
     catalog.zip from the catalog repo's latest stable release (or the tag -Version names), verifies the archive
     against the manifest's sha256, replaces the two files under
     src/DiffusionNexus.Studio.Engine/Assets/Catalog, and prints the version it embedded and the commit to make.
-    A Preview manifest is refused: what Studio brings along is always a stable catalog.
+    A Preview manifest is refused, unless -Preview asks for it: what a released Studio brings along is always a stable
+    catalog, and Test-CatalogSeed.ps1 stops a release with any other.
 
     Taken over from the installer's script of the same name.
 
     Exit codes: 0 the seed was written (unchanged when it already was that release); 2 nothing was
-    replaced - the release could not be downloaded, is not a Stable manifest, or its archive does
+    replaced - the release could not be downloaded, is not of the channel asked for, or its archive does
     not match its manifest.
 
 .PARAMETER RepoRoot
@@ -25,6 +26,10 @@
 .PARAMETER Version
     Embed stable release vN instead of the latest: a deliberate hold-back.
 
+.PARAMETER Preview
+    Embed the Preview catalog: for builds of our own while something Studio needs is in no stable catalog yet (#126).
+    It is rebuilt on every push of the catalog repo and keeps no older versions.
+
 .EXAMPLE
     pwsh Scripts/Update-CatalogSeed.ps1
     git add src/DiffusionNexus.Studio.Engine/Assets/Catalog
@@ -34,7 +39,8 @@
 param(
     [string]$RepoRoot,
     [string]$ReleaseBase,
-    [int]$Version
+    [int]$Version,
+    [switch]$Preview
 )
 
 $ErrorActionPreference = 'Stop'
@@ -46,8 +52,10 @@ trap {
 }
 
 . (Join-Path $PSScriptRoot 'CatalogRelease.ps1')
+if ($Preview -and $Version) { throw "-Preview has no versions: only the newest Preview catalog is kept." }
+$channel = if ($Preview) { 'Preview' } else { 'Stable' }
 if (-not $RepoRoot) { $RepoRoot = Split-Path -Parent $PSScriptRoot }
-$assets = if ($Version) { "$(Get-CatalogReleaseBase $ReleaseBase)/download/v$Version" } else { "$(Get-CatalogReleaseBase $ReleaseBase)/latest/download" }
+$assets = if ($Preview) { "$(Get-CatalogReleaseBase $ReleaseBase)/download/preview" } elseif ($Version) { "$(Get-CatalogReleaseBase $ReleaseBase)/download/v$Version" } else { "$(Get-CatalogReleaseBase $ReleaseBase)/latest/download" }
 
 # -LiteralPath throughout: a checkout under a folder with [ ] in its name is still the Studio repo.
 $seedDir = Join-Path $RepoRoot $CatalogSeedFolder
@@ -63,11 +71,16 @@ try {
     $manifestPath = Join-Path $temp 'manifest.json'
     $zipPath = Join-Path $temp 'catalog.zip'
     $manifest = Read-CatalogReleaseManifest "$assets/manifest.json" $manifestPath 'the release manifest'
-    if ($manifest.Channel -ne 'Stable') { throw "$assets/manifest.json is a $($manifest.Channel) manifest, not a Stable one; the seed is always a stable catalog." }
+    if ($manifest.Channel -ne $channel) {
+        $why = if ($Preview) { '' } else { '; the seed is a stable catalog unless -Preview asks for the other' }
+        throw "$assets/manifest.json is a $($manifest.Channel) manifest, not a $channel one$why."
+    }
     if ($Version -and $manifest.Version -ne $Version) { throw "$assets/manifest.json says catalogVersion $($manifest.Version), not $Version." }
     # The archive from the release the manifest names: a second latest redirect may already serve a
-    # tag published in between.
-    Save-CatalogAsset "$(Get-CatalogReleaseBase $ReleaseBase)/download/v$($manifest.Version)/catalog.zip" $zipPath
+    # tag published in between. The Preview release has no other name; one that is rebuilt in between
+    # does not match the manifest, which is checked next.
+    $tag = if ($Preview) { 'preview' } else { "v$($manifest.Version)" }
+    Save-CatalogAsset "$(Get-CatalogReleaseBase $ReleaseBase)/download/$tag/catalog.zip" $zipPath
     $zipHash = Get-Sha256 $zipPath
     if ($zipHash -ne $manifest.Sha256) { throw "the downloaded catalog.zip does not match its manifest: its sha256 is $zipHash, the manifest says $($manifest.Sha256)." }
 
@@ -100,6 +113,7 @@ try {
 
 $after = @('manifest.json', 'catalog.zip' | ForEach-Object { Get-Sha256 (Join-Path $seedDir $_) })
 $state = if (($before -join ' ') -eq ($after -join ' ')) { ' - unchanged, it already was' } else { '' }
-Write-Host "Embedded catalog v$($manifest.Version) ($($manifest.Short), stable) under $CatalogSeedFolder$state. ($assets)" -ForegroundColor Green
-Write-Host "Commit it: git add $CatalogSeedFolder; git commit -m `"chore(catalog): embed the v$($manifest.Version) stable catalog seed`""
+Write-Host "Embedded catalog v$($manifest.Version) ($($manifest.Short), $($channel.ToLowerInvariant())) under $CatalogSeedFolder$state. ($assets)" -ForegroundColor Green
+Write-Host "Commit it: git add $CatalogSeedFolder; git commit -m `"chore(catalog): embed the v$($manifest.Version) $($channel.ToLowerInvariant()) catalog seed`""
+if ($Preview) { Write-Host "No Studio can be released with it: run this script without -Preview once a stable catalog has what is needed." -ForegroundColor Yellow }
 exit 0
