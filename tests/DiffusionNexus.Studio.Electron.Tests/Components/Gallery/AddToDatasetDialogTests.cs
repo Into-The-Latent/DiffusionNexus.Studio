@@ -108,7 +108,7 @@ public sealed class AddToDatasetDialogTests : BunitContext
         return cut;
     }
 
-    private static void Eventually(IRenderedComponent<IComponent> cut, Action assertion) => cut.WaitForAssertion(assertion, TimeSpan.FromSeconds(10));
+    private static void Eventually(IRenderedComponent<IComponent> cut, Action assertion) => cut.WaitForAssertion(assertion, PatientWaits.Guard);
 
     private static void Do(IRenderedComponent<IComponent> cut, Action act) => cut.InvokeAsync(act).GetAwaiter().GetResult();
 

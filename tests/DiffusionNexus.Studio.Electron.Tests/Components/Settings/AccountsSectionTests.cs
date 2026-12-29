@@ -3,6 +3,7 @@ using DiffusionNexus.Studio.Core.Settings;
 using DiffusionNexus.Studio.Core.Library;
 using DiffusionNexus.Studio.Electron.Components.Pages.Settings;
 using DiffusionNexus.Studio.Electron.Services.Accounts;
+using DiffusionNexus.Studio.Electron.Tests.Support;
 using FluentAssertions;
 using Xunit;
 
@@ -11,7 +12,7 @@ namespace DiffusionNexus.Studio.Electron.Tests.Components.Settings;
 /// <summary>Settings, "Accounts" (#42): the Civitai and Hugging Face keys. The page never shows a key, not even the typed one.</summary>
 public class AccountsSectionTests : SettingsSectionContext
 {
-    private static readonly TimeSpan Patience = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan Patience = PatientWaits.Guard;
 
     private const string Key = "fixture-secret-key-1234";
 

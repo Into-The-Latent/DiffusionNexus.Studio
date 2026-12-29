@@ -25,7 +25,7 @@ public sealed class DownloadDialogTests : BunitContext
     private const long MB = 1024 * 1024;
 
     // Under load (a whole solution's run) bunit's default second is not enough: as the Settings sections' tests (#63 review round 1).
-    private static readonly TimeSpan Patience = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan Patience = PatientWaits.Guard;
 
     private readonly FakeCivitaiOffers _offers = new();
     private readonly FakeHuggingFaceOffers _hf = new();

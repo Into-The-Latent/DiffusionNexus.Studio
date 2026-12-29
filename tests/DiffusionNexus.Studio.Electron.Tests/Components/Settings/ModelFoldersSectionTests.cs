@@ -1,6 +1,7 @@
 using Bunit;
 using DiffusionNexus.Studio.Core.Settings;
 using DiffusionNexus.Studio.Electron.Components.Pages.Settings;
+using DiffusionNexus.Studio.Electron.Tests.Support;
 using FluentAssertions;
 using Xunit;
 
@@ -9,7 +10,7 @@ namespace DiffusionNexus.Studio.Electron.Tests.Components.Settings;
 /// <summary>Settings, "Model folders" (#42): the same rows as the LoRA folders, the default folder takes the downloads.</summary>
 public class ModelFoldersSectionTests : SettingsSectionContext
 {
-    private static readonly TimeSpan Patience = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan Patience = PatientWaits.Guard;
 
     // Raised on the renderer's thread, or on whatever thread a save ends on after the page was left: counted safely.
     private int _raised;

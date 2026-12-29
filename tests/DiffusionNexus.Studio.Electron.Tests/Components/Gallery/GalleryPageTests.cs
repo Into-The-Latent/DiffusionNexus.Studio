@@ -127,7 +127,7 @@ public partial class GalleryPageTests : BunitContext
     // A look reads the disk on the thread pool, which other test projects keep busy at the same time: bunit's own second was too
     // short for it.
     private static void Eventually<T>(IRenderedComponent<T> cut, Action assertion) where T : IComponent =>
-        cut.WaitForAssertion(assertion, TimeSpan.FromSeconds(10));
+        cut.WaitForAssertion(assertion, PatientWaits.Guard);
 
     /// <summary>
     /// Clicks and waits for what the click does: the page may still be drawing the end of a look, and the click then runs after it.
@@ -1236,7 +1236,7 @@ public partial class GalleryPageTests : BunitContext
 
         await Task.Run(() => Docked.Session!.RequestMark(Docked.Session.Current!, true));
 
-        viewer.WaitForAssertion(() => viewer.Find(".vc-verdict").TextContent.Should().Be("NSFW · your mark"), TimeSpan.FromSeconds(3));
+        viewer.WaitForAssertion(() => viewer.Find(".vc-verdict").TextContent.Should().Be("NSFW · your mark"), PatientWaits.Guard);
         held.Set();
     }
 
@@ -3530,7 +3530,7 @@ public partial class GalleryPageTests : BunitContext
         _fixture.Picture("b.png", minutes: 2);
         await _list.RefreshAsync();
 
-        cut.WaitForAssertion(() => cut.Find(".ga-count").TextContent.Should().Be("2 pictures"), TimeSpan.FromSeconds(5));
+        cut.WaitForAssertion(() => cut.Find(".ga-count").TextContent.Should().Be("2 pictures"), PatientWaits.Guard);
         measured.Set();
     }
 

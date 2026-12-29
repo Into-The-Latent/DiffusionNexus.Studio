@@ -44,7 +44,7 @@ public sealed class RecipesSessionTests
 
     // ---------- the import of the old app's recipes (review round 3 of #49): the page reads the session's state only ----------
 
-    private static readonly TimeSpan Patience = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan Patience = PatientWaits.Guard;
 
     private RecipesSession NewSession() => new(_recipes, _library, _database, _downloads, _clock);
 

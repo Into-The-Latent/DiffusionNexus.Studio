@@ -19,7 +19,7 @@ namespace DiffusionNexus.Studio.Electron.Tests.Components.Grid;
 public class WindowedGridTests : BunitContext
 {
     // A rule that broke must fail its test, not hang it.
-    private static readonly TimeSpan Soon = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan Soon = PatientWaits.Guard;
 
     private readonly SelectionModel<string> _selection = new();
 

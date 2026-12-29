@@ -393,7 +393,7 @@ public sealed class DownloadsPanelTests : BunitContext
 
     // ---------- #65: in SFW mode an NSFW job is shown masked, never hidden ----------
 
-    private static readonly TimeSpan Patience = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan Patience = PatientWaits.Guard;
 
     private const string SecretFolder = @"X:\Fixture\Loras\Krea 2";
     private const string SecretPath = SecretFolder + @"\mihaila_krea_v3.safetensors";

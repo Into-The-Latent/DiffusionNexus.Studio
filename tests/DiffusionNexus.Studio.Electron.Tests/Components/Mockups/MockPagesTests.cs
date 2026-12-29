@@ -159,7 +159,7 @@ public class MockPagesTests : BunitContext
         cut.InvokeAsync(() => notes.Show("do a thing"));
         cut.WaitForAssertion(() => cut.Find(".mock-note").TextContent.Should().Be("Mockup: this would do a thing"));
 
-        cut.WaitForAssertion(() => cut.FindAll(".mock-note").Should().BeEmpty(), TimeSpan.FromSeconds(2));
+        cut.WaitForAssertion(() => cut.FindAll(".mock-note").Should().BeEmpty(), PatientWaits.Guard);
     }
 
     [Fact]
