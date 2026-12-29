@@ -12,7 +12,7 @@ internal sealed class ManualClock(DateTimeOffset now) : TimeProvider
 
     public override DateTimeOffset GetUtcNow()
     {
-        Hold?.Wait(PatientWaits.Hold);
+        Hold?.Wait(TimeSpan.FromMinutes(2)); // PatientWaits.Hold, which the engine tests that share this file do not have
         lock (_gate) return _now.ToUniversalTime();
     }
 
