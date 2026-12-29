@@ -155,6 +155,7 @@
     {
         _channelError = null;
         _switchBusy = true;
+        var before = Channels.Channel;
         try
         {
             try
@@ -169,6 +170,13 @@
                 _radioGeneration++;
                 return;
             }
+
+            // Here, not only in the check below (#119, the installer's PR #85): that check waits its turn behind one
+            // that still runs (the startup check, or one from an earlier visit to this page), for up to its answer
+            // limit, and until then "Restart and install" would install the old channel's build. The check forgets
+            // again when its turn comes, which covers what the running one still finds. Only when the channel really
+            // changed: a click on the one in effect must not drop an update that is this channel's.
+            if (Channels.Channel != before) Log.ForgetDownload();
 
             await AppUpdates.CheckAsync();
         }

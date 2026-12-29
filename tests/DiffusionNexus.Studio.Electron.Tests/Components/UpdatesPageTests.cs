@@ -187,6 +187,74 @@ public class UpdatesPageTests : BunitContext
         page.WaitForAssertion(() => page.FindAll("button").Should().NotContain(b => b.TextContent.Trim() == RestartButton));
     }
 
+    private AngleSharp.Dom.IElement? RestartButtonOf(IRenderedComponent<UpdatesPage> page) =>
+        page.FindAll("button").SingleOrDefault(b => b.TextContent.Trim() == RestartButton);
+
+    /// <summary>A page on Preview with a Preview update on offer, and a check that has its turn and no answer yet.</summary>
+    private (IRenderedComponent<UpdatesPage> Page, Task Running) PreviewUpdateReadyWhileACheckRuns()
+    {
+        _channels.Channel = UpdateChannel.Preview;
+        _log.MarkAvailable("0.5.0");
+        _log.MarkUpdateReady("0.5.0");
+        _shell.CheckGate = new TaskCompletionSource();
+        var running = Services.GetRequiredService<AppUpdateChecker>().CheckAsync();
+        var page = Render<UpdatesPage>();
+        page.WaitForAssertion(() => _shell.Calls.Should().EndWith("check"));
+        RestartButtonOf(page).Should().NotBeNull();
+        return (page, running);
+    }
+
+    // #119: the check after the switch forgets the old download, but only when its turn comes, up to 90 seconds later.
+    [Fact]
+    public async Task The_old_channels_update_is_gone_at_the_switch_though_another_check_still_runs()
+    {
+        var (page, running) = PreviewUpdateReadyWhileACheckRuns();
+
+        page.Find(Radio(UpdateChannel.Stable)).Change("Stable");
+
+        page.WaitForAssertion(() => RestartButtonOf(page).Should().BeNull());
+        running.IsCompleted.Should().BeFalse("the button must not wait for that check");
+
+        // What the old check still finds is not Stable's either.
+        _log.MarkAvailable("0.5.1");
+        _log.MarkUpdateReady("0.5.1");
+        page.WaitForAssertion(() => RestartButtonOf(page).Should().BeNull());
+
+        _shell.CheckGate!.TrySetResult();
+        await running;
+        page.WaitForAssertion(() => page.Find(".check-for-updates").HasAttribute("disabled").Should().BeFalse());
+        RestartButtonOf(page).Should().BeNull();
+    }
+
+    [Fact]
+    public async Task A_click_on_the_channel_in_effect_keeps_its_update()
+    {
+        var (page, running) = PreviewUpdateReadyWhileACheckRuns();
+
+        page.Find(Radio(UpdateChannel.Preview)).Change("Preview");
+
+        page.WaitForAssertion(() => _channels.Switches.Should().Equal(UpdateChannel.Preview));
+        RestartButtonOf(page).Should().NotBeNull();
+        _shell.CheckGate!.TrySetResult();
+        await running;
+        page.WaitForAssertion(() => page.Find(".check-for-updates").HasAttribute("disabled").Should().BeFalse());
+        RestartButtonOf(page).Should().NotBeNull();
+    }
+
+    [Fact]
+    public async Task A_switch_that_was_not_saved_keeps_the_update()
+    {
+        var (page, running) = PreviewUpdateReadyWhileACheckRuns();
+        _channels.SwitchFailure = new IOException("settings.json is locked");
+
+        page.Find(Radio(UpdateChannel.Stable)).Change("Stable");
+
+        page.WaitForAssertion(() => page.Markup.Should().Contain("The channel could not be saved"));
+        RestartButtonOf(page).Should().NotBeNull();
+        _shell.CheckGate!.TrySetResult();
+        await running;
+    }
+
     [Fact]
     public void Check_for_updates_runs_a_check_on_the_current_channel()
     {
