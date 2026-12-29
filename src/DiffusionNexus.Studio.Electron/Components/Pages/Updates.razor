@@ -197,6 +197,8 @@
         AppUpdateStatus.Unavailable => "App updates are checked only inside the Electron shell.",
         AppUpdateStatus.NotInstalledBuild => "This build is not installed, so there is no app update to check for.",
         AppUpdateStatus.Checking => "Checking the app…",
+        // Asked for and waiting its turn behind a check that still runs: the switch has just forgotten what was known.
+        AppUpdateStatus.NotChecked when _busy || _switchBusy => "Checking the app…",
         AppUpdateStatus.UpToDate => "The app is up to date.",
         AppUpdateStatus.Downloading => $"App v{Log.Version} is available. Downloading…{(Log.DownloadPercent is { } p ? $" {p}%" : null)}",
         AppUpdateStatus.Ready => $"App v{Log.Version} is ready to install.",

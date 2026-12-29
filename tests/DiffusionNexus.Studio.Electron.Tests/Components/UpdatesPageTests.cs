@@ -191,15 +191,16 @@ public class UpdatesPageTests : BunitContext
         page.FindAll("button").SingleOrDefault(b => b.TextContent.Trim() == RestartButton);
 
     /// <summary>A page on Preview with a Preview update on offer, and a check that has its turn and no answer yet.</summary>
-    private (IRenderedComponent<UpdatesPage> Page, Task Running) PreviewUpdateReadyWhileACheckRuns()
+    private async Task<(IRenderedComponent<UpdatesPage> Page, Task Running)> PreviewUpdateReadyWhileACheckRuns()
     {
         _channels.Channel = UpdateChannel.Preview;
         _log.MarkAvailable("0.5.0");
         _log.MarkUpdateReady("0.5.0");
         _shell.CheckGate = new TaskCompletionSource();
         var running = Services.GetRequiredService<AppUpdateChecker>().CheckAsync();
+        // Not WaitForAssertion: it looks again only when the page renders, and a check that hangs at the gate renders nothing.
+        await Wait.Until(() => _shell.Calls.LastOrDefault() == "check", "the check to start");
         var page = Render<UpdatesPage>();
-        page.WaitForAssertion(() => _shell.Calls.Should().EndWith("check"));
         RestartButtonOf(page).Should().NotBeNull();
         return (page, running);
     }
@@ -208,12 +209,13 @@ public class UpdatesPageTests : BunitContext
     [Fact]
     public async Task The_old_channels_update_is_gone_at_the_switch_though_another_check_still_runs()
     {
-        var (page, running) = PreviewUpdateReadyWhileACheckRuns();
+        var (page, running) = await PreviewUpdateReadyWhileACheckRuns();
 
         page.Find(Radio(UpdateChannel.Stable)).Change("Stable");
 
         page.WaitForAssertion(() => RestartButtonOf(page).Should().BeNull());
         running.IsCompleted.Should().BeFalse("the button must not wait for that check");
+        page.Find(".app-status").TextContent.Should().Be("Checking the app…", "the new channel's check is waiting its turn");
 
         // What the old check still finds is not Stable's either.
         _log.MarkAvailable("0.5.1");
@@ -229,7 +231,7 @@ public class UpdatesPageTests : BunitContext
     [Fact]
     public async Task A_click_on_the_channel_in_effect_keeps_its_update()
     {
-        var (page, running) = PreviewUpdateReadyWhileACheckRuns();
+        var (page, running) = await PreviewUpdateReadyWhileACheckRuns();
 
         page.Find(Radio(UpdateChannel.Preview)).Change("Preview");
 
@@ -244,7 +246,7 @@ public class UpdatesPageTests : BunitContext
     [Fact]
     public async Task A_switch_that_was_not_saved_keeps_the_update()
     {
-        var (page, running) = PreviewUpdateReadyWhileACheckRuns();
+        var (page, running) = await PreviewUpdateReadyWhileACheckRuns();
         _channels.SwitchFailure = new IOException("settings.json is locked");
 
         page.Find(Radio(UpdateChannel.Stable)).Change("Stable");
