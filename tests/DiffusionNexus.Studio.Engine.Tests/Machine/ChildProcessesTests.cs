@@ -1,6 +1,5 @@
 using System.ComponentModel;
 using System.Diagnostics;
-using System.Globalization;
 using DiffusionNexus.Studio.Engine.Machine;
 using DiffusionNexus.Studio.Engine.Tests.Support;
 using FluentAssertions;
@@ -8,7 +7,7 @@ using Xunit;
 
 namespace DiffusionNexus.Studio.Engine.Tests.Machine;
 
-/// <summary>What ends with Studio. Real programs: cmd, and a PowerShell that says which process it is.</summary>
+/// <summary>What ends with Studio. Real programs: cmd and ping, which start at once also on a slow PC (a PowerShell took over a minute on GitHub, #124).</summary>
 public sealed class ChildProcessesTests : IDisposable
 {
     private readonly ChildProcesses _children = new();
@@ -27,20 +26,42 @@ public sealed class ChildProcessesTests : IDisposable
     [Fact]
     public async Task What_it_started_before_it_was_added_ends_with_Studio_as_well()
     {
-        _program = Process.Start(new ProcessStartInfo("cmd.exe", "/c cmd /c powershell -NoProfile -Command \"$PID; Start-Sleep 600\"")
-        {
-            UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true,
-        })!;
-        var said = await _program.StandardOutput.ReadLineAsync().WaitAsync(Wait.Guard);
-        using var last = Process.GetProcessById(int.Parse(said!, CultureInfo.InvariantCulture));
-
-        ChildProcesses.ParentOf(last).Should().NotBeNull().And.NotBe(_program.Id, "there is a second cmd between them");
+        _program = Process.Start(new ProcessStartInfo("cmd.exe", "/c cmd /c ping -n 600 127.0.0.1") { UseShellExecute = false, CreateNoWindow = true })!;
+        Process? found = null;
+        await Wait.Until(() => (found = GrandchildOf(_program.Id, "ping")) is not null, "the ping that the second cmd starts");
+        using var last = found!;
 
         _children.Add(_program).Should().BeTrue();
 
         _children.Holds(last.Id).Should().BeTrue();
         _children.Dispose();
         await last.WaitForExitAsync().WaitAsync(Wait.Guard);
+    }
+
+    private static Process? GrandchildOf(int id, string name)
+    {
+        Process? found = null;
+        foreach (var process in Process.GetProcessesByName(name))
+        {
+            if (found is null && ParentOf(ParentOf(process.Id)) == id) found = process;
+            else process.Dispose();
+        }
+
+        return found;
+    }
+
+    private static int? ParentOf(int? id)
+    {
+        if (id is null) return null;
+        try
+        {
+            using var process = Process.GetProcessById(id.Value);
+            return ChildProcesses.ParentOf(process);
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or Win32Exception)
+        {
+            return null; // it has ended, or it is somebody else's
+        }
     }
 
     // Windows gives a process number again, and a program keeps the number of the one that started it, also when that one is long gone.
