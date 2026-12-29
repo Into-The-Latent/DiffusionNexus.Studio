@@ -16,7 +16,7 @@
   <ItemGroup>
     <!-- The transfer: FileDownloader.DownloadResumableAsync (pause, continue after a restart, the key, the hash before the
          final name). From GitHub Packages (nuget.config, GITHUB_PACKAGES_TOKEN). -->
-    <PackageReference Include="DiffusionNexus.Installer.SDK.Services" Version="2.8.1" />
+    <PackageReference Include="DiffusionNexus.Installer.SDK.Services" Version="2.9.0" />
   </ItemGroup>
 
   <ItemGroup>

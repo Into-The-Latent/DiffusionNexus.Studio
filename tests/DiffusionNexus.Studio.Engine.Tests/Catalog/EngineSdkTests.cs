@@ -67,6 +67,29 @@ public sealed class EngineSdkTests : IDisposable
         static string FileOf(Uri link) => link.Segments[^1].Replace("Qwen3-VL-8B-Abliterated-Caption-it.", "").Replace(".gguf", "");
     }
 
+    /// <summary>An SDK skips an entry whose target it does not know. The catalogs up to v11 name the older app, the ones after it Studio (#121).</summary>
+    [Theory]
+    [InlineData("Studio")]
+    [InlineData("DiffusionNexusCore")]
+    public async Task The_entry_is_found_whichever_app_the_catalog_names(string target)
+    {
+        var copy = _folder.Folder("catalog-of-" + target);
+        foreach (var file in Directory.EnumerateFiles(Checkout, "*", SearchOption.AllDirectories))
+        {
+            var to = Path.Combine(copy, Path.GetRelativePath(Checkout, file));
+            Directory.CreateDirectory(Path.GetDirectoryName(to)!);
+            File.Copy(file, to);
+        }
+
+        var entryFile = Path.Combine(copy, "workloads", "engine-captions", "workload.json");
+        var json = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(entryFile))!;
+        json["workloadTarget"] = target;
+        File.WriteAllText(entryFile, json.ToJsonString());
+        using var sdk = Sdk(copy);
+
+        (await sdk.EntryAsync(default)).Should().NotBeNull();
+    }
+
     /// <summary>
     /// The table "Which cards" of the design was looked up for this CUDA version and this PyTorch. When the entry changes, look at it again: which
     /// cards the new packages hold code for, and which driver NVIDIA asks for. Then change <see cref="CardVerdict"/>.
