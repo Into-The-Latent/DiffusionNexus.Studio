@@ -174,8 +174,9 @@ public class MockPagesTests : BunitContext
         await Task.Delay(200);
         var gone = new TaskCompletionSource<TimeSpan>(TaskCreationOptions.RunContinuationsAsynchronously);
         var shown = System.Diagnostics.Stopwatch.StartNew();
+        notes.Changed += () => { if (notes.Text is null) gone.TrySetResult(shown.Elapsed); };
         notes.Show("second");
-        notes.Changed += () => gone.TrySetResult(shown.Elapsed);
+        notes.Text.Should().Contain("second");
 
         // The first note's timer runs out about 100 ms after the second note came. A slow PC only makes this longer.
         (await gone.Task.WaitAsync(PatientWaits.Guard)).Should().BeGreaterThan(TimeSpan.FromMilliseconds(250));
