@@ -155,6 +155,7 @@
     {
         _channelError = null;
         _switchBusy = true;
+        var before = Channels.Channel;
         try
         {
             try
@@ -169,6 +170,13 @@
                 _radioGeneration++;
                 return;
             }
+
+            // Here, not only in the check below (#119, the installer's PR #85): that check waits its turn behind one
+            // that still runs (the startup check, or one from an earlier visit to this page), for up to its answer
+            // limit, and until then "Restart and install" would install the old channel's build. The check forgets
+            // again when its turn comes, which covers what the running one still finds. Only when the channel really
+            // changed: a click on the one in effect must not drop an update that is this channel's.
+            if (Channels.Channel != before) Log.ForgetDownload();
 
             await AppUpdates.CheckAsync();
         }
@@ -189,6 +197,8 @@
         AppUpdateStatus.Unavailable => "App updates are checked only inside the Electron shell.",
         AppUpdateStatus.NotInstalledBuild => "This build is not installed, so there is no app update to check for.",
         AppUpdateStatus.Checking => "Checking the app…",
+        // Asked for and waiting its turn behind a check that still runs: the switch has just forgotten what was known.
+        AppUpdateStatus.NotChecked when _busy || _switchBusy => "Checking the app…",
         AppUpdateStatus.UpToDate => "The app is up to date.",
         AppUpdateStatus.Downloading => $"App v{Log.Version} is available. Downloading…{(Log.DownloadPercent is { } p ? $" {p}%" : null)}",
         AppUpdateStatus.Ready => $"App v{Log.Version} is ready to install.",
