@@ -32,7 +32,7 @@ public sealed class BrowseCivitaiPageTests : BunitContext
     private const string Root = @"X:\Fixture\Loras";
 
     // Under load (a whole solution's run) bunit's default second is not enough: as the Settings sections' tests (#63 review round 1).
-    private static readonly TimeSpan Patience = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan Patience = PatientWaits.Guard;
 
     private readonly Mock<ICivitaiClient> _civitai = new();
     private readonly Mock<ICivitaiBaseModelCatalog> _catalog = new();

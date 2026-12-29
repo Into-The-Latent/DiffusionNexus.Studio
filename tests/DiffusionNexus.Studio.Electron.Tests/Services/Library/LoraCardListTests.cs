@@ -17,7 +17,7 @@ namespace DiffusionNexus.Studio.Electron.Tests.Services.Library;
 /// </summary>
 public class LoraCardListTests
 {
-    private static readonly TimeSpan Patience = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan Patience = PatientWaits.Guard;
 
     private readonly FakeLoraLibrary _library = new() { Cards = [Card(1, "Neon")] };
     private readonly FakeLegacyImportService _import = new();

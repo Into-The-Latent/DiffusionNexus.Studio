@@ -171,7 +171,7 @@ public sealed class RecipePageTests : BunitContext
         return cut;
     }
 
-    private static readonly TimeSpan Patience = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan Patience = PatientWaits.Guard;
 
     private static IReadOnlyList<AngleSharp.Dom.IElement> Rows(IRenderedComponent<RecipePage> cut) => cut.FindAll(".res");
 

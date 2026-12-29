@@ -1,5 +1,6 @@
 using Bunit;
 using DiffusionNexus.Studio.Electron.Components.Shared;
+using DiffusionNexus.Studio.Electron.Tests.Support;
 using FluentAssertions;
 using Microsoft.AspNetCore.Components.Web;
 using Xunit;
@@ -162,14 +163,17 @@ public class DialogTests : BunitContext
     }
 
     [Fact]
-    public void Toast_GoesAwayByItself_AndAFreshOneStaysItsFullTime()
+    public async Task Toast_GoesAwayByItself_AndAFreshOneStaysItsFullTime()
     {
         var cut = Render<Toast>(p => p.Add(t => t.Duration, TimeSpan.FromMilliseconds(150)));
 
-        cut.InvokeAsync(() => cut.Instance.Show("first"));
-        cut.InvokeAsync(() => cut.Instance.Show("second"));
-
-        cut.Find("[role=status]").TextContent.Should().Be("second");
-        cut.WaitForAssertion(() => cut.FindAll(".toast").Should().BeEmpty(), TimeSpan.FromSeconds(3));
+        // In one go on the renderer's thread, where the notice also goes away: a slow PC could look after its 150 ms.
+        await cut.InvokeAsync(() =>
+        {
+            cut.Instance.Show("first");
+            cut.Instance.Show("second");
+            cut.Find("[role=status]").TextContent.Should().Be("second");
+        });
+        cut.WaitForAssertion(() => cut.FindAll(".toast").Should().BeEmpty(), PatientWaits.Guard);
     }
 }

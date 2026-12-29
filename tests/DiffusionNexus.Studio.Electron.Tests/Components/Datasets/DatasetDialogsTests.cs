@@ -1,3 +1,4 @@
+using DiffusionNexus.Studio.Electron.Tests.Support;
 using System.IO.Compression;
 using AngleSharp.Dom;
 using Bunit;
@@ -19,7 +20,7 @@ namespace DiffusionNexus.Studio.Electron.Tests.Components.Datasets;
 /// <summary>What the dataset page's dialogs do: a new version, adding and replacing pictures, and the export.</summary>
 public class DatasetDialogsTests : DatasetPagesContext
 {
-    private static readonly TimeSpan Patience = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan Patience = PatientWaits.Guard;
 
     private NavigationManager Navigation => Services.GetRequiredService<NavigationManager>();
 

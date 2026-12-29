@@ -25,7 +25,7 @@ public sealed class BrowseTargetTests : BunitContext
     private const string M3 = @"Z:\Models\Off";
 
     // Under load (a whole solution's run) bunit's default second is not enough: as the Settings sections' tests (#63 review round 1).
-    private static readonly TimeSpan Patience = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan Patience = PatientWaits.Guard;
 
     private readonly FakeStudioSettingsStore _settings = new();
     private readonly LoraFolderChanges _loraChanges = new();

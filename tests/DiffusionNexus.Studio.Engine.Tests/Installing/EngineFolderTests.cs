@@ -57,7 +57,9 @@ public sealed class EngineFolderTests : IDisposable
         })!;
         try
         {
-            await Wait.Until(() => EngineFolder.Held(_folder.At("Engine")).Count > 0, "the folder to be held");
+            // Its prompt first: a look has the folder open alone for a moment, and a program that starts just then never holds it.
+            var prompt = new char[1];
+            while (prompt[0] != '>') (await console.StandardOutput.ReadAsync(prompt).AsTask().WaitAsync(Wait.Guard)).Should().Be(1, "the console is still there");
 
             EngineFolder.Held(_folder.At("Engine")).Should().Equal(comfy);
         }

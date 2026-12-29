@@ -1,6 +1,7 @@
 using Bunit;
 using DiffusionNexus.Studio.Electron.Components.Pages.Settings;
 using DiffusionNexus.Studio.Electron.Tests.Components.Datasets;
+using DiffusionNexus.Studio.Electron.Tests.Support;
 using FluentAssertions;
 using Xunit;
 
@@ -12,7 +13,7 @@ public class DatasetFolderSectionTests : DatasetPagesContext
     private IRenderedComponent<DatasetFolderSection> RenderSection()
     {
         var cut = Render<DatasetFolderSection>();
-        cut.WaitForAssertion(() => cut.FindAll(".li-loading").Should().BeEmpty(), TimeSpan.FromSeconds(10));
+        cut.WaitForAssertion(() => cut.FindAll(".li-loading").Should().BeEmpty(), PatientWaits.Guard);
         return cut;
     }
 
@@ -36,7 +37,7 @@ public class DatasetFolderSectionTests : DatasetPagesContext
 
         Do(cut, () => cut.Find(".df-change").Click());
 
-        cut.WaitForAssertion(() => cut.Find(".li-path").TextContent.Should().Be(Fixture.Other), TimeSpan.FromSeconds(10));
+        cut.WaitForAssertion(() => cut.Find(".li-path").TextContent.Should().Be(Fixture.Other), PatientWaits.Guard);
         Settings.Settings.Imported.DatasetStoragePath.Should().Be(Fixture.Other);
     }
 

@@ -237,7 +237,7 @@ public sealed class RecipesPageTests : BunitContext
         cut.WaitForAssertion(() => cut.Find(".rp-counter").TextContent.Should().Be("3 recipes · 2.0 MB on disk · 1 hidden by SFW mode"));
         _recipes.Put(new StoredRecipe(3, @"X:\Recipes\3", null, 0, "gone"));
         _recipes.SetKeptNow(2, false);
-        cut.WaitForAssertion(() => cut.Find(".rp-counter").TextContent.Should().Be("3 recipes · 1.5 MB on disk · 1 hidden by SFW mode"), TimeSpan.FromSeconds(3));
+        cut.WaitForAssertion(() => cut.Find(".rp-counter").TextContent.Should().Be("3 recipes · 1.5 MB on disk · 1 hidden by SFW mode"), PatientWaits.Guard);
     }
 
     // Review round 1: History + Kept + hidden is the counter's number, in both views, with or without a search.
