@@ -1051,6 +1051,7 @@ installs, starts, stops and removes a ComfyUI of its own; its first job is capti
 - **What belongs into the engine stands in the catalog**, in its own entry (`EngineEntry`), not in the code. Studio brings a catalog along
   (`Assets/Catalog`, embedded): `Scripts/Update-CatalogSeed.ps1` replaces it, `Test-CatalogSeed.ps1` stops a release whose catalog lacks the entry.
   `DIFFUSIONNEXUS_CATALOG_PATH` names a checkout for a try; `tests/DiffusionNexus.Studio.Engine.Tests/TestData/Catalog` is a complete small one.
+  The entry's `workloadTarget` is `Studio` (Installer SDK 2.9.0 and newer, #121): an older SDK skips an entry whose target it does not know.
   - **The node pack and the llama.cpp wheel belong together.** The SDK always takes a pack's newest state, and the pack's `requirements.txt` names the
     llama.cpp it needs: with an older wheel pip refuses the whole list and the pack does not load (2026-12-28: V4.0 of the pack asks for 0.4.10, the entry
     had 0.4.2). Compare the two whenever the entry changes or step 5 fails.

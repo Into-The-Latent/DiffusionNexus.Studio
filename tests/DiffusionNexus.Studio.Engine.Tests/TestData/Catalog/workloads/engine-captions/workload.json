@@ -6,7 +6,7 @@
   "subVersion": 0,
   "isReleaseConfig": true,
   "isLegacy": false,
-  "workloadTarget": "DiffusionNexusCore",
+  "workloadTarget": "Studio",
   "workflowType": "Image",
   "repository": {
     "type": "ComfyUI",
