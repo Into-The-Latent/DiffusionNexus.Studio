@@ -53,13 +53,20 @@ public partial class GalleryPageTests : BunitContext
     // When set, a look at the folders waits for it.
     private ManualResetEventSlim? _hold;
 
+    // When set, the save of a star waits for it. A locked file is no such hold: the save gives up after a quarter of a second (#124).
+    private ManualResetEventSlim? _starHold;
+
     public GalleryPageTests()
     {
         _settings.Settings = GalleryFixture.SettingsWith(_fixture.Root);
         _list = new GalleryList(_settings, new GalleryFolderChanges(), _bin, _marks, paths =>
         {
-            _hold?.Wait(TimeSpan.FromSeconds(10));
+            _hold?.Wait(PatientWaits.Hold);
             return GalleryFiles.Read(paths);
+        }, setFavorites: (folder, names, favorite) =>
+        {
+            _starHold?.Wait(PatientWaits.Hold);
+            return GalleryFavorites.Set(folder, names, favorite);
         });
 
         JSInterop.Mode = JSRuntimeMode.Loose;
@@ -103,6 +110,7 @@ public partial class GalleryPageTests : BunitContext
     protected override void Dispose(bool disposing)
     {
         _hold?.Set();
+        _starHold?.Set();
         base.Dispose(disposing);
         _fixture.Dispose();
     }
@@ -1230,14 +1238,20 @@ public partial class GalleryPageTests : BunitContext
         using var held = new ManualResetEventSlim();
         Session.SizeOf = _ =>
         {
-            held.Wait(TimeSpan.FromSeconds(10));
+            held.Wait(PatientWaits.Hold);
             return new PictureSize(null, false);
         };
 
-        await Task.Run(() => Docked.Session!.RequestMark(Docked.Session.Current!, true));
+        try
+        {
+            await Task.Run(() => Docked.Session!.RequestMark(Docked.Session.Current!, true));
 
-        viewer.WaitForAssertion(() => viewer.Find(".vc-verdict").TextContent.Should().Be("NSFW · your mark"), PatientWaits.Guard);
-        held.Set();
+            Eventually(viewer, () => viewer.Find(".vc-verdict").TextContent.Should().Be("NSFW · your mark"));
+        }
+        finally
+        {
+            held.Set();
+        }
     }
 
     [Fact]
@@ -1868,11 +1882,10 @@ public partial class GalleryPageTests : BunitContext
         Choose(cut, "ga-favorites-only", true);
         Eventually(cut, () => Names(cut).Should().Equal("today.png", "old.png"));
         _clock.Advance(TimeSpan.FromMilliseconds(400));
-        using (new FileStream(FavoritesFile, FileMode.Open, FileAccess.Read, FileShare.ReadWrite)) // the save tries again for a moment
-        {
-            ClickStar(cut, "today.png");
-            OpenViewer(cut, "old.png");
-        }
+        _starHold = new ManualResetEventSlim();
+        ClickStar(cut, "today.png");
+        OpenViewer(cut, "old.png");
+        _starHold.Set();
 
         Eventually(cut, () => Names(cut).Should().Equal("old.png"));
         await Wait.Until(() => JSInterop.Invocations["dnShell.focusIfNone"].Count == 1, "the question whether anything has the focus");
@@ -1962,9 +1975,11 @@ public partial class GalleryPageTests : BunitContext
         var cut = RenderWithTiles(9);
         Eventually(cut, () => Session.View!.Knowledge.IsKnown.Should().BeTrue());
         var viewer = OpenViewer(cut, "x.png");
-        using var held = new FileStream(list, FileMode.Open, FileAccess.Read, FileShare.ReadWrite); // the failure comes after some tries
+        using var held = new FileStream(list, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+        _starHold = new ManualResetEventSlim(); // the failure comes after the user has moved on
         PressS(viewer);
         Do(viewer, () => viewer.Find(".viewer").KeyDown(new KeyboardEventArgs { Key = "ArrowRight" }));
+        _starHold.Set();
         Eventually(viewer, () => viewer.Find(".viewer-note").TextContent.Should().Contain("secret folder"));
         viewer.Find(".viewer-title").TextContent.Should().Be("portrait.png");
 
@@ -2941,7 +2956,7 @@ public partial class GalleryPageTests : BunitContext
         using var slow = new ManualResetEventSlim();
         Session.GenerationOf = (path, _) =>
         {
-            if (path == last) slow.Wait(TimeSpan.FromSeconds(20));
+            if (path == last) slow.Wait(PatientWaits.Hold);
             return GenerationDataReader.Read(path);
         };
         var sizeOf = Session.SizeOf;
@@ -2970,7 +2985,7 @@ public partial class GalleryPageTests : BunitContext
         Session.GenerationOf = (path, _) =>
         {
             Interlocked.Increment(ref started);
-            hold.Wait(TimeSpan.FromSeconds(20));
+            hold.Wait(PatientWaits.Hold);
             return GenerationDataReader.Read(path);
         };
         var cut = RenderWithTiles(51);
@@ -3001,7 +3016,7 @@ public partial class GalleryPageTests : BunitContext
             return timed.Run(() =>
             {
                 opened.Enqueue(Path.GetFileName(path));
-                if (isSlow) disk.Wait(TimeSpan.FromSeconds(30));
+                if (isSlow) disk.Wait(PatientWaits.Hold);
                 return GenerationDataReader.Read(path);
             }, isSlow ? TimeSpan.FromMilliseconds(200) : TimeSpan.FromSeconds(20), late);
         };
@@ -3081,8 +3096,8 @@ public partial class GalleryPageTests : BunitContext
         var (sizeOf, isOpen) = (Session.SizeOf, false);
         Session.SizeOf = media =>
         {
-            if (Volatile.Read(ref isOpen) && media.Path == dead) never.Wait(TimeSpan.FromSeconds(30));
-            if (Volatile.Read(ref isOpen) && media.Path == middle) measured.Wait(TimeSpan.FromSeconds(10));
+            if (Volatile.Read(ref isOpen) && media.Path == dead) never.Wait(PatientWaits.Hold);
+            if (Volatile.Read(ref isOpen) && media.Path == middle) measured.Wait(PatientWaits.Hold);
             return Volatile.Read(ref isOpen) || media.Path == Path.Combine(_fixture.Root, "a.png") ? sizeOf(media) : new PictureSize(null, false);
         };
         var cut = RenderWithTiles(3);
@@ -3110,7 +3125,7 @@ public partial class GalleryPageTests : BunitContext
         Session.GenerationOf = (path, _) =>
         {
             reads.Enqueue(Path.GetFileName(path));
-            hold.Wait(TimeSpan.FromSeconds(10));
+            hold.Wait(PatientWaits.Hold);
             return GenerationDataReader.Read(path);
         };
         var cut = RenderWithTiles(2);
@@ -3206,7 +3221,7 @@ public partial class GalleryPageTests : BunitContext
         var read = Session.GenerationOf;
         Session.GenerationOf = (path, late) =>
         {
-            hold.Wait(TimeSpan.FromSeconds(10));
+            hold.Wait(PatientWaits.Hold);
             return read(path, late);
         };
         var viewer = OpenViewer(cut, "a.png");
@@ -3314,7 +3329,7 @@ public partial class GalleryPageTests : BunitContext
         Session.GenerationOf = (path, late) =>
         {
             var answer = read(path, late);
-            hold.Wait(TimeSpan.FromSeconds(10));
+            hold.Wait(PatientWaits.Hold);
             return answer;
         };
         var viewer = OpenViewer(cut, "a.png");
@@ -3449,7 +3464,7 @@ public partial class GalleryPageTests : BunitContext
         Session.GenerationOf = (path, _) =>
         {
             Interlocked.Increment(ref started);
-            if (path.EndsWith("a.png", StringComparison.Ordinal)) slow.Wait(TimeSpan.FromSeconds(10));
+            if (path.EndsWith("a.png", StringComparison.Ordinal)) slow.Wait(PatientWaits.Hold);
             return GenerationDataReader.Read(path);
         };
         var cut = RenderWithTiles(2);
@@ -3522,16 +3537,22 @@ public partial class GalleryPageTests : BunitContext
         using var measured = new ManualResetEventSlim();
         Session.SizeOf = _ =>
         {
-            measured.Wait(TimeSpan.FromSeconds(10));
+            measured.Wait(PatientWaits.Hold);
             return new PictureSize((3, 1), true);
         };
 
         _fixture.Picture("a.png", minutes: 1, width: 30, height: 10);
         _fixture.Picture("b.png", minutes: 2);
-        await _list.RefreshAsync();
+        try
+        {
+            await _list.RefreshAsync();
 
-        cut.WaitForAssertion(() => cut.Find(".ga-count").TextContent.Should().Be("2 pictures"), PatientWaits.Guard);
-        measured.Set();
+            Eventually(cut, () => cut.Find(".ga-count").TextContent.Should().Be("2 pictures"));
+        }
+        finally
+        {
+            measured.Set();
+        }
     }
 
     // A picture that cannot be measured is drawn as it is: asking for it forever would draw the viewer forever.

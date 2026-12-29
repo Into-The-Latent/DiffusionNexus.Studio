@@ -12,7 +12,7 @@ internal sealed class ManualClock(DateTimeOffset now) : TimeProvider
 
     public override DateTimeOffset GetUtcNow()
     {
-        Hold?.Wait(TimeSpan.FromSeconds(10));
+        Hold?.Wait(PatientWaits.Hold);
         lock (_gate) return _now.ToUniversalTime();
     }
 

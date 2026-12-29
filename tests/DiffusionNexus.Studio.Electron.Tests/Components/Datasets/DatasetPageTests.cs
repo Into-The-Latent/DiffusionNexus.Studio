@@ -451,7 +451,7 @@ public class DatasetPageTests : DatasetPagesContext
         });
         await DisposeComponentsAsync();
 
-        for (var i = 0; i < 100 && CaptionOnDisk("c.png").Length == 0; i++) await Task.Delay(50);
+        await Wait.Until(() => CaptionOnDisk("c.png").Length > 0, "the caption to be saved");
         CaptionOnDisk("c.png").Should().Be("typed just now");
     }
 
@@ -1222,7 +1222,7 @@ public class DatasetPageTests : DatasetPagesContext
 
     // V1 is in the bin already when SFW mode takes the rest away: that is still said, without the dataset's name.
     [Fact]
-    public void Delete_HiddenInTheMiddle_StillSaysWhatWent()
+    public async Task Delete_HiddenInTheMiddle_StillSaysWhatWent()
     {
         Seed();
         Fixture.Settings("Robot", """{ "VersionNsfwFlags": { "2": true, "3": true } }""");
@@ -1233,7 +1233,8 @@ public class DatasetPageTests : DatasetPagesContext
         cut.WaitForAssertion(() => cut.Find(".dlg-go").TextContent.Should().Be("Delete for good"), Patience);
         RaiseReturned();
         cut.WaitForAssertion(() => cut.FindAll(".dlg").Should().NotBeEmpty(), Patience);
-        for (var i = 0; i < 100 && Services.GetRequiredService<Electron.Services.Datasets.IDatasetList>().Current.Datasets!.Single().Versions.Count > 2; i++) Thread.Sleep(50);
+        var list = Services.GetRequiredService<Electron.Services.Datasets.IDatasetList>();
+        await Wait.Until(() => list.Current.Datasets!.Single().Versions.Count <= 2, "the list to know that V1 is gone");
 
         Do(cut, () => Mode.SetModeAsync(ContentMode.Sfw));
 

@@ -276,7 +276,22 @@ public class AppUpdateCheckerTests : IDisposable
     [Theory]
     [InlineData("up to date")]
     [InlineData("found")]
-    public async Task Any_answer_in_the_updaters_events_ends_the_check_and_stays_on_the_page(string answer)
+    public async Task Any_answer_in_the_updaters_events_ends_the_check(string answer)
+    {
+        _shell.CheckGate = new TaskCompletionSource();
+        var checker = new AppUpdateChecker(_channels, _shell, _log, _feed, PinnedPath, answerLimit: PatientWaits.Hold);
+
+        var check = checker.CheckAsync();
+        await Wait.Until(() => _shell.Calls.Contains("check"), "the check to start");
+        if (answer == "found") _log.MarkAvailable("3.0.12"); else _log.MarkUpToDate();
+
+        await check.WaitAsync(PatientWaits.Guard); // the event answered it: the limit is longer than this wait
+    }
+
+    [Theory]
+    [InlineData("up to date")]
+    [InlineData("found")]
+    public async Task An_answer_in_the_updaters_events_stays_on_the_page_when_the_limit_passes(string answer)
     {
         _shell.CheckGate = new TaskCompletionSource();
         var checker = new AppUpdateChecker(_channels, _shell, _log, _feed, PinnedPath, answerLimit: TimeSpan.FromSeconds(1));
@@ -285,10 +300,7 @@ public class AppUpdateCheckerTests : IDisposable
         SpinWait.SpinUntil(() => _shell.Calls.Contains("check"), 5000).Should().BeTrue();
         if (answer == "found") _log.MarkAvailable("3.0.12"); else _log.MarkUpToDate();
 
-        var sw = System.Diagnostics.Stopwatch.StartNew();
-        await check.WaitAsync(TimeSpan.FromSeconds(5));
-        sw.Elapsed.Should().BeLessThan(TimeSpan.FromMilliseconds(800), "the event answered it, not the limit");
-
+        await check.WaitAsync(PatientWaits.Guard);
         await Task.Delay(1200);
         _log.Status.Should().Be(answer == "found" ? AppUpdateStatus.Downloading : AppUpdateStatus.UpToDate);
     }

@@ -148,7 +148,7 @@ public sealed partial class GallerySessionTests : IDisposable
         var read = _session.SizeOf;
         _session.SizeOf = media =>
         {
-            hold.Wait(TimeSpan.FromSeconds(10));
+            hold.Wait(PatientWaits.Hold);
             return read(media);
         };
         _fixture.Picture("a.png", width: 10, height: 20);
@@ -382,7 +382,7 @@ public sealed partial class GallerySessionTests : IDisposable
         using var hold = new ManualResetEventSlim();
         var reads = CountGenerationReads(() =>
         {
-            hold.Wait(TimeSpan.FromSeconds(10));
+            hold.Wait(PatientWaits.Hold);
             return Made("a fox");
         });
 
@@ -411,7 +411,7 @@ public sealed partial class GallerySessionTests : IDisposable
         using var hold = new ManualResetEventSlim();
         var reads = CountGenerationReads(() =>
         {
-            hold.Wait(TimeSpan.FromSeconds(10));
+            hold.Wait(PatientWaits.Hold);
             return Locked;
         });
 
@@ -437,7 +437,7 @@ public sealed partial class GallerySessionTests : IDisposable
         var reads = CountGenerationReads(() =>
         {
             InterlockedMax(ref most, Interlocked.Increment(ref now));
-            hold.Wait(TimeSpan.FromSeconds(10));
+            hold.Wait(PatientWaits.Hold);
             Interlocked.Decrement(ref now);
             return Made("a fox");
         });
@@ -864,7 +864,7 @@ public sealed partial class GallerySessionTests : IDisposable
         using var never = new ManualResetEventSlim();
         _session.GenerationOf = (path, late) => timed.Run(() =>
         {
-            if (path.EndsWith("a.png", StringComparison.Ordinal)) never.Wait(TimeSpan.FromSeconds(30));
+            if (path.EndsWith("a.png", StringComparison.Ordinal)) never.Wait(PatientWaits.Hold);
             return Made("a fox");
         }, TimeSpan.FromMilliseconds(path.EndsWith("a.png", StringComparison.Ordinal) ? 200 : 10_000), late);
 
@@ -898,7 +898,7 @@ public sealed partial class GallerySessionTests : IDisposable
         using var hold = new ManualResetEventSlim();
         var reads = CountGenerationReads(() =>
         {
-            hold.Wait(TimeSpan.FromSeconds(10));
+            hold.Wait(PatientWaits.Hold);
             return Made("a fox");
         });
         var asked = items.Select(i => _session.LoadGenerationAsync(i, OnScreen)).ToArray();
@@ -1451,7 +1451,7 @@ public sealed partial class GallerySessionTests : IDisposable
         var list = new GalleryList(_settings, new GalleryFolderChanges(), _bin, _marks, paths =>
         {
             Interlocked.Increment(ref begun);
-            looks.Wait(TimeSpan.FromSeconds(30));
+            looks.Wait(PatientWaits.Hold);
             return GalleryFiles.Read(paths);
         });
         using var session = NewSession(list);
@@ -1930,7 +1930,7 @@ public sealed partial class GallerySessionTests : IDisposable
 
         public override DateTimeOffset GetUtcNow()
         {
-            Hold?.Wait(TimeSpan.FromSeconds(10));
+            Hold?.Wait(PatientWaits.Hold);
             return LocalNoon.ToUniversalTime();
         }
     }

@@ -12,6 +12,9 @@ internal static class PatientWaits
     /// <summary>Ends a wait that would never come true.</summary>
     public static readonly TimeSpan Guard = TimeSpan.FromMinutes(1);
 
+    /// <summary>How long a held step stays held: longer than any wait, or a page that waits for it would pass as one that does not.</summary>
+    public static readonly TimeSpan Hold = 2 * Guard;
+
     [ModuleInitializer]
     internal static void Use() => BunitContext.DefaultWaitTimeout = Guard;
 }
