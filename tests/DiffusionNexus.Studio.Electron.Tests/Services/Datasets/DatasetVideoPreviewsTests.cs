@@ -155,6 +155,46 @@ public sealed class DatasetVideoPreviewsTests : IDisposable
         (preview.Width, preview.Height).Should().Be((480, 270));
     }
 
+    // Review round 2: it threw, and out of a tile's event handler that ends the whole window.
+    [Fact]
+    public async Task APictureNoMemoryIsEnoughFor_CostsOnlyItsOwnPreview()
+    {
+        _fixture.Write(@"set\V1\clip.mp4");
+        File.WriteAllBytes(_fixture.Picture(@"set\V1\.thumbnails\clip_thumb.webp"), DatasetFixture.HugePicture());
+        File.WriteAllBytes(_fixture.Picture(@"set\V1\a.png"), DatasetFixture.HugePicture());
+
+        (await _previews.GetAsync(Media("clip.mp4"))).Should().NotBeNull("Windows makes one");
+        (await _previews.GetAsync(Media("a.png"))).Should().BeNull();
+
+        _log.Messages.Should().Equal("The preview of a picture could not be made.");
+        _log.Log.Lines[0].Detail.Should().Contain("clip_thumb.webp");
+    }
+
+    /// <summary>Breaks the step before the wait, as a thread that cannot be started would.</summary>
+    private sealed class BrokenClock : TimeProvider
+    {
+        public bool IsBroken { get; set; } = true;
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period) =>
+            IsBroken ? throw new OutOfMemoryException() : base.CreateTimer(callback, state, dueTime, period);
+    }
+
+    [Fact]
+    public async Task AFaultOfTheQueueItself_IsForgotten_WithItsTurnGivenBack()
+    {
+        using var hold = _windows.Hold = new ManualResetEventSlim();
+        var clock = new BrokenClock();
+        var previews = new DatasetPreviews(_fixture.Previews, _log.For<DatasetPreviews>(), _windows, clock);
+        var media = Video();
+        for (var i = 0; i <= VideoReads.AtOnce; i++) (await previews.GetAsync(media)).Should().BeNull();
+
+        clock.IsBroken = false;
+        hold.Set();
+
+        (await previews.GetAsync(media)).Should().NotBeNull();
+        _log.Messages.Should().Equal("The preview picture of a video could not be made.");
+    }
+
     [Fact]
     public async Task AtOnce_IsOnlyWhatIsThere_AndNeverAsksWindows()
     {

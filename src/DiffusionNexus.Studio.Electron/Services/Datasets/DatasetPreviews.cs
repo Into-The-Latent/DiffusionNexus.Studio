@@ -28,6 +28,7 @@ public sealed class DatasetPreviews(string folder, ILogger? logger = null, IVide
 
     // Each decode needs the whole picture in memory: a few at a time, however many tiles ask.
     private readonly SemaphoreSlim _decodes = new(4, 4);
+    private readonly FirstOfARow _pictureFaults = new();
 
     // Apart from the pictures, which do not wait for a video.
     private readonly VideoReads _videoReads = new(logger ?? NullLogger.Instance, clock ?? TimeProvider.System);
@@ -161,10 +162,19 @@ public sealed class DatasetPreviews(string folder, ILogger? logger = null, IVide
         try
         {
             // Again: the one before may have just finished it.
-            return File.Exists(target) ? target : await Task.Run(() => Make(media, source, target));
+            var made = File.Exists(target) ? target : await Task.Run(() => Make(media, source, target));
+            if (made is not null) _pictureFaults.Worked();
+            return made;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
+            return null;
+        }
+        catch (Exception ex)
+        {
+            // Too big for the memory that is left, for one: SkiaSharp says so with a plain exception. A tile asks from its event handler, and what
+            // is thrown there ends the whole window (review round 2 of #93).
+            if (_pictureFaults.Failed()) _log.Warning("The preview of a picture could not be made.", source, ex);
             return null;
         }
         finally

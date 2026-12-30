@@ -15,8 +15,11 @@ internal sealed class VideoReads(ILogger log, TimeProvider clock)
     /// <summary>How many videos are read at a time, and how many reads that took too long may still be alive before no new one is started.</summary>
     internal const int AtOnce = 3;
 
-    /// <summary>How long a tile waits for its video once it is that one's turn. A drive that has to start up needs several seconds.</summary>
-    internal static readonly TimeSpan Limit = TimeSpan.FromSeconds(10);
+    /// <summary>
+    /// How long a tile waits for its video once it is that one's turn. A drive that has to start up may need more than ten seconds, and nothing else
+    /// waits for it.
+    /// </summary>
+    internal static readonly TimeSpan Limit = TimeSpan.FromSeconds(20);
 
     private sealed class Work
     {
@@ -101,6 +104,13 @@ internal sealed class VideoReads(ILogger log, TimeProvider clock)
                 }, CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
                 return null;
             }
+        }
+        catch (Exception ex)
+        {
+            // Not even begun, for one because there is no memory for another thread. An entry that stayed would give this answer for good.
+            lock (_gate) _works.Remove(key);
+            if (_faults.Failed()) log.Warning("The preview picture of a video could not be made.", path, ex);
+            return null;
         }
         finally
         {

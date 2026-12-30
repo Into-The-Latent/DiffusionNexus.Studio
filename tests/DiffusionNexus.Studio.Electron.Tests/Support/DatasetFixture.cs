@@ -39,6 +39,27 @@ internal sealed class DatasetFixture : IDisposable
         return path;
     }
 
+    /// <summary>The first bytes of a PNG that says it has 60,000 × 60,000 pixels: no memory is big enough for it.</summary>
+    public static byte[] HugePicture()
+    {
+        byte[] header = [.. "IHDR"u8, 0, 0, 0xEA, 0x60, 0, 0, 0xEA, 0x60, 8, 6, 0, 0, 0];
+        var sum = new byte[4];
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(sum, Crc(header));
+        return [0x89, .. "PNG"u8, 13, 10, 26, 10, 0, 0, 0, 13, .. header, .. sum, 0, 0, 0, 4, .. "IDAT"u8, 0, 0, 0, 0, 0, 0, 0, 0];
+    }
+
+    private static uint Crc(ReadOnlySpan<byte> bytes)
+    {
+        var crc = uint.MaxValue;
+        foreach (var b in bytes)
+        {
+            crc ^= b;
+            for (var bit = 0; bit < 8; bit++) crc = (crc & 1) == 0 ? crc >> 1 : (crc >> 1) ^ 0xEDB88320;
+        }
+
+        return ~crc;
+    }
+
     public static byte[] Encode(int width, int height, SKColor color, SKEncodedImageFormat format)
     {
         using var bitmap = new SKBitmap(width, height);

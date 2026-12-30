@@ -634,8 +634,9 @@ same format**: both apps work on them side by side. There is no database and no 
       waiting. The endpoint gives only what is there (`GetAtOnceAsync`). When that load fails, `DatasetThumb` has the preview made (`GetAsync`) and
       loads again; lazy loading still says which tiles are near enough. Meanwhile the box is dark, with its "▶ video".
     - **The queue is `VideoReads`:** three at a time, one read per video, and none for a tile that is gone (its token). Windows cannot be stopped: a read of
-      more than 10 s gives its turn to the next and what it brings is kept for a later look; when three such reads are alive no new one is started.
+      more than 20 s gives its turn to the next and what it brings is kept for a later look; when three such reads are alive no new one is started.
     - Windows is asked twice before it counts as "has none": while Explorer makes thumbnails too, it now and then refuses a good video.
+    - **Nothing in it may throw, for the old app's picture either** (review round 2): a tile asks from its event handler, and what is thrown there ends the window.
     - The proportions of such a tile stay 16:9 in the Gallery: only an old preview picture beside the video says more (`GalleryItem.ReadSize`).
   - **An address is for the file as it was listed, and for no other** (review round 1 of #89): when the size or the time on the disk is
     another one, it answers "not found", the small picture too, and no preview is made (`DatasetMediaKeys.IsAsListed`). The page knows
