@@ -516,7 +516,9 @@ public abstract class DownloadQueueRandomOperationTests
                 Interlocked.Exchange(ref handler.Gate, null)?.TrySetResult();
                 Interlocked.Exchange(ref transport.DeleteFailures, 0);
                 var all = Task.WhenAll(calls.Select(c => c.Task));
-                if (await Task.WhenAny(all, Task.Delay(TimeSpan.FromSeconds(15))) != all)
+
+                // As long as every other wait: each save goes through to the disk, one at a time, and a busy PC held them for over 15 s.
+                if (await Task.WhenAny(all, Task.Delay(Wait.Limit)) != all)
                 {
                     broken.Add("the end: calls that never returned: " + string.Join(", ", calls.Where(c => !c.Task.IsCompleted).Select(c => c.What))
                         + "; the jobs: " + string.Join(", ", queue.Current.Jobs.Select(j => $"{j.Request.Key}={j.State}{(j.HandingOver ? "/handing over" : "")}{(j.Checking ? "/checking" : "")} '{j.Message}'"))
