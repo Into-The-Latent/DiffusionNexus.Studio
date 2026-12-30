@@ -20,6 +20,16 @@ public class CaptionRulesTests
     [Fact]
     public void ATriggerOfSigns_IsFoundToo() => CaptionRules.Count("char (blue), a woman", "char (blue)").Should().Be(1);
 
+    // Seen in real sets: a full stop behind the word, or a colon.
+    [Theory]
+    [InlineData("m@ch4r. The image is a photo. She smiles.", "m@ch4r")]
+    [InlineData("mychar: a woman in a park", "mychar")]
+    [InlineData("mychar.", "mychar")]
+    [InlineData("mychar.v2 a woman", null)]
+    [InlineData("a woman. She smiles.", null)]
+    public void ATrigger_MayEndWithAnotherSign(string caption, string? trigger) =>
+        CaptionRules.ProposedTrigger([caption, caption]).Should().Be(trigger);
+
     [Fact]
     public void AWordHalfOfTheCaptionsBeginWith_IsProposed()
     {
@@ -48,6 +58,7 @@ public class CaptionRulesTests
     [Theory]
     [InlineData("The image shows a woman.", true)]
     [InlineData("mychar, this picture depicts a woman.", true)]
+    [InlineData("mychar. The image is a photo of a woman.", true)]
     [InlineData("Here is a caption for the picture: a woman", true)]
     [InlineData("In this photo, a woman smiles.", true)]
     [InlineData("A woman looks at a picture. The image shows a dog.", false)]

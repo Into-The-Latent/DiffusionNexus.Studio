@@ -70,7 +70,7 @@ public static partial class CaptionText
     }
 
     /// <summary>The word a caption begins with, when a comma follows; else empty.</summary>
-    internal static string FirstWordOf(string caption) => FirstWord().Match(caption).Groups[1].Value;
+    private static string FirstWordOf(string caption) => FirstWord().Match(caption).Groups[1].Value;
 
     public static int Words(string text)
     {

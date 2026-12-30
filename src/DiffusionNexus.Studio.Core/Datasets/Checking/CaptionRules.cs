@@ -24,14 +24,14 @@ public static partial class CaptionRules
     }
 
     /// <summary>
-    /// The word that at least half of the captions begin with, before a comma. Only a proposal: in a set of tags it may be "1girl". Null: there is none.
+    /// The word that at least half of the captions begin with, before a comma, a colon or a full stop. Only a proposal: in a set of tags it may be "1girl". Null: there is none.
     /// </summary>
     public static string? ProposedTrigger(IEnumerable<string> captions)
     {
         ArgumentNullException.ThrowIfNull(captions);
 
         var texts = captions.Where(c => !string.IsNullOrWhiteSpace(c)).ToList();
-        var most = texts.Select(CaptionText.FirstWordOf).Where(w => w.Length > 0).GroupBy(w => w, StringComparer.OrdinalIgnoreCase).MaxBy(g => g.Count());
+        var most = texts.Select(t => FirstWord().Match(t).Groups[1].Value).Where(w => w.Length > 0).GroupBy(w => w, StringComparer.OrdinalIgnoreCase).MaxBy(g => g.Count());
         return most is not null && most.Count() >= 2 && most.Count() * 2 >= texts.Count ? most.First() : null;
     }
 
@@ -65,7 +65,7 @@ public static partial class CaptionRules
         ArgumentNullException.ThrowIfNull(caption);
 
         var text = caption.Trim();
-        return !string.IsNullOrWhiteSpace(trigger) && text.StartsWith(trigger, StringComparison.OrdinalIgnoreCase) ? text[trigger.Length..].TrimStart(' ', ',', ':', '\n') : text;
+        return !string.IsNullOrWhiteSpace(trigger) && text.StartsWith(trigger, StringComparison.OrdinalIgnoreCase) ? text[trigger.Length..].TrimStart(' ', ',', ':', '.', '\r', '\n') : text;
     }
 
     private const string Can = @"(?:can(?:['’]t|not| not)|won['’]t|will not|(?:am|['’]m) (?:unable|not able) to)";
@@ -79,6 +79,10 @@ public static partial class CaptionRules
         @"^(?:(?:in )?(?:the|this|the provided) (?:image|picture|photo|photograph)\b|(?:here is|here['’]s) (?:a |the |your )?(?:\w+ )?(?:caption|description)\b|caption:|sure[,!])",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex AboutThePicture();
+
+    // "mychar.v2" is one word.
+    [GeneratedRegex(@"^\s*([^\s,:.]+)\s*(?:,|[:.](?:\s|$))")]
+    private static partial Regex FirstWord();
 
     [GeneratedRegex(@"\s+")]
     private static partial Regex Blanks();

@@ -108,7 +108,7 @@ Datasets › My character   V3 ▾      Images   Captions  [Check]  Train
 
 - **This LoRA learns** a character / a style / a concept. Proposed from the dataset's category, else "a character".
 - **For** which models: "SD 1.5" (512 px), "SDXL, Pony, Illustrious" (1024 px), "Flux, Qwen, Z-Image and other newer ones" (1024 px). Proposed: the last one.
-- **Trigger word:** proposed when at least half of the captions begin with the same word and a comma. **A proposal is only a proposal:** until the user has confirmed it ("Use it") or typed
+- **Trigger word:** proposed when at least half of the captions begin with the same word and a comma, a colon or a full stop. **A proposal is only a proposal:** until the user has confirmed it ("Use it") or typed
   one, a caption without it is no finding, and one Note for the set says "Is “mychar” the trigger word?". Half of a set of tags may begin with "1girl,". Empty means that there is none.
 
 ### Findings
