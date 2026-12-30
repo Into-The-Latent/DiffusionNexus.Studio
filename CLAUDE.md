@@ -1084,13 +1084,19 @@ installs, starts, stops and removes a ComfyUI of its own; its first job is capti
 ## Installer Manager: the install history
 
 #25 (design: the installer repo's `docs/superpowers/specs/2026-12-11-install-history-design.md`, sections 5, 6 and 8). The History tab shows what the Easy Workload
-Installer ran on this PC. "Installations" (start, update, repair, remove) is a planned tab.
+Installer ran on this PC, and every try to install Studio's own engine (#131). "Installations" (start, update, repair, remove) is a planned tab.
 
 - **One history for both apps**, in `%LocalAppData%\ITL-Shared\install-history`, read and written by the Installer SDK alone (`IInstallHistory`). Studio never
   opens a file in that folder itself, except to hand a run's log to Windows. With `DIFFUSIONNEXUS_STUDIO_DATA` set, the history is `install-history` in that folder.
 - **What a row says and what a pill counts is the SDK's** (`InstallRunText`, `InstallHistoryView`): never word or count a run here, or the two apps differ.
-- **Studio records nothing yet**, its own engine's installation neither: the page's lead sentence therefore does not say "every". Whoever changes that changes the sentence.
-- The pages read again on `WindowFocus.Returned`; a run's own page does so only while the run is under way.
+- **Each try to install the engine is a run of its own** (#131, owner's decision; `EngineHistory` in the Engine project), also one that goes on by itself after a
+  restart. The installer shows these rows too. Its log holds Studio's steps with their details and every line of the SDK, without keys (`LogSecrets`): whatever
+  `EngineInstaller` tells of an installation goes to `Run.Out`, never to `_log`, or it is missing there.
+  - A try that ends with Studio gets **no end**: the history then says "Did not finish". An end written there would say that the user stopped it.
+  - "The Console says why" becomes "The log says why" there. Fetching only a lost model again is a "Model download".
+  - Studio's own downloads (the Downloads panel) are not in the history: the page's lead sentence therefore does not say "every".
+- The pages read again on `WindowFocus.Returned` and when a run of Studio's own begins or ends (`OwnInstallRuns`, raised by `ToldInstallHistory` around the SDK's
+  history); a run's own page does so only while the run is under way.
 - **Whether a run's folder is there** is asked by `RunFolders`, per drive and off the page's thread; the list never waits longer than `Brief` for it. "Open folder"
   asks again before it opens: Explorer opens some other folder for one that is gone.
 - **The log can be 20 MB** (`RunLogEnd`): the page shows the last 1,000 lines, "Copy log" copies as many of the last lines as the clipboard's way through Electron

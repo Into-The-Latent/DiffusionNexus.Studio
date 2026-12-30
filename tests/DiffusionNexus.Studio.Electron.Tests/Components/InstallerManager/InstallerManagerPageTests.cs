@@ -161,6 +161,32 @@ public class InstallerManagerPageTests : InstallerManagerContext
         Row(cut, "a").QuerySelector(".im-badge")!.TextContent.Should().Be("Completed");
     }
 
+    // Studio's engine is being installed while its page is open: nobody leaves the window for that.
+    [Fact]
+    public void ARunOfStudiosOwn_ShowsAtOnceThatItBeganAndThatItEnded()
+    {
+        var cut = Page();
+
+        History.Runs.Add(Run("a", InstallRunStatus.Running, Studio));
+        Own.RaiseChanged();
+        cut.WaitForAssertion(() => Rows(cut).Should().Equal("a"), PatientWaits.Guard);
+
+        History.Runs[0] = Run("a", app: Studio);
+        Own.RaiseChanged();
+        cut.WaitForAssertion(() => Row(cut, "a").QuerySelector(".im-badge")!.TextContent.Should().Be("Completed"), PatientWaits.Guard);
+    }
+
+    [Fact]
+    public async Task AfterThePageIsLeft_ARunOfStudiosOwnReadsNothing()
+    {
+        Page();
+        await DisposeComponentsAsync();
+
+        Own.RaiseChanged();
+
+        History.Lists.Should().Be(1);
+    }
+
     [Fact]
     public async Task ASlowerOlderList_DoesNotTakeTheNewOnesPlace()
     {

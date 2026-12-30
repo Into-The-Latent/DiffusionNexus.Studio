@@ -18,7 +18,8 @@ namespace DiffusionNexus.Studio.Engine.Installing;
 /// so whatever ends Studio, the next start knows where it was.
 /// </summary>
 internal sealed class EngineInstaller(
-    IEngineSdk sdk, IEngineProcess process, ICaptionModel model, EngineCheck check, IGraphicsMemory memory, string inputFolder, TimeProvider clock, ILogger<EngineInstaller>? logger = null)
+    IEngineSdk sdk, IEngineProcess process, ICaptionModel model, EngineCheck check, IGraphicsMemory memory, EngineHistory history, string inputFolder, TimeProvider clock,
+    ILogger<EngineInstaller>? logger = null)
 {
     internal const string StoppedText = "The installation was stopped.";
     internal const string NotRemovedText = "What the last try left could not be removed. Another program may use it; the Console says which file.";
@@ -46,11 +47,15 @@ internal sealed class EngineInstaller(
         string folder, EngineNote note, RetryPlan plan, Action<InstallState> report, Func<bool> isAppEnding, CancellationToken ct)
     {
         var run = new Run(folder, note, report, clock, _log);
+        var since = clock.GetLocalNow();
+
+        // An engine that was complete once, and nothing but its model or the test caption is done again.
+        var isModelOnly = plan.FromStep >= 6 && note.ComfyVersion is not null;
         LogStep? all = null;
         try
         {
             var entry = await sdk.EntryAsync(ct).ConfigureAwait(false);
-            all = _log.Step("Installing the engine", LogText.List([folder, entry?.Catalog ?? "no catalog"]), clock, LogLevel.Information);
+            all = Begin(entry);
             if (entry is null) throw new EngineProblemException(EngineCheck.NoEntry);
 
             var files = plan.FromStep == 7 && run.Note.ModelFiles is { } known && File.Exists(known.Model) && File.Exists(known.Projector) ? known : null;
@@ -66,14 +71,16 @@ internal sealed class EngineInstaller(
                 End = NoteEnd.Done, Reason = null, FailedTests = 0, Bytes = bytes, ComfyVersion = EngineFolder.ComfyVersion(folder), Catalog = entry.Catalog,
             });
             all.Done(SizeText.Of(bytes), folder);
+            run.Record?.Done();
             return run.Note;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
             run.Log?.Stopped();
-            all ??= _log.Step("Installing the engine", folder, clock, LogLevel.Information);
+            all ??= Begin(null);
             if (isAppEnding())
             {
+                // No end in the history: it would say that the user stopped it. It finds out by itself that Studio is gone.
                 all.Stopped($"Studio is closing, {run.Where}", folder);
                 return run.Note;
             }
@@ -81,11 +88,13 @@ internal sealed class EngineInstaller(
             await process.StopAsync(StopReason.ByUser).ConfigureAwait(false);
             TryWrite(run, run.Note with { End = NoteEnd.Stopped, Reason = StoppedText });
             all.Stopped(run.Where, folder);
+            run.Record?.Stopped(StoppedText);
             return run.Note;
         }
         catch (Exception ex)
         {
             var problem = ex as EngineProblemException;
+            all ??= Begin(null);
             run.Log?.Stopped("it did not work");
             await process.StopAsync(StopReason.NotGood).ConfigureAwait(false);
             TryWrite(run, run.Note with
@@ -97,15 +106,30 @@ internal sealed class EngineInstaller(
                 FailedTests = run.Note.FailedTests + (run.IsTrying && run.Full is null ? 1 : 0),
             });
 
-            all ??= _log.Step("Installing the engine", folder, clock, LogLevel.Information);
             var why = string.Join('\n', new[] { problem?.Message, problem?.Detail }.OfType<string>());
             if (problem is { IsInLog: true }) all.Stopped(run.Where, why, LogLevel.Warning);
             else all.Failed(problem is null ? ex : null, why.Length > 0 ? why : folder, run.Where);
+            run.Record?.Failed(run.Note.Step, run.Note.Reason!);
             return run.Note;
+        }
+
+        // Only now: before the catalog was read nobody could say what is being installed.
+        LogStep Begin(EngineEntry? entry)
+        {
+            run.Record = history.Begin(entry, folder, isModelOnly, since);
+            return run.Out.Step("Installing the engine", LogText.List([folder, entry?.Catalog ?? "no catalog"]), clock, LogLevel.Information);
         }
     }
 
-    private void TryWrite(Run run, EngineNote note)
+    /// <summary>The user asked for an installation, and not even its folder could be made ready.</summary>
+    public void CouldNotBegin(string folder, string problem, Exception? exception)
+    {
+        var record = history.Begin(null, folder, isModelOnly: false, clock.GetLocalNow());
+        record.With(_log).Error("The installation of the engine could not begin.", exception, folder);
+        record.Failed(null, problem);
+    }
+
+    private static void TryWrite(Run run, EngineNote note)
     {
         try
         {
@@ -114,7 +138,7 @@ internal sealed class EngineInstaller(
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             // The drive is gone, or full. The page still says how it ended, and the note says which step it was.
-            _log.Warning("The engine's note could not be written.", run.Folder, ex);
+            run.Out.Warning("The engine's note could not be written.", run.Folder, ex);
         }
     }
 
@@ -181,14 +205,21 @@ internal sealed class EngineInstaller(
             result = await sdk.InstallAsync(entry, run.Folder, progress => run.Follow(progress.CurrentStep, entry), row =>
             {
                 lock (rows) rows.Add(row);
-            }, output.Add, ct).ConfigureAwait(false);
+
+                // The model comes through Studio's own queue: the SDK calls that "Excluded by user selection".
+                if (row is not { Category: InstallReportCategory.Model or InstallReportCategory.Workflow, Outcome: InstallReportOutcome.Skipped }) run.Record?.Report(row);
+            }, (level, line) =>
+            {
+                output.Add(line);
+                run.Record?.Add(level, line);
+            }, ct).ConfigureAwait(false);
             last = output.Last;
         }
 
         ct.ThrowIfCancellationRequested();
         foreach (var row in rows)
         {
-            if (SdkSteps.WarningOf(row) is { } warning) _log.Warning(warning, row.Comment);
+            if (SdkSteps.WarningOf(row) is { } warning) run.Out.Warning(warning, row.Comment);
         }
 
         if (!result.IsSuccess) throw new EngineProblemException(SentenceOf(run.Note.Step), string.Join('\n', result.Message, last));
@@ -240,7 +271,7 @@ internal sealed class EngineInstaller(
         var client = await process.NeedAsync(ct).ConfigureAwait(false);
 
         // It is tried all the same: a card that is always this full would never get an engine. Asked only now: an engine that does not start has other reasons.
-        if (check.LastCard?.Card is { } card && await memory.TooFullAsync(card, files, _log, ct).ConfigureAwait(false) is { } full) run.IsFull(full);
+        if (check.LastCard?.Card is { } card && await memory.TooFullAsync(card, files, run.Out, ct).ConfigureAwait(false) is { } full) run.IsFull(full);
 
         var seed = (uint)Random.Shared.NextInt64(1L << 32);
         var answer = CaptionJob.Judge(await ComfyJobs.RunAsync(client, CaptionJob.Describe(CaptionJob.TestPicture, TestInstruction, seed, files), clock, ct).ConfigureAwait(false));
@@ -250,11 +281,11 @@ internal sealed class EngineInstaller(
             throw new EngineProblemException(NoCaptionText, string.Join('\n', new[] { answer.Error ?? answer.Text, process.LastLines }.OfType<string>()));
 
         // The card's memory back. After a failure the engine is stopped, and with a model that hangs this would wait for five minutes more.
-        await UnloadAsync(client, ct).ConfigureAwait(false);
+        await UnloadAsync(run, client, ct).ConfigureAwait(false);
         run.End($"a test caption of {LogText.Count(CaptionText.Words(text), "word", "words")}", text);
     }
 
-    private async Task UnloadAsync(IComfyClient client, CancellationToken ct)
+    private async Task UnloadAsync(Run run, IComfyClient client, CancellationToken ct)
     {
         try
         {
@@ -262,23 +293,35 @@ internal sealed class EngineInstaller(
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            _log.Debug("The caption model could not be unloaded.", ex.Message);
+            run.Out.Debug("The caption model could not be unloaded.", ex.Message);
         }
     }
 
     /// <summary>One installation: its step, for the note, the page and the log alike.</summary>
     private sealed class Run(string folder, EngineNote note, Action<InstallState> report, TimeProvider clock, ILogger log)
     {
+        private readonly ILogger _log = log;
         private readonly TimeSpan?[] _took = new TimeSpan?[InstallState.Steps];
         private DateTimeOffset _since = clock.GetUtcNow();
         private long _began = clock.GetTimestamp();
         private int _step;
+        private EngineRecord? _record;
 
         public string Folder { get; } = folder;
 
         public EngineNote Note { get; private set; } = note;
 
         public LogStep? Log { get; private set; }
+
+        /// <summary>This try in the install history, once it is known what is being installed.</summary>
+        public EngineRecord? Record
+        {
+            get => _record;
+            set => (_record, Out) = (value, value?.With(_log) ?? _log);
+        }
+
+        /// <summary>Studio's log and the history's in one: whatever is told of this installation goes in here.</summary>
+        public ILogger Out { get; private set; } = log;
 
         public string Where => $"at step {Note.Step.ToString(CultureInfo.InvariantCulture)} of {InstallState.Steps}";
 
@@ -308,7 +351,7 @@ internal sealed class EngineInstaller(
             _step = step;
             Write(Note with { Step = step, End = NoteEnd.Running, Reason = null });
             (_since, _began) = (clock.GetUtcNow(), clock.GetTimestamp());
-            Log = log.Step(StepNames[step - 1], clock: clock, startLevel: LogLevel.Information);
+            Log = Out.Step(StepNames[step - 1], clock: clock, startLevel: LogLevel.Information);
             Report(0, 0);
         }
 
@@ -316,6 +359,9 @@ internal sealed class EngineInstaller(
         {
             _took[Note.Step - 1] = clock.GetElapsedTime(_began);
             Log?.Done(result, detail);
+
+            // The others are the SDK's, which reports them itself.
+            if (Note.Step is 1 or 6 or 7) Record?.Report(Note.Step, InstallReportOutcome.Success, result);
             (Log, Full) = (null, null);
         }
 

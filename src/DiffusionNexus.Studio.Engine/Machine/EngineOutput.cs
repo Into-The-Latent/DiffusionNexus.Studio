@@ -73,8 +73,8 @@ internal sealed partial class EngineOutput(ILogger log, string who, TimeProvider
         Flush();
     }
 
-    // Colours, a window's title, a bell. Of a line that a program writes again and again over itself, the last state counts.
-    private static string Clean(string line)
+    /// <summary>Without colours, a window's title, a bell. Of a line that a program writes again and again over itself, the last state counts.</summary>
+    internal static string Clean(string line)
     {
         line = Escapes().Replace(line, "").TrimEnd('\r', '\n');
         var again = line.LastIndexOf('\r');

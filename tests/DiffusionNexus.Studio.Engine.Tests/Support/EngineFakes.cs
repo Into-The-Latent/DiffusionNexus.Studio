@@ -5,6 +5,7 @@ using DiffusionNexus.Studio.Engine.Catalog;
 using DiffusionNexus.Studio.Engine.Installing;
 using DiffusionNexus.Studio.Engine.Machine;
 using DiffusionNexus.Studio.Engine.Running;
+using SdkLogLevel = DiffusionNexus.Installer.SDK.Models.Enums.LogLevel;
 
 namespace DiffusionNexus.Studio.Engine.Tests.Support;
 
@@ -20,7 +21,7 @@ internal sealed class FakeSdk : IEngineSdk
     ];
 
     public EngineEntry? Entry { get; set; } = new(
-        new() { GitRepositories = [new() { Url = "https://github.com/KLL535/ComfyUI_Simple_Qwen3-VL-gguf" }] }, "https://x/llama.whl", "cu130", 11, "0123456789abcdef", []);
+        new() { Id = EngineSdk.EntryId, Name = "Studio Engine: Captions", GitRepositories = [new() { Url = "https://github.com/KLL535/ComfyUI_Simple_Qwen3-VL-gguf" }] }, "https://x/llama.whl", "cu130", 11, "0123456789abcdef", []);
 
     public bool HasGit { get; set; } = true;
 
@@ -38,13 +39,16 @@ internal sealed class FakeSdk : IEngineSdk
 
     public List<InstallReportEntry> Rows { get; } = [];
 
+    /// <summary>What a program prints at every step, beside the step's name.</summary>
+    public string? Line { get; set; }
+
     /// <summary>What was in the folder when an installation began.</summary>
     public List<string[]> FoundAtStart { get; } = [];
 
     public Task<EngineEntry?> EntryAsync(CancellationToken ct) => Task.FromResult(Entry);
 
     public async Task<InstallationResult> InstallAsync(
-        EngineEntry entry, string root, Action<InstallationProgress> step, Action<InstallReportEntry> row, Action<string> line, CancellationToken ct)
+        EngineEntry entry, string root, Action<InstallationProgress> step, Action<InstallReportEntry> row, Action<SdkLogLevel, string> line, CancellationToken ct)
     {
         Installs.Add(root);
         FoundAtStart.Add([.. Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories).Select(f => Path.GetRelativePath(root, f)).Where(f => f != EngineNote.FileName)]);
@@ -52,7 +56,8 @@ internal sealed class FakeSdk : IEngineSdk
         {
             if (ct.IsCancellationRequested) return InstallationResult.Cancelled("Installation cancelled.");
             step(new InstallationProgress { CurrentStep = Order[i], StepIndex = i, TotalSteps = Order.Length, Message = "" });
-            line($"at {Order[i]}");
+            line(SdkLogLevel.Info, $"at {Order[i]}");
+            if (Line is not null) line(SdkLogLevel.Info, Line);
             try
             {
                 if (At is not null) await At(Order[i], root, ct);

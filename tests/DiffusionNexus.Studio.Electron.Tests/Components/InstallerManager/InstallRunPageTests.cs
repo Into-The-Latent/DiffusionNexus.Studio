@@ -126,6 +126,21 @@ public class InstallRunPageTests : InstallerManagerContext
     }
 
     [Fact]
+    public void ARunOfStudiosOwn_ShowsItsEndAtOnce()
+    {
+        History.Runs.Add(Run("a", InstallRunStatus.Running, Studio));
+        History.Logs["a"] = Lines(1);
+        var cut = Page("a");
+
+        History.Runs[0] = Run("a", app: Studio);
+        History.Logs["a"] = Lines(2);
+        Own.RaiseChanged();
+
+        cut.WaitForAssertion(() => cut.Find("h1").TextContent.Should().Be("Completed"), PatientWaits.Guard);
+        cut.Find(".im-log").TextContent.Should().EndWith("line 2");
+    }
+
+    [Fact]
     public async Task ARunThatWasUnderWay_IsReadAgainWhenTheUserComesBack()
     {
         History.Runs.Add(Run("a", InstallRunStatus.Running));
