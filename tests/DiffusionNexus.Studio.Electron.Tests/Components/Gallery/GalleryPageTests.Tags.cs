@@ -241,6 +241,8 @@ public partial class GalleryPageTests
 
         await Type(cut, search);
 
+        // The search's own note first: the tiles and the filter line may be the same before the search as after it (#128).
+        if (search.Length > 0) Eventually(cut, () => Note(cut, ".search-note").Should().Contain($"{shown} of {shown + Session.View!.Filtered.BySearch} "));
         Eventually(cut, () => cut.FindAll(".sgrid-tile").Should().HaveCount(shown));
         Eventually(cut, () => Note(cut, ".ga-filtered").Should().Be(filters + " Show all"));
         Note(cut, ".sbar-all").Should().Be($"Select all {shown}");
@@ -250,7 +252,6 @@ public partial class GalleryPageTests
         NumbersIn(filters).Skip(1).Sum().Should().Be(NumbersIn(filters).First());
         TagRows(cut).Take(tags.Length).Should().Equal(tags.Select(t => $"* {t} {shown}"));
         Note(cut, ".ga-tags-what").Should().EndWith($" in the {(shown == 1 ? "1 picture" : $"{shown} pictures")} shown");
-        if (search.Length > 0) Note(cut, ".search-note").Should().Contain($"{shown} of {shown + Session.View!.Filtered.BySearch} ");
         if (mode == ContentMode.Sfw) cut.Markup.Should().NotContain("nude").And.NotContain("night").And.NotContain("bare");
     }
 

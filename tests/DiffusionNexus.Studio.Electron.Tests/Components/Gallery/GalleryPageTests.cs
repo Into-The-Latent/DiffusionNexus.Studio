@@ -2941,6 +2941,9 @@ public partial class GalleryPageTests : BunitContext
             draws.Should().Be(0, "the same answer draws nothing");
         }
 
+        // A read of the looks above may still be under way, and its answer counts for whoever asks meanwhile. The next look after it reads again.
+        await Session.LoadGenerationAsync((GalleryItem)Docked.Session!.Current!, () => false);
+
         await Refreshed(cut);
         Eventually(viewer, () => Prompt(viewer).Should().Be("a red fox"));
     }

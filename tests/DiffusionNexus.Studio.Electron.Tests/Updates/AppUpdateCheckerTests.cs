@@ -232,14 +232,14 @@ public class AppUpdateCheckerTests : IDisposable
         var checker = Create();
 
         var preview = checker.CheckAsync();
-        SpinWait.SpinUntil(() => _shell.Calls.Contains("check"), 5000).Should().BeTrue();
+        SpinWait.SpinUntil(() => _shell.Calls.Contains("check"), PatientWaits.Guard).Should().BeTrue();
         _channels.Channel = UpdateChannel.Stable;
         var stable = checker.CheckAsync();
         _shell.Calls.Count(c => c == "check").Should().Be(1, "the Stable check waits its turn");
 
         _shell.CheckGate = null;
         _log.MarkAvailable("3.1.0");
-        await Task.WhenAll(preview, stable).WaitAsync(TimeSpan.FromSeconds(5));
+        await Task.WhenAll(preview, stable).WaitAsync(PatientWaits.Guard);
 
         _shell.Calls.Should().Equal([
             "autoInstallOnAppQuit=False", "allowPrerelease=True", $"configPath={PinnedPath}", "check",
@@ -258,16 +258,16 @@ public class AppUpdateCheckerTests : IDisposable
         var checker = Create();
 
         var first = checker.CheckAsync();
-        SpinWait.SpinUntil(() => _shell.Calls.Contains("check"), 5000).Should().BeTrue();
+        SpinWait.SpinUntil(() => _shell.Calls.Contains("check"), PatientWaits.Guard).Should().BeTrue();
         first.IsCompleted.Should().BeFalse("nothing has answered yet");
 
         _log.MarkFailed("HttpError: 404");
 
-        (await Task.WhenAny(first, Task.Delay(5000))).Should().BeSameAs(first);
+        (await Task.WhenAny(first, Task.Delay(PatientWaits.Guard))).Should().BeSameAs(first);
 
         _shell.CheckGate = null;
         var second = checker.CheckAsync();
-        (await Task.WhenAny(second, Task.Delay(5000))).Should().BeSameAs(second, "the failed check gave its turn back");
+        (await Task.WhenAny(second, Task.Delay(PatientWaits.Guard))).Should().BeSameAs(second, "the failed check gave its turn back");
         _shell.Calls.Count(c => c == "check").Should().Be(2);
     }
 
@@ -294,14 +294,14 @@ public class AppUpdateCheckerTests : IDisposable
     public async Task An_answer_in_the_updaters_events_stays_on_the_page_when_the_limit_passes(string answer)
     {
         _shell.CheckGate = new TaskCompletionSource();
-        var checker = new AppUpdateChecker(_channels, _shell, _log, _feed, PinnedPath, answerLimit: TimeSpan.FromSeconds(1));
+        var limit = TimeSpan.FromMilliseconds(50);
+        var checker = new AppUpdateChecker(_channels, _shell, _log, _feed, PinnedPath, answerLimit: limit);
 
-        var check = checker.CheckAsync();
-        SpinWait.SpinUntil(() => _shell.Calls.Contains("check"), 5000).Should().BeTrue();
-        if (answer == "found") _log.MarkAvailable("3.0.12"); else _log.MarkUpToDate();
+        // Answered before the limit begins to run: a thread that stands still for a moment cannot turn the two round.
+        _shell.Events = () => { if (answer == "found") _log.MarkAvailable("3.0.12"); else _log.MarkUpToDate(); };
 
-        await check.WaitAsync(PatientWaits.Guard);
-        await Task.Delay(1200);
+        await checker.CheckAsync().WaitAsync(PatientWaits.Guard);
+        await Task.Delay(4 * limit);
         _log.Status.Should().Be(answer == "found" ? AppUpdateStatus.Downloading : AppUpdateStatus.UpToDate);
     }
 
@@ -313,7 +313,7 @@ public class AppUpdateCheckerTests : IDisposable
         _shell.CheckGate = new TaskCompletionSource();
         var checker = new AppUpdateChecker(_channels, _shell, _log, _feed, PinnedPath, answerLimit: TimeSpan.FromMilliseconds(50));
 
-        await checker.CheckAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        await checker.CheckAsync().WaitAsync(PatientWaits.Guard);
 
         _log.Status.Should().Be(AppUpdateStatus.Downloading);
         _log.Lines.Should().Contain(l => l.Contains("did not answer"));
@@ -326,12 +326,12 @@ public class AppUpdateCheckerTests : IDisposable
     {
         _shell.CheckGate = new TaskCompletionSource();
         var check = Create().CheckAsync();
-        SpinWait.SpinUntil(() => _shell.Calls.Contains("check"), 5000).Should().BeTrue();
+        SpinWait.SpinUntil(() => _shell.Calls.Contains("check"), PatientWaits.Guard).Should().BeTrue();
         _log.Changed += () => throw new InvalidOperationException("dead circuit");
 
         _log.Invoking(l => l.MarkFailed("offline")).Should().Throw<InvalidOperationException>();
 
-        (await Task.WhenAny(check, Task.Delay(5000))).Should().BeSameAs(check);
+        (await Task.WhenAny(check, Task.Delay(PatientWaits.Guard))).Should().BeSameAs(check);
     }
 
     [Fact]
@@ -342,7 +342,7 @@ public class AppUpdateCheckerTests : IDisposable
 
         var check = checker.CheckAsync();
 
-        (await Task.WhenAny(check, Task.Delay(5000))).Should().BeSameAs(check);
+        (await Task.WhenAny(check, Task.Delay(PatientWaits.Guard))).Should().BeSameAs(check);
         _log.Status.Should().Be(AppUpdateStatus.Failed);
         _log.Error.Should().Contain("did not answer");
     }
@@ -354,12 +354,12 @@ public class AppUpdateCheckerTests : IDisposable
         _shell.CheckGate = new TaskCompletionSource();
 
         var check = Create().CheckAsync();
-        SpinWait.SpinUntil(() => _shell.Calls.Contains("check"), 5000).Should().BeTrue();
+        SpinWait.SpinUntil(() => _shell.Calls.Contains("check"), PatientWaits.Guard).Should().BeTrue();
 
         (await Task.WhenAny(check, Task.Delay(200))).Should().NotBeSameAs(check, "this check has not been answered");
 
         _shell.CheckGate.SetResult();
-        (await Task.WhenAny(check, Task.Delay(5000))).Should().BeSameAs(check);
+        (await Task.WhenAny(check, Task.Delay(PatientWaits.Guard))).Should().BeSameAs(check);
     }
 
     [Fact]
@@ -368,12 +368,12 @@ public class AppUpdateCheckerTests : IDisposable
         _shell.CheckGate = new TaskCompletionSource();
 
         var check = Create().CheckAsync();
-        SpinWait.SpinUntil(() => _shell.Calls.Contains("check"), 5000).Should().BeTrue();
+        SpinWait.SpinUntil(() => _shell.Calls.Contains("check"), PatientWaits.Guard).Should().BeTrue();
 
         (await Task.WhenAny(check, Task.Delay(200))).Should().NotBeSameAs(check);
 
         _shell.CheckGate.SetResult();
-        (await Task.WhenAny(check, Task.Delay(5000))).Should().BeSameAs(check);
+        (await Task.WhenAny(check, Task.Delay(PatientWaits.Guard))).Should().BeSameAs(check);
         _log.Status.Should().NotBe(AppUpdateStatus.Failed);
     }
 
@@ -632,7 +632,7 @@ public class AppUpdateCheckerTests : IDisposable
         var preview = checker.CheckAsync();
 
         // Awaited, not asserted at once: the shipped config is read from disk before the feed is.
-        await _feed.ReadStarted.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await _feed.ReadStarted.Task.WaitAsync(PatientWaits.Guard);
 
         _channels.Channel = UpdateChannel.Stable;
         var stable = checker.CheckAsync();

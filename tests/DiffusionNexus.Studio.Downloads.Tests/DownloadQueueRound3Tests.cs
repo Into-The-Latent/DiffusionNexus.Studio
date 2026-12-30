@@ -343,8 +343,9 @@ public sealed partial class DownloadQueueTests
 
         // Saves work again: the list on the disk has b alone.
         _beforeSave = null;
-        await ListSaysAfterTries(clock, "\"key\": \"b\"");
-        (await SettledListAsync()).Should().NotContain("\"key\": \"a\"");
+        // Both at once: the save that was held above went through and has b beside a, so "b is there" is true before any retry.
+        // The retry sets its timer on a thread of its own, and a clock that moves before that wakes nobody.
+        await AfterTries(clock, () => ListText() is var list && list.Contains("\"key\": \"b\"") && !list.Contains("\"key\": \"a\""), "the list on the disk to have b alone");
     }
 
     // ---------- Fix 2: a removal always runs to its end ----------
@@ -366,7 +367,7 @@ public sealed partial class DownloadQueueTests
         (await _transport.FetchNumberAsync(2)).Request.DestinationPath.Should().EndWith("b.safetensors");
 
         var again = queue.AddAsync([Request("a", "a.safetensors")]);
-        (await again.WaitAsync(TimeSpan.FromSeconds(5))).Single().Id.Should().NotBe(jobs[0].Id);
+        (await again.WaitAsync(Wait.Limit)).Single().Id.Should().NotBe(jobs[0].Id);
         await NothingRunsUnseenAsync(queue, _transport);
     }
 
@@ -379,7 +380,7 @@ public sealed partial class DownloadQueueTests
 
         var add = queue.AddAsync([Request()], soon.Token);
 
-        (await Task.WhenAny(add, Task.Delay(TimeSpan.FromSeconds(5)))).Should().BeSameAs(add, "the add's own token ends its wait");
+        (await Task.WhenAny(add, Task.Delay(Wait.Limit))).Should().BeSameAs(add, "the add's own token ends its wait");
         await FluentActions.Awaiting(() => add).Should().ThrowAsync<OperationCanceledException>();
         release.SetResult();
         await removal;
@@ -646,7 +647,7 @@ public sealed partial class DownloadQueueTests
                 return queue.Current;
             });
 
-            (await Task.WhenAny(page, Task.Delay(TimeSpan.FromSeconds(2)))).Should().BeSameAs(page, "the list and the buttons never wait for a disk");
+            (await Task.WhenAny(page, Task.Delay(Wait.Limit))).Should().BeSameAs(page, "the list and the buttons never wait for a disk");
         }
         finally
         {

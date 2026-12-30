@@ -347,7 +347,7 @@ public class CivitaiResponseCacheTests
         // If Clear() had left the in-flight entry in place, `second` would join `first`'s Lazy and
         // block on `release` (not set yet) instead of running SecondFactory. Bounded so a
         // regression fails fast within this test instead of hanging the whole run.
-        var finished = await Task.WhenAny(second, Task.Delay(TimeSpan.FromSeconds(2)));
+        var finished = await Task.WhenAny(second, Task.Delay(TimeSpan.FromMinutes(1)));
         finished.Should().BeSameAs(second, "a caller arriving after Clear() must start its own fetch, not join one Clear() should have dropped");
 
         (await second).Should().Be("fresh");

@@ -1534,7 +1534,7 @@ public sealed partial class GallerySessionTests : IDisposable
         var delete = _session.DeleteAsync([fox], null, stop.Token);
         stop.Cancel();
 
-        (await delete.WaitAsync(TimeSpan.FromSeconds(5))).Should().BeEmpty();
+        (await delete.WaitAsync(PatientWaits.Guard)).Should().BeEmpty();
         gate.SetResult();
         (await mark).Should().BeNull();
         (_bin.Asked.Count, _session.IsInRecycleBin(fox)).Should().Be((0, false));
@@ -1809,7 +1809,7 @@ public sealed partial class GallerySessionTests : IDisposable
 
         var refresh = Task.Run(() => { _ = _session.RefreshAsync(); });
 
-        (await Task.WhenAny(refresh, Task.Delay(TimeSpan.FromSeconds(3)))).Should().BeSameAs(refresh);
+        (await Task.WhenAny(refresh, Task.Delay(PatientWaits.Guard))).Should().BeSameAs(refresh);
         hold.Set();
         await search;
     }
@@ -1831,7 +1831,7 @@ public sealed partial class GallerySessionTests : IDisposable
         await Task.Delay(100); // it holds the lock by then
 
         var refresh = Task.Run(() => { _ = _session.RefreshAsync(); });
-        var first = await Task.WhenAny(refresh, Task.Delay(TimeSpan.FromSeconds(3)));
+        var first = await Task.WhenAny(refresh, Task.Delay(PatientWaits.Guard));
         hold.Set();
         await search;
 

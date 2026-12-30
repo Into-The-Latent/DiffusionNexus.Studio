@@ -471,7 +471,7 @@ public class WindowedGridTests : BunitContext
 
         await cut.InvokeAsync(() => preparing.Calls[0].Done.SetException(new InvalidOperationException("No size.")));
 
-        (await Renderer.UnhandledException.WaitAsync(TimeSpan.FromSeconds(5))).Message.Should().Be("No size.");
+        (await Renderer.UnhandledException.WaitAsync(PatientWaits.Guard)).Message.Should().Be("No size.");
         cut.FindAll(".sgrid-tile").Should().HaveCount(240);
     }
 

@@ -142,7 +142,7 @@ public sealed class TimedReadsTests
         {
             var other = new Thread(() => timed.Run(() => Answer, Long, NeverLate)) { IsBackground = true };
             other.Start();
-            isAnswered = other.Join(TimeSpan.FromSeconds(5));
+            isAnswered = other.Join(Long / 2);
         });
 
         end.Set();

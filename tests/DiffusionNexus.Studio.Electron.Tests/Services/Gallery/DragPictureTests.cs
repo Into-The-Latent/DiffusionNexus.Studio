@@ -124,7 +124,7 @@ public sealed class DragPictureTests : IDisposable
         making.IsCompleted.Should().BeFalse("there is a moment left");
         _clock.Advance(TimeSpan.FromMilliseconds(1));
 
-        Magenta(await making.WaitAsync(TimeSpan.FromSeconds(5))).Should().Be(0);
+        Magenta(await making.WaitAsync(PatientWaits.Guard)).Should().Be(0);
         late.SetResult(preview);
     }
 

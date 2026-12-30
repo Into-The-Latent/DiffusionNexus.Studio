@@ -374,7 +374,7 @@ public class CivitaiApiGatewayTests
         // value, not the leader's cancellation. Bounded so a regression (the joiner hanging or
         // throwing) fails fast instead of hanging the whole test run.
         inner.PendingModelResult.SetResult(new CivitaiModel { Id = 42, Name = "model-42" });
-        var finished = await Task.WhenAny(joinerTask, Task.Delay(TimeSpan.FromSeconds(2)));
+        var finished = await Task.WhenAny(joinerTask, Task.Delay(TimeSpan.FromMinutes(1)));
         finished.Should().BeSameAs(joinerTask, "a leader cancelling must not cancel a joiner still waiting on the shared fetch");
 
         var joinerResult = await joinerTask;

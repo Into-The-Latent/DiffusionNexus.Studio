@@ -250,7 +250,7 @@ public sealed partial class DownloadQueueTests
         release.SetResult();
 
         var both = Task.WhenAll(first, second);
-        (await Task.WhenAny(both, Task.Delay(TimeSpan.FromSeconds(5)))).Should().BeSameAs(both, "both callers get their answer");
+        (await Task.WhenAny(both, Task.Delay(Wait.Limit))).Should().BeSameAs(both, "both callers get their answer");
         queue.Current.Jobs.Should().BeEmpty("the second removal took it");
     }
 }

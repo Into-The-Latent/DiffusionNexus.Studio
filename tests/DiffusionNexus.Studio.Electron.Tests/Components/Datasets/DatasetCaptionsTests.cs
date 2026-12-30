@@ -188,7 +188,9 @@ public class DatasetCaptionsTests : DatasetPagesContext
         Do(cut, () => Row(cut, "b.png").QuerySelector(".cap-undo")!.Click());
         cut.WaitForAssertion(() => OnDisk("b.png").Should().BeEmpty());
         Row(cut, "b.png").QuerySelector(".cap-undo")!.HasAttribute("disabled").Should().BeTrue("it was one step");
-        Note(cut, "b.png").Should().BeNull("it is not the new text any more");
+
+        // The page is drawn again a moment after the file is written.
+        cut.WaitForAssertion(() => Note(cut, "b.png").Should().BeNull("it is not the new text any more"));
     }
 
     // The user's own text that could not be saved stays on the screen, whatever the engine wrote into the file.
