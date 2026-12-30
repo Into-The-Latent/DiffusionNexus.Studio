@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using DiffusionNexus.Studio.Core.Datasets.Checking;
 using DiffusionNexus.Studio.Core.Files;
 using DiffusionNexus.Studio.Core.Selection;
 
@@ -491,6 +492,7 @@ public sealed class DatasetEditor(DatasetReader reader, IRecycleBin bin)
 
         ct.ThrowIfCancellationRequested();
         DatasetRatings.Set(target, ratings);
+        CheckFile.TakeAlong(source.Folder, target);
     }
 
     // An old dataset keeps its pictures directly in its folder. With a second version they need a folder of their own.
@@ -501,6 +503,7 @@ public sealed class DatasetEditor(DatasetReader reader, IRecycleBin bin)
         var files = folder.EnumerateFiles()
             .Where(f => DatasetFiles.IsImage(f.Name) || DatasetFiles.IsVideo(f.Name) || DatasetFiles.IsCaption(f.Name)
                         || string.Equals(f.Name, DatasetRatings.FileName, StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(f.Name, CheckFile.FileName, StringComparison.OrdinalIgnoreCase)
                         || string.Equals(f.Extension, DatasetRatings.OldExtension, StringComparison.OrdinalIgnoreCase))
             .Select(f => f.Name);
         var folders = folder.EnumerateDirectories().Select(d => d.Name).Where(n => VersionSubfolders.Contains(n, StringComparer.OrdinalIgnoreCase));
