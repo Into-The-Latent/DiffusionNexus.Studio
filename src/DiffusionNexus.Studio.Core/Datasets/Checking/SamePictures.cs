@@ -2,7 +2,7 @@ using System.Numerics;
 
 namespace DiffusionNexus.Studio.Core.Datasets.Checking;
 
-/// <summary>What of a picture is compared with the others of its set.</summary>
+/// <summary>What of a picture is compared with the others of its set. Holds about 150 KB: made for the comparing, and not kept.</summary>
 /// <param name="Content">The hash of the file.</param>
 /// <param name="Hash">Of the picture (<see cref="PictureMath.Hash"/>).</param>
 /// <param name="MirrorHash">Of its mirror image.</param>

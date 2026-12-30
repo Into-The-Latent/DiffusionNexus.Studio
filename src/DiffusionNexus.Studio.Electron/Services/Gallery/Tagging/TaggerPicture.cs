@@ -1,5 +1,6 @@
 using DiffusionNexus.Studio.Core.Gallery;
 using DiffusionNexus.Studio.Electron.Services.Datasets;
+using DiffusionNexus.Studio.Electron.Services.Imaging;
 using SkiaSharp;
 
 namespace DiffusionNexus.Studio.Electron.Services.Gallery.Tagging;
@@ -14,10 +15,6 @@ namespace DiffusionNexus.Studio.Electron.Services.Gallery.Tagging;
 /// </remarks>
 internal static class TaggerPicture
 {
-    // As the old app: a cubic filter reads only 4 × 4 pixels, so what is much larger is halved with an exact average before.
-    private static readonly SKSamplingOptions Halving = new(SKFilterMode.Linear);
-    private static readonly SKSamplingOptions Final = new(SKCubicResampler.CatmullRom);
-
     /// <summary>Fills <paramref name="numbers"/> with <paramref name="size"/> × <paramref name="size"/> × 3 numbers, row by row.</summary>
     /// <exception cref="InvalidDataException">The file is no picture, or a damaged one.</exception>
     public static void Read(string path, int size, Span<float> numbers)
@@ -44,7 +41,7 @@ internal static class TaggerPicture
 
         // The size it is made to is that of the pixels as they lie; turning them swaps the sides of both.
         var place = TaggerSquare.Of(decoded.Width, decoded.Height, size);
-        using var small = Resize(decoded, place.Width, place.Height);
+        using var small = SkiaScaling.Resize(decoded, place.Width, place.Height);
         using var turned = DatasetPreviews.Upright(small, origin);
         var picture = turned ?? small;
 
@@ -92,32 +89,4 @@ internal static class TaggerPicture
 
         return codec.Info.Size;
     }
-
-    private static SKBitmap Resize(SKBitmap source, int width, int height)
-    {
-        var current = source;
-        try
-        {
-            while (current.Width >= width * 2 || current.Height >= height * 2)
-            {
-                var half = To(
-                    current,
-                    current.Width >= width * 2 ? current.Width / 2 : current.Width,
-                    current.Height >= height * 2 ? current.Height / 2 : current.Height,
-                    Halving);
-                if (!ReferenceEquals(current, source)) current.Dispose();
-                current = half;
-            }
-
-            return To(current, width, height, Final);
-        }
-        finally
-        {
-            if (!ReferenceEquals(current, source)) current.Dispose();
-        }
-    }
-
-    private static SKBitmap To(SKBitmap bitmap, int width, int height, SKSamplingOptions sampling) =>
-        bitmap.Resize(bitmap.Info.WithSize(width, height), sampling)
-        ?? throw new InvalidDataException("The picture could not be made small.");
 }
