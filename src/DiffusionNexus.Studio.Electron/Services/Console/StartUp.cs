@@ -6,7 +6,8 @@ namespace DiffusionNexus.Studio.Electron.Services.Console;
 public static class StartUp
 {
     /// <summary>
-    /// Begins the log: the file, the errors nobody catches, and the first line. Called by <c>Program.cs</c> before the library is opened.
+    /// Begins the log: the file, the errors nobody catches, the Installer SDK's own lines, and the first line. Called by <c>Program.cs</c> before the library
+    /// is opened and before anything of the SDK is used (<see cref="SdkLog.Open"/> says why).
     /// </summary>
     /// <param name="dataFolder">Where Studio keeps its files: a detail.</param>
     /// <param name="arguments">The process's: one of them is a secret.</param>
@@ -17,6 +18,7 @@ public static class StartUp
         services.GetRequiredService<LogSecrets>().RegisterFrom(arguments);
         services.GetRequiredService<LogFile>().Start(AppVersion.Display);
         services.GetRequiredService<UncaughtErrors>().Listen();
+        services.GetRequiredService<SdkLog>().Listen();
         LoggerOf(services).Info($"DiffusionNexus Studio {AppVersion.Display} is starting", $"Data folder: {dataFolder}");
     }
 

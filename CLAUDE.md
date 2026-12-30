@@ -387,6 +387,12 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
   - A day goes on in `_2`, `_3`, … at 20 MB. At the start, files older than 7 days go, and the oldest beyond 200 MB.
 - **Studio's own lines go to the console alone** (the `DiffusionNexus` = None rule in `HostServiceCollectionExtensions`): .NET's default
   listeners write on the caller's thread, one of them into Windows' event log.
+- **The Installer SDK's own warnings and errors come in through `SdkLog`** (#133): the SDK writes with Serilog, into that library's one logger for the whole
+  process. The message is fixed words ("The Installer SDK reported a warning."), what the SDK said is the detail.
+  - **Nothing of the SDK may be used before `StartUp.BeginLog`:** its classes take their logger when they are first used and keep it, so one that was used
+    earlier stays silent for good, and nothing says so. Registering services is fine, resolving them is not. The Electron tests open it before all tests
+    (`OwnSdkLog`), so they would not notice.
+  - The same warning again is a Debug line: the History tab looks at every focus of the window, and the SDK warns at every look.
 - **A test of a feature's lines** uses `TestLog` (one file, linked into every test project): the line is there, `NoMessageHolds(…)` the names,
   and the name is in the detail.
 - **No test of it counts on the PC's speed** (all projects run side by side): no limit in seconds as an assertion, no sleep for a background. A
@@ -1097,6 +1103,8 @@ Installer ran on this PC, and every try to install Studio's own engine (#131). "
   - Studio's own downloads (the Downloads panel) are not in the history: the page's lead sentence therefore does not say "every".
 - The pages read again on `WindowFocus.Returned` and when a run of Studio's own begins or ends (`OwnInstallRuns`, raised by `ToldInstallHistory` around the SDK's
   history); a run's own page does so only while the run is under way.
+- **A history that cannot be read looks like an empty one** (the design's choice); the Console has the SDK's warning with the reason (`SdkLog`, "The log"). The same
+  goes for a single record that is skipped.
 - **Whether a run's folder is there** is asked by `RunFolders`, per drive and off the page's thread; the list never waits longer than `Brief` for it. "Open folder"
   asks again before it opens: Explorer opens some other folder for one that is gone.
 - **The log can be 20 MB** (`RunLogEnd`): the page shows the last 1,000 lines, "Copy log" copies as many of the last lines as the clipboard's way through Electron
