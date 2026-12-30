@@ -326,3 +326,33 @@ Then the crop: the one picture 96 px on its longer side, grey; the other at 100 
 
 **A wrong colour.** In the caption: a colour, up to two words, then hair, eyes, dress, shirt, skirt, jacket or gloves ("long red wavy hair"; "blond" is "blonde", "gray" is "grey"). Wrong when the tagger gives that colour under 0.1 and another colour of
 the same thing over 0.6.
+
+## As built
+
+### Part 1 (#139, 2026-12-31)
+
+The step "Check" with the rules that need no AI. Differences from the text above, and what was left open there:
+
+- **The findings are not stored.** `.studio-check.json` holds what was measured, the settings, what the user called fine and the history; the findings are worked out
+  from that and from the captions whenever they are shown. So an edit counts at once, also after a restart.
+- A finding that is settled keeps its row, dimmed, with "In order now", "Ignored" or "Rated Trash"; new ones are added at the end. The list is made anew by a filter, a
+  setting or another check, but not while somebody types in one of its boxes.
+- "What was checked" is only the list of what was **not** checked. Without part 2 the best verdict is "Ready, as far as it was checked".
+- Beside "Use it" for a proposed trigger word stands "There is none". A trigger word may be followed by a comma, a colon or a full stop: real sets have all of them.
+- "Write a better caption" is there when the engine is installed and has its caption model. It saves nothing; "Use it" does.
+- The colour of the set is that of the pictures that are not Trash. Rating one Trash can therefore bring up a finding that was just under the limit.
+- The side panel is not shown in this step. The Train step says the verdict and never stops anybody.
+
+Measured with the shipped code on 13 real sets (441 pictures; every third one also damaged on purpose, 150 of each kind; `CheckRealSetsTests`):
+
+| | Found | Good pictures named |
+|---|---|---|
+| Blurred by 2 px | 150 of 150 | 1 of 441 |
+| Enlarged from 512 px | 138 of 150 | (the same rule) |
+| JPEG quality 50, saved as PNG | 149 of 150 (131 Look) | 0 of 441 |
+| JPEG quality 75, saved as PNG | 140 of 150 (34 Look, 106 Note) | (the same rule) |
+| Strong orange / blue cast | 93 / 76 of 150; nearly all in sets with one light, few in sets with many | 4 of 441 |
+| Cut-off caption, mixed styles (Notes) | not measured | 5 and 3 of 441 |
+| The same picture twice | 1 of 7,830 pairs, and it was one | none |
+
+A set of 28 pictures takes under 4 seconds, 160 pictures are compared with each other in 4 (a debug build: 74).
