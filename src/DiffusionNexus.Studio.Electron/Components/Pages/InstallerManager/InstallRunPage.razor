@@ -3,6 +3,7 @@
 @using System.Globalization
 @using DiffusionNexus.Installer.SDK.Models.History
 @using DiffusionNexus.Installer.SDK.Services.History
+@using DiffusionNexus.Studio.Core.Logging
 @using DiffusionNexus.Studio.Electron.Components.Pages.LoraViewer
 @using DiffusionNexus.Studio.Electron.Services
 @using DiffusionNexus.Studio.Electron.Services.Installs
@@ -10,6 +11,7 @@
 @inject IFolderReachability Reach
 @inject WindowFocus Focus
 @inject TimeProvider Clock
+@inject ILogger<InstallRunPage> Logger
 
 @* One recorded run (#25): its facts, then log and report side by side as on the installer's install screen. The id comes from the address; the history
    answers anything that is no run of its own with "no such run". *@
@@ -99,7 +101,7 @@
 
     protected override void OnInitialized()
     {
-        _folders = new RunFolders(Reach);
+        _folders = new RunFolders(Reach, Logger);
         if (RendererInfo.IsInteractive) Focus.Returned += OnReturned;
     }
 
@@ -126,12 +128,14 @@
         var (read, id) = (++_reads, Id);
 
         // Off the page's thread: a log can be 20 MB.
+        var step = Logger.Step("Reading a run of the install history", id, Clock);
         var (entry, log) = await Task.Run(async () =>
         {
             var found = await Runs.GetAsync(id);
             var text = found is { HasLog: true } ? await Runs.ReadLogAsync(id) : null;
             return (found, text is null ? null : RunLogEnd.ToShow(text));
         });
+        step.Done(entry is null ? "not in the history" : log is null ? "no log" : LogText.Count(log.All, "line", "lines"));
 
         if (entry is not null)
         {

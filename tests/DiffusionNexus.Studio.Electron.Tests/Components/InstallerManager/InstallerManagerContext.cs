@@ -44,6 +44,7 @@ public abstract class InstallerManagerContext : BunitContext
         Services.AddSingleton(Focus);
         Services.AddSingleton<TimeProvider>(Clock);
         Services.AddSingleton<ILogger<InstallerManagerPage>>(Log.For<InstallerManagerPage>());
+        Services.AddSingleton<ILogger<InstallRunPage>>(Log.For<InstallRunPage>());
         Services.AddSingleton<ILogger<RunLogButtons>>(Log.For<RunLogButtons>());
         SetRendererInfo(new RendererInfo("Server", isInteractive: true));
     }
@@ -82,6 +83,11 @@ public abstract class InstallerManagerContext : BunitContext
 
         public int Lists;
 
+        /// <summary>Holds the next look at a run with this id; its answer is the run of the moment it was asked for.</summary>
+        public Dictionary<string, TaskCompletionSource> HeldRuns { get; } = [];
+
+        public int Gets;
+
         /// <summary>When set, it answers instead.</summary>
         public IInstallHistory? Real { get; set; }
 
@@ -98,7 +104,15 @@ public abstract class InstallerManagerContext : BunitContext
         }
 
         public Task<InstallRunEntry?> GetAsync(string id, CancellationToken cancellationToken = default) =>
-            Real?.GetAsync(id, cancellationToken) ?? Task.FromResult(Runs.FirstOrDefault(r => r.Record.Id == id));
+            Real?.GetAsync(id, cancellationToken) ?? OneAsync(id);
+
+        private async Task<InstallRunEntry?> OneAsync(string id)
+        {
+            Interlocked.Increment(ref Gets);
+            var now = Runs.FirstOrDefault(r => r.Record.Id == id);
+            if (HeldRuns.Remove(id, out var held)) await held.Task;
+            return now;
+        }
 
         public Task<string?> ReadLogAsync(string id, CancellationToken cancellationToken = default) =>
             Real?.ReadLogAsync(id, cancellationToken) ?? Task.FromResult(Logs.GetValueOrDefault(id));

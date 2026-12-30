@@ -136,6 +136,19 @@ public class DependencyInjectionTests
             (SearchKind.Gallery, null), (SearchKind.Civitai, null));
     }
 
+    // Else a test run of the app shows the user's real history, and one day writes into it (#25).
+    [Fact]
+    public void With_a_data_folder_of_its_own_Studio_has_an_install_history_of_its_own()
+    {
+        using var provider = BuildAppContainer();
+
+        provider.GetRequiredService<DiffusionNexus.Installer.SDK.Services.History.IInstallHistory>();
+
+        var folder = provider.GetRequiredService<DiffusionNexus.Installer.SDK.Services.History.InstallHistoryOptions>().Folder;
+        folder.Should().StartWith(Support.OwnDataFolder.Path);
+        Directory.Exists(folder).Should().BeFalse("resolving it makes no folder");
+    }
+
     [Fact]
     public void The_library_database_resolves_without_touching_its_file()
     {

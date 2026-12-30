@@ -243,6 +243,21 @@ public class InstallerManagerPageTests : InstallerManagerContext
     }
 
     [Fact]
+    public async Task AFolderThatAnswersAfterTheListIsThere_ChangesItsRowByItself()
+    {
+        Reach.Gate = new TaskCompletionSource();
+        Reach.Away.Add(@"Q:\ComfyUI");
+        History.Runs.Add(Run("a", folder: @"Q:\ComfyUI"));
+        var cut = Render<InstallerManagerPage>();
+        await Wait.Until(() => { Clock.Advance(InstallerManagerPage.Brief); return cut.FindAll(".im-run").Count == 1; }, "the list");
+        cut.FindAll(".im-folder").Should().BeEmpty("nothing is known yet");
+
+        Reach.Gate.SetResult();
+
+        cut.WaitForAssertion(() => cut.Find(".im-folder").TextContent.Should().Be("This folder cannot be reached right now."), PatientWaits.Guard);
+    }
+
+    [Fact]
     public async Task AFolderThatAnswersAfterThePageWasLeft_IsNotOpened()
     {
         Reach.Gate = new TaskCompletionSource();

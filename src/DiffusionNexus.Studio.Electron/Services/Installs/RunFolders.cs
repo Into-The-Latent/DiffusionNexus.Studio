@@ -1,3 +1,5 @@
+using DiffusionNexus.Studio.Core.Logging;
+
 namespace DiffusionNexus.Studio.Electron.Services.Installs;
 
 /// <summary>What is known of a run's folder.</summary>
@@ -7,7 +9,7 @@ public enum RunFolder
     Unknown,
     There,
 
-    /// <summary>Its drive or share is there, the folder is not.</summary>
+    /// <summary>Its drive or share is there, the folder is not. Also what is no full path: a run may have none.</summary>
     Gone,
 
     /// <summary>It cannot be found right now, and its drive or share does not answer either.</summary>
@@ -18,7 +20,7 @@ public enum RunFolder
 /// Whether the folders of the recorded runs are still there (#25), asked off the page's thread: one that does not answer holds up only the folders
 /// beside it on its own drive or share. A folder that is being asked is not asked again meanwhile: the page looks at every return to its window.
 /// </summary>
-public sealed class RunFolders(IFolderReachability reach)
+public sealed class RunFolders(IFolderReachability reach, ILogger log)
 {
     private readonly Lock _gate = new();
     private readonly Dictionary<string, RunFolder> _known = new(StringComparer.OrdinalIgnoreCase);
@@ -27,14 +29,18 @@ public sealed class RunFolders(IFolderReachability reach)
     /// <summary>The last answer; it stands until the next one is there.</summary>
     public RunFolder this[string folder]
     {
-        get { lock (_gate) return _known.GetValueOrDefault(folder); }
+        get
+        {
+            if (!DesktopShellRules.IsShowablePath(folder)) return RunFolder.Gone;
+            lock (_gate) return _known.GetValueOrDefault(folder);
+        }
     }
 
     /// <summary>Asks for each folder again. Never throws.</summary>
     /// <param name="answered">Called on any thread each time a drive or share is through.</param>
     public Task AskAsync(IEnumerable<string> folders, Action? answered = null)
     {
-        List<string> wanted = [.. folders.Distinct(StringComparer.OrdinalIgnoreCase)];
+        List<string> wanted = [.. folders.Where(DesktopShellRules.IsShowablePath).Distinct(StringComparer.OrdinalIgnoreCase)];
         List<Task> looks;
         lock (_gate)
         {
@@ -66,9 +72,10 @@ public sealed class RunFolders(IFolderReachability reach)
             if (away.Count > 0) gone = await reach.FindGoneAsync([.. away]).ConfigureAwait(false);
             isAnswered = true;
         }
-        catch (Exception)
+        catch (Exception ex)
         {
-            // It says it never throws. If it does, nothing is known, and the button asks again.
+            // It says it never throws. If it does, what was known stands, and the button asks again.
+            log.Warning("Whether the folders of the install history are there could not be asked.", string.Join('\n', folders), ex);
         }
         finally
         {

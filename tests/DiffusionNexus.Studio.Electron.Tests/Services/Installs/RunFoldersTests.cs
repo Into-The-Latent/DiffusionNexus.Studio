@@ -1,6 +1,7 @@
 using DiffusionNexus.Studio.Electron.Services;
 using DiffusionNexus.Studio.Electron.Services.Installs;
 using DiffusionNexus.Studio.Electron.Tests.Support;
+using DiffusionNexus.Studio.Tests.Support;
 using FluentAssertions;
 using Xunit;
 
@@ -9,6 +10,8 @@ namespace DiffusionNexus.Studio.Electron.Tests.Services.Installs;
 /// <summary>Whether the runs' folders are still there (#25), when a drive does not answer.</summary>
 public class RunFoldersTests
 {
+    private readonly TestLog _log = new();
+
     /// <summary>Two drives: Q: answers when the test says so, R: at once.</summary>
     private sealed class TwoDrives : IFolderReachability
     {
@@ -34,7 +37,7 @@ public class RunFoldersTests
     public async Task ADriveThatDoesNotAnswer_HoldsUpOnlyItsOwnFolders()
     {
         var drives = new TwoDrives();
-        var folders = new RunFolders(drives);
+        var folders = new RunFolders(drives, _log.For<RunFolders>());
         var answers = 0;
 
         var all = folders.AskAsync([@"Q:\there", @"R:\there", @"R:\gone", @"R:\else"], () => Interlocked.Increment(ref answers));
@@ -50,12 +53,29 @@ public class RunFoldersTests
         answers.Should().Be(2);
     }
 
+    // The SDK keeps a run without a folder as an empty text. "Cannot be reached right now" would send the user looking for a drive.
+    [Theory]
+    [InlineData("")]
+    [InlineData("ComfyUI")]
+    [InlineData("C:")]
+    [InlineData(@"\Windows")]
+    public async Task WhatIsNoFullPath_IsNoFolder_AndIsNotAsked(string folder)
+    {
+        var drives = new TwoDrives();
+        var folders = new RunFolders(drives, _log.For<RunFolders>());
+
+        await folders.AskAsync([folder]).WaitAsync(PatientWaits.Guard);
+
+        folders[folder].Should().Be(RunFolder.Gone);
+        drives.Asked.Should().BeEmpty();
+    }
+
     // Every return to the window asks: with a drive that is off, each would take one more thread for many seconds.
     [Fact]
     public async Task AFolderThatIsBeingAsked_IsNotAskedAgain()
     {
         var drives = new TwoDrives();
-        var folders = new RunFolders(drives);
+        var folders = new RunFolders(drives, _log.For<RunFolders>());
         var first = folders.AskAsync([@"Q:\there"]);
         var second = folders.AskAsync([@"Q:\there"]);
 
@@ -71,12 +91,13 @@ public class RunFoldersTests
     public async Task AnAnswerThatFails_LeavesWhatWasKnown_AndIsAskedAgain()
     {
         var drives = new TwoDrives();
-        var folders = new RunFolders(drives);
+        var folders = new RunFolders(drives, _log.For<RunFolders>());
         await folders.AskAsync([@"R:\there"]);
 
         drives.Error = new InvalidOperationException("the look failed");
         await folders.AskAsync([@"R:\there"]).WaitAsync(PatientWaits.Guard);
         folders[@"R:\there"].Should().Be(RunFolder.There);
+        _log.Line("Whether the folders of the install history are there could not be asked.").Detail.Should().Contain(@"R:\there").And.Contain("the look failed");
 
         drives.Error = null;
         await folders.AskAsync([@"R:\there"]).WaitAsync(PatientWaits.Guard);

@@ -1095,6 +1095,8 @@ Installer ran on this PC. "Installations" (start, update, repair, remove) is a p
   asks again before it opens: Explorer opens some other folder for one that is gone.
 - **The log can be 20 MB** (`RunLogEnd`): the page shows the last 1,000 lines, "Copy log" copies as many of the last lines as the clipboard's way through Electron
   takes and says when that is not all, "Open log" shows the file. `DesktopShellRules.IsOpenableText` lets only `.txt` through: Windows runs what it is given.
+- **Only one thing is opened at a time** (`ElectronDesktopShell.OpenPathAsync`): Electron.NET keeps one listener for the answer, so of two questions at once the first
+  waits for ever and the second may get its answer. The Recycle Bin has the same gate for the same reason; a new call with an answer needs one too.
 
 ## Settings: folders and keys
 

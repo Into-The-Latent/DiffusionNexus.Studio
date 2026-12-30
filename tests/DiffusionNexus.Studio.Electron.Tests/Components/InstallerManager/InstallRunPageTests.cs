@@ -81,6 +81,51 @@ public class InstallRunPageTests : InstallerManagerContext
     }
 
     [Fact]
+    public async Task ASlowerReadOfTheRunBefore_DoesNotTakeTheNewOnesPlace()
+    {
+        History.Runs.AddRange([Run("a"), Run("b", InstallRunStatus.Failed)]);
+        var slow = History.HeldRuns["a"] = new TaskCompletionSource();
+        var cut = Render<InstallRunPage>(p => p.Add(c => c.Id, "a"));
+        await Wait.Until(() => Volatile.Read(ref History.Gets) == 1, "the slow read to begin");
+
+        cut.Render(p => p.Add(c => c.Id, "b"));
+        cut.WaitForAssertion(() => cut.Find(".im-lead").TextContent.Should().StartWith("Workload b"), PatientWaits.Guard);
+        slow.SetResult();
+        await Wait.Until(() => Log.Messages.Count(m => m.StartsWith("Reading a run of the install history: done", StringComparison.Ordinal)) == 2, "the slow read to end");
+        await cut.InvokeAsync(() => { });
+
+        cut.Find(".im-lead").TextContent.Should().StartWith("Workload b");
+    }
+
+    // A network drive that is off answers after many seconds.
+    [Fact]
+    public async Task ADriveThatDoesNotAnswer_DoesNotHoldUpTheRun()
+    {
+        Reach.Gate = new TaskCompletionSource();
+        Reach.Away.Add(@"Q:\ComfyUI");
+        History.Runs.Add(Run("a", folder: @"Q:\ComfyUI"));
+        var cut = Render<InstallRunPage>(p => p.Add(c => c.Id, "a"));
+
+        await Wait.Until(() => { Clock.Advance(InstallerManagerPage.Brief); return cut.FindAll(".im-facts").Count == 1; }, "the run");
+        cut.Find(".im-facts").TextContent.Should().NotContain("cannot be reached");
+
+        Reach.Gate.SetResult();
+        cut.WaitForAssertion(() => cut.Find(".im-facts").TextContent.Should().Contain("This folder cannot be reached right now."), PatientWaits.Guard);
+    }
+
+    [Fact]
+    public async Task ARunThatIsOver_IsNotReadAgain()
+    {
+        History.Runs.Add(Run("a"));
+        var cut = Page("a");
+
+        await cut.InvokeAsync(Focus.RaiseReturned);
+        await cut.InvokeAsync(() => { });
+
+        History.Gets.Should().Be(1);
+    }
+
+    [Fact]
     public async Task ARunThatWasUnderWay_IsReadAgainWhenTheUserComesBack()
     {
         History.Runs.Add(Run("a", InstallRunStatus.Running));
@@ -156,6 +201,19 @@ public class InstallRunPageTests : InstallerManagerContext
 
         Clipboard.Copied.Should().ContainSingle().Which.Should().EndWith("x").And.Contain("1000 x").And.NotContain("0001 x");
         cut.Find(".im-said").TextContent.Should().MatchRegex(@"^The last 4\d\d of 1,000 lines copied: more do not fit on the clipboard\.$");
+    }
+
+    [Fact]
+    public async Task ALineThatIsTooLongAlone_IsNotCopied_AndSaysWhereToSeeIt()
+    {
+        History.Runs.Add(Run("a"));
+        History.Logs["a"] = new string('x', 950_000);
+        var cut = Page("a");
+
+        await cut.InvokeAsync(() => cut.Find(".im-copy-log").ClickAsync(new()));
+
+        Clipboard.Copied.Should().BeEmpty();
+        cut.Find(".im-said").TextContent.Should().Be("The log does not fit on the clipboard. Open log shows it.");
     }
 
     [Fact]

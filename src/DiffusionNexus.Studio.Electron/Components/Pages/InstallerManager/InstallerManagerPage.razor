@@ -111,7 +111,7 @@
 
     protected override async Task OnInitializedAsync()
     {
-        _folders = new RunFolders(Reach);
+        _folders = new RunFolders(Reach, Logger);
         if (!RendererInfo.IsInteractive) return;
 
         // The installer may have run something meanwhile.
