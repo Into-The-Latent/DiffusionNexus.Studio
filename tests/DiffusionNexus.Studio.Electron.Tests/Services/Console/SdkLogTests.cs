@@ -17,7 +17,7 @@ public sealed class SdkLogTests : IDisposable
 
     public SdkLogTests()
     {
-        _root = SdkLog.LoggerInto(new SdkLog(_log));
+        _root = SdkLog.LoggerInto(new SdkLog(_log, _log.Log));
         _sdk = _root.ForContext(Constants.SourceContextPropertyName, "DiffusionNexus.Installer.SDK.Catalog.FileCatalog");
     }
 
@@ -65,6 +65,32 @@ public sealed class SdkLogTests : IDisposable
         _log.Log.Warnings.Should().Be(3, "another folder and another reason are news");
         _log.Log.Lines.Where(l => l.Level == LineLevel.Debug).Select(l => l.Message).Should().Equal(
             "The Installer SDK reported the same warning again.", "The Installer SDK reported the same warning again.");
+        _log.Log.Lines.Where(l => l.Level == LineLevel.Debug).Should().OnlyContain(l => l.Detail!.Contains("denied"), "a new day's file may hold only these");
+    }
+
+    // Whoever clears the console and tries again looks for the reason.
+    [Fact]
+    public void AfterTheConsoleWasCleared_TheSameWarningIsAWarningAgain()
+    {
+        _sdk.Warning("Could not list");
+        _log.Log.Clear();
+
+        for (var i = 0; i < 2; i++) _sdk.Warning("Could not list");
+
+        _log.Log.Lines.Select(l => l.Level).Should().Equal(LineLevel.Warning, LineLevel.Debug);
+    }
+
+    [Fact]
+    public void AWarningWhoseExceptionCannotSayWhatItIs_IsStillThere()
+    {
+        _sdk.Warning(new Unprintable(), "Could not list");
+
+        _log.Log.Lines.Single().Level.Should().Be(LineLevel.Warning);
+    }
+
+    private sealed class Unprintable : Exception
+    {
+        public override string Message => throw new InvalidOperationException();
     }
 
     [Fact]
@@ -78,7 +104,7 @@ public sealed class SdkLogTests : IDisposable
     [Fact]
     public void WarningsThatAreRemembered_AreBounded()
     {
-        var sdk = new SdkLog(_log);
+        var sdk = new SdkLog(_log, _log.Log);
         using var root = SdkLog.LoggerInto(sdk);
 
         for (var i = 0; i < 1000; i++) root.Warning("Number {Number}", i);

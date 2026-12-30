@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using DiffusionNexus.Installer.SDK.Services.History;
 using DiffusionNexus.Studio.Electron.Services.Console;
 
 namespace DiffusionNexus.Studio.Electron.Tests.Support;
@@ -10,5 +11,11 @@ namespace DiffusionNexus.Studio.Electron.Tests.Support;
 internal static class OwnSdkLog
 {
     [ModuleInitializer]
-    internal static void Open() => SdkLog.Open();
+    internal static void Open()
+    {
+        SdkLog.Open();
+
+        // It takes its logger now: one test closes the log for a moment.
+        RuntimeHelpers.RunClassConstructor(typeof(FileInstallHistory).TypeHandle);
+    }
 }

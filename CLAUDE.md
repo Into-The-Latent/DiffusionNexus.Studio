@@ -392,7 +392,7 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
   - **Nothing of the SDK may be used before `StartUp.BeginLog`:** its classes take their logger when they are first used and keep it, so one that was used
     earlier stays silent for good, and nothing says so. Registering services is fine, resolving them is not. The Electron tests open it before all tests
     (`OwnSdkLog`), so they would not notice.
-  - The same warning again is a Debug line: the History tab looks at every focus of the window, and the SDK warns at every look.
+  - The same warning again is a Debug line, until the Console is cleared: the History tab looks at every focus of the window, and the SDK warns at every look.
 - **A test of a feature's lines** uses `TestLog` (one file, linked into every test project): the line is there, `NoMessageHolds(…)` the names,
   and the name is in the detail.
 - **No test of it counts on the PC's speed** (all projects run side by side): no limit in seconds as an assertion, no sleep for a background. A

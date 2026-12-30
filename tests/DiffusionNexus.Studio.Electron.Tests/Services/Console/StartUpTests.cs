@@ -33,7 +33,7 @@ public sealed class StartUpTests : IDisposable
     {
         _file = new LogFile(_log.Log, _log.Secrets, _folder, TimeProvider.System, options);
         _uncaught = new UncaughtErrors(_log.For<UncaughtErrors>(), _file, _clock);
-        _sdk = new SdkLog(_log);
+        _sdk = new SdkLog(_log, _log.Log);
         _services = new ServiceCollection()
             .AddSingleton<ILoggerFactory>(_log).AddSingleton(_log.Secrets).AddSingleton(_file).AddSingleton(_uncaught).AddSingleton(_sdk).AddSingleton(TimeProvider.System)
             .BuildServiceProvider();
@@ -70,6 +70,25 @@ public sealed class StartUpTests : IDisposable
         _log.NoMessageHolds("somebody");
         _log.Line("Refused").Detail.Should().Be("by ***", "Electron's token is on the command line");
         Written().Should().StartWith("===== DiffusionNexus Studio " + AppVersion.Display).And.Contain("is starting");
+    }
+
+    // The other tests find it open already (OwnSdkLog); the app does not.
+    [Fact]
+    public void BeginLog_SetsTheLogTheSdkWritesInto()
+    {
+        Serilog.Log.Logger = Serilog.Core.Logger.None;
+        try
+        {
+            StartUp.BeginLog(_services, @"X:\data", []);
+            Serilog.Log.Logger.Should().NotBeSameAs(Serilog.Core.Logger.None);
+
+            Serilog.Log.Warning("Said by the SDK");
+            _log.Log.Lines.Should().ContainSingle(l => l.Detail == "Said by the SDK").Which.Source.Should().Be("SDK");
+        }
+        finally
+        {
+            SdkLog.Open();
+        }
     }
 
     // #133: the History tab then says "Nothing has been run yet.", and only the log can say why. In this class, because the SDK has one log for the whole process
