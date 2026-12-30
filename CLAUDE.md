@@ -111,7 +111,8 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
   focus, the window's focus coming back, and the last text box when the window closes. Ctrl K focuses the box in the script itself: through C#, a key typed during the round trip is lost.
   - The one allowed inline handler is the `onerror` class swap on a picture (`LoraTile`, `LoraPictureStrip`,
     `DatasetThumb`, `CivitaiCard`, and the download dialog's `ModelHead`, #63), which shows "No preview" when it fails to load. A Blazor handler would
-    cost one event handler per tile and a round trip per failed picture. No other inline script.
+    cost one event handler per tile and a round trip per failed picture. No other inline script. A video has the Blazor handler
+    all the same (#93): it is how the page hears that the preview has to be made.
 - **The sidebar's collapsed state** is in the settings file. The store saves one field at a time
   (`SaveChannelAsync`, `SaveSidebarCollapsedAsync`), each writing only its own key under one lock, so
   the channel and the sidebar state never overwrite each other, not even a channel value this build
@@ -624,6 +625,19 @@ same format**: both apps work on them side by side. There is no database and no 
   Whether a picture has a caption is decided by `DatasetCaptions.HasText` alone (a file with only blanks is none).
 - **Pictures** (`/datasets-media/{key}`): `DatasetMediaKeys` gives out a key per file, size and time; a request never names a path.
   Tiles show a 480 px WebP from `cache\datasets` (`DatasetPreviews`, SkiaSharp), made on first use.
+  - **A video's preview** (#93) is the old app's picture (`.thumbnails`) when there is one, else the one Windows makes of it
+    (`IVideoPictures`, `WindowsVideoPictures`), kept like every other. No FFmpeg: no library, no licence question. Only when Windows has none
+    (FLV and ProRes on a plain Windows 11, a broken file, a missing codec) does the tile show the video itself, or its type when the window cannot play it.
+    - **Windows is told to keep nothing** (`WTS_EXTRACTDONOTCACHE`): it would put a `Thumbs.db` into a network folder, and Studio writes nothing
+      into the folders it shows. So never the simpler `IShellItemImageFactory`, which has no such switch.
+    - **No request of the window's waits for a video** (review round 1): it has six at a time for all its pictures, and slow videos kept every one of them
+      waiting. The endpoint gives only what is there (`GetAtOnceAsync`). When that load fails, `DatasetThumb` has the preview made (`GetAsync`) and
+      loads again; lazy loading still says which tiles are near enough. Meanwhile the box is dark, with its "▶ video".
+    - **The queue is `VideoReads`:** three at a time, one read per video, and none for a tile that is gone (its token). Windows cannot be stopped: a read of
+      more than 20 s gives its turn to the next and what it brings is kept for a later look; when three such reads are alive no new one is started.
+    - Windows is asked twice before it counts as "has none": while Explorer makes thumbnails too, it now and then refuses a good video.
+    - **Nothing in it may throw, for the old app's picture either** (review round 2): a tile asks from its event handler, and what is thrown there ends the window.
+    - The proportions of such a tile stay 16:9 in the Gallery: only an old preview picture beside the video says more (`GalleryItem.ReadSize`).
   - **An address is for the file as it was listed, and for no other** (review round 1 of #89): when the size or the time on the disk is
     another one, it answers "not found", the small picture too, and no preview is made (`DatasetMediaKeys.IsAsListed`). The page knows
     something of the file it listed, for one that it is safe, and that is not true of the new one. A tile that was not drawn yet says
@@ -942,7 +956,7 @@ index file, and reading writes nothing into them.
   - **Never press Ctrl+C in the Gallery in a headless check.** `ElectronDetection.IsActive` is true of every build for Electron, also when Electron does
     not run: the page then gets the Electron classes, not the `Null…` ones. Their calls end nowhere, because nobody is at the other end, but
     Windows' clipboard needs no Electron. `ElectronClipboard` therefore asks for a window of Studio's first (`ElectronDetection.HasWindow`). **Any new call that goes to Windows
-    itself needs the same guard.**
+    itself needs the same guard.** `WindowsVideoPictures` (#93) has none on purpose: it only reads a file and touches nothing of the user's.
 - **Dragging files out** (#81, plan `docs/superpowers/plans/2026-12-23-gallery-drag-out.md`): a tile dragged out of the grid (every layout) hands the file
   itself to Explorer, ComfyUI or any program that takes files. `GalleryPage.DragOutAsync` works out the files, `DragPicture` makes the picture beside
   the mouse, `IFileDrag` asks Electron. Nothing in the gallery changes by it.

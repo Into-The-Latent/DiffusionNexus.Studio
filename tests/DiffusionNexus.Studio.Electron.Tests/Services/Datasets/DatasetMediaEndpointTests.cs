@@ -17,6 +17,8 @@ public sealed class DatasetMediaEndpointTests : IAsyncLifetime
 {
     private readonly DatasetFixture _fixture = new();
     private readonly DatasetMediaKeys _keys = new();
+    private readonly FakeVideoPictures _windows = new();
+    private DatasetPreviews _previews = null!;
     private WebApplication _app = null!;
     private HttpClient _http = null!;
 
@@ -26,7 +28,7 @@ public sealed class DatasetMediaEndpointTests : IAsyncLifetime
         builder.Logging.ClearProviders();
         builder.WebHost.UseUrls("http://127.0.0.1:0");
         builder.Services.AddSingleton(_keys);
-        builder.Services.AddSingleton(new DatasetPreviews(_fixture.Previews));
+        builder.Services.AddSingleton(_previews = new DatasetPreviews(_fixture.Previews, videos: _windows));
         _app = builder.Build();
         DatasetMediaEndpoint.Map(_app);
         await _app.StartAsync();
@@ -178,6 +180,25 @@ public sealed class DatasetMediaEndpointTests : IAsyncLifetime
         part.Content.Headers.ContentType!.MediaType.Should().Be("video/mp4");
         (await part.Content.ReadAsStringAsync()).Should().Be("234");
         (await _http.GetAsync(_keys.Url(Media("clip.mp4"), MediaSize.Thumb))).StatusCode.Should().Be(HttpStatusCode.NotFound);
+    }
+
+    // The window has six requests at a time: a video that is being made must not hold one (review round 1 of #93).
+    [Fact]
+    public async Task AVideosPreview_IsServedOnceItIsMade_AndNoRequestWaitsForIt()
+    {
+        using var hold = _windows.Hold = new ManualResetEventSlim();
+        _fixture.Write(@"set\V1\clip.mp4");
+        var url = _keys.Url(Media("clip.mp4"), MediaSize.Thumb);
+        var making = _previews.GetAsync(Media("clip.mp4"));
+        await Wait.Until(() => _windows.Running == 1, "the call to Windows");
+
+        (await _http.GetAsync(url)).StatusCode.Should().Be(HttpStatusCode.NotFound);
+
+        hold.Set();
+        await making;
+        using var answer = await _http.GetAsync(url + "&made");
+        answer.Content.Headers.ContentType!.MediaType.Should().Be("image/webp");
+        answer.Headers.CacheControl!.ToString().Should().Contain("immutable");
     }
 
     [Theory]

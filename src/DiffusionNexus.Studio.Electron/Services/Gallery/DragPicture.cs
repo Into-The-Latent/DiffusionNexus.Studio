@@ -26,7 +26,7 @@ public sealed class DragPicture
     private readonly TimeProvider _clock;
 
     public DragPicture(DatasetPreviews previews, TimeProvider clock)
-        : this(previews.GetAsync, clock)
+        : this(media => previews.GetAsync(media), clock)
     {
     }
 
