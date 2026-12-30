@@ -310,6 +310,18 @@ public class AppUpdateCheckerTests : IDisposable
         _log.Status.Should().Be(AppUpdateStatus.Failed);
     }
 
+    // The check ended before any of its events was handled: its turn is over all the same.
+    [Fact]
+    public async Task Checking_handled_after_the_check_ended_without_an_event_does_not_stay_on_the_page()
+    {
+        Installed();
+
+        await Create().CheckAsync().WaitAsync(PatientWaits.Guard);
+        _log.MarkChecking();
+
+        _log.Status.Should().NotBe(AppUpdateStatus.Checking);
+    }
+
     // Studio only: the page leaves the old channel's error out, the log on disk does not.
     [Fact]
     public async Task An_error_of_the_old_channel_after_a_switch_is_still_a_warning_in_the_log()

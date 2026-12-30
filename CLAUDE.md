@@ -1915,7 +1915,10 @@ tick is only remembered; a second one with another percent brings "Downloading" 
 after 90 s runs on in electron-updater, which hands it to the next check without a "checking". Its answer is the old channel's; it ends the
 waiting check's turn and nothing more. The page then says "Not checked yet.": a switch drops the old channel's result. An
 error counts by the same rule (#123): before the first "checking" since the switch it only gets a line, and Studio's log its warning.
-Left: offline, right after a switch, the check's own error can overtake its "checking"; the page then says "Not checked yet." too.
+Known and left, as in the installer: a download of the old channel that dies after the new channel's "checking" was handled still shows as this
+channel's failure until the next check (the event does not say what failed, and refusing it would lose this channel's own failures); offline, right
+after a switch, the check's own error can overtake its "checking", and the page then says "Not checked yet." too; two late progress ticks with
+different percents after a download's failure bring "Downloading" back.
 
 Rules: no update deadlock (a check never blocks startup or the page), no downgrade.
 
