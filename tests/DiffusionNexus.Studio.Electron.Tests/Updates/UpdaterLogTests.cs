@@ -297,9 +297,9 @@ public class UpdaterLogTests
 
     // An error is the only way a download ends other than Ready, so it must get through -- but
     // the error event does not say whether it was the download or an overlapping check that
-    // failed. Progress arriving afterwards proves the download is alive.
+    // failed. Progress that goes on afterwards proves the download is alive.
     [Fact]
-    public void A_failure_ends_a_download_and_progress_after_it_brings_the_download_back()
+    public void A_failure_ends_a_download_and_progress_that_goes_on_after_it_brings_the_download_back()
     {
         _log.MarkAvailable("3.1.0");
 
@@ -307,9 +307,117 @@ public class UpdaterLogTests
         _log.Status.Should().Be(AppUpdateStatus.Failed);
 
         _log.MarkProgress(60);
+        _log.Status.Should().Be(AppUpdateStatus.Failed, "one tick can be left over from a dead download (#123)");
+        _log.MarkProgress(61);
 
         _log.Status.Should().Be(AppUpdateStatus.Downloading);
-        _log.DownloadPercent.Should().Be(60);
+        _log.DownloadPercent.Should().Be(61);
+    }
+
+    // ----- #123: a download failed, and a tick that was still on its way is handled after the error. The row
+    // read "Downloading… 41%" and stood still until a check found the update again -----
+
+    [Fact]
+    public void One_tick_handled_after_the_downloads_error_leaves_the_row_on_failed()
+    {
+        _log.MarkAvailable("3.1.0");
+        _log.MarkProgress(40);
+        _log.MarkFailed("net::ERR_CONNECTION_RESET");
+        var raised = 0;
+        _log.Changed += () => raised++;
+
+        _log.MarkProgress(41);
+
+        _log.Status.Should().Be(AppUpdateStatus.Failed);
+        _log.Error.Should().Be("net::ERR_CONNECTION_RESET");
+        _log.DownloadPercent.Should().Be(40);
+        raised.Should().Be(0, "nothing on the page changed");
+    }
+
+    // 41.0 and 41.4 are both "41%": that says no more than one of them.
+    [Fact]
+    public void The_same_percent_twice_after_the_error_is_no_proof()
+    {
+        _log.MarkAvailable("3.1.0");
+        _log.MarkFailed("net::ERR_CONNECTION_RESET");
+
+        _log.MarkProgress(41);
+        _log.MarkProgress(41.4);
+
+        _log.Status.Should().Be(AppUpdateStatus.Failed);
+    }
+
+    // The first tick can repeat the percent shown before the error, and the second can be that percent.
+    [Theory]
+    [InlineData(40, 41)]
+    [InlineData(39, 40)]
+    public void The_percent_shown_before_the_error_counts_like_any_other(int first, int second)
+    {
+        _log.MarkAvailable("3.1.0");
+        _log.MarkProgress(40);
+        _log.MarkFailed("503 from GitHub");
+
+        _log.MarkProgress(first);
+        _log.Status.Should().Be(AppUpdateStatus.Failed);
+        _log.MarkProgress(second);
+
+        _log.Status.Should().Be(AppUpdateStatus.Downloading);
+        _log.DownloadPercent.Should().Be(second);
+    }
+
+    [Fact]
+    public void A_second_error_starts_the_count_again()
+    {
+        _log.MarkAvailable("3.1.0");
+        _log.MarkFailed("503 from GitHub");
+        _log.MarkProgress(41);
+        _log.MarkFailed("net::ERR_CONNECTION_RESET");
+
+        _log.MarkProgress(42);
+
+        _log.Status.Should().Be(AppUpdateStatus.Failed);
+    }
+
+    // "Checking" and "up to date" say nothing about the download, and "up to date" would not take a "Downloading" away again.
+    [Fact]
+    public void A_late_tick_during_the_next_check_does_not_bring_the_dead_download_back()
+    {
+        _log.MarkAvailable("3.1.0");
+        _log.MarkFailed("net::ERR_CONNECTION_RESET");
+
+        _log.MarkChecking();
+        _log.MarkProgress(41);
+        _log.Status.Should().Be(AppUpdateStatus.Checking);
+        _log.MarkUpToDate();
+
+        _log.Status.Should().Be(AppUpdateStatus.UpToDate);
+    }
+
+    [Fact]
+    public void After_the_update_is_found_again_the_first_tick_shows()
+    {
+        _log.MarkAvailable("3.1.0");
+        _log.MarkFailed("net::ERR_CONNECTION_RESET");
+
+        _log.MarkChecking();
+        _log.MarkAvailable("3.1.0");
+        _log.MarkProgress(3);
+
+        _log.Status.Should().Be(AppUpdateStatus.Downloading);
+        _log.DownloadPercent.Should().Be(3);
+    }
+
+    [Fact]
+    public void An_error_that_was_not_the_downloads_still_ends_ready()
+    {
+        _log.MarkAvailable("3.1.0");
+        _log.MarkFailed("503 from GitHub");
+        _log.MarkProgress(100);
+
+        _log.MarkUpdateReady("3.1.0");
+        _log.MarkProgress(99);
+
+        _log.Status.Should().Be(AppUpdateStatus.Ready);
     }
 
     // Outside Electron there is no updater at all; the page header already says so, so no line.
@@ -437,20 +545,24 @@ public class UpdaterLogTests
         _log.Lines.Should().HaveCount(lines);
     }
 
-    // #116: "up to date" and "the check failed" are what the old channel's check came to. The new channel was not asked yet.
+    // #116: "up to date", "the check failed" and "checking" are what the old channel's check came to. The new channel was
+    // not asked yet.
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void A_switch_does_not_keep_the_old_channels_result(bool upToDate)
+    [InlineData("up to date")]
+    [InlineData("failed")]
+    [InlineData("checking")]
+    public void A_switch_does_not_keep_the_old_channels_result(string result)
     {
         _log.MarkChecking();
-        if (upToDate) _log.MarkUpToDate(); else _log.MarkCheckFailed("offline");
+        if (result == "up to date") _log.MarkUpToDate();
+        if (result == "failed") _log.MarkCheckFailed("The update check did not answer within 90 seconds.");
         AppUpdateStatus? shown = null;
         _log.Changed += () => shown = _log.Status;
 
         _log.ForgetDownload();
 
         _log.Status.Should().Be(AppUpdateStatus.NotChecked);
+        _log.Error.Should().BeNull();
         shown.Should().Be(AppUpdateStatus.NotChecked, "the page renders on Changed");
     }
 
@@ -465,6 +577,16 @@ public class UpdaterLogTests
         _log.MarkNotInstalledBuild();
 
         _log.Lines.Should().ContainSingle();
+    }
+
+    [Fact]
+    public void A_switch_outside_electron_still_says_there_is_no_updater()
+    {
+        _log.MarkUnavailable();
+
+        _log.ForgetDownload();
+
+        _log.Status.Should().Be(AppUpdateStatus.Unavailable);
     }
 
     // Review of PR #2: electron-updater does not start a second download while one runs; a check on
@@ -761,6 +883,189 @@ public class UpdaterLogTests
 
         _log.Status.Should().Be(AppUpdateStatus.UpToDate);
         _log.Lines.Should().Contain(l => l.StartsWith("No update available"));
+    }
+
+    // ----- #123: switch the channel, and the check or download of the old channel fails after it. The row said
+    // "The app check failed" for the new channel -----
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void An_error_of_the_old_channel_after_the_switch_does_not_count(bool ofADownload)
+    {
+        _log.MarkChecking();
+        if (ofADownload) _log.MarkAvailable("3.1.0");
+        _log.ForgetDownload();
+        var answered = 0;
+        _log.CheckAnswered += () => answered++;
+
+        _log.MarkFailed("net::ERR_CONNECTION_RESET");
+
+        answered.Should().Be(1, "the turn of the check after the switch must still end");
+        _log.Status.Should().Be(AppUpdateStatus.NotChecked);
+        _log.Error.Should().BeNull();
+        _log.Lines.Should().EndWith("An error from the previous channel's check or download; it does not count for this channel: net::ERR_CONNECTION_RESET");
+        _log.Lines.Should().NotContain(l => l.StartsWith("Updater error"));
+    }
+
+    // The new channel's own failure stands: a check that got no answer, then the old channel's error.
+    [Fact]
+    public void Such_an_error_does_not_replace_what_this_channels_check_came_to()
+    {
+        _log.MarkChecking();
+        _log.ForgetDownload();
+        _log.MarkCheckFailed("The update check did not answer within 90 seconds.");
+
+        _log.MarkFailed("net::ERR_CONNECTION_RESET");
+
+        _log.Status.Should().Be(AppUpdateStatus.Failed);
+        _log.Error.Should().Be("The update check did not answer within 90 seconds.");
+    }
+
+    [Fact]
+    public void An_error_after_a_check_of_the_new_channel_started_counts()
+    {
+        _log.MarkChecking();
+        _log.ForgetDownload();
+        _log.MarkFailed("net::ERR_CONNECTION_RESET");
+
+        _log.MarkChecking();
+        _log.MarkFailed("offline");
+
+        _log.Status.Should().Be(AppUpdateStatus.Failed);
+        _log.Error.Should().Be("offline");
+        _log.Lines.Should().EndWith("Updater error: offline");
+    }
+
+    // ----- #123: offline, press "Check for updates", and the error is handled before the "checking" event of the
+    // same check. The row stayed on "Checking the app…" until the next press. The checker opens and closes the turn -----
+
+    // The answer closes the turn itself: the checker comes to closing it a moment later, and "checking" can be handled in between.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Checking_handled_after_its_own_error_leaves_the_row_on_failed(bool beforeTheCheckerClosedTheTurn)
+    {
+        _log.BeginCheckTurn();
+        _log.MarkFailed("net::ERR_INTERNET_DISCONNECTED");
+
+        if (beforeTheCheckerClosedTheTurn) _log.MarkChecking();
+        _log.EndCheckTurn();
+        if (!beforeTheCheckerClosedTheTurn) _log.MarkChecking();
+
+        _log.Status.Should().Be(AppUpdateStatus.Failed);
+        _log.Error.Should().Be("net::ERR_INTERNET_DISCONNECTED");
+        _log.Lines.Should().Equal("Updater error: net::ERR_INTERNET_DISCONNECTED");
+    }
+
+    [Fact]
+    public void Checking_handled_after_up_to_date_leaves_the_row_on_up_to_date()
+    {
+        _log.BeginCheckTurn();
+        _log.MarkUpToDate();
+        _log.MarkChecking();
+        _log.EndCheckTurn();
+
+        _log.Status.Should().Be(AppUpdateStatus.UpToDate);
+        _log.Lines.Should().ContainSingle();
+    }
+
+    // The limit ran out. The checker says so first and closes the turn a moment later.
+    [Fact]
+    public void Checking_handled_after_the_check_was_given_up_leaves_the_row_on_failed()
+    {
+        _log.BeginCheckTurn();
+        _log.MarkCheckFailed("The update check did not answer within 90 seconds.");
+        _log.MarkChecking();
+        _log.EndCheckTurn();
+
+        _log.Status.Should().Be(AppUpdateStatus.Failed);
+        _log.Lines.Should().ContainSingle();
+    }
+
+    // An error ends the turn, and "downloaded" of a version on disk already is handled before both "checking" and "found".
+    // No further event would come to end a "Downloading" (#112).
+    [Fact]
+    public void A_late_checking_keeps_the_download_reported_finished_before_it()
+    {
+        _log.BeginCheckTurn();
+        _log.MarkFailed("503 from GitHub");
+        _log.MarkUpdateReady("3.1.0");
+
+        _log.MarkChecking();
+        _log.MarkAvailable("3.1.0");
+
+        _log.Status.Should().Be(AppUpdateStatus.Ready);
+    }
+
+    [Fact]
+    public void Checking_in_its_turn_shows_as_before()
+    {
+        _log.BeginCheckTurn();
+        _log.MarkFailed("net::ERR_INTERNET_DISCONNECTED");
+        _log.EndCheckTurn();
+
+        _log.BeginCheckTurn();
+        _log.MarkChecking();
+        _log.Status.Should().Be(AppUpdateStatus.Checking);
+        _log.Lines.Should().EndWith("Checking for updates...");
+        _log.MarkUpToDate();
+        _log.EndCheckTurn();
+
+        _log.Status.Should().Be(AppUpdateStatus.UpToDate);
+    }
+
+    // The late "checking" waits for no answer: a stale download that finishes now must not bring "Checking" up either.
+    [Fact]
+    public void After_a_late_checking_a_stale_download_is_refused_at_once()
+    {
+        _log.MarkAvailable("3.1.0");
+        _log.ForgetDownload();
+        _log.BeginCheckTurn();
+        _log.MarkFailed("net::ERR_INTERNET_DISCONNECTED");
+        _log.EndCheckTurn();
+        _log.MarkChecking();
+
+        _log.MarkUpdateReady("3.1.0");
+
+        _log.Status.Should().Be(AppUpdateStatus.NotChecked);
+        _log.Lines.Should().EndWith("A download from the previous channel finished (3.1.0); it is not offered.");
+    }
+
+    // The old channel's download dies just after the new channel's check went out, before its "checking" is handled. The
+    // error ends the turn, but the check is this channel's, so its answer must count.
+    [Fact]
+    public void A_late_checking_still_says_that_this_channel_was_asked()
+    {
+        _log.MarkAvailable("3.1.0");
+        _log.ForgetDownload();
+        _log.BeginCheckTurn();
+        _log.MarkFailed("net::ERR_CONNECTION_RESET");
+        _log.EndCheckTurn();
+
+        _log.MarkChecking();
+        _log.MarkAvailable("3.0.16");
+
+        _log.Status.Should().Be(AppUpdateStatus.Downloading);
+        _log.Version.Should().Be("3.0.16");
+    }
+
+    // The real thing: two pool threads, both orders and everything between them, with the checker's own closing after the error.
+    [Fact]
+    public async Task Checking_and_its_error_handled_at_the_same_time_always_end_failed()
+    {
+        for (var run = 0; run < 2000; run++)
+        {
+            var log = new UpdaterLog();
+            log.BeginCheckTurn();
+
+            using var start = new Barrier(2);
+            await Task.WhenAll(
+                Task.Run(() => { start.SignalAndWait(); log.MarkChecking(); }),
+                Task.Run(() => { start.SignalAndWait(); log.MarkFailed("offline"); log.EndCheckTurn(); }));
+
+            log.Status.Should().Be(AppUpdateStatus.Failed, "run {0} wrote: {1}", run, string.Join(" | ", log.Lines));
+        }
     }
 
     // Only a finish reported since the last "checking" counts: the file may be gone by the next check.

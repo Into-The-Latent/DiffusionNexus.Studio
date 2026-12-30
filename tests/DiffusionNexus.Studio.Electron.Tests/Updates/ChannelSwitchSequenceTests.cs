@@ -124,6 +124,20 @@ public class ChannelSwitchSequenceTests : IDisposable
         _log.Version.Should().Be("0.4.1");
     }
 
+    // #123: the same, but the check given up on fails. That is not Stable's failure.
+    [Fact]
+    public async Task A_check_given_up_on_that_fails_after_a_switch_does_not_fail_the_new_channel()
+    {
+        var checker = Create();
+        await CheckOn(checker, UpdateChannel.Preview, () => _log.MarkChecking());
+
+        await CheckOn(checker, UpdateChannel.Stable, () => _log.MarkFailed("net::ERR_CONNECTION_RESET"));
+        _log.Status.Should().Be(AppUpdateStatus.NotChecked, "Lines: " + string.Join(" | ", _log.Lines));
+
+        await CheckOn(checker, UpdateChannel.Stable, () => { _log.MarkChecking(); _log.MarkUpToDate(); });
+        _log.Status.Should().Be(AppUpdateStatus.UpToDate);
+    }
+
     // ---- What must keep working ----
 
     [Fact]
