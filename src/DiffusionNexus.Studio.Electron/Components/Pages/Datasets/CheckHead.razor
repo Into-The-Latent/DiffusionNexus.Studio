@@ -1,0 +1,119 @@
+@using DiffusionNexus.Studio.Core.Datasets.Checking
+@using DiffusionNexus.Studio.Electron.Services.Datasets.Checking
+@using DiffusionNexus.Studio.Electron.Services.Engine
+@inject TimeProvider Clock
+
+@* The top of the Check step (#139): the verdict and its number, the three settings, and what was not checked. *@
+<div class="ck-head">
+    <div class="ck-top">
+        @if (View.WasChecked && View.Summary.Number is { } number)
+        {
+            <span class="ck-number @Level">@number</span>
+        }
+        <div class="ck-verdict">
+            <h2>@(View.WasChecked ? CheckWords.Verdict(View.Summary) : CheckWords.NotChecked)</h2>
+            <p>@Line</p>
+        </div>
+        @if (IsRunningHere)
+        {
+            <button type="button" class="eng-btn" @onclick="OnStop">Stop</button>
+        }
+        else
+        {
+            <button type="button" class="eng-btn go" disabled="@(!HasPictures || Run is { End: CheckEnd.None })" @onclick="OnStart">@(View.WasChecked ? "Check again" : "Check")</button>
+        }
+    </div>
+
+    @if (Run is { End: CheckEnd.None } run)
+    {
+        <div class="ck-run">
+            <span role="status">@if (IsRunHere) { <span class="cw-dot" aria-hidden="true"></span> }@(IsRunHere ? CheckWords.Progress(run) : CheckWords.Elsewhere(run))</span>
+            @if (IsRunHere)
+            {
+                <span class="eng-bar"><i style="@EngineWords.Width(run.Done, run.Total)"></i></span>
+            }
+        </div>
+    }
+    @if (Problem is not null)
+    {
+        <p class="ck-problem" role="alert">@Problem</p>
+    }
+
+    <div class="ck-set">
+        <label>This LoRA learns
+            <select class="ck-kind" value="@View.Kind" @onchange="@(e => Change(e, (LoraKind kind) => Settings with { Kind = kind }))">
+                @foreach (var kind in Enum.GetValues<LoraKind>())
+                {
+                    <option value="@kind">@CheckWords.Kind(kind)</option>
+                }
+            </select>
+        </label>
+        <label>for
+            <select class="ck-model" value="@Settings.Model" @onchange="@(e => Change(e, (TrainingModel model) => Settings with { Model = model }))">
+                @foreach (var model in Enum.GetValues<TrainingModel>())
+                {
+                    <option value="@model">@CheckWords.Model(model)</option>
+                }
+            </select>
+        </label>
+        <label>Trigger word
+            <input type="text" class="ck-trigger" maxlength="100" placeholder="none" value="@Settings.Trigger" @onchange="@(e => OnSettings.InvokeAsync(Settings with { Trigger = (e.Value?.ToString() ?? "").Trim() }))" />
+        </label>
+        @if (View.ProposedTrigger is { } word)
+        {
+            <span class="ck-propose">Is it “@word”?
+                <button type="button" class="eng-btn" @onclick="() => OnSettings.InvokeAsync(Settings with { Trigger = word })">Use it</button>
+                <button type="button" class="eng-btn" @onclick="@(() => OnSettings.InvokeAsync(Settings with { Trigger = "" }))">There is none</button>
+            </span>
+        }
+    </div>
+
+    @if (View.WasChecked && CheckWords.LeftOut(View) is { Count: > 0 } left)
+    {
+        <ul class="ck-left">
+            @foreach (var sentence in left)
+            {
+                <li>@sentence</li>
+            }
+        </ul>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public CheckView View { get; set; } = null!;
+
+    /// <summary>The check that runs, or ran last, of this version or of another.</summary>
+    [Parameter] public CheckRun? Run { get; set; }
+
+    [Parameter] public bool IsRunHere { get; set; }
+
+    [Parameter] public string? Problem { get; set; }
+
+    [Parameter] public EventCallback OnStart { get; set; }
+
+    [Parameter] public EventCallback OnStop { get; set; }
+
+    [Parameter] public EventCallback<CheckSettings> OnSettings { get; set; }
+
+    private CheckSettings Settings => View.Record.Settings;
+
+    private bool HasPictures => View.Pictures.Count > 0;
+
+    private bool IsRunningHere => IsRunHere && Run is { End: CheckEnd.None };
+
+    private string Level => View.Summary.Verdict switch
+    {
+        CheckVerdict.NotReady => "fix",
+        CheckVerdict.LookFirst => "look",
+        _ => "ok"
+    };
+
+    private string Line => View.Record.Last is { } last ? CheckWords.Line(View.Summary, Local(new DateTimeOffset(last.AtUtc)), Local(Clock.GetUtcNow()))
+        : HasPictures ? "Studio looks at every picture and caption for what spoils a training. It takes seconds and changes nothing."
+        : "There is no picture to check in this version.";
+
+    private DateTime Local(DateTimeOffset at) => TimeZoneInfo.ConvertTime(at, Clock.LocalTimeZone).DateTime;
+
+    private Task Change<T>(ChangeEventArgs e, Func<T, CheckSettings> with) where T : struct, Enum =>
+        Enum.TryParse<T>(e.Value?.ToString(), out var value) ? OnSettings.InvokeAsync(with(value)) : Task.CompletedTask;
+}

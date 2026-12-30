@@ -1,0 +1,214 @@
+using DiffusionNexus.Studio.Core.Datasets;
+using DiffusionNexus.Studio.Core.Datasets.Checking;
+using DiffusionNexus.Studio.Core.Selection;
+using DiffusionNexus.Studio.Electron.Services.Datasets;
+using DiffusionNexus.Studio.Electron.Services.Datasets.Checking;
+using DiffusionNexus.Studio.Electron.Tests.Support;
+using FluentAssertions;
+using Xunit;
+
+namespace DiffusionNexus.Studio.Electron.Tests.Services.Datasets.Checking;
+
+/// <summary>What the Check step shows (#139), from what is known of the version and from the page's pictures.</summary>
+public sealed class CheckViewTests : IDisposable
+{
+    private static readonly DateTime Then = new(2026, 12, 1, 8, 0, 0, DateTimeKind.Utc);
+
+    private readonly DatasetFixture _fixture = new();
+
+    public void Dispose() => _fixture.Dispose();
+
+    private DatasetPictureItem Item(string name, string caption = "a caption", ImageRating rating = ImageRating.None, string? error = null, long length = 100) => new(
+        new DatasetItem(new DatasetMedia(name, _fixture.PathOf("set", name), name.EndsWith(".mp4"), length, Then, null), caption, rating, error), new DatasetMediaKeys(),
+        new DatasetPreviews(_fixture.Previews));
+
+    private static PictureMeasure Good(MeasureState state = MeasureState.Measured) => new(100, Then, state, 1024, 1024, 1, 1, null, 0, 0, false);
+
+    private static CheckRecord Record(IEnumerable<string> names, params SamePair[] pairs) => CheckRecord.Empty with
+    {
+        Pictures = names.ToDictionary(n => n, _ => Good(), StringComparer.OrdinalIgnoreCase), Pairs = pairs, IsComplete = true, History = [new CheckedOnce(Then, 100, 0, 0, 0)]
+    };
+
+    private static CheckRecord Set(CheckRecord record, string name, PictureMeasure measure) =>
+        record with { Pictures = new Dictionary<string, PictureMeasure>(record.Pictures, StringComparer.OrdinalIgnoreCase) { [name] = measure } };
+
+    // ---------- the view ----------
+
+    [Fact]
+    public void WhatIsNotJudged_IsCounted_AndSaid()
+    {
+        DatasetPictureItem[] items =
+            [Item("a.png", "one"), Item("new.png", "two"), Item("other.png", "three", length: 200), Item("moves.gif", "four"), Item("trash.png", rating: ImageRating.Trash), Item("clip.mp4"), Item("shut.png", "", error: "In use")];
+        var record = Set(Record(["a.png", "other.png", "trash.png", "shut.png"]), "moves.gif", Good(MeasureState.Animated));
+
+        var view = CheckView.Of(record, items, LoraKind.Style);
+
+        (view.Videos, view.Animated, view.Trash, view.NotMeasured, view.UnreadCaptions).Should().Be((1, 1, 1, 2, 1));
+        (view.Summary.Judged, view.Kind, view.WasChecked).Should().Be((2, LoraKind.Style, true));
+        view.Findings.Should().NotContain(f => f.Kind == CheckKind.NoCaption, "a caption that cannot be read is not a missing one");
+        CheckWords.LeftOut(view).Should().Equal(
+            "2 pictures were not looked at: they are new, were changed since the check, or could not be opened.",
+            "1 caption cannot be read right now, so nothing is said about it.",
+            "The captions were not compared with what is in the pictures. Studio cannot do that yet.",
+            "1 picture moves. Studio checks still pictures only.",
+            "1 video is not checked.",
+            "1 picture rated Trash is left out.");
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("a text")]
+    public void ACaptionThatCanBeReadAgain_IsKnown(string text)
+    {
+        var item = Item("a.png", "", error: "In use");
+
+        item.Refresh(new DatasetItem(item.Media, "", ImageRating.None, "In use"), ratingsRead: true);
+        (item.IsCaptionUnreadable, item.CaptionNote!.Text).Should().Be((true, "In use"));
+
+        item.Refresh(new DatasetItem(item.Media, text, ImageRating.None), ratingsRead: true);
+        (item.IsCaptionUnreadable, item.SavedCaption).Should().Be((false, text));
+        item.CaptionNote.Should().BeNull();
+    }
+
+    [Fact]
+    public void AStoppedCheck_SaysSo()
+    {
+        var record = Record(["a.png"]) with { IsComplete = false };
+
+        CheckWords.LeftOut(CheckView.Of(record, [Item("a.png")], LoraKind.Character))[0].Should().Be("The check was stopped before all pictures were compared with each other.");
+        CheckWords.LeftOut(CheckView.Of(record, [Item("a.png"), Item("b.png")], LoraKind.Character))[0].Should().Be("The check was stopped: 1 picture was not looked at.");
+    }
+
+    [Fact]
+    public void WhatTheUserSays_WinsOverTheProposal()
+    {
+        var record = Record(["a.png"]) with { Settings = new CheckSettings(LoraKind.Concept, TrainingModel.Sd15, "") };
+
+        CheckView.Of(record, [Item("a.png")], LoraKind.Style).Kind.Should().Be(LoraKind.Concept);
+    }
+
+    // The page is drawn many times a second while something runs, and a version may have thousands of pictures.
+    [Fact]
+    public void TheSameKnowledge_IsNotWorkedOutTwice()
+    {
+        var record = Record(["a.png", "b.png"]);
+        DatasetPictureItem[] items = [Item("a.png"), Item("b.png")];
+        var view = CheckView.Of(record, items, LoraKind.Style);
+
+        CheckView.Of(record, items, LoraKind.Style, view).Should().BeSameAs(view);
+        CheckView.Of(record, items, LoraKind.Character, view).Should().NotBeSameAs(view);
+        items[0].TakeCaption("another");
+        CheckView.Of(record, items, LoraKind.Style, view).Should().NotBeSameAs(view);
+    }
+
+    [Theory]
+    [InlineData("Characters", LoraKind.Character)]
+    [InlineData("my STYLES", LoraKind.Style)]
+    [InlineData("Concept", LoraKind.Concept)]
+    [InlineData("Cars", LoraKind.Character)]
+    [InlineData(null, LoraKind.Character)]
+    public void TheCategory_ProposesTheKind(string? category, LoraKind kind) => CheckView.Proposed(category).Should().Be(kind);
+
+    // ---------- its rows ----------
+
+    // 12 pictures: a is small and has no caption, b and c are the same, d has a note.
+    private (CheckRecord Record, List<DatasetPictureItem> Items) Mixed()
+    {
+        List<DatasetPictureItem> items = [Item("a.png", ""), .. "bcdefghijkl".Select(n => Item($"{n}.png", $"{n} stands somewhere.")) ];
+        var record = Record(items.Select(i => i.Key), new SamePair("b.png", "c.png", SameHow.File));
+        record = Set(record, "a.png", Good() with { Width = 300, Height = 300 });
+        return (Set(record, "d.png", Good() with { Width = 3000, Height = 1000 }), items);
+    }
+
+    [Fact]
+    public void TheFilters_GroupTheFindings_OneRowForAPicture()
+    {
+        var (record, items) = Mixed();
+        var view = CheckView.Of(record, items, LoraKind.Character);
+
+        CheckRows.Of(view, CheckFilter.All).Select(r => (r.Key, r.Findings.Count)).Should().Equal(("a.png", 2), ("SamePicture|b.png|c.png", 1));
+        CheckRows.Of(view, CheckFilter.Caption).Select(r => (r.Key, r.Findings.Single().Kind)).Should().Equal(("a.png", CheckKind.NoCaption));
+        CheckRows.Of(view, CheckFilter.Picture).Select(r => (r.Key, r.Findings.Single().Kind)).Should().Equal(("a.png", CheckKind.TooSmall));
+        CheckRows.Of(view, CheckFilter.Twice).Should().ContainSingle();
+        CheckRows.Of(view, CheckFilter.Notes).Select(r => r.Key).Should().Equal("d.png");
+        CheckRows.Of(view, CheckFilter.Ignored).Should().BeEmpty();
+    }
+
+    [Fact]
+    public void WhatIsFine_IsInItsOwnFilterAlone()
+    {
+        var (record, items) = Mixed();
+        var twice = CheckView.Of(record, items, LoraKind.Character).Findings.Single(f => f.Kind == CheckKind.SamePicture);
+
+        var view = CheckView.Of(record with { Fine = new HashSet<string> { twice.Fingerprint } }, items, LoraKind.Character);
+
+        CheckRows.Of(view, CheckFilter.All).Select(r => r.Key).Should().Equal("a.png");
+        CheckRows.Of(view, CheckFilter.Ignored).Select(r => r.Key).Should().Equal(twice.Id);
+    }
+
+    // The user is at the row, with the mouse or in its box: it stays where it is, and says what became of it.
+    [Fact]
+    public void ARowStays_WhenItsFindingsAreGone()
+    {
+        var (record, items) = Mixed();
+        var rows = Merged(null, record, items);
+
+        items[0].TakeCaption("a text");
+        rows = Merged(rows, record, items);
+        rows.Select(r => (r.Key, r.State, r.Findings.Count)).Should().Equal(("a.png", CheckRowState.Open, 1), ("SamePicture|b.png|c.png", CheckRowState.Open, 1));
+        rows[0].HasCaptionBox.Should().BeTrue("Undo is in it");
+
+        items[0].Rating = ImageRating.Trash;
+        items[1].Rating = ImageRating.Trash;
+        rows = Merged(rows, record, items);
+        rows.Select(r => r.State).Should().Equal(CheckRowState.Trash, CheckRowState.InOrder);
+        rows[1].Pictures.Should().Equal("b.png", "c.png");
+
+        items[0].Rating = ImageRating.None;
+        rows = Merged(rows, record, items);
+        rows[0].State.Should().Be(CheckRowState.Open);
+
+        rows = Merged(rows, record, items.Skip(1).ToList());
+        rows[0].State.Should().Be(CheckRowState.Gone);
+        rows = Merged(rows, record with { Pictures = new Dictionary<string, PictureMeasure>() }, items);
+        rows[0].State.Should().Be(CheckRowState.Changed);
+    }
+
+    [Fact]
+    public void AnIgnoredRow_CanBeTakenBack_InBothFilters()
+    {
+        var (record, items) = Mixed();
+        var twice = CheckView.Of(record, items, LoraKind.Character).Findings.Single(f => f.Kind == CheckKind.SamePicture);
+        var fine = record with { Fine = new HashSet<string> { twice.Fingerprint } };
+
+        var rows = Merged(Merged(null, record, items), fine, items);
+        (rows[1].State, rows[1].Last.Single().Fingerprint).Should().Be((CheckRowState.Ignored, twice.Fingerprint));
+
+        rows = Merged(Merged(null, fine, items, CheckFilter.Ignored), record, items, CheckFilter.Ignored);
+        rows.Single().State.Should().Be(CheckRowState.CountsAgain);
+    }
+
+    // A group of three with one in the Trash is still the same finding; and what is new comes last, so that nothing moves under the mouse.
+    [Fact]
+    public void AGroupThatShrinks_KeepsItsRow_AndNewRowsComeLast()
+    {
+        var (record, items) = Mixed();
+        record = record with { Pairs = [new("b.png", "c.png", SameHow.File), new("c.png", "e.png", SameHow.File)] };
+        var rows = Merged(null, record, items);
+
+        items[1].Rating = ImageRating.Trash;
+        items[0].TakeCaption("a text");
+        items[2].TakeCaption("");
+        rows = Merged(rows, record, items);
+
+        rows.Select(r => r.Key).Should().Equal("a.png", "SamePicture|b.png|c.png|e.png", "c.png");
+        rows[1].Pictures.Should().Equal("b.png", "c.png", "e.png");
+        rows[1].Findings.Single().Pictures.Should().Equal("c.png", "e.png");
+    }
+
+    private static IReadOnlyList<CheckRow> Merged(IReadOnlyList<CheckRow>? before, CheckRecord record, IReadOnlyList<DatasetPictureItem> items, CheckFilter filter = CheckFilter.All)
+    {
+        var view = CheckView.Of(record, items, LoraKind.Character);
+        return before is null ? CheckRows.Of(view, filter) : CheckRows.Merge(before, view, items, filter);
+    }
+}

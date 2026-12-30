@@ -24,6 +24,7 @@ public sealed class DatasetPictureItem : IViewerItem, ICaptionedItem, IRateableI
         SavedCaption = item.Caption;
         Rating = SavedRating = item.Rating;
         CaptionNote = item.CaptionError is { } error ? new CaptionNote(error, Failed: false) : null;
+        IsCaptionUnreadable = item.CaptionError is not null;
     }
 
     public DatasetMedia Media { get; }
@@ -51,6 +52,9 @@ public sealed class DatasetPictureItem : IViewerItem, ICaptionedItem, IRateableI
 
     public CaptionNote? CaptionNote { get; private set; }
 
+    /// <summary>The caption file could not be read yet, so <see cref="SavedCaption"/> says nothing: the picture may well have one.</summary>
+    public bool IsCaptionUnreadable { get; private set; }
+
     /// <summary>Kept by the page that shows the engine's run (#117).</summary>
     public CaptionMark? CaptionMark { get; set; }
 
@@ -75,7 +79,10 @@ public sealed class DatasetPictureItem : IViewerItem, ICaptionedItem, IRateableI
     // A text that could not be saved yet stays; its next save finds out what is in the file now.
     private void RefreshCaption(DatasetItem fresh)
     {
-        if (fresh.CaptionError is null && fresh.Caption != SavedCaption && !HasUnsavedCaption) TakeCaption(fresh.Caption);
+        if (fresh.CaptionError is not null) return;
+
+        if ((fresh.Caption != SavedCaption || IsCaptionUnreadable) && !HasUnsavedCaption) TakeCaption(fresh.Caption);
+        IsCaptionUnreadable = false;
     }
 
     /// <summary>The text on the screen is not in the file: it could not be saved, or the save is under way.</summary>
@@ -90,7 +97,7 @@ public sealed class DatasetPictureItem : IViewerItem, ICaptionedItem, IRateableI
         ArgumentNullException.ThrowIfNull(before);
         ArgumentNullException.ThrowIfNull(fresh);
 
-        (Caption, SavedCaption, CaptionNote) = (before.Caption, before.SavedCaption, before.CaptionNote);
+        (Caption, SavedCaption, CaptionNote, IsCaptionUnreadable) = (before.Caption, before.SavedCaption, before.CaptionNote, before.IsCaptionUnreadable);
         RefreshCaption(fresh);
     }
 
@@ -100,6 +107,7 @@ public sealed class DatasetPictureItem : IViewerItem, ICaptionedItem, IRateableI
         Caption.Commit(text);
         SavedCaption = text;
         CaptionNote = null;
+        IsCaptionUnreadable = false;
     }
 
     /// <summary>
@@ -110,6 +118,7 @@ public sealed class DatasetPictureItem : IViewerItem, ICaptionedItem, IRateableI
     {
         if (HasUnsavedCaption) SavedCaption = text;
         else TakeCaption(text);
+        IsCaptionUnreadable = false;
     }
 
     /// <param name="replaced">The text of somebody else the save replaced; null when there was none.</param>
@@ -117,6 +126,7 @@ public sealed class DatasetPictureItem : IViewerItem, ICaptionedItem, IRateableI
     {
         SavedCaption = text;
         CaptionNote = null;
+        IsCaptionUnreadable = false;
         if (replaced is null) return;
 
         Caption.PutBehind(replaced);

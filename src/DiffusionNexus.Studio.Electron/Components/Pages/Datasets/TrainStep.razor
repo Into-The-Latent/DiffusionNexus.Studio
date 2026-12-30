@@ -1,5 +1,6 @@
 @using DiffusionNexus.Studio.Core.Datasets
 @using DiffusionNexus.Studio.Electron.Services.Datasets
+@using DiffusionNexus.Studio.Electron.Services.Datasets.Checking
 
 @* Step 3: hand the version over for training. *@
 <div class="train">
@@ -10,6 +11,10 @@
         <div class="row" data-train="ratings"><span>Ready / Trash / not rated</span><span class="n">@Rated(ImageRating.Ready) / @Rated(ImageRating.Trash) / @Rated(ImageRating.None)</span></div>
         <div class="row" data-train="runs"><span>Training runs</span><span class="n">@Version.TrainingRuns</span></div>
     </div>
+    <p class="train-check" data-train="check">
+        <span>Check: @(Check.WasChecked && Check.Summary.Number is { } number ? $"{number} · " : null)@(Check.WasChecked ? CheckWords.Verdict(Check.Summary) : CheckWords.NotChecked)</span>
+        <a href="@DatasetLinks.Page(Dataset.Name, Version.Number, "check")">Open the check</a>
+    </p>
     <button type="button" class="primary" disabled="@(Items.Count == 0)" @onclick="OnExport">Export for training…</button>
     @if (Version.TrainingRuns > 0)
     {
@@ -23,6 +28,9 @@
     [Parameter, EditorRequired] public DatasetVersion Version { get; set; } = default!;
 
     [Parameter, EditorRequired] public IReadOnlyList<DatasetPictureItem> Items { get; set; } = [];
+
+    /// <summary>What the check says (#139). It never stops an export.</summary>
+    [Parameter, EditorRequired] public CheckView Check { get; set; } = default!;
 
     [Parameter] public EventCallback OnExport { get; set; }
 

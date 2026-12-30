@@ -1,11 +1,14 @@
 @implements IDisposable
 @using DiffusionNexus.Studio.Core.Datasets
+@using DiffusionNexus.Studio.Core.Datasets.Checking
 @using DiffusionNexus.Studio.Core.Settings
 @using DiffusionNexus.Studio.Electron.Components.Engine
 @using DiffusionNexus.Studio.Electron.Components.Pages.LoraViewer
 @using DiffusionNexus.Studio.Electron.Services
 @using DiffusionNexus.Studio.Electron.Services.Comparing
+@using DiffusionNexus.Studio.Electron.Services.Console
 @using DiffusionNexus.Studio.Electron.Services.Datasets
+@using DiffusionNexus.Studio.Electron.Services.Datasets.Checking
 @using DiffusionNexus.Studio.Electron.Services.Engine
 @using DiffusionNexus.Studio.Engine
 @using DiffusionNexus.Studio.Engine.Captions
@@ -24,6 +27,8 @@
 @inject IEngine Engine
 @inject ICaptionWriter Writer
 @inject IStudioSettingsStore Settings
+@inject IDatasetChecks Checks
+@inject TimeProvider Clock
 
 @* The open version: its pictures, their ratings and captions, shared by the steps, the side panel and the viewer. It
    stays while the step changes, so a selection, the undo steps and a text that could not be saved stay too. *@
@@ -47,13 +52,18 @@ else
                     <Above>
                         @if (_run is { } run && (run.End == CaptionRunEnd.None || run.Entries.Count > 1 || run.Problem is not null))
                         {
-                            <CaptionRunBar Run="run" OnStop="Writer.Stop" OnShow="ShowFailedAsync" OnTakeBack="TakeBackAsync" OnClose="Writer.Dismiss" />
+                            <CaptionRunBar Run="run" NextLink="@DatasetLinks.Page(Dataset.Name, Version.Number, "check")" OnStop="Writer.Stop" OnShow="ShowFailedAsync" OnTakeBack="TakeBackAsync" OnClose="Writer.Dismiss" />
                         }
                     </Above>
                 </CaptionsStep>
                 break;
+            case "check":
+                <CheckStep View="CheckNow()" Items="_items" Run="Checks.Current" IsRunHere="@IsOfThis(Checks.Current)" Problem="@CheckProblem" CaptionsLink="@DatasetLinks.Page(Dataset.Name, Version.Number, "captions")"
+                           CanWrite="_canWrite" Wish="WishAsync" OnStart="StartCheckAsync" OnStop="Checks.Stop" OnSettings="SetCheckAsync" OnFine="SetFineAsync"
+                           OnOpen="Open" OnCommitted="SaveCaptionAsync" OnRate="RateAsync" OnMore="OpenMenu" />
+                break;
             case "train":
-                <TrainStep Dataset="Dataset" Version="Version" Items="_items" OnExport="() => _exporting = true" />
+                <TrainStep Dataset="Dataset" Version="Version" Items="_items" Check="CheckNow()" OnExport="() => _exporting = true" />
                 break;
             default:
                 <ImagesStep Items="_items" Selection="_selection" OnOpen="Open" OnRate="RateAsync" OnDelete="StartDelete" OnMore="OpenMenu" OnCompare="SendToComparer"
@@ -61,7 +71,7 @@ else
                 break;
         }
 
-        @if (Step != "train")
+        @if (Step is not ("check" or "train"))
         {
             <DatasetSidePanel Dataset="Dataset" Version="Version" Items="_items" Categories="Categories"
                               OnSelect="@(Step == "images" ? EventCallback.Factory.Create<ImageRating>(this, Select) : default)"
@@ -154,6 +164,16 @@ else
     private bool _canWrite;
     private bool _isBeginning;
 
+    // What is known of the version's check (#139), as this page has it: what the user says counts here also when it cannot be saved.
+    private CheckRecord _check = CheckRecord.Empty;
+    private CheckView? _checkView;
+    private bool _isCheckKept = true;
+    private int _checkChanges;
+    private Task _checkSave = Task.CompletedTask;
+    private string? _checkProblem;
+    private int _checkTaken;
+    private RedrawLimit _checkRedraw = null!;
+
     protected override void OnInitialized()
     {
         // What is written from here on changes the boxes; what was written before is in the files this view is about to read.
@@ -161,6 +181,12 @@ else
         _canWrite = CanWrite;
         Writer.Changed += OnWriter;
         Engine.Changed += OnEngine;
+
+        // One that ended before is in the version's folder already, unless it could not be saved.
+        if (Checks.Current is { Problem: null, End: not CheckEnd.None } ended) _checkTaken = ended.Id;
+        _checkRedraw = new RedrawLimit(Clock, () => _ = InvokeAsync(ShowCheck));
+        Checks.Changed += _checkRedraw.Ask;
+        TakeCheck();
         _viewer = new ViewerLink<DatasetPictureItem>(_selection, ViewerSessions, DockedViewer, ViewerWindows, Destinations.ToComparer,
             work => InvokeAsync(work), ex => DispatchExceptionAsync(ex), whyGone: _ => null);
         _viewer.Edited += item => _ = InvokeAsync(() => SaveWhatChangedAsync(item));
@@ -184,6 +210,8 @@ else
         Focus.Returned -= OnReturned;
         Writer.Changed -= OnWriter;
         Engine.Changed -= OnEngine;
+        Checks.Changed -= _checkRedraw.Ask;
+        _checkRedraw.Dispose();
         _viewer.Dispose();
     }
 
@@ -204,13 +232,20 @@ else
             do
             {
                 _lookAgain = false;
-                var writes = _writes;
+                var (writes, checks) = (_writes, _checkChanges);
                 var version = Version;
-                var content = await Task.Run(() => Reader.ReadContent(version));
+                var (content, check) = await Task.Run(() => (Reader.ReadContent(version), CheckFile.Read(version.Folder)));
                 if (_disposed) return;
 
-                if (_writing > 0 || writes != _writes) _lookAgain = true;
-                else Take(content);
+                if (_writing > 0 || writes != _writes)
+                {
+                    _lookAgain = true;
+                }
+                else
+                {
+                    if (_isCheckKept && checks == _checkChanges) (_check, _checkProblem) = (check.Record, check.Problem);
+                    Take(content);
+                }
             }
             while (_lookAgain && _writing == 0);
         }
@@ -495,9 +530,10 @@ else
     private async Task WriteOneAsync(DatasetPictureItem item)
     {
         var setting = await SettingAsync();
-        await WriteCaptionsAsync(new CaptionChoice([item],
-            new CaptionWish(setting.Instruction, CaptionChoice.TriggerOf(_items ?? []), setting.MostWords, setting.LeaveOut)));
+        await WriteCaptionsAsync(new CaptionChoice([item], WishOf(setting, CaptionChoice.TriggerOf(_items ?? []))));
     }
+
+    private static CaptionWish WishOf(CaptionDialogSetting setting, string trigger) => new(setting.Instruction, trigger, setting.MostWords, setting.LeaveOut);
 
     private async Task WriteCaptionsAsync(CaptionChoice choice)
     {
@@ -552,6 +588,83 @@ else
         // What did not work can be tried again, when the other program has let go of the file.
         if (done.Failed == 0) Writer.Dismiss();
     }
+
+    // ---------- the check before a training (#139) ----------
+
+    private CheckView CheckNow() =>
+        _checkView = CheckView.Of(_check, _items ?? [], CheckView.Proposed(Dataset.Category is { } i && i >= 0 && i < Categories.Count ? Categories[i] : null), _checkView);
+
+    private bool IsOfThis(CheckRun? run) => run is not null && string.Equals(run.Folder, Version.Folder, StringComparison.OrdinalIgnoreCase);
+
+    private string? CheckProblem => _checkProblem ?? (Checks.Current is { End: CheckEnd.Failed } run && IsOfThis(run) ? run.Problem : null);
+
+    private void ShowCheck()
+    {
+        if (_disposed) return;
+
+        TakeCheck();
+        if (Step == "check") StateHasChanged();
+    }
+
+    private void TakeCheck()
+    {
+        if (Checks.Current is not { End: not CheckEnd.None } run || run.Id == _checkTaken || !IsOfThis(run)) return;
+
+        _checkTaken = run.Id;
+        if (run.Result is not { } result) return;
+
+        // What the user has said meanwhile is newer than what the run found in the file.
+        _check = _check.Last is null && _checkChanges == 0 ? result : result with { Settings = _check.Settings, Fine = _check.Fine };
+        _checkChanges++;
+        (_isCheckKept, _checkProblem) = (run.Problem is null, run.Problem);
+
+        // It has looked at the folder as it was then.
+        _ = LookAsync();
+        StateHasChanged();
+    }
+
+    private async Task StartCheckAsync()
+    {
+        // What was typed or clicked last must be on the disk: the check reads it from there.
+        await TypedCaptionsAsync();
+        await Task.WhenAll(_ratingSave, _checkSave).ConfigureAwait(ConfigureAwaitOptions.ContinueOnCapturedContext | ConfigureAwaitOptions.SuppressThrowing);
+        if (_disposed) return;
+
+        _checkProblem = null;
+        if (!Checks.Start(Version, CheckNow().Kind)) Say("Another dataset is being checked.");
+    }
+
+    private Task SetCheckAsync(CheckSettings settings) => ChangeCheckAsync(r => r with { Settings = settings });
+
+    private Task SetFineAsync((CheckFinding Finding, bool IsFine) answer) => ChangeCheckAsync(r => r with
+    {
+        Fine = (answer.IsFine ? r.Fine.Append(answer.Finding.Fingerprint) : r.Fine.Where(f => f != answer.Finding.Fingerprint)).ToHashSet()
+    });
+
+    // It counts on the page at once. The saves run one after the other, and each takes along what the one before could not save.
+    private Task ChangeCheckAsync(Func<CheckRecord, CheckRecord> change)
+    {
+        _check = change(_check);
+        _checkChanges++;
+        var before = _checkSave;
+        return _checkSave = WriteAsync(async () =>
+        {
+            await before;
+            var (folder, mine) = (Version.Folder, _check);
+            try
+            {
+                await Task.Run(() => CheckFile.Change(folder, kept => _isCheckKept ? kept with { Settings = mine.Settings, Fine = mine.Fine } : mine));
+                (_isCheckKept, _checkProblem) = (true, null);
+            }
+            catch (DatasetFileException ex)
+            {
+                (_isCheckKept, _checkProblem) = (false, ex.Message);
+            }
+        });
+    }
+
+    // As the dialog of "Write captions…" was left, with the word the user named, or else the one the captions show.
+    private async Task<CaptionWish> WishAsync() => WishOf(await SettingAsync(), _check.Settings.Trigger ?? CaptionChoice.TriggerOf(_items ?? []));
 
     // ---------- adding, replacing, exporting ----------
 

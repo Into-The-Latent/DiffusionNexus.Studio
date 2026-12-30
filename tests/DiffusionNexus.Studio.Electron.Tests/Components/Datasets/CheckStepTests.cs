@@ -1,0 +1,464 @@
+using AngleSharp.Dom;
+using Bunit;
+using DiffusionNexus.Studio.Core.Content;
+using DiffusionNexus.Studio.Core.Datasets;
+using DiffusionNexus.Studio.Core.Datasets.Checking;
+using DiffusionNexus.Studio.Core.Selection;
+using DiffusionNexus.Studio.Electron.Services.Datasets.Checking;
+using DiffusionNexus.Studio.Electron.Tests.Support;
+using DiffusionNexus.Studio.Engine;
+using DiffusionNexus.Studio.Engine.Captions;
+using DiffusionNexus.Studio.Engine.Running;
+using FluentAssertions;
+using Microsoft.AspNetCore.Components;
+using Microsoft.AspNetCore.Components.Web;
+using Microsoft.Extensions.DependencyInjection;
+using Xunit;
+
+namespace DiffusionNexus.Studio.Electron.Tests.Components.Datasets;
+
+/// <summary>The Check step of a dataset (#139), on real files, with a check the test plays.</summary>
+public class CheckStepTests : DatasetPagesContext
+{
+    private const string Address = "datasets/Robot?v=1&step=check";
+
+    private readonly ManualClock _clock = new(DateTimeOffset.UtcNow);
+
+    protected override TimeProvider Clock => _clock;
+
+    public CheckStepTests()
+    {
+        for (var i = 0; i < 12; i++)
+        {
+            Fixture.Picture($@"Robot\V1\{Name(i)}");
+            Fixture.Write($@"Robot\V1\{Path.ChangeExtension(Name(i), ".txt")}", $"sks, robot number {i}");
+        }
+    }
+
+    private static string Name(int i) => $"{i:00}.png";
+
+    private string Folder => Fixture.PathOf("Robot", "V1");
+
+    private CheckRecord Kept => CheckFile.Read(Folder).Record;
+
+    private IRenderedComponent<IComponent> Page(string address = Address)
+    {
+        Services.GetRequiredService<NavigationManager>().NavigateTo(address);
+        var cut = RenderWithHeader<PageForAddress>();
+        cut.WaitForAssertion(() => cut.FindAll(".ds-stage").Should().NotBeEmpty(), PatientWaits.Guard);
+        return cut;
+    }
+
+    private void GoTo(IRenderedComponent<IComponent> cut, string address) => Do(cut, () => Services.GetRequiredService<NavigationManager>().NavigateTo(address));
+
+    /// <summary>What a check of these files leaves: good pictures, but for what the test says.</summary>
+    private CheckRecord Result(Func<string, PictureMeasure, PictureMeasure?>? measure = null, SamePair[]? pairs = null, CheckSettings? settings = null)
+    {
+        var pictures = Fixture.Content("Robot", 1).Items.Where(i => !i.Media.IsVideo)
+            .Select(i => (i.Media.Name, Good: new PictureMeasure(i.Media.Length, i.Media.LastWriteUtc, MeasureState.Measured, 1024, 1024, 1, 1, null, 0, 0, false)))
+            .Select(p => (p.Name, Measure: measure is null ? p.Good : measure(p.Name, p.Good))).Where(p => p.Measure is not null);
+        return CheckRecord.Empty with
+        {
+            Settings = settings ?? CheckSettings.Default with { Trigger = "sks" }, Pictures = pictures.ToDictionary(p => p.Name, p => p.Measure!, StringComparer.OrdinalIgnoreCase),
+            Pairs = pairs ?? [], IsComplete = true, History = [new CheckedOnce(DateTime.UtcNow, 100, 0, 0, 0)]
+        };
+    }
+
+    private void WasChecked(Func<string, PictureMeasure, PictureMeasure?>? measure = null, SamePair[]? pairs = null, CheckSettings? settings = null)
+    {
+        var record = Result(measure, pairs, settings);
+        CheckFile.Change(Folder, _ => record);
+    }
+
+    private static PictureMeasure? Small(string name, PictureMeasure good) => name == "03.png" ? good with { Width = 300, Height = 300 } : good;
+
+    private static string Verdict(IRenderedComponent<IComponent> cut) => cut.Find(".ck-verdict h2").TextContent.Trim();
+
+    private static string Number(IRenderedComponent<IComponent> cut) => cut.Find(".ck-number").TextContent.Trim();
+
+    private static IReadOnlyList<IElement> Rows(IRenderedComponent<IComponent> cut) => cut.FindAll(".ck-row");
+
+    private static string Titles(IElement row) => string.Join(" / ", row.QuerySelectorAll(".ck-finding b").Select(b => b.TextContent.Trim()));
+
+    private static string State(IElement row) => row.QuerySelector(".ck-state")?.TextContent.Trim() ?? "";
+
+    private static string Filters(IRenderedComponent<IComponent> cut) => string.Join(", ", cut.FindAll(".ck-filters button").Select(b => b.TextContent.Trim()));
+
+    /// <summary>A click some time after the one before: two at once are one that was meant.</summary>
+    private void Press(IRenderedComponent<IComponent> cut, string text, int row = -1)
+    {
+        _clock.Advance(TimeSpan.FromSeconds(1));
+        Do(cut, () => (row < 0 ? cut.FindAll("button") : Rows(cut)[row].QuerySelectorAll("button")).Single(b => b.TextContent.Trim() == text).Click());
+    }
+
+    private void Pick(IRenderedComponent<IComponent> cut, string filter) => Do(cut, () => cut.FindAll(".ck-filters button").Single(b => b.TextContent.Trim().StartsWith(filter)).Click());
+
+    private void Wait(IRenderedComponent<IComponent> cut, Action assertion) => cut.WaitForAssertion(() =>
+    {
+        // What the check tells is drawn by a timer.
+        _clock.Advance(TimeSpan.FromSeconds(1));
+        assertion();
+    }, PatientWaits.Guard);
+
+    // ---------- the check ----------
+
+    [Fact]
+    public void NeverChecked_AsksForACheck_AndStartsNone()
+    {
+        var cut = Page();
+
+        Verdict(cut).Should().Be("Not checked yet");
+        cut.FindAll(".ck-number, .ck-filters, .ck-row").Should().BeEmpty();
+        Checks.Started.Should().BeEmpty();
+        cut.FindAll(".side").Should().BeEmpty();
+
+        Press(cut, "Check");
+
+        Wait(cut, () => cut.Find(".ck-run").TextContent.Should().Contain("Looking at the pictures, 0 of 12"));
+        Checks.Started.Should().Equal((Folder, LoraKind.Character));
+        cut.FindAll("button").Should().Contain(b => b.TextContent.Trim() == "Stop");
+    }
+
+    [Fact]
+    public void ACheckThatEnds_ShowsWhatItFound_Everywhere()
+    {
+        var cut = Page();
+        Press(cut, "Check");
+        Checks.Current = Checks.Current! with { Phase = CheckPhase.Comparing, Done = 4 };
+        Wait(cut, () => cut.Find(".ck-run").TextContent.Should().Contain("Comparing them with each other, 4 of 12"));
+        Press(cut, "Stop");
+        Checks.Stops.Should().Be(1);
+
+        WasChecked(Small);
+        Checks.End(Kept);
+
+        Wait(cut, () => (Verdict(cut), Number(cut)).Should().Be(("Look at this picture first", "89")));
+        cut.Find(".ck-verdict p").TextContent.Should().StartWith("11 of 12 pictures are in order · checked today at ");
+        Rows(cut).Select(Titles).Should().Equal("The picture is small for this model");
+        cut.FindAll("button").Should().Contain(b => b.TextContent.Trim() == "Check again");
+        cut.Find(".ck-left").TextContent.Should().Contain("The captions were not compared");
+
+        GoTo(cut, "datasets/Robot?v=1&step=train");
+        cut.WaitForAssertion(() => cut.Find("[data-train='check']").TextContent.Should().Contain("89").And.Contain("Look at this picture first"));
+        cut.Find("[data-train='check'] a").GetAttribute("href").Should().Be(Address);
+    }
+
+    [Fact]
+    public void TheTrainStep_SaysThatNothingWasChecked_AndExportsAllTheSame()
+    {
+        var cut = Page("datasets/Robot?v=1&step=train");
+
+        cut.Find("[data-train='check']").TextContent.Should().Contain("Not checked yet");
+        cut.Find(".train button.primary").HasAttribute("disabled").Should().BeFalse();
+    }
+
+    [Fact]
+    public void ACheckOfAnotherDataset_IsSaid_AndHoldsTheButton()
+    {
+        Checks.Current = new CheckRun(4, Fixture.PathOf("Else", "V1"), CheckPhase.Looking, 12, 37, CheckEnd.None, null, null);
+
+        var cut = Page();
+
+        cut.Find(".ck-run").TextContent.Should().Contain("Another dataset is being checked, 12 of 37").And.NotContain("Else");
+        cut.FindAll("button").Single(b => b.TextContent.Trim() == "Check").HasAttribute("disabled").Should().BeTrue();
+        cut.FindAll("button").Should().NotContain(b => b.TextContent.Trim() == "Stop");
+    }
+
+    [Fact]
+    public void AFailedCheck_AndOneThatCouldNotBeSaved_AreSaid()
+    {
+        var cut = Page();
+        Press(cut, "Check");
+        Checks.End(null, CheckEnd.Failed, "The check ended: no memory.");
+        Wait(cut, () => cut.Find(".ck-problem").TextContent.Should().Contain("The check ended: no memory."));
+        Verdict(cut).Should().Be("Not checked yet");
+
+        // The folder cannot be written: what was found shows all the same.
+        Press(cut, "Check");
+        Checks.End(Result(Small), problem: "The check could not be saved: the disk is full.");
+        Wait(cut, () => (Verdict(cut), cut.Find(".ck-problem").TextContent.Trim()).Should().Be(("Look at this picture first", "The check could not be saved: the disk is full.")));
+    }
+
+    // Leaving the box and "Check" are one click: a check before the save would be one of the old text.
+    [Fact]
+    public void ACheck_WaitsForTheCaptionThatIsBeingSaved()
+    {
+        WasChecked(settings: CheckSettings.Default with { Trigger = "zzz" });
+        var cut = Page();
+
+        Do(cut, () => Rows(cut)[0].QuerySelector("textarea")!.Change("zzz, a robot"));
+        Press(cut, "Check again");
+
+        cut.WaitForAssertion(() => Checks.Started.Should().ContainSingle(), PatientWaits.Guard);
+        File.ReadAllText(Path.Combine(Folder, "00.txt")).Should().Be("zzz, a robot");
+    }
+
+    // ---------- the settings ----------
+
+    [Fact]
+    public void TheSettings_CountAtOnce_AndAreKept()
+    {
+        Settings.Settings = Fixture.StudioSettings("Characters", "Art styles");
+        Fixture.Settings("Robot", """{ "CategoryOrder": 1 }""");
+        WasChecked();
+        File.WriteAllText(Path.Combine(Folder, "05.txt"), "a robot");
+        var cut = Page();
+        Chosen(cut, ".ck-kind").Should().Be("a style", "the category says so");
+        Verdict(cut).Should().Be("Look at this picture first");
+
+        Do(cut, () => cut.Find(".ck-kind").Change("Character"));
+        Verdict(cut).Should().Be("Not ready: 1 thing to fix");
+        Do(cut, () => cut.Find(".ck-model").Change("Sd15"));
+        Do(cut, () => cut.Find(".ck-trigger").Change("  robot "));
+
+        cut.WaitForAssertion(() => Kept.Settings.Should().Be(new CheckSettings(LoraKind.Character, TrainingModel.Sd15, "robot")), PatientWaits.Guard);
+        Verdict(cut).Should().Be("Ready, as far as it was checked");
+        Checks.Started.Should().BeEmpty();
+    }
+
+    private static string Chosen(IRenderedComponent<IComponent> cut, string select)
+    {
+        var element = cut.Find(select);
+        return element.QuerySelectorAll("option").Single(o => o.GetAttribute("value") == element.GetAttribute("value")).TextContent.Trim();
+    }
+
+    [Theory]
+    [InlineData("Use it", "sks", "Not ready: 1 thing to fix")]
+    [InlineData("There is none", "", "Ready, as far as it was checked")]
+    public void AProposedTriggerWord_CountsOnlyWhenTheUserSaysSo(string answer, string trigger, string verdict)
+    {
+        WasChecked(settings: CheckSettings.Default);
+        File.WriteAllText(Path.Combine(Folder, "05.txt"), "a robot");
+        var cut = Page();
+        Verdict(cut).Should().Be("Ready, as far as it was checked");
+        cut.Find(".ck-propose").TextContent.Should().Contain("“sks”");
+
+        Press(cut, answer);
+
+        Verdict(cut).Should().Be(verdict);
+        cut.FindAll(".ck-propose").Should().BeEmpty();
+        cut.WaitForAssertion(() => Kept.Settings.Trigger.Should().Be(trigger), PatientWaits.Guard);
+    }
+
+    [Fact]
+    public void SettingsThatCannotBeSaved_CountOnThePage()
+    {
+        var newer = """{ "version": 99 }""";
+        Fixture.Write($@"Robot\V1\{CheckFile.FileName}", newer);
+        var cut = Page();
+        cut.Find(".ck-problem").TextContent.Should().Contain("a newer Studio");
+
+        Press(cut, "Check");
+        Checks.End(Result(settings: CheckSettings.Default), problem: "It was saved by a newer Studio.");
+        Wait(cut, () => Verdict(cut).Should().Be("Ready, as far as it was checked"));
+        Do(cut, () => cut.Find(".ck-trigger").Change("zzz"));
+
+        Verdict(cut).Should().Be("Not ready: 12 things to fix");
+        cut.WaitForAssertion(() => cut.Find(".ck-problem").TextContent.Should().Contain("a newer Studio"), PatientWaits.Guard);
+        File.ReadAllText(Path.Combine(Folder, CheckFile.FileName)).Should().Be(newer);
+    }
+
+    // ---------- the findings ----------
+
+    [Fact]
+    public void TheFilters_ShowTheirRows_WithTheirNumbers()
+    {
+        WasChecked((name, good) => name == "07.png" ? good with { Width = 4000 } : Small(name, good), [new("01.png", "02.png", SameHow.Mirrored)]);
+        File.WriteAllText(Path.Combine(Folder, "03.txt"), "");
+        var cut = Page();
+
+        Filters(cut).Should().Be("All 2, Captions 1, Pictures 1, Twice 1, Notes 1, Ignored 0");
+        Rows(cut).Select(Titles).Should().Equal("There is no caption / The picture is small for this model", "The same picture twice");
+        Rows(cut)[1].QuerySelectorAll(".ck-one").Select(p => p.QuerySelector(".cap-name")!.TextContent).Should().Equal("01.png", "02.png");
+        Rows(cut)[1].TextContent.Should().Contain("sks, robot number 2");
+
+        Pick(cut, "Notes");
+        Rows(cut).Select(Titles).Should().Equal("The picture is very long");
+        Pick(cut, "Ignored");
+        Rows(cut).Should().BeEmpty();
+        cut.Find(".ck-none").TextContent.Should().NotBeEmpty();
+    }
+
+    // Review Focus 1.
+    [Fact]
+    public void AFixInTheBox_CountsAtOnce_AndTheRowStaysWithUndo()
+    {
+        File.WriteAllText(Path.Combine(Folder, "03.txt"), "a robot");
+        File.WriteAllText(Path.Combine(Folder, "05.txt"), "a robot too");
+        WasChecked();
+        var cut = Page();
+        (Verdict(cut), Number(cut), Rows(cut).Count).Should().Be(("Not ready: 2 things to fix", "49", 2));
+
+        Do(cut, () => Rows(cut)[0].QuerySelector("textarea")!.Change("sks, a robot"));
+
+        cut.WaitForAssertion(() => (Verdict(cut), Rows(cut).Count, State(Rows(cut)[0])).Should().Be(("Not ready: 1 thing to fix", 2, "In order now")), PatientWaits.Guard);
+        Rows(cut)[0].ClassList.Should().Contain("done");
+        Filters(cut).Should().StartWith("All 1");
+        File.ReadAllText(Path.Combine(Folder, "03.txt")).Should().Be("sks, a robot");
+
+        Do(cut, () => Rows(cut)[0].QuerySelector(".cap-undo")!.Click());
+        cut.WaitForAssertion(() => (Verdict(cut), State(Rows(cut)[0])).Should().Be(("Not ready: 2 things to fix", "")), PatientWaits.Guard);
+
+        Do(cut, () => Rows(cut)[0].QuerySelector("textarea")!.Change("sks, a robot"));
+        cut.WaitForAssertion(() => State(Rows(cut)[0]).Should().Be("In order now"), PatientWaits.Guard);
+        Pick(cut, "Captions");
+        Rows(cut).Should().ContainSingle();
+    }
+
+    // A box that goes takes along what was typed into it and not saved yet.
+    [Fact]
+    public void ACheckThatEnds_LeavesTheBoxOfSomebodyWhoIsTyping()
+    {
+        File.WriteAllText(Path.Combine(Folder, "03.txt"), "a robot");
+        WasChecked();
+        var cut = Page();
+        Press(cut, "Check again");
+        Do(cut, () => Rows(cut)[0].QuerySelector("textarea")!.FocusIn());
+
+        // Another program has mended the caption meanwhile.
+        File.WriteAllText(Path.Combine(Folder, "03.txt"), "sks, a robot");
+        Checks.End(Result());
+
+        Wait(cut, () => (Verdict(cut), Rows(cut).Count, State(Rows(cut)[0])).Should().Be(("Ready, as far as it was checked", 1, "In order now")));
+        Rows(cut)[0].QuerySelectorAll("textarea").Should().ContainSingle();
+    }
+
+    // Review Focus 5.
+    [Fact]
+    public void ACaptionThatCannotBeRead_IsNoMissingOne()
+    {
+        WasChecked();
+        IRenderedComponent<IComponent> cut;
+        using (File.Open(Path.Combine(Folder, "03.txt"), FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            cut = Page();
+            Verdict(cut).Should().Be("Ready, as far as it was checked");
+            cut.Find(".ck-left").TextContent.Should().Contain("1 caption cannot be read right now");
+        }
+
+        Do(cut, () => Services.GetRequiredService<DiffusionNexus.Studio.Electron.Services.WindowFocus>().RaiseReturned());
+        cut.WaitForAssertion(() => cut.Find(".ck-left").TextContent.Should().NotContain("cannot be read"), PatientWaits.Guard);
+    }
+
+    [Fact]
+    public void ItsFine_IsRemembered_AndCanBeTakenBack()
+    {
+        WasChecked(Small);
+        var cut = Page();
+
+        Press(cut, "It's fine", row: 0);
+        (Verdict(cut), Number(cut), State(Rows(cut)[0])).Should().Be(("Ready, as far as it was checked", "100", "Ignored"));
+        cut.WaitForAssertion(() => Kept.Fine.Should().ContainSingle(), PatientWaits.Guard);
+
+        // The page is opened again.
+        GoTo(cut, "datasets/Robot?v=1&step=images");
+        GoTo(cut, Address);
+        cut.WaitForAssertion(() => Filters(cut).Should().Be("All 0, Captions 0, Pictures 0, Twice 0, Notes 0, Ignored 1"), PatientWaits.Guard);
+        Pick(cut, "Ignored");
+        Press(cut, "Take it back", row: 0);
+
+        (Verdict(cut), State(Rows(cut)[0])).Should().Be(("Look at this picture first", "It counts again"));
+        cut.WaitForAssertion(() => Kept.Fine.Should().BeEmpty(), PatientWaits.Guard);
+    }
+
+    // The button that was clicked is another one by the second click of a double-click.
+    [Fact]
+    public void ADoubleClick_IsOneAnswer()
+    {
+        WasChecked(Small);
+        var cut = Page();
+
+        Press(cut, "It's fine", row: 0);
+        Do(cut, () => Rows(cut)[0].QuerySelectorAll("button").Single(b => b.TextContent.Trim() == "Take it back").Click());
+
+        State(Rows(cut)[0]).Should().Be("Ignored");
+    }
+
+    [Fact]
+    public void Trash_IsARatingLikeAnyOther()
+    {
+        WasChecked(Small);
+        var cut = Page();
+
+        Press(cut, "👎 Trash", row: 0);
+
+        cut.WaitForAssertion(() => Fixture.Content("Robot", 1).Items[3].Rating.Should().Be(ImageRating.Trash), PatientWaits.Guard);
+        (Verdict(cut), State(Rows(cut)[0])).Should().Be(("Ready, as far as it was checked", "Rated Trash"));
+        cut.Find(".ck-left").TextContent.Should().Contain("1 picture rated Trash is left out.");
+
+        Press(cut, "👎 Trash", row: 0);
+        cut.WaitForAssertion(() => Fixture.Content("Robot", 1).Items[3].Rating.Should().Be(ImageRating.None), PatientWaits.Guard);
+        State(Rows(cut)[0]).Should().Be("");
+    }
+
+    [Fact]
+    public void AReplacedPicture_LeavesTheNumber_UntilTheNextCheck()
+    {
+        WasChecked(Small);
+        var cut = Page();
+
+        Fixture.Picture(@"Robot\V1\03.png", 40, 40);
+        Do(cut, () => Services.GetRequiredService<DiffusionNexus.Studio.Electron.Services.WindowFocus>().RaiseReturned());
+
+        cut.WaitForAssertion(() => (Verdict(cut), State(Rows(cut)[0])).Should().Be(("Ready, as far as it was checked", "Changed since the check")), PatientWaits.Guard);
+        cut.Find(".ck-left").TextContent.Should().Contain("1 picture was not looked at");
+        cut.Find(".ck-verdict p").TextContent.Should().StartWith("11 of 11 pictures");
+    }
+
+    [Fact]
+    public void ARow_OpensTheViewer_AndTheMenu()
+    {
+        WasChecked(Small);
+        var cut = Page();
+
+        Do(cut, () => Rows(cut)[0].QuerySelector(".cap-pic")!.Click());
+        Services.GetRequiredService<DiffusionNexus.Studio.Electron.Services.Viewer.DockedViewerHost>().Session!.Current!.Key.Should().Be("03.png");
+
+        Do(cut, () => Rows(cut)[0].QuerySelector(".ck-more")!.Click());
+        cut.FindAll("[role=menuitem]").Select(m => m.TextContent.Trim()).Should().Contain("Replace picture…");
+    }
+
+    [Fact]
+    public void ManyRows_ComeInParts()
+    {
+        for (var i = 12; i < 230; i++) Fixture.Picture($@"Robot\V1\{i:000}.png");
+        WasChecked();
+        var cut = Page();
+
+        (Rows(cut).Count, Filters(cut)[..7]).Should().Be((200, "All 218"));
+        Press(cut, "Show more");
+        Rows(cut).Should().HaveCount(218);
+        cut.FindAll("button").Should().NotContain(b => b.TextContent.Trim() == "Show more");
+    }
+
+    // The page of a version that SFW mode hides goes; the check does not.
+    [Fact]
+    public void SfwMode_TakesThePageAway_AndLeavesTheCheckAlone()
+    {
+        Fixture.Settings("Robot", """{ "VersionNsfwFlags": { "1": true } }""");
+        var cut = Page();
+        Press(cut, "Check");
+
+        Do(cut, () => Mode.SetModeAsync(ContentMode.Sfw).GetAwaiter().GetResult());
+
+        cut.WaitForAssertion(() => cut.FindAll(".ck-main").Should().BeEmpty(), PatientWaits.Guard);
+        Checks.Stops.Should().Be(0);
+        Checks.End(Result());
+    }
+
+    // ---------- after a caption run ----------
+
+    [Fact]
+    public void AfterACaptionRun_TheNextStepIsOffered()
+    {
+        TheEngine.Current = EngineStates.Ready(EnginePower.On);
+        var version = Fixture.Read("Robot").Versions.Single();
+        var target = new CaptionTarget(Fixture.Content("Robot", 1).Items[0].Media, "");
+        var order = new CaptionOrder("Robot", version, [target, target with { Media = Fixture.Content("Robot", 1).Items[1].Media }], new CaptionWish("Say it", "", null, ""));
+        Writer.Current = EngineStates.Run(order, CaptionRunEnd.Done, (CaptionStep.Written, "a"), (CaptionStep.Written, "b"));
+
+        var cut = Page("datasets/Robot?v=1&step=captions");
+
+        cut.FindAll(".cw-run a").Single(a => a.TextContent.Trim() == "Check them").GetAttribute("href").Should().Be(Address);
+    }
+}

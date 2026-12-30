@@ -128,6 +128,7 @@ public class DatasetPageTests : DatasetPagesContext
     [InlineData("datasets/Robot?v=1", "V1", "Images")]
     [InlineData("datasets/Robot?v=1&step=captions", "V1", "Captions")]
     [InlineData("datasets/Robot?step=TRAIN", "V3", "Train")]
+    [InlineData("datasets/Robot?v=1&step=check", "V1", "Check")]
     [InlineData("datasets/Robot?v=99&step=nonsense", "V3", "Images")]
     [InlineData("datasets/robot", "V3", "Images")]
     public void TheAddress_SaysWhatIsOpen(string address, string version, string step)
@@ -151,7 +152,7 @@ public class DatasetPageTests : DatasetPagesContext
         cut.WaitForAssertion(() => cut.FindAll(".cap-row").Should().HaveCount(2), Patience);
         cut.FindAll(".menu").Should().BeEmpty();
         cut.FindAll(".seg a").Select(a => a.GetAttribute("href")).Should().Equal(
-            "datasets/Robot?v=1&step=images", "datasets/Robot?v=1&step=captions", "datasets/Robot?v=1&step=train");
+            "datasets/Robot?v=1&step=images", "datasets/Robot?v=1&step=captions", "datasets/Robot?v=1&step=check", "datasets/Robot?v=1&step=train");
     }
 
     // Review Focus 2.

@@ -1,0 +1,100 @@
+@implements IDisposable
+@using DiffusionNexus.Studio.Core
+@using DiffusionNexus.Studio.Electron.Services.Datasets
+@using DiffusionNexus.Studio.Engine.Captions
+@inject ICaptionWriter Writer
+
+@* What the engine would write for one picture, beside what is there (#139). Nothing is saved before the user has read it and says so. *@
+<div class="ck-better">
+    @if (_full is { } full)
+    {
+        <p role="alert">The graphics card is nearly full: @SizeText.Of(full.Memory.FreeBytes) are free, about @SizeText.Of(full.NeededBytes) are needed. It would work, but take minutes.</p>
+        <div class="ck-acts">
+            <button type="button" class="eng-btn" @onclick="() => TryAsync(anyway: true)">Try it anyway</button>
+            <button type="button" class="eng-btn" @onclick="OnClose">Leave it</button>
+        </div>
+    }
+    else if (_problem is not null)
+    {
+        <p class="bad" role="alert">@_problem</p>
+        <div class="ck-acts">
+            <button type="button" class="eng-btn" @onclick="() => TryAsync(anyway: false)">Try again</button>
+            <button type="button" class="eng-btn" @onclick="OnClose">Leave it</button>
+        </div>
+    }
+    else if (_text is { } text)
+    {
+        <div class="ck-both">
+            <div class="ck-old"><h4>Now</h4><p>@(Item.Caption.Text.Length > 0 ? Item.Caption.Text : "No caption")</p></div>
+            <div class="ck-new" role="status"><h4>The engine writes</h4><p>@text</p></div>
+        </div>
+        <div class="ck-acts">
+            <button type="button" class="eng-btn go" @onclick="() => OnUse.InvokeAsync(text)">Use it</button>
+            <button type="button" class="eng-btn" @onclick="() => TryAsync(anyway: false)">Another one</button>
+            <button type="button" class="eng-btn" @onclick="OnClose">Leave it</button>
+        </div>
+    }
+    else
+    {
+        <p role="status"><span class="cw-dot" aria-hidden="true"></span>The engine looks at the picture. When it was off, it starts first: about 20 seconds more.</p>
+        <div class="ck-acts"><button type="button" class="eng-btn" @onclick="OnClose">Leave it</button></div>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public DatasetPictureItem Item { get; set; } = null!;
+
+    /// <summary>How the text is to be: as the dialog of "Write captions…" was left.</summary>
+    [Parameter, EditorRequired] public Func<Task<CaptionWish>> Wish { get; set; } = null!;
+
+    [Parameter] public EventCallback<string> OnUse { get; set; }
+
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    private CancellationTokenSource? _try;
+    private CardIsFull? _full;
+    private string? _problem;
+    private string? _text;
+
+    protected override Task OnInitializedAsync() => TryAsync(anyway: false);
+
+    private async Task TryAsync(bool anyway)
+    {
+        if (_try is not null) return;
+
+        using var mine = _try = new CancellationTokenSource();
+        (_full, _problem, _text) = (null, null, null);
+        try
+        {
+            if (anyway)
+            {
+                Writer.WriteAnyway();
+            }
+            else if (await Writer.TooFullAsync(mine.Token) is { } full)
+            {
+                _full = full;
+                return;
+            }
+
+            var wish = await Wish();
+
+            // Closed meanwhile: the engine is not to begin.
+            mine.Token.ThrowIfCancellationRequested();
+            _text = await Writer.TryAsync(Item.Media, wish, mine.Token);
+        }
+        catch (OperationCanceledException) when (mine.IsCancellationRequested)
+        {
+            // Its answer is not wanted any more.
+        }
+        catch (CaptionException ex)
+        {
+            _problem = ex.Message;
+        }
+        finally
+        {
+            _try = null;
+        }
+    }
+
+    public void Dispose() => _try?.Cancel();
+}
