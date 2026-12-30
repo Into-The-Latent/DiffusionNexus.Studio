@@ -307,7 +307,7 @@ internal sealed class KillReplay(string root, string loras, string list)
     public static string? Owner(DownloadQueue queue, DiskFetch fetch) =>
         queue.Current.Jobs.FirstOrDefault(j => string.Equals(j.FinalPath, fetch.Destination, StringComparison.OrdinalIgnoreCase))?.Request.Key;
 
-    /// <summary>Completes every transfer, tries failed jobs again (three times each), until nothing runs or waits.</summary>
+    /// <summary>Completes every transfer, tries failed jobs again (three times each), until nothing runs or waits and no file is read.</summary>
     public static async Task SettleAsync(DownloadQueue queue, DiskTransport transport, int limit, List<string> broken, string where)
     {
         queue.ResumeAll();
@@ -340,6 +340,10 @@ internal sealed class KillReplay(string root, string loras, string list)
         var end = queue.Current.Jobs;
         if (end.Any(j => j.State is DownloadState.Running or DownloadState.Queued))
             broken.Add($"{where}: it did not settle: " + string.Join(", ", end.Select(j => $"{j.Request.Key}={j.State} '{j.Message}'")));
+
+        // The start hands open files over again in the background, and an add does too. One hand-over runs at a time, so after this
+        // call none reads a file any more, which the next replay deletes (#128).
+        await queue.RetryOpenArrivalsAsync();
     }
 
     /// <summary>
@@ -542,10 +546,12 @@ internal sealed class KillReplay(string root, string loras, string list)
             }
 
             // A Remove pressed on a job with bytes in its part: the kill comes before the removal began (the job and its part
-            // are both still there), or after its mark was saved (it is gone). The job never comes back without its bytes.
+            // are both still there), or after its mark was saved (it is gone). The job never comes back without its bytes. A list
+            // that never learned the name (its saves were refused since the job began) cannot lead to the part, with or without a
+            // Remove: that is no removal's doing (#128).
             foreach (var (id, (key, bytes)) in moment.Asked.Removed)
             {
-                if (stored.FirstOrDefault(s => s.Id == id) is not { Removing: false } s)
+                if (stored.FirstOrDefault(s => s.Id == id) is not { Removing: false, FinalPath: not null } s)
                     continue;
 
                 if (transport.Fetches.Any(f => f.FromZero && jobs.FirstOrDefault(j => string.Equals(j.FinalPath, f.Destination, StringComparison.OrdinalIgnoreCase))?.Id == id))
