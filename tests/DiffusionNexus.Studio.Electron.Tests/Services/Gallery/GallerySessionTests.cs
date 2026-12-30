@@ -288,11 +288,17 @@ public sealed partial class GallerySessionTests : IDisposable
         var items = _session.View!.Items;
         var reads = new System.Collections.Concurrent.ConcurrentBag<string>();
         var (now, most) = (0, 0);
+        using var overlap = new ManualResetEventSlim();
         _session.SizeOf = media =>
         {
             reads.Add(media.Name);
             var at = Interlocked.Increment(ref now);
             InterlockedMax(ref most, at);
+
+            // The first read lasts until a second one is at work: on a busy PC they came one after the other. When none comes in time, no
+            // later read waits again, and the count below says 1.
+            if (at > 1) overlap.Set();
+            if (!overlap.Wait(PatientWaits.Guard)) overlap.Set();
             Thread.Sleep(5);
             Interlocked.Decrement(ref now);
             return new PictureSize((3, 1), true);
