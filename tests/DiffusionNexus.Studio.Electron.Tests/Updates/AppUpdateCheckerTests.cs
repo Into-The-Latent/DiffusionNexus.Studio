@@ -271,6 +271,94 @@ public class AppUpdateCheckerTests : IDisposable
         _shell.Calls.Count(c => c == "check").Should().Be(2);
     }
 
+    // ----- #123: "checking" handled after the check's own answer -----
+
+    // Offline, press "Check for updates": the error is handled first. The row stayed on "Checking the app…".
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Checking_handled_after_the_checks_own_error_leaves_the_failure_on_the_page(bool whileTheCheckEnds)
+    {
+        Installed();
+        _shell.CheckGate = new TaskCompletionSource();   // never completed, like ElectronNET's task for a failed check
+        _shell.Events = () =>
+        {
+            _log.MarkFailed("net::ERR_INTERNET_DISCONNECTED");
+            if (whileTheCheckEnds) _log.MarkChecking();
+        };
+
+        await Create().CheckAsync().WaitAsync(PatientWaits.Guard);
+        if (!whileTheCheckEnds) _log.MarkChecking();
+
+        _log.Status.Should().Be(AppUpdateStatus.Failed);
+        _log.Error.Should().Be("net::ERR_INTERNET_DISCONNECTED");
+    }
+
+    [Theory]
+    [InlineData("threw")]
+    [InlineData("not answered")]
+    public async Task Checking_handled_after_the_check_was_given_up_leaves_the_failure_on_the_page(string end)
+    {
+        Installed();
+        if (end == "threw") _shell.CheckFailure = new InvalidOperationException("the bridge went away");
+        else _shell.CheckGate = new TaskCompletionSource();
+        var checker = Create(TimeSpan.FromMilliseconds(50));
+
+        await checker.CheckAsync().WaitAsync(PatientWaits.Guard);
+        _log.MarkChecking();
+
+        _log.Status.Should().Be(AppUpdateStatus.Failed);
+    }
+
+    // The check ended before any of its events was handled: its turn is over all the same.
+    [Fact]
+    public async Task Checking_handled_after_the_check_ended_without_an_event_does_not_stay_on_the_page()
+    {
+        Installed();
+
+        await Create().CheckAsync().WaitAsync(PatientWaits.Guard);
+        _log.MarkChecking();
+
+        _log.Status.Should().NotBe(AppUpdateStatus.Checking);
+    }
+
+    // Studio only: the page leaves the old channel's error out, the log on disk does not.
+    [Fact]
+    public async Task An_error_of_the_old_channel_after_a_switch_is_still_a_warning_in_the_log()
+    {
+        Installed();
+        _channels.Channel = UpdateChannel.Preview;
+        var checker = Create();
+        _shell.Events = () => { _log.MarkChecking(); _log.MarkAvailable("3.1.0"); };
+        await checker.CheckAsync();
+
+        _channels.Channel = UpdateChannel.Stable;
+        _shell.CheckGate = new TaskCompletionSource();
+        _shell.Events = () => _log.MarkFailed("net::ERR_CONNECTION_RESET");
+        await checker.CheckAsync().WaitAsync(PatientWaits.Guard);
+
+        _log.Status.Should().Be(AppUpdateStatus.NotChecked);
+        _studioLog.Line("The check for an update failed.").Detail.Should().Be("net::ERR_CONNECTION_RESET");
+    }
+
+    // The next press opens a turn of its own, so its "checking" shows.
+    [Fact]
+    public async Task The_press_after_a_failed_check_shows_checking_again()
+    {
+        Installed();
+        var checker = Create();
+        _shell.Events = () => _log.MarkFailed("net::ERR_INTERNET_DISCONNECTED");
+        await checker.CheckAsync();
+        _log.MarkChecking();
+
+        AppUpdateStatus? during = null;
+        _shell.Events = () => { _log.MarkChecking(); during = _log.Status; _log.MarkUpToDate(); };
+        await checker.CheckAsync();
+
+        during.Should().Be(AppUpdateStatus.Checking);
+        _log.Status.Should().Be(AppUpdateStatus.UpToDate);
+    }
+
     // Review round 1: ElectronNET's completion message goes through the same unwatched Task.Run as the
     // failure, so an answer in the updater's events ends the check whatever becomes of that message.
     [Theory]
@@ -492,12 +580,10 @@ public class AppUpdateCheckerTests : IDisposable
         _feed.Tags = ["v3.0.8", "v3.1.0"];
         var checker = Create();
 
-        for (var i = 0; i < 10; i++)
-        {
-            await checker.CheckAsync();
-            _log.MarkChecking();
-            _log.MarkUpToDate();
-        }
+        // During the check, as electron-updater does: a "checking" after its end is a late one (#123) and writes nothing.
+        _shell.Events = () => { _log.MarkChecking(); _log.MarkUpToDate(); };
+
+        for (var i = 0; i < 10; i++) await checker.CheckAsync();
 
         _log.Lines.Should().HaveCount(4);
         _log.Lines.Count(l => l.StartsWith("A newer release was published after v3.1.0", StringComparison.Ordinal)).Should().Be(1);

@@ -1907,14 +1907,18 @@ Copied from the installer on 2026-12-07 (`DiffusionNexus.Installer.Electron/Serv
 **The order of the updater's events is not kept** (#112): ElectronNET runs each handler in a `Task.Run` of its own, and with the
 version on disk already, `update-available` and `update-downloaded` are sent almost at once. `UpdaterLog` therefore changes its
 state under one lock and remembers a version reported finished since the last "checking"; found after that, it is `Ready` at once.
-Known and left: "checking" and its answer are taken to come in order, because a network round trip lies between them. A check that fails
-offline can answer faster; handled before its "checking", it leaves "Checking" on the page until the next press. A progress tick handled
-after the error that ended its download brings "Downloading" back until a check finds the update again.
+Two more late events change nothing any more (#123, the installer's #99): the checker opens and closes a turn in the log around each check, an
+answer closes it too, and a "checking" handled after that is only taken to say that the channel was asked. After an error the first progress
+tick is only remembered; a second one with another percent brings "Downloading" back.
 
 **After a channel switch an answer counts only once "checking" came since the switch** (#116, the installer's PR #85): a check given up on
 after 90 s runs on in electron-updater, which hands it to the next check without a "checking". Its answer is the old channel's; it ends the
-waiting check's turn and nothing more. The page then says "Not checked yet.": a switch drops the old channel's result. Known and left: an
-error of the old channel's check or download that comes after the switch is still shown as a failed check, until the next press.
+waiting check's turn and nothing more. The page then says "Not checked yet.": a switch drops the old channel's result. An
+error counts by the same rule (#123): before the first "checking" since the switch it only gets a line, and Studio's log its warning.
+Known and left, as in the installer: a download of the old channel that dies after the new channel's "checking" was handled still shows as this
+channel's failure until the next check (the event does not say what failed, and refusing it would lose this channel's own failures); offline, right
+after a switch, the check's own error can overtake its "checking", and the page then says "Not checked yet." too; two late progress ticks with
+different percents after a download's failure bring "Downloading" back.
 
 Rules: no update deadlock (a check never blocks startup or the page), no downgrade.
 

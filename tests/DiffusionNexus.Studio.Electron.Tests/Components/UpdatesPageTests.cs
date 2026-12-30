@@ -228,6 +228,24 @@ public class UpdatesPageTests : BunitContext
         RestartButtonOf(page).Should().BeNull();
     }
 
+    // #123: once the switch is over nothing is asked any more, and an error that did not count is not the new channel's.
+    [Fact]
+    public async Task After_a_switch_that_only_met_the_old_channels_error_the_row_says_not_checked_yet()
+    {
+        _channels.Channel = UpdateChannel.Preview;
+        _shell.CheckGate = new TaskCompletionSource();
+        _log.MarkUpToDate();
+        var page = Render<UpdatesPage>();
+
+        page.Find(Radio(UpdateChannel.Stable)).Change("Stable");
+        await Wait.Until(() => _shell.Calls.LastOrDefault() == "check", "the check to start");
+        page.Find(".app-status").TextContent.Should().Be("Checking the app…");
+
+        _log.MarkFailed("net::ERR_CONNECTION_RESET");        // no "checking" since the switch
+
+        page.WaitForAssertion(() => page.Find(".app-status").TextContent.Should().Be("Not checked yet."));
+    }
+
     [Fact]
     public async Task A_click_on_the_channel_in_effect_keeps_its_update()
     {
