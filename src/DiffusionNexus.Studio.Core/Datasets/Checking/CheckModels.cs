@@ -1,0 +1,151 @@
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
+
+namespace DiffusionNexus.Studio.Core.Datasets.Checking;
+
+/// <summary>How much a finding weighs. Fix is for facts, never for a guess.</summary>
+public enum CheckWeight
+{
+    /// <summary>Worth knowing. Changes neither the verdict nor the number.</summary>
+    Note,
+
+    /// <summary>Very likely a fault.</summary>
+    Look,
+
+    /// <summary>The training would suffer for certain.</summary>
+    Fix
+}
+
+/// <summary>What the LoRA is to learn. The names are in <c>.studio-check.json</c>.</summary>
+public enum LoraKind
+{
+    Character,
+    Style,
+    Concept
+}
+
+/// <summary>What it is trained for. The names are in <c>.studio-check.json</c>.</summary>
+public enum TrainingModel
+{
+    /// <summary>SD 1.5: 512 px, and it reads about 75 tokens at a time.</summary>
+    Sd15,
+
+    /// <summary>SDXL, Pony, Illustrious: 1024 px, the same 75 tokens.</summary>
+    Sdxl,
+
+    /// <summary>Flux, Qwen, Z-Image and other newer ones: 1024 px, long captions.</summary>
+    Newer
+}
+
+/// <summary>What a finding is about: the filters of the page.</summary>
+public enum CheckGroup
+{
+    Caption,
+    Picture,
+    Twice
+}
+
+public enum CheckKind
+{
+    Unreadable,
+    Empty,
+    Soft,
+    JpegDamage,
+    ColourCast,
+    TooSmall,
+    ExtremeShape,
+    FewPictures,
+    SamePicture,
+    NoCaption,
+    NoCaptions,
+    Refusal,
+    TriggerMissing,
+    TriggerTwice,
+    TriggerQuestion,
+    SameCaption,
+    SameCaptionOnAll,
+    Boilerplate,
+    CutOff,
+    MixedStyle,
+    LongCaptions
+}
+
+/// <summary>What the user says about a version's training.</summary>
+/// <param name="Kind">Null: not chosen, so what the dataset's category proposes counts.</param>
+/// <param name="Trigger">Null: not decided. Empty: there is none.</param>
+public sealed record CheckSettings(LoraKind? Kind, TrainingModel Model, string? Trigger)
+{
+    public static CheckSettings Default { get; } = new(null, TrainingModel.Newer, null);
+}
+
+/// <summary>What became of a look at a file. The names are in <c>.studio-check.json</c>.</summary>
+public enum MeasureState
+{
+    Measured,
+
+    /// <summary>It is no picture, or a damaged one.</summary>
+    Unreadable,
+
+    /// <summary>It moves: not checked, as a video is not.</summary>
+    Animated
+}
+
+/// <summary>What was measured of one file, and of which: its size and time as they were.</summary>
+/// <param name="Sharpness">How much is left of the finest detail; low is soft. Null: the picture is too small to say.</param>
+/// <param name="Grid">How much the 8 × 8 blocks of a JPEG stand out; 1 is not at all.</param>
+/// <param name="JpegQuality">What the file's own tables say; null for any other file type.</param>
+/// <param name="LightA">The colour of the light, red against green; 0 is grey.</param>
+/// <param name="LightB">Blue against green.</param>
+/// <param name="IsEmpty">Nearly one single colour.</param>
+public sealed record PictureMeasure(
+    long Length, DateTime LastWriteUtc, MeasureState State, int Width, int Height,
+    double? Sharpness, double Grid, int? JpegQuality, double LightA, double LightB, bool IsEmpty);
+
+/// <summary>How two pictures are the same. The names are in <c>.studio-check.json</c>.</summary>
+public enum SameHow
+{
+    File,
+    Picture,
+    Mirrored,
+
+    /// <summary>One is a part of the other.</summary>
+    Crop
+}
+
+/// <summary>Two pictures of a version that are the same, by file name.</summary>
+public sealed record SamePair(string A, string B, SameHow How);
+
+/// <summary>A picture as the rules see it.</summary>
+/// <param name="Caption">Null: the caption cannot be read, so nothing is said about it.</param>
+/// <param name="Measure">Null: this file was not measured, because it is new or another one since.</param>
+public sealed record CheckedPicture(string Name, long Length, DateTime LastWriteUtc, string? Caption, PictureMeasure? Measure)
+{
+    /// <summary>Neither what moves nor what nobody has looked at is judged.</summary>
+    public bool IsJudged => Measure is { State: not MeasureState.Animated };
+}
+
+/// <summary>What the sentences about a finding need. Which are there depends on the kind.</summary>
+public sealed record CheckFacts(
+    int? Width = null, int? Height = null, int? Count = null, string? Word = null, SameHow? How = null, bool CaptionsDiffer = false);
+
+/// <summary>One thing the check has found.</summary>
+/// <param name="Pictures">Their file names. Empty: the set as a whole.</param>
+/// <param name="IsAboutSet">It is about the set, whether or not it names pictures: it limits the number, and counts against no picture.</param>
+/// <param name="Basis">What it was judged by. As long as that is the same, "It's fine" holds.</param>
+public sealed record CheckFinding(CheckKind Kind, CheckWeight Weight, IReadOnlyList<string> Pictures, bool IsAboutSet, string Basis, CheckFacts Facts)
+{
+    public CheckGroup Group => Kind switch
+    {
+        CheckKind.SamePicture => CheckGroup.Twice,
+        >= CheckKind.NoCaption => CheckGroup.Caption,
+        _ => CheckGroup.Picture
+    };
+
+    /// <summary>Which finding it is, also after the caption was changed: its row on the page.</summary>
+    public string Id => IsAboutSet ? Kind.ToString() : $"{Kind}|{string.Join('|', Pictures)}";
+
+    /// <summary>What "It's fine" is remembered by.</summary>
+    public string Fingerprint =>
+        Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(string.Create(CultureInfo.InvariantCulture, $"{Kind}|{Basis}"))).AsSpan(0, 8));
+}
