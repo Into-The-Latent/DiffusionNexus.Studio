@@ -61,7 +61,8 @@ public static class HostServiceCollectionExtensions
         services.AddSingleton<IDatasetList, DatasetList>();
         services.AddSingleton<DatasetMediaKeys>();
         services.AddSingleton(sp => new DatasetPreviews(
-            StudioPaths.DatasetPreviewFolder, sp.GetRequiredService<ILogger<DatasetPreviews>>(), new WindowsVideoPictures()));
+            StudioPaths.DatasetPreviewFolder, sp.GetRequiredService<ILogger<DatasetPreviews>>(),
+            new WindowsVideoPictures(sp.GetRequiredService<ILogger<WindowsVideoPictures>>())));
 
         // The gallery's files (#74): the folders themselves are the data, read into memory at the first visit of the page. Their
         // pictures go through the datasets' three media parts above, which only know "a file".

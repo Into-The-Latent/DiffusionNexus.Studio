@@ -39,14 +39,14 @@ public static class DatasetMediaEndpoint
             if (keys.Find(key) is { } media)
             {
                 var thumb = !string.Equals(size, "full", StringComparison.OrdinalIgnoreCase);
-                if (thumb && await previews.GetAsync(media) is { } preview && TryOpen(preview) is { } small)
+                if (thumb && await previews.GetAtOnceAsync(media) is { } preview && TryOpen(preview) is { } small)
                 {
                     if (DatasetMediaKeys.IsAsListed(media)) return Answer(http, small, "image/webp", forGood: true);
                     await small.DisposeAsync();
                 }
 
                 // A picture without a preview answers with the file: the window may know the format, and if not, the tile
-                // says "No preview". A video is no picture: its tile shows the video itself then, or its type.
+                // says "No preview". A video is no picture: its tile hears at once that nothing is there, and has the preview made.
                 else if ((!thumb || !media.IsVideo) && TryOpen(media.Path) is { } file)
                 {
                     // Asked once it is open: from here on another file may take its name, and this one is still answered with.

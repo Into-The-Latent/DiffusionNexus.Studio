@@ -1,27 +1,30 @@
+@implements IDisposable
 @using DiffusionNexus.Studio.Core.Datasets
 @using DiffusionNexus.Studio.Electron.Services.Datasets
 @inject DatasetMediaKeys Keys
+@inject DatasetPreviews Previews
 
 @* A small picture of a dataset's file, the same on cards, tiles, rows and in dialogs. Keyed by its address: a changed file
    gets a new element, without the "no-pic" a failed load left on the old one. *@
 @{
     var url = Media is null ? null : Keys.Url(Media, MediaSize.Thumb);
+    var step = url == _asked ? _step : Step.Load;
 }
 <div @key="url" class="ds-thumb @(Media is null ? "no-pic" : null)">
-    @if (Media is { IsVideo: true, VideoPreviewPath: null } video)
+    @if (Media is { IsVideo: true } video)
     {
-        @if (_withoutPicture != url)
+        @if (step is Step.Load or Step.Made)
         {
-            @* Windows is asked for its picture (#93), and nobody knows before whether it has one. So this failed load is one the page hears of: it
-               draws something else then. One handler, but only on videos without a preview picture of the old app. *@
-            <img loading="lazy" alt="" draggable="false" src="@url" @onerror="() => _withoutPicture = url" />
+            @* The first load finds only a preview that is there. It comes when the tile is near the view (loading="lazy"), and when it fails, the page
+               has the preview made (#93). So this failed load is one the page hears of: one handler, but only on videos. *@
+            <img @key="step" loading="lazy" alt="" draggable="false" src="@(step == Step.Made ? url + "&made" : url)" @onerror="() => HaveItMadeAsync(video, url!, step)" />
         }
-        else if (DatasetMediaEndpoint.IsPlayable(video.Name))
+        else if (step == Step.None && DatasetMediaEndpoint.IsPlayable(video.Name))
         {
             @* The window shows the video's own first frame. *@
             <video preload="metadata" muted src="@(Keys.Url(video, MediaSize.Full))#t=0.1" onerror="this.parentElement.classList.add('no-pic')"></video>
         }
-        else
+        else if (step == Step.None)
         {
             <span class="ds-film">@System.IO.Path.GetExtension(video.Name).TrimStart('.').ToUpperInvariant()</span>
         }
@@ -39,11 +42,55 @@
 </div>
 
 @code {
-    // The address that brought no picture. Another file's, or this one's after a change, is another address and gets its own try.
-    private string? _withoutPicture;
+    /// <summary>What is known of a video's preview. The box stays dark while it is <see cref="Making"/>.</summary>
+    private enum Step { Load, Making, Made, None }
+
+    // The address the step is of. Another file's, or this one's after a change, is another address and begins anew.
+    private string? _asked;
+    private Step _step;
+    private CancellationTokenSource? _waiting;
 
     /// <summary>Null: there is nothing to show, and <see cref="EmptyText"/> says why.</summary>
     [Parameter, EditorRequired] public DatasetMedia? Media { get; set; }
 
     [Parameter] public string EmptyText { get; set; } = "No pictures yet";
+
+    protected override void OnParametersSet()
+    {
+        if (_asked is not null && (Media is null || Keys.Url(Media, MediaSize.Thumb) != _asked)) StopWaiting();
+    }
+
+    // The page waits for it and not a request of the window's, which has only six at a time for all its pictures.
+    private async Task HaveItMadeAsync(DatasetMedia video, string url, Step failed)
+    {
+        StopWaiting();
+        _asked = url;
+        if (failed == Step.Made)
+        {
+            _step = Step.None;
+            return;
+        }
+
+        _step = Step.Making;
+        var waiting = _waiting = new CancellationTokenSource();
+        try
+        {
+            var made = await Previews.GetAsync(video, waiting.Token);
+            if (_waiting == waiting) _step = made is null ? Step.None : Step.Made;
+        }
+        catch (OperationCanceledException)
+        {
+            // The tile is gone, or shows another file.
+        }
+    }
+
+    private void StopWaiting()
+    {
+        _asked = null;
+        _waiting?.Cancel();
+        _waiting?.Dispose();
+        _waiting = null;
+    }
+
+    public void Dispose() => StopWaiting();
 }

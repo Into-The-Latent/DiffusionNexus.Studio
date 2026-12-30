@@ -23,6 +23,9 @@ internal sealed class FakeVideoPictures : IVideoPictures
     /// <summary>Set: every call waits for it.</summary>
     public ManualResetEventSlim? Hold { get; set; }
 
+    /// <summary>How many of the next calls say that there is none, as Windows does while another program asks it too.</summary>
+    public int Failures { get; set; }
+
     /// <summary>Set: runs before the answer, with the path.</summary>
     public Action<string>? Meanwhile { get; set; }
 
@@ -34,7 +37,7 @@ internal sealed class FakeVideoPictures : IVideoPictures
         {
             Hold?.Wait(PatientWaits.Hold);
             Meanwhile?.Invoke(path);
-            if (Size is not { } size) return null;
+            if (Size is not { } size || Failures-- > 0) return null;
 
             var bitmap = new SKBitmap(new SKImageInfo(size.Width, size.Height, SKColorType.Bgra8888, SKAlphaType.Opaque));
             bitmap.Erase(Color);

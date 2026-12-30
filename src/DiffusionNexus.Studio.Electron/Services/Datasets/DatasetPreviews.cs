@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-using System.Runtime.InteropServices;
 using DiffusionNexus.Studio.Core.Datasets;
 using DiffusionNexus.Studio.Core.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -19,19 +18,9 @@ internal readonly record struct PictureSize((int Width, int Height)? Size, bool 
 /// <param name="folder">Studio's cache folder for them. May be deleted at any time.</param>
 /// <param name="logger">Of whoever owns the folder: its lines have that name. Null: nothing is written.</param>
 /// <param name="videos">Where the picture of a video comes from that the old app made none of (#93). Null: such a video has no preview.</param>
-/// <param name="clock">For <see cref="VideoLimit"/>.</param>
+/// <param name="clock">For <see cref="VideoReads.Limit"/>.</param>
 public sealed class DatasetPreviews(string folder, ILogger? logger = null, IVideoPictures? videos = null, TimeProvider? clock = null)
 {
-    /// <summary>How many videos Windows is asked for at a time. One that hangs keeps its place, so no more than these ever hang.</summary>
-    internal const int VideosAtOnce = 3;
-
-    /// <summary>
-    /// How long a tile waits for a video's picture, its turn included. The window loads six pictures at a time from Studio: slow videos would
-    /// keep all the others waiting.
-    /// </summary>
-    internal static readonly TimeSpan VideoLimit = TimeSpan.FromSeconds(5);
-
-    private readonly TimeProvider _clock = clock ?? TimeProvider.System;
     private readonly ILogger _log = logger ?? NullLogger.Instance;
     private const int LongSide = 480;
     private const int Quality = 82;
@@ -40,9 +29,8 @@ public sealed class DatasetPreviews(string folder, ILogger? logger = null, IVide
     // Each decode needs the whole picture in memory: a few at a time, however many tiles ask.
     private readonly SemaphoreSlim _decodes = new(4, 4);
 
-    // Apart from the pictures, which do not wait for a video that hangs.
-    private readonly SemaphoreSlim _videoReads = new(VideosAtOnce, VideosAtOnce);
-    private readonly FirstOfARow _videoFaults = new();
+    // Apart from the pictures, which do not wait for a video.
+    private readonly VideoReads _videoReads = new(logger ?? NullLogger.Instance, clock ?? TimeProvider.System);
     private readonly ConcurrentDictionary<string, Lazy<Task<string?>>> _running = new();
     private readonly ConcurrentDictionary<string, PictureSize> _dimensions = new();
     private int _made;
@@ -52,55 +40,52 @@ public sealed class DatasetPreviews(string folder, ILogger? logger = null, IVide
 
     /// <summary>
     /// The preview's file. Null when there is none: the file is gone, another one or no picture, or a video that neither the old app nor
-    /// Windows has a picture of, or whose picture takes longer than <see cref="VideoLimit"/>: that one is there for a later look. Never throws
-    /// for the file.
+    /// Windows has a picture of, or whose picture takes too long: that one is there for a later look. Never throws for the file.
     /// </summary>
-    public async Task<string?> GetAsync(DatasetMedia media)
+    /// <remarks>For a video this may take long: it waits for its turn. A request of the window's never waits for it (<see cref="GetAtOnceAsync"/>).</remarks>
+    /// <param name="media">The picture or video.</param>
+    /// <param name="ct">Whoever asked is gone: a video whose turn has not come is not read for nobody.</param>
+    public async Task<string?> GetAsync(DatasetMedia media, CancellationToken ct = default)
+    {
+        if (await GetAtOnceAsync(media) is { } preview) return preview;
+        if (!media.IsVideo || videos is null) return null;
+
+        var key = DatasetMediaKeys.KeyOf(media);
+        var target = TargetOf(key);
+        return await _videoReads.GetAsync(key, media.Path, () => MakeOfVideo(media, target), ct);
+    }
+
+    /// <summary>
+    /// <see cref="GetAsync"/> without Windows: a video has one when it was made before, or when the old app made one. For the window's requests: it
+    /// has six at a time, and a few slow videos would keep every picture waiting (review round 1 of #93).
+    /// </summary>
+    internal async Task<string?> GetAtOnceAsync(DatasetMedia media)
     {
         ArgumentNullException.ThrowIfNull(media);
 
-        // Null: a video the old app made no preview of.
-        var source = media.IsVideo ? media.VideoPreviewPath : media.Path;
-        if (source is null && videos is null) return null;
-
         var key = DatasetMediaKeys.KeyOf(media);
-        var target = Path.Combine(folder, key + ".webp");
+        var target = TargetOf(key);
         if (File.Exists(target))
         {
             MarkUsed(target);
             return target;
         }
 
+        if ((media.IsVideo ? media.VideoPreviewPath : media.Path) is not { } source) return null;
+
         // Several tiles, or a tile and the search, may ask for one picture at once.
-        var work = _running.GetOrAdd(key, _ => new Lazy<Task<string?>>(() => RunAsync(key, media, source, target)));
-        if (source is not null) return await work.Value;
-
+        var work = _running.GetOrAdd(key, _ => new Lazy<Task<string?>>(() => MakeAsync(media, source, target)));
         try
         {
-            var made = await work.Value.WaitAsync(VideoLimit, _clock);
-            if (made is not null) _videoFaults.Worked();
-            return made;
-        }
-        catch (TimeoutException)
-        {
-            // Nothing can stop Windows. The work goes on, and whoever asks meanwhile waits for the same one.
-            if (_videoFaults.Failed()) _log.Warning("Making the preview picture of a video takes too long.", media.Path);
-            return null;
-        }
-    }
-
-    // The work itself ends its entry, not whoever asked: they may have given up before.
-    private async Task<string?> RunAsync(string key, DatasetMedia media, string? source, string target)
-    {
-        try
-        {
-            return source is null ? await MakeOfVideoAsync(media, target) : await MakeAsync(media, source, target);
+            return await work.Value;
         }
         finally
         {
             _running.TryRemove(key, out _);
         }
     }
+
+    private string TargetOf(string key) => Path.Combine(folder, key + ".webp");
 
     /// <summary>Width and height as the picture is shown; null for a video or a file that is no picture. Reads only its header.</summary>
     /// <remarks>One try per file, whatever it brought: the dataset viewer asks on every render, on the window's thread.</remarks>
@@ -188,26 +173,6 @@ public sealed class DatasetPreviews(string folder, ILogger? logger = null, IVide
         }
     }
 
-    private async Task<string?> MakeOfVideoAsync(DatasetMedia media, string target)
-    {
-        await _videoReads.WaitAsync();
-        try
-        {
-            // A thread of its own: one that hangs is missing nowhere else.
-            return await Task.Factory.StartNew(
-                () => MakeOfVideo(media, target), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or COMException or InvalidCastException)
-        {
-            if (_videoFaults.Failed()) _log.Warning("The preview picture of a video could not be made.", media.Path, ex);
-            return null;
-        }
-        finally
-        {
-            _videoReads.Release();
-        }
-    }
-
     private string? MakeOfVideo(DatasetMedia media, string target)
     {
         // Again: the one before may have just finished it.
@@ -216,7 +181,9 @@ public sealed class DatasetPreviews(string folder, ILogger? logger = null, IVide
         // It was replaced or deleted while it waited for its turn.
         if (!DatasetMediaKeys.IsAsListed(media)) return null;
 
-        using var picture = videos!.Read(media.Path, LongSide);
+        // Twice: while another program asks Windows for thumbnails too (an open Explorer window), it now and then says of a good video that it
+        // has none (review round 1 of #93). For one that really has none the second try costs a few hundredths of a second.
+        using var picture = videos!.Read(media.Path, LongSide) ?? videos.Read(media.Path, LongSide);
         if (picture is null) return null;
 
         var scale = Math.Min(1f, (float)LongSide / Math.Max(picture.Width, picture.Height));

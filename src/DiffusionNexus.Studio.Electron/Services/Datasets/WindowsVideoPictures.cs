@@ -1,5 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
+using DiffusionNexus.Studio.Core.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using SkiaSharp;
 
 namespace DiffusionNexus.Studio.Electron.Services.Datasets;
@@ -11,11 +13,14 @@ namespace DiffusionNexus.Studio.Electron.Services.Datasets;
 /// <remarks>
 /// <see cref="IThumbnailCache"/> and not the simpler <c>IShellItemImageFactory</c>, because it can be told to keep nothing: Windows keeps the
 /// pictures of a network folder in a <c>Thumbs.db</c> in that very folder, and Studio writes nothing into the folders it shows. The preview
-/// is kept in Studio's own cache anyway. The decoding is done in a process of Windows' own, so a broken video cannot end Studio.
+/// is kept in Studio's own cache anyway. Windows' own decoders run in a process of their own, so a broken video does not end Studio.
+/// <para>It shows, takes and changes nothing of the user's, so it does not ask for a window of Studio's first, as the clipboard has to.</para>
 /// </remarks>
-internal sealed class WindowsVideoPictures : IVideoPictures
+internal sealed class WindowsVideoPictures(ILogger? logger = null) : IVideoPictures
 {
     private const int ExtractDoNotCache = 0x20;
+
+    private readonly ILogger _log = logger ?? NullLogger.Instance;
 
     private static readonly Guid ShellItem = new("43826d1e-e718-42ee-bc55-a1e261c37bfe");
     private static readonly Guid LocalThumbnailCache = new("50ef4544-ac9f-4a8e-b21b-8a26180db13f");
@@ -25,9 +30,9 @@ internal sealed class WindowsVideoPictures : IVideoPictures
     public SKBitmap? Read(string path, int longSide) => OperatingSystem.IsWindows() ? ReadOnWindows(path, longSide) : null;
 
     [SupportedOSPlatform("windows")]
-    private static SKBitmap? ReadOnWindows(string path, int longSide)
+    private SKBitmap? ReadOnWindows(string path, int longSide)
     {
-        if (SHCreateItemFromParsingName(path, 0, ShellItem, out var item) != 0) return null;
+        if (SHCreateItemFromParsingName(path, 0, ShellItem, out var item) is not 0 and var why) return None(path, why);
 
         object? cache = null;
         ISharedBitmap? shared = null;
@@ -36,7 +41,8 @@ internal sealed class WindowsVideoPictures : IVideoPictures
             cache = Activator.CreateInstance(Type.GetTypeFromCLSID(LocalThumbnailCache, throwOnError: true)!)!;
 
             // A file without a picture is refused here. Its icon, which Explorer shows then, is never given.
-            if (((IThumbnailCache)cache).GetThumbnail(item, (uint)longSide, ExtractDoNotCache, out shared, out _, 0) != 0 || shared is null) return null;
+            var answer = ((IThumbnailCache)cache).GetThumbnail(item, (uint)longSide, ExtractDoNotCache, out shared, out _, 0);
+            if (answer != 0 || shared is null) return None(path, answer);
             return shared.GetSharedBitmap(out var bitmap) == 0 && shared.GetSize(out var size) == 0 ? Copy(bitmap, size) : null;
         }
         finally
@@ -45,6 +51,12 @@ internal sealed class WindowsVideoPictures : IVideoPictures
             if (shared is not null) Marshal.ReleaseComObject(shared);
             if (cache is not null) Marshal.ReleaseComObject(cache);
         }
+    }
+
+    private SKBitmap? None(string path, int why)
+    {
+        _log.Debug($"Windows gave no picture of a video (0x{why:X8}).", path);
+        return null;
     }
 
     /// <summary>The pixels, top row first. The bitmap stays Windows'.</summary>

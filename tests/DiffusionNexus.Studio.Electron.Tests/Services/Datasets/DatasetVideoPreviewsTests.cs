@@ -85,6 +85,7 @@ public sealed class DatasetVideoPreviewsTests : IDisposable
         var media = Video();
         _windows.Size = null;
         (await _previews.GetAsync(media)).Should().BeNull();
+        _windows.Asked.Should().HaveCount(2, "it is asked twice each time");
 
         _windows.Size = (480, 270);
 
@@ -126,8 +127,48 @@ public sealed class DatasetVideoPreviewsTests : IDisposable
         _windows.Asked.Should().ContainSingle();
     }
 
+    // Review round 1: with Explorer open on a folder of videos, Windows said of good ones that it has no picture.
     [Fact]
-    public async Task OneThatTakesTooLong_IsGivenUp_AndThereForTheNextLook()
+    public async Task AShortFailureOfWindows_IsTriedAgain()
+    {
+        _windows.Failures = 1;
+
+        (await _previews.GetAsync(Video())).Should().NotBeNull();
+
+        _windows.Asked.Should().HaveCount(2);
+    }
+
+    // Review round 1: a damaged or deleted picture of the old app said "No preview" for good.
+    [Theory]
+    [InlineData("no picture")]
+    [InlineData(null)]
+    public async Task APictureOfTheOldApp_ThatIsBrokenOrGone_IsMadeByWindows(string? content)
+    {
+        _fixture.Write(@"set\V1\clip.mp4");
+        var old = _fixture.Write(@"set\V1\.thumbnails\clip_thumb.webp", "no picture");
+        var media = Media("clip.mp4");
+        media.VideoPreviewPath.Should().Be(old);
+        if (content is null) File.Delete(old);
+
+        using var preview = SKBitmap.Decode(await _previews.GetAsync(media));
+
+        (preview.Width, preview.Height).Should().Be((480, 270));
+    }
+
+    [Fact]
+    public async Task AtOnce_IsOnlyWhatIsThere_AndNeverAsksWindows()
+    {
+        var media = Video();
+        (await _previews.GetAtOnceAsync(media)).Should().BeNull();
+        _windows.Asked.Should().BeEmpty();
+
+        var made = await _previews.GetAsync(media);
+
+        (await _previews.GetAtOnceAsync(media)).Should().Be(made).And.NotBeNull();
+    }
+
+    [Fact]
+    public async Task OneThatTakesTooLong_IsGivenUp_AndThereForALaterLook()
     {
         using var hold = _windows.Hold = new ManualResetEventSlim();
         var media = Video();
@@ -135,21 +176,44 @@ public sealed class DatasetVideoPreviewsTests : IDisposable
         await Wait.Until(() => _windows.Running == 1 && _clock.Timers == 1, "the call to Windows");
         first.IsCompleted.Should().BeFalse();
 
-        _clock.Advance(DatasetPreviews.VideoLimit);
+        _clock.Advance(VideoReads.Limit);
+
         (await first).Should().BeNull();
-        var second = _previews.GetAsync(media);
-        await Wait.Until(() => _clock.Timers == 1, "the second look's limit");
-        _clock.Advance(DatasetPreviews.VideoLimit);
-        (await second).Should().BeNull();
-        _windows.Asked.Should().ContainSingle("the first call is still at work");
+        (await _previews.GetAsync(media)).Should().BeNull("the first call is still at work: nothing to wait for");
+        _windows.Asked.Should().ContainSingle();
 
         hold.Set();
         await Wait.Until(() => _previews.Made == 1, "the late picture");
 
         (await _previews.GetAsync(media)).Should().NotBeNull();
         _windows.Asked.Should().ContainSingle();
-        _log.Log.Warnings.Should().Be(1, "a wall of slow videos is said once");
-        _log.NoMessageHolds("clip");
+        _log.Messages.Should().Equal("Making the preview picture of a video takes too long.");
+        _log.Log.Lines[0].Detail.Should().Contain("clip.mp4");
+    }
+
+    // Each gives its turn to the next, until as many hang as may: then no other tile waits for nothing.
+    [Fact]
+    public async Task VideosThatHang_KeepNobodyWaitingForLong_AndAreSaidOnce()
+    {
+        using var hold = _windows.Hold = new ManualResetEventSlim();
+        var asked = Enumerable.Range(0, 12).Select(i => _previews.GetAsync(Video($"clip{i}.mp4"))).ToArray();
+        await Wait.Until(() => _windows.Running == VideoReads.AtOnce && _clock.Timers == VideoReads.AtOnce, "the first calls");
+
+        _clock.Advance(VideoReads.Limit);
+        // Those that got their turn while the first were given up have a limit of their own.
+        while (!Task.WhenAll(asked).IsCompleted)
+        {
+            await Task.Delay(20);
+            _clock.Advance(VideoReads.Limit);
+        }
+
+        (await Task.WhenAll(asked)).Should().AllSatisfy(p => p.Should().BeNull());
+        _windows.Asked.Count.Should().BeLessThan(2 * VideoReads.AtOnce, "a few more may have begun together");
+        _log.Log.Warnings.Should().Be(1);
+
+        hold.Set();
+        await Wait.Until(() => _previews.Made == _windows.Asked.Count, "the late pictures");
+        await Wait.Until(() => _previews.GetAsync(Media("clip11.mp4")).Result is not null, "a video that was not read before");
     }
 
     [Fact]
@@ -158,21 +222,47 @@ public sealed class DatasetVideoPreviewsTests : IDisposable
         using var hold = _windows.Hold = new ManualResetEventSlim();
         var videos = Enumerable.Range(0, 8).Select(i => Video($"clip{i}.mp4")).ToArray();
         _fixture.Picture(@"set\V1\a.png");
-        var asked = videos.Select(_previews.GetAsync).ToArray();
-        await Wait.Until(() => _windows.Running == DatasetPreviews.VideosAtOnce, "the first calls");
+        var asked = videos.Select(v => _previews.GetAsync(v)).ToArray();
+        await Wait.Until(() => _windows.Running == VideoReads.AtOnce, "the first calls");
 
         (await _previews.GetAsync(Media("a.png"))).Should().NotBeNull();
 
-        _windows.Asked.Should().HaveCount(DatasetPreviews.VideosAtOnce);
+        _windows.Asked.Should().HaveCount(VideoReads.AtOnce);
         hold.Set();
         (await Task.WhenAll(asked)).Should().NotContainNulls().And.OnlyHaveUniqueItems();
     }
 
+    // Review round 1: a quick scroll left a queue of videos nobody looked at, and those on the screen came last.
     [Fact]
-    public async Task ACallThatThrows_CostsOnlyThisPreview()
+    public async Task VideosNobodyWaitsForAnyMore_AreNotRead()
+    {
+        using var hold = _windows.Hold = new ManualResetEventSlim();
+        var busy = Enumerable.Range(0, VideoReads.AtOnce).Select(i => _previews.GetAsync(Video($"busy{i}.mp4"))).ToArray();
+        await Wait.Until(() => _windows.Running == VideoReads.AtOnce, "all turns to be taken");
+        using var gone = new CancellationTokenSource();
+        var scrolledPast = Enumerable.Range(0, 5).Select(i => _previews.GetAsync(Video($"past{i}.mp4"), gone.Token)).ToArray();
+        var shared = Video("shared.mp4");
+        var (left, stayed) = (_previews.GetAsync(shared, gone.Token), _previews.GetAsync(shared));
+        var onScreen = _previews.GetAsync(Video("seen.mp4"));
+
+        gone.Cancel();
+        foreach (var task in scrolledPast.Append(left)) await FluentActions.Awaiting(() => task).Should().ThrowAsync<OperationCanceledException>();
+        hold.Set();
+
+        (await Task.WhenAll([.. busy, stayed, onScreen])).Should().NotContainNulls();
+        _windows.Asked.Should().BeEquivalentTo("busy0.mp4", "busy1.mp4", "busy2.mp4", "shared.mp4", "seen.mp4");
+        (await _previews.GetAsync(Media("past0.mp4"))).Should().NotBeNull("it is read when somebody looks at it again");
+    }
+
+    // COM turns some answers of Windows into other exceptions than its own (review round 1).
+    [Theory]
+    [InlineData(typeof(System.Runtime.InteropServices.COMException))]
+    [InlineData(typeof(OutOfMemoryException))]
+    [InlineData(typeof(TimeoutException))]
+    public async Task ACallThatThrows_CostsOnlyThisPreview(Type fault)
     {
         var media = Video();
-        _windows.Meanwhile = _ => throw new System.Runtime.InteropServices.COMException("secret of Windows");
+        _windows.Meanwhile = _ => throw (Exception)Activator.CreateInstance(fault, "secret of Windows")!;
 
         (await _previews.GetAsync(media)).Should().BeNull();
         (await _previews.GetAsync(Video("other.mp4"))).Should().BeNull();
