@@ -105,7 +105,7 @@ public sealed class KillReplayTests : IDisposable
             var broken = await _replay.ReplayAsync(_replay.Moments.Single(), 1);
 
             (broken.Count, Volatile.Read(ref begun)).Should().Be((0, Volatile.Read(ref ended)));
-            ended.Should().BePositive("the start hands the file over again");
+            ended.Should().BePositive("the file was handed over again, or this proves nothing");
         }
         finally
         {
@@ -132,5 +132,21 @@ public sealed class KillReplayTests : IDisposable
         _replay.Moments.Single().Asked.Removed.Should().ContainKey(id);
     }
 
-    private KillReplay.StoredJob Stored() => KillReplay.Parse(File.ReadAllText(Path.Combine(_root, "data", "downloads.json"))).Single();
+    /// <summary>The job as the list on the disk has it. The queue may be putting a new list in its place: the read neither stands in its way nor fails for it.</summary>
+    private KillReplay.StoredJob Stored()
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                using var file = new FileStream(Path.Combine(_root, "data", "downloads.json"), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                using var reader = new StreamReader(file);
+                return KillReplay.Parse(reader.ReadToEnd()).Single();
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException && attempt < 100)
+            {
+                Thread.Sleep(5);
+            }
+        }
+    }
 }

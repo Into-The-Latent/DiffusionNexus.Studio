@@ -343,7 +343,8 @@ internal sealed class KillReplay(string root, string loras, string list)
 
         // The start hands open files over again in the background, and an add does too. One hand-over runs at a time, so after this
         // call none reads a file any more, which the next replay deletes (#128).
-        await queue.RetryOpenArrivalsAsync();
+        try { await queue.RetryOpenArrivalsAsync().WaitAsync(Wait.Limit); }
+        catch (TimeoutException) { broken.Add($"{where}: a hand-over never ended"); }
     }
 
     /// <summary>
@@ -547,7 +548,7 @@ internal sealed class KillReplay(string root, string loras, string list)
 
             // A Remove pressed on a job with bytes in its part: the kill comes before the removal began (the job and its part
             // are both still there), or after its mark was saved (it is gone). The job never comes back without its bytes. A list
-            // that never learned the name (its saves were refused since the job began) cannot lead to the part, with or without a
+            // that never learned the name (as when its saves were refused since the job began) cannot lead to the part, with or without a
             // Remove: that is no removal's doing (#128).
             foreach (var (id, (key, bytes)) in moment.Asked.Removed)
             {
