@@ -21,7 +21,7 @@ namespace DiffusionNexus.Studio.Electron.Tests.Components.Datasets;
 /// <summary>One dataset: its versions, its pictures with their ratings, and its captions, on real files.</summary>
 public class DatasetPageTests : DatasetPagesContext
 {
-    private static readonly TimeSpan Patience = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan Patience = PatientWaits.Guard;
 
     private NavigationManager Navigation => Services.GetRequiredService<NavigationManager>();
 
@@ -451,7 +451,7 @@ public class DatasetPageTests : DatasetPagesContext
         });
         await DisposeComponentsAsync();
 
-        for (var i = 0; i < 100 && CaptionOnDisk("c.png").Length == 0; i++) await Task.Delay(50);
+        await Wait.Until(() => CaptionOnDisk("c.png").Length > 0, "the caption to be saved");
         CaptionOnDisk("c.png").Should().Be("typed just now");
     }
 
@@ -1050,6 +1050,46 @@ public class DatasetPageTests : DatasetPagesContext
     private FileStream HoldCaption(string name) =>
         new(Fixture.PathOf("Robot", "V3", name), FileMode.Open, FileAccess.Read, FileShare.Read);
 
+    // Has the turn among a folder's writes until it is told to end, so a save behind it is on its way for as long as a test
+    // needs. A locked file is no such hold: the save gives up after a quarter of a second, and a slow PC clicks later (#124).
+    private sealed class WriteTurn
+    {
+        private readonly TaskCompletionSource _started = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _end = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly Task _turn;
+
+        public WriteTurn(DatasetEditor editor, string folder) => _turn = editor.LockedAsync(folder, async () =>
+        {
+            _started.SetResult();
+            await _end.Task;
+            return true;
+        }, "The turn could not be held", CancellationToken.None);
+
+        public Task Started => _started.Task.WaitAsync(PatientWaits.Guard);
+
+        public Task EndAsync()
+        {
+            _end.TrySetResult();
+            return _turn;
+        }
+    }
+
+    /// <summary>Two changes, the second while the save of the first is on its way; then the disk between the two saves.</summary>
+    private async Task WhileTheFirstIsSaved(string folder, Action first, Action second, Action between)
+    {
+        var editor = Services.GetRequiredService<DatasetEditor>();
+        var before = new WriteTurn(editor, folder);
+        await before.Started;
+        first();
+        var after = new WriteTurn(editor, folder);
+        second();
+
+        await before.EndAsync();
+        await after.Started;
+        between();
+        await after.EndAsync();
+    }
+
     // One caption file for two pictures: the text that was typed last counts.
     [Fact]
     public async Task TwoPicturesWithOneCaption_TheNewerTextWins()
@@ -1057,12 +1097,10 @@ public class DatasetPageTests : DatasetPagesContext
         Seed();
         Fixture.Picture(@"Robot\V3\a.jpg");
         var cut = RenderPage("datasets/Robot?v=3&step=captions");
-        using (HoldCaption("a.txt"))
-        {
-            LeaveBox(cut, "a.jpg", "first text");
-            await Task.Delay(60);
-            LeaveBox(cut, "a.png", "second, newer text");
-        }
+        await WhileTheFirstIsSaved(Fixture.PathOf("Robot", "V3"),
+            () => LeaveBox(cut, "a.jpg", "first text"),
+            () => LeaveBox(cut, "a.png", "second, newer text"),
+            () => CaptionOnDisk("a.png").Should().Be("first text"));
 
         cut.WaitForAssertion(() => CaptionOnDisk("a.png").Should().Be("second, newer text"), Patience);
         cut.WaitForAssertion(() => Box(cut, "a.jpg").Should().Be("second, newer text"), Patience);
@@ -1078,16 +1116,13 @@ public class DatasetPageTests : DatasetPagesContext
         Do(cut, () => Tile(cut, "a.png").DoubleClick());
         var session = Services.GetRequiredService<DockedViewerHost>().Session!;
         var item = (Electron.Services.Datasets.DatasetPictureItem)session.Current!;
-        using (HoldCaption("a.txt"))
-        {
-            Do(cut, () => { item.Caption.Commit("B"); session.NotifyEdited(item); });
-            await Task.Delay(60);
-            Do(cut, () => { item.Caption.Undo(); session.NotifyEdited(item); });
-        }
+        await WhileTheFirstIsSaved(Fixture.PathOf("Robot", "V3"),
+            () => Do(cut, () => { item.Caption.Commit("B"); session.NotifyEdited(item); }),
+            () => Do(cut, () => { item.Caption.Undo(); session.NotifyEdited(item); }),
+            () => CaptionOnDisk("a.png").Should().Be("B"));
 
-        await Task.Delay(900);
+        await Wait.Until(() => CaptionOnDisk("a.png") == "caption a", "the undo to be saved");
         item.Caption.Text.Should().Be("caption a");
-        CaptionOnDisk("a.png").Should().Be("caption a");
     }
 
     // A look while another program moves the pictures: one is missing for a moment.
@@ -1146,16 +1181,13 @@ public class DatasetPageTests : DatasetPagesContext
     {
         Seed();
         var cut = RenderPage();
-        using (new FileStream(Fixture.PathOf("Robot", "V3", ".ratings.json"), FileMode.Open, FileAccess.Read, FileShare.Read))
-        {
-            Do(cut, () => Tile(cut, "c.png").QuerySelector(".ds-up")!.Click());
-            await Task.Delay(60);
-            Do(cut, () => Tile(cut, "c.png").QuerySelector(".ds-up")!.Click());
-        }
+        await WhileTheFirstIsSaved(Fixture.PathOf("Robot"),
+            () => Do(cut, () => Tile(cut, "c.png").QuerySelector(".ds-up")!.Click()),
+            () => Do(cut, () => Tile(cut, "c.png").QuerySelector(".ds-up")!.Click()),
+            () => RatingOnDisk("c.png").Should().Be(ImageRating.Ready));
 
-        await Task.Delay(900);
+        await Wait.Until(() => RatingOnDisk("c.png") == ImageRating.None, "the second click to be saved");
         Badge(cut, "c.png").Should().Be("");
-        RatingOnDisk("c.png").Should().Be(ImageRating.None);
         cut.FindAll(".ds-problem").Should().BeEmpty();
     }
 
@@ -1190,7 +1222,7 @@ public class DatasetPageTests : DatasetPagesContext
 
     // V1 is in the bin already when SFW mode takes the rest away: that is still said, without the dataset's name.
     [Fact]
-    public void Delete_HiddenInTheMiddle_StillSaysWhatWent()
+    public async Task Delete_HiddenInTheMiddle_StillSaysWhatWent()
     {
         Seed();
         Fixture.Settings("Robot", """{ "VersionNsfwFlags": { "2": true, "3": true } }""");
@@ -1201,7 +1233,8 @@ public class DatasetPageTests : DatasetPagesContext
         cut.WaitForAssertion(() => cut.Find(".dlg-go").TextContent.Should().Be("Delete for good"), Patience);
         RaiseReturned();
         cut.WaitForAssertion(() => cut.FindAll(".dlg").Should().NotBeEmpty(), Patience);
-        for (var i = 0; i < 100 && Services.GetRequiredService<Electron.Services.Datasets.IDatasetList>().Current.Datasets!.Single().Versions.Count > 2; i++) Thread.Sleep(50);
+        var list = Services.GetRequiredService<Electron.Services.Datasets.IDatasetList>();
+        await Wait.Until(() => list.Current.Datasets!.Single().Versions.Count <= 2, "the list to know that V1 is gone");
 
         Do(cut, () => Mode.SetModeAsync(ContentMode.Sfw));
 

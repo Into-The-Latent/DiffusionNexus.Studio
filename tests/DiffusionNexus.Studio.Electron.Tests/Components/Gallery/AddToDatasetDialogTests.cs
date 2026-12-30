@@ -108,7 +108,7 @@ public sealed class AddToDatasetDialogTests : BunitContext
         return cut;
     }
 
-    private static void Eventually(IRenderedComponent<IComponent> cut, Action assertion) => cut.WaitForAssertion(assertion, TimeSpan.FromSeconds(10));
+    private static void Eventually(IRenderedComponent<IComponent> cut, Action assertion) => cut.WaitForAssertion(assertion, PatientWaits.Guard);
 
     private static void Do(IRenderedComponent<IComponent> cut, Action act) => cut.InvokeAsync(act).GetAwaiter().GetResult();
 
@@ -834,7 +834,7 @@ public sealed class AddToDatasetDialogTests : BunitContext
         cut.Instance.FilesIn = folder =>
         {
             inside.Set();
-            hold.Wait(TimeSpan.FromSeconds(20));
+            hold.Wait(PatientWaits.Hold);
             return isPageLeft ? Directory.EnumerateFiles(folder) : throw new IOException("away");
         };
         Do(cut, () => { _ = cut.Find(".dlg-go").ClickAsync(new()); });
@@ -1396,7 +1396,7 @@ public sealed class AddToDatasetDialogTests : BunitContext
     {
         var cut = await OpenForAMoveAsync();
         using var hold = new ManualResetEventSlim();
-        cut.Instance.FilesIn = folder => { hold.Wait(TimeSpan.FromSeconds(20)); return Directory.EnumerateFiles(folder); };
+        cut.Instance.FilesIn = folder => { hold.Wait(PatientWaits.Hold); return Directory.EnumerateFiles(folder); };
 
         Do(cut, () => { _ = cut.Find(".dlg-go").ClickAsync(new()); });
 

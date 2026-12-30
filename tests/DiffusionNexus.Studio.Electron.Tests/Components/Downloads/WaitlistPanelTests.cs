@@ -279,7 +279,7 @@ public sealed class WaitlistPanelTests : BunitContext
 
     // ---------- #65: in SFW mode an NSFW entry is shown masked, never hidden ----------
 
-    private static readonly TimeSpan Patience = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan Patience = PatientWaits.Guard;
 
     // Everything that names the NSFW entry: its name, its version's name, its file's name and its picture.
     private static readonly string[] SecretNames = ["Velvet", "Secret", "velvet_secret", "nsfw.jpeg"];

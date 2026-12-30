@@ -151,29 +151,35 @@ public class MockPagesTests : BunitContext
     }
 
     [Fact]
-    public void Mock_note_hides_after_its_duration()
+    public async Task Mock_note_hides_after_its_duration()
     {
         var notes = new MockNotes { Duration = TimeSpan.FromMilliseconds(50) };
         var cut = Render<MockNote>(p => p.Add(n => n.Notes, notes));
 
-        cut.InvokeAsync(() => notes.Show("do a thing"));
-        cut.WaitForAssertion(() => cut.Find(".mock-note").TextContent.Should().Be("Mockup: this would do a thing"));
+        // In one go on the renderer's thread, where the note also goes away: a slow PC could look after its 50 ms.
+        await cut.InvokeAsync(() =>
+        {
+            notes.Show("do a thing");
+            cut.Find(".mock-note").TextContent.Should().Be("Mockup: this would do a thing");
+        });
 
-        cut.WaitForAssertion(() => cut.FindAll(".mock-note").Should().BeEmpty(), TimeSpan.FromSeconds(2));
+        cut.WaitForAssertion(() => cut.FindAll(".mock-note").Should().BeEmpty(), PatientWaits.Guard);
     }
 
     [Fact]
     public async Task A_newer_note_replaces_the_older_one_and_keeps_its_own_time()
     {
         var notes = new MockNotes { Duration = TimeSpan.FromMilliseconds(300) };
-
         notes.Show("first");
         await Task.Delay(200);
+        var gone = new TaskCompletionSource<TimeSpan>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var shown = System.Diagnostics.Stopwatch.StartNew();
+        notes.Changed += () => { if (notes.Text is null) gone.TrySetResult(shown.Elapsed); };
         notes.Show("second");
-        await Task.Delay(150);
+        notes.Text.Should().Contain("second");
 
-        // The first note's timer has run out, but it must not hide the second.
-        notes.Text.Should().Be("Mockup: this would second");
+        // The first note's timer runs out about 100 ms after the second note came. A slow PC only makes this longer.
+        (await gone.Task.WaitAsync(PatientWaits.Guard)).Should().BeGreaterThan(TimeSpan.FromMilliseconds(250));
     }
 
     // Slice 3: the dataset list follows the content mode and says what it hid.

@@ -64,7 +64,7 @@ public class LibraryStartupTests
         public Task InitializeAsync(CancellationToken ct = default)
         {
             Entered.TrySetResult();
-            release.Wait(TimeSpan.FromSeconds(10));
+            release.Wait(PatientWaits.Hold);
             return Task.CompletedTask;
         }
     }

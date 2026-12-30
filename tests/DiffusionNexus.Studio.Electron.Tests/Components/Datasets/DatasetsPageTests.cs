@@ -3,6 +3,7 @@ using DiffusionNexus.Studio.Core.Content;
 using DiffusionNexus.Studio.Core.Datasets;
 using DiffusionNexus.Studio.Electron.Components.Pages.Datasets;
 using DiffusionNexus.Studio.Electron.Services;
+using DiffusionNexus.Studio.Electron.Tests.Support;
 using FluentAssertions;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Web;
@@ -42,7 +43,7 @@ public class DatasetsPageTests : DatasetPagesContext
     private IRenderedComponent<IComponent> RenderPage()
     {
         var cut = RenderWithHeader<DatasetsPage>();
-        cut.WaitForAssertion(() => cut.FindAll(".ds-loading").Should().BeEmpty(), TimeSpan.FromSeconds(10));
+        cut.WaitForAssertion(() => cut.FindAll(".ds-loading").Should().BeEmpty(), PatientWaits.Guard);
         return cut;
     }
 
@@ -212,7 +213,7 @@ public class DatasetsPageTests : DatasetPagesContext
 
         Services.GetRequiredService<WindowFocus>().RaiseReturned();
 
-        cut.WaitForAssertion(() => Names(cut).Should().Equal("Robot", "Fresh"), TimeSpan.FromSeconds(10));
+        cut.WaitForAssertion(() => Names(cut).Should().Equal("Robot", "Fresh"), PatientWaits.Guard);
     }
 
     // ---------- the folder ----------
@@ -229,7 +230,7 @@ public class DatasetsPageTests : DatasetPagesContext
         Shell.PickedFolder = Fixture.Root;
         Do(cut, () => cut.Find(".ds-choose").Click());
 
-        cut.WaitForAssertion(() => Names(cut).Should().HaveCount(4), TimeSpan.FromSeconds(10));
+        cut.WaitForAssertion(() => Names(cut).Should().HaveCount(4), PatientWaits.Guard);
         Settings.Settings.Imported.DatasetStoragePath.Should().Be(Fixture.Root);
     }
 
@@ -244,7 +245,7 @@ public class DatasetsPageTests : DatasetPagesContext
         Seed();
         Do(cut, () => cut.Find(".ds-again").Click());
 
-        cut.WaitForAssertion(() => Names(cut).Should().HaveCount(4), TimeSpan.FromSeconds(10));
+        cut.WaitForAssertion(() => Names(cut).Should().HaveCount(4), PatientWaits.Guard);
     }
 
     [Fact]
@@ -276,7 +277,7 @@ public class DatasetsPageTests : DatasetPagesContext
         Do(cut, () => cut.Find(".dlg input[type=checkbox]").Change(true));
         Do(cut, () => cut.Find(".dlg-go").Click());
 
-        cut.WaitForAssertion(() => Uri.Should().EndWith("datasets/My%20%231%20set"), TimeSpan.FromSeconds(10));
+        cut.WaitForAssertion(() => Uri.Should().EndWith("datasets/My%20%231%20set"), PatientWaits.Guard);
         var made = Fixture.Read("My #1 set");
         (made.Category, made.Type, made.IsNsfw, made.Versions.Count).Should().Be((2, Core.Datasets.DatasetType.Video, true, 1));
     }
@@ -292,7 +293,7 @@ public class DatasetsPageTests : DatasetPagesContext
 
         Do(cut, () => cut.Find(".dlg-go").Click());
 
-        cut.WaitForAssertion(() => cut.Find(".dlg-error").TextContent.Should().Contain("already"), TimeSpan.FromSeconds(10));
+        cut.WaitForAssertion(() => cut.Find(".dlg-error").TextContent.Should().Contain("already"), PatientWaits.Guard);
         Uri.Should().NotContain("Late");
     }
 
@@ -328,7 +329,7 @@ public class DatasetsPageTests : DatasetPagesContext
         cut.Find(".dlg-go").TextContent.Should().Be("Move to the Recycle Bin");
         Do(cut, () => cut.Find(".dlg-go").Click());
 
-        cut.WaitForAssertion(() => cut.FindAll(".dlg").Should().BeEmpty(), TimeSpan.FromSeconds(10));
+        cut.WaitForAssertion(() => cut.FindAll(".dlg").Should().BeEmpty(), PatientWaits.Guard);
         Fixture.Read("Robot").Versions.Select(v => v.Number).Should().Equal(3);
         cut.Find(".toast").TextContent.Should().Be("V1 and V2 of Robot moved to the Recycle Bin.");
         cut.WaitForAssertion(() => Text(Card(cut, "Robot"), ".ds-meta").Should().Be("1 picture · 1 video · 0 captions"));
@@ -348,7 +349,7 @@ public class DatasetsPageTests : DatasetPagesContext
         cut.Markup.Should().NotContain("spicy");
         Do(cut, () => cut.Find(".dlg-go").Click());
 
-        cut.WaitForAssertion(() => cut.FindAll(".dlg").Should().BeEmpty(), TimeSpan.FromSeconds(10));
+        cut.WaitForAssertion(() => cut.FindAll(".dlg").Should().BeEmpty(), PatientWaits.Guard);
         Fixture.Read("Robot").Versions.Select(v => v.Number).Should().Equal(2);
     }
 
@@ -362,12 +363,12 @@ public class DatasetsPageTests : DatasetPagesContext
 
         Do(cut, () => cut.Find(".dlg-go").Click());
 
-        cut.WaitForAssertion(() => cut.Find(".dlg-go").TextContent.Should().Be("Delete for good"), TimeSpan.FromSeconds(10));
+        cut.WaitForAssertion(() => cut.Find(".dlg-go").TextContent.Should().Be("Delete for good"), PatientWaits.Guard);
         cut.Find(".dlg").TextContent.Should().Contain("Nothing was deleted").And.Contain("cannot be undone");
         Directory.Exists(Fixture.PathOf("Cat")).Should().BeTrue();
 
         Do(cut, () => cut.Find(".dlg-go").Click());
-        cut.WaitForAssertion(() => cut.FindAll(".dlg").Should().BeEmpty(), TimeSpan.FromSeconds(10));
+        cut.WaitForAssertion(() => cut.FindAll(".dlg").Should().BeEmpty(), PatientWaits.Guard);
         Directory.Exists(Fixture.PathOf("Cat")).Should().BeFalse();
         cut.Find(".toast").TextContent.Should().Be("Cat deleted for good.");
     }
@@ -382,10 +383,10 @@ public class DatasetsPageTests : DatasetPagesContext
         OpenMenu(cut, "Robot", "Delete…");
         Do(cut, () => cut.FindAll(".dv-version input")[0].Change(false));
         Do(cut, () => cut.Find(".dlg-go").Click());
-        cut.WaitForAssertion(() => cut.Find(".dlg-go").TextContent.Should().Be("Delete for good"), TimeSpan.FromSeconds(10));
+        cut.WaitForAssertion(() => cut.Find(".dlg-go").TextContent.Should().Be("Delete for good"), PatientWaits.Guard);
         Do(cut, () => cut.Find(".dlg-go").Click());
 
-        cut.WaitForAssertion(() => cut.FindAll(".dlg").Should().BeEmpty(), TimeSpan.FromSeconds(10));
+        cut.WaitForAssertion(() => cut.FindAll(".dlg").Should().BeEmpty(), PatientWaits.Guard);
         cut.Find(".toast").TextContent.Should().Be("V1 of Robot moved to the Recycle Bin, V2 deleted for good.");
     }
 
@@ -401,11 +402,11 @@ public class DatasetsPageTests : DatasetPagesContext
 
         Do(cut, () => Mode.SetModeAsync(ContentMode.Sfw));
 
-        cut.WaitForAssertion(() => cut.FindAll(".dv-version").Should().HaveCount(2), TimeSpan.FromSeconds(10));
+        cut.WaitForAssertion(() => cut.FindAll(".dv-version").Should().HaveCount(2), PatientWaits.Guard);
         cut.Find(".dlg-sum").TextContent.Should().Be("2 versions of 3");
         cut.Markup.Should().NotContain("spicy");
         Do(cut, () => cut.Find(".dlg-go").Click());
-        cut.WaitForAssertion(() => cut.FindAll(".dlg").Should().BeEmpty(), TimeSpan.FromSeconds(10));
+        cut.WaitForAssertion(() => cut.FindAll(".dlg").Should().BeEmpty(), PatientWaits.Guard);
         Fixture.Read("Robot").Versions.Select(v => v.Number).Should().Equal(hidden);
     }
 
@@ -419,7 +420,7 @@ public class DatasetsPageTests : DatasetPagesContext
 
         Do(cut, () => cut.Find(".dlg-go").Click());
 
-        cut.WaitForAssertion(() => cut.Find(".toast").TextContent.Should().Be("V1, V2 and V3 of Robot moved to the Recycle Bin."), TimeSpan.FromSeconds(10));
+        cut.WaitForAssertion(() => cut.Find(".toast").TextContent.Should().Be("V1, V2 and V3 of Robot moved to the Recycle Bin."), PatientWaits.Guard);
         Fixture.Read("Robot").Versions.Select(v => v.Number).Should().Equal(9);
     }
 
@@ -445,10 +446,10 @@ public class DatasetsPageTests : DatasetPagesContext
         var cut = RenderPage();
         OpenMenu(cut, "Cat", "Delete…");
         Do(cut, () => cut.Find(".dlg-go").Click());
-        cut.WaitForAssertion(() => cut.Find(".dlg-go").TextContent.Should().Be("Delete for good"), TimeSpan.FromSeconds(10));
+        cut.WaitForAssertion(() => cut.Find(".dlg-go").TextContent.Should().Be("Delete for good"), PatientWaits.Guard);
         Do(cut, () => cut.Find(".dlg-go").Click());
 
-        cut.WaitForAssertion(() => cut.Find(".ds-problem").TextContent.Should().Contain(".deleting-"), TimeSpan.FromSeconds(10));
+        cut.WaitForAssertion(() => cut.Find(".ds-problem").TextContent.Should().Contain(".deleting-"), PatientWaits.Guard);
         cut.Find(".toast").TextContent.Should().Be("Cat deleted for good.");
     }
 

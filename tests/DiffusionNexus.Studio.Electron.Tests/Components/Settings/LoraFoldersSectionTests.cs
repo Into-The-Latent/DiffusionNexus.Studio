@@ -3,6 +3,7 @@ using DiffusionNexus.Studio.Core.Settings;
 using DiffusionNexus.Studio.Core.Library;
 using DiffusionNexus.Studio.Electron.Components.Pages.Settings;
 using DiffusionNexus.Studio.Electron.Services;
+using DiffusionNexus.Studio.Electron.Tests.Support;
 using FluentAssertions;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
@@ -12,7 +13,7 @@ namespace DiffusionNexus.Studio.Electron.Tests.Components.Settings;
 /// <summary>Settings, "LoRA folders" (#42): the list, the folder downloads go to, and the subfolder ticks.</summary>
 public class LoraFoldersSectionTests : SettingsSectionContext
 {
-    private static readonly TimeSpan Patience = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan Patience = PatientWaits.Guard;
 
     // Raised on the renderer's thread, or on whatever thread a save ends on after the page was left: counted safely.
     private int _raised;
