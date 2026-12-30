@@ -23,7 +23,7 @@ public sealed class StudioLog
     private Action<LogLine>? _writer;
     private long _last;
     private long _text;
-    private int _warnings, _errors;
+    private int _warnings, _errors, _clears;
 
     public StudioLog()
         : this(MostText)
@@ -49,6 +49,12 @@ public sealed class StudioLog
     public int Errors
     {
         get { lock (_gate) return _errors; }
+    }
+
+    /// <summary>How often the lines were cleared: whoever says a thing only once says it again after that.</summary>
+    public int Clears
+    {
+        get { lock (_gate) return _clears; }
     }
 
     /// <summary>The lines as they are now, in the order they were written, the Debug lines among the others.</summary>
@@ -85,6 +91,7 @@ public sealed class StudioLog
             _lines.Clear();
             _debug.Clear();
             _warnings = _errors = 0;
+            _clears++;
             _text = 0;
         }
 

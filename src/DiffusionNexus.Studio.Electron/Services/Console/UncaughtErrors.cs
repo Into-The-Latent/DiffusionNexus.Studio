@@ -86,7 +86,7 @@ public sealed class UncaughtErrors(ILogger<UncaughtErrors> logger, LogFile file,
     }
 
     // On the finalizer thread an error of ours ends Studio, and an exception may throw when it is asked for its message.
-    private static string TextOf(Exception error)
+    internal static string TextOf(Exception error)
     {
         try
         {

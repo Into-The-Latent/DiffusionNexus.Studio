@@ -32,6 +32,8 @@ public class DependencyInjectionTests
     {
         typeof(IUpdateChannelService),
         typeof(UpdaterLog),
+        typeof(DiffusionNexus.Studio.Electron.Services.Console.UncaughtErrors),
+        typeof(DiffusionNexus.Studio.Electron.Services.Console.SdkLog),
         typeof(AppUpdateChecker),
         typeof(IShellSettings),
         typeof(IContentModeService),

@@ -189,6 +189,7 @@ public static class HostServiceCollectionExtensions
             logging.AddFilter("DiffusionNexus", LogLevel.None);
         });
         services.AddSingleton<Console.UncaughtErrors>();
+        services.AddSingleton<Console.SdkLog>();
 
         return services;
     }
