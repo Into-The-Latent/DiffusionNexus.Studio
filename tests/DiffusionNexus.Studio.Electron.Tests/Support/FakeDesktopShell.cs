@@ -57,6 +57,17 @@ internal sealed class FakeDesktopShell : IDesktopShell
         return Task.CompletedTask;
     }
 
+    public List<string> OpenedTexts { get; } = [];
+
+    /// <summary>Windows refuses to open a text file.</summary>
+    public bool CannotOpenTexts { get; set; }
+
+    public Task<bool> OpenTextFileAsync(string path)
+    {
+        OpenedTexts.Add(path);
+        return Task.FromResult(!CannotOpenTexts);
+    }
+
     public Task<string?> PickFolderAsync(string title, string? start = null)
     {
         FolderPickCalls++;

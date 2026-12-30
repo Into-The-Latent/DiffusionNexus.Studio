@@ -1,3 +1,4 @@
+using DiffusionNexus.Installer.SDK.Services.History;
 using DiffusionNexus.Studio.Core.Datasets;
 using DiffusionNexus.Studio.Core.Logging;
 using DiffusionNexus.Studio.Core.Settings;
@@ -82,6 +83,12 @@ public static class HostServiceCollectionExtensions
             : throw new PlatformNotSupportedException("The keys are protected with Windows DPAPI."));
         services.AddSingleton<IApiKeys, ApiKeys>();
         services.AddSingleton<IFolderReachability, FolderReachability>();
+
+        // The install history Studio and the installer share (#25). Resolving it reads nothing and makes no folder.
+        services.AddDiffusionNexusInstallHistory(options =>
+        {
+            if (StudioPaths.TestInstallHistoryFolder is { } folder) options.Folder = folder;
+        });
         services.AddSingleton<IApiKeyCheck>(sp => new ApiKeyCheck(
             new HttpClient { Timeout = TimeSpan.FromSeconds(15) }, sp.GetRequiredService<LogSecrets>()));
 

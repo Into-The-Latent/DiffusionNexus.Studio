@@ -59,6 +59,7 @@ public class DependencyInjectionTests
         typeof(IKeyProtector),
         typeof(DiffusionNexus.Studio.Electron.Services.Accounts.IApiKeyCheck),
         typeof(IFolderReachability),
+        typeof(DiffusionNexus.Installer.SDK.Services.History.IInstallHistory),
         typeof(LoraFolderChanges),
         typeof(ModelFolderChanges),
         typeof(GalleryFolderChanges),

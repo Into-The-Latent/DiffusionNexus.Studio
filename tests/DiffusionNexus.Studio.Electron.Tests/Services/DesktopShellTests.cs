@@ -43,6 +43,21 @@ public class DesktopShellTests
         DesktopShellRules.IsShowablePath(path).Should().Be(expected);
     }
 
+    // Windows runs what it is given: only a text file may be opened (#25).
+    [Theory]
+    [InlineData(@"C:\history.log.txt", true)]
+    [InlineData(@"C:\history.TXT", true)]
+    [InlineData(@"C:\history.txt.exe", false)]
+    [InlineData(@"C:\history.bat", false)]
+    [InlineData(@"C:\history	xt", false)]
+    [InlineData("a.txt", false)]
+    [InlineData("", false)]
+    [InlineData(null, false)]
+    public void IsOpenableText_FullPathsToTextFilesOnly(string? path, bool expected)
+    {
+        DesktopShellRules.IsOpenableText(path).Should().Be(expected);
+    }
+
     [Fact]
     public async Task NullDesktopShell_DoesNothing()
     {

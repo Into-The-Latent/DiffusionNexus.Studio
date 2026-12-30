@@ -357,6 +357,12 @@ public static class StudioPaths
     /// </summary>
     public static string? TestEngineFolder { get; } = HasOwnDataFolder ? Path.Combine(Folder, "DiffusionNexusEngine") : null;
 
+    /// <summary>
+    /// Where a test run of the app looks for the install history (#25): below its data folder. Null on a user's PC, where it is the one the installer
+    /// writes, which is the Installer SDK's to know.
+    /// </summary>
+    public static string? TestInstallHistoryFolder { get; } = HasOwnDataFolder ? Path.Combine(Folder, "install-history") : null;
+
     /// <summary><c>…\cache\engine</c>: the pictures the engine is given to look at, small copies. Empty when no captions are being written.</summary>
     public static string EngineInputFolder { get; } = Path.Combine(Folder, "cache", "engine");
 

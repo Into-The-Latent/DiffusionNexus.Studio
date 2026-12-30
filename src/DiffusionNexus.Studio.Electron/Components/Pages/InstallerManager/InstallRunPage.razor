@@ -1,0 +1,163 @@
+@page "/installer-manager/history/{Id}"
+@implements IDisposable
+@using System.Globalization
+@using DiffusionNexus.Installer.SDK.Models.History
+@using DiffusionNexus.Installer.SDK.Services.History
+@using DiffusionNexus.Studio.Electron.Components.Pages.LoraViewer
+@using DiffusionNexus.Studio.Electron.Services
+@using DiffusionNexus.Studio.Electron.Services.Installs
+@inject IInstallHistory Runs
+@inject IFolderReachability Reach
+@inject WindowFocus Focus
+@inject TimeProvider Clock
+
+@* One recorded run (#25): its facts, then log and report side by side as on the installer's install screen. The id comes from the address; the history
+   answers anything that is no run of its own with "no such run". *@
+<PageTitle>DiffusionNexus Studio</PageTitle>
+<PageHeader Title="Installer Manager" />
+
+<div class="im-page">
+    <a class="im-back" href="installer-manager">← Back to History</a>
+    @if (!_isRead)
+    {
+        <LibraryWaiting Class="im-loading" Text="Reading the run" />
+    }
+    else if (_entry is not { } entry)
+    {
+        <p class="im-empty">This run is no longer in the history.</p>
+    }
+    else
+    {
+        var run = entry.Record;
+        <h1 class="im-heading @RunLook.Of(entry.Status)">@InstallRunText.Badge(entry)</h1>
+        <p class="im-lead">@string.Join(" · ", new[] { run.WorkloadName, InstallRunText.KindLabel(run.Kind), InstallRunText.When(run.StartedAt, Clock.GetLocalNow(), Clock.LocalTimeZone), InstallRunText.Duration(entry) }.Where(t => t.Length > 0))</p>
+        <dl class="eng-facts im-facts">
+            @if (InstallRunText.Message(entry, Clock.LocalTimeZone) is { Length: > 0 } message)
+            {
+                <dt>Message</dt>
+                <dd>@message</dd>
+            }
+            <dt>Install folder</dt>
+            <dd><span class="li-path">@run.TargetFolder</span> <span class="li-quiet">@RunLook.Of(_folders[run.TargetFolder])</span></dd>
+            @if (run.Catalog is { } catalog)
+            {
+                <dt>Catalog</dt>
+                <dd>@catalog</dd>
+            }
+            <dt>App</dt>
+            <dd>@run.App.Name @run.App.Version</dd>
+        </dl>
+        <div class="im-split">
+            <section class="im-panel" aria-labelledby="im-log">
+                <div class="im-panel-head">
+                    <h2 id="im-log">Log</h2>
+                    <div class="im-acts"><RunLogButtons @key="run.Id" RunId="@run.Id" HasLog="_log is not null" /></div>
+                </div>
+                @if (_log is { } log)
+                {
+                    @if (!log.IsWhole)
+                    {
+                        <p class="li-quiet im-log-note">@string.Create(CultureInfo.InvariantCulture, $"Showing the last {log.Lines:N0} of {log.All:N0} lines. Open log shows all.")</p>
+                    }
+                    <pre class="im-log" tabindex="0">@log.Text</pre>
+                }
+            </section>
+            <section class="im-panel" aria-labelledby="im-report">
+                <div class="im-panel-head"><h2 id="im-report">Report</h2></div>
+                @if (run.Report.Count > 0)
+                {
+                    <div class="im-report">
+                        <table>
+                            <thead><tr><th>Planned operation</th><th>Result</th><th>Comment</th></tr></thead>
+                            <tbody>
+                                @foreach (var row in run.Report)
+                                {
+                                    <tr class="@(row.IsWarning ? "warn" : null)"><td>@row.PlannedOperation</td><td>@row.Outcome</td><td>@row.Comment</td></tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                }
+                else
+                {
+                    <p class="li-quiet">@(entry.Status is InstallRunStatus.Running or InstallRunStatus.DidNotFinish ? "The report is saved when a run ends." : "This run has no report.")</p>
+                }
+            </section>
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter] public string Id { get; set; } = "";
+
+    private RunFolders _folders = null!;
+    private bool _isRead;
+    private InstallRunEntry? _entry;
+    private RunLogEnd? _log;
+    private int _reads;
+    private bool _isDisposed;
+
+    protected override void OnInitialized()
+    {
+        _folders = new RunFolders(Reach);
+        if (RendererInfo.IsInteractive) Focus.Returned += OnReturned;
+    }
+
+    // Another run's address uses the same page again.
+    protected override async Task OnParametersSetAsync()
+    {
+        if (!RendererInfo.IsInteractive || _entry?.Record.Id == Id) return;
+
+        (_isRead, _entry, _log) = (false, null, null);
+        await ReadAsync();
+    }
+
+    // A run that was under way may be over, or has written more.
+    private void OnReturned() => _ = InvokeAsync(async () =>
+    {
+        if (_isDisposed || _entry is not { Status: InstallRunStatus.Running }) return;
+
+        await ReadAsync();
+        StateHasChanged();
+    });
+
+    private async Task ReadAsync()
+    {
+        var (read, id) = (++_reads, Id);
+
+        // Off the page's thread: a log can be 20 MB.
+        var (entry, log) = await Task.Run(async () =>
+        {
+            var found = await Runs.GetAsync(id);
+            var text = found is { HasLog: true } ? await Runs.ReadLogAsync(id) : null;
+            return (found, text is null ? null : RunLogEnd.ToShow(text));
+        });
+
+        if (entry is not null)
+        {
+            var asked = _folders.AskAsync([entry.Record.TargetFolder], Redraw);
+            if (!_isRead) await Task.WhenAny(asked, Task.Delay(InstallerManagerPage.Brief, Clock));
+        }
+
+        // Another run was asked for while this one was read.
+        if (read == _reads) (_isRead, _entry, _log) = (true, entry, log);
+    }
+
+    private void Redraw()
+    {
+        try
+        {
+            _ = InvokeAsync(() =>
+            {
+                if (!_isDisposed) StateHasChanged();
+            });
+        }
+        catch (ObjectDisposedException) { }
+    }
+
+    public void Dispose()
+    {
+        _isDisposed = true;
+        Focus.Returned -= OnReturned;
+    }
+}

@@ -1081,6 +1081,21 @@ installs, starts, stops and removes a ComfyUI of its own; its first job is capti
 - **SFW mode:** outside its own page a run has no name: "another dataset", in the footer only numbers. File names and texts are in the detail of the log's lines.
 - **Tests** use `FakeEngine` and `FakeCaptionWriter`; no test installs, starts or downloads anything. A real installation is a hand test and needs the owner's word.
 
+## Installer Manager: the install history
+
+#25 (design: the installer repo's `docs/superpowers/specs/2026-12-11-install-history-design.md`, sections 5, 6 and 8). The History tab shows what the Easy Workload
+Installer ran on this PC. "Installations" (start, update, repair, remove) is a planned tab.
+
+- **One history for both apps**, in `%LocalAppData%\ITL-Shared\install-history`, read and written by the Installer SDK alone (`IInstallHistory`). Studio never
+  opens a file in that folder itself, except to hand a run's log to Windows. With `DIFFUSIONNEXUS_STUDIO_DATA` set, the history is `install-history` in that folder.
+- **What a row says and what a pill counts is the SDK's** (`InstallRunText`, `InstallHistoryView`): never word or count a run here, or the two apps differ.
+- **Studio records nothing yet**, its own engine's installation neither: the page's lead sentence therefore does not say "every". Whoever changes that changes the sentence.
+- The pages read again on `WindowFocus.Returned`; a run's own page does so only while the run is under way.
+- **Whether a run's folder is there** is asked by `RunFolders`, per drive and off the page's thread; the list never waits longer than `Brief` for it. "Open folder"
+  asks again before it opens: Explorer opens some other folder for one that is gone.
+- **The log can be 20 MB** (`RunLogEnd`): the page shows the last 1,000 lines, "Copy log" copies as many of the last lines as the clipboard's way through Electron
+  takes and says when that is not all, "Open log" shows the file. `DesktopShellRules.IsOpenableText` lets only `.txt` through: Windows runs what it is given.
+
 ## Settings: folders and keys
 
 #42 (plan `docs/superpowers/plans/2026-12-18-settings-folders-and-keys.md`, design `docs/superpowers/specs/2026-12-18-downloads-milestone-design.md`).

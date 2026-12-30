@@ -8479,3 +8479,321 @@ button.rp-title:hover {
         animation: none;
     }
 }
+
+/* ---------- The Installer Manager (#25): the install history and one run's own page. ---------- */
+
+.im-page {
+    container-type: inline-size;
+    max-width: 1140px;
+    margin: 0 auto;
+    padding: 0 18px 30px;
+    font-size: 13px;
+}
+
+.im-tabs {
+    display: flex;
+    gap: 18px;
+    border-bottom: 1px solid var(--border);
+}
+
+.im-tabs button {
+    padding: 10px 0 8px;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    background: none;
+    color: var(--muted);
+    font: inherit;
+    cursor: pointer;
+}
+
+.im-tabs button.on {
+    border-color: var(--accent);
+    color: #fff;
+}
+
+.im-tabs button:disabled {
+    opacity: .55;
+    cursor: default;
+}
+
+.im-tabs .tag {
+    margin-left: 6px;
+    padding: 0 6px;
+    border: 1px solid #555;
+    border-radius: 8px;
+    color: #aaa;
+    font-size: 9.5px;
+}
+
+.im-lead {
+    margin: 12px 0;
+    color: var(--muted);
+    overflow-wrap: anywhere;
+}
+
+.im-pills {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 18px;
+    margin-bottom: 12px;
+}
+
+.im-pills > div {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.im-pills button {
+    padding: 3px 12px;
+    border: 1px solid #444;
+    border-radius: 999px;
+    background: none;
+    color: var(--muted);
+    font: inherit;
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    cursor: pointer;
+}
+
+.im-pills button:hover {
+    border-color: #777;
+}
+
+.im-pills button.on {
+    border-color: var(--accent);
+    color: var(--accent);
+}
+
+.im-limit {
+    margin-left: auto;
+    color: var(--muted);
+    font-size: 12px;
+}
+
+.im-empty {
+    padding: 18px 4px;
+    color: var(--muted);
+}
+
+.im-run {
+    display: grid;
+    grid-template-columns: 150px minmax(0, 1fr) 330px;
+    align-items: center;
+    gap: 14px;
+    margin-bottom: 10px;
+    padding: 12px 16px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--panel);
+}
+
+/* A narrow window, or the image viewer docked beside the page: the buttons go below what they belong to. */
+@container (max-width: 860px) {
+    .im-run {
+        grid-template-columns: 150px minmax(0, 1fr);
+    }
+
+    .im-run > .im-acts {
+        grid-column: 1 / -1;
+    }
+}
+
+.im-when {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 3px;
+    color: var(--muted);
+    font-size: 12px;
+}
+
+.im-when b {
+    color: var(--text);
+    font-size: 13px;
+}
+
+.im-app {
+    padding: 0 7px;
+    border: 1px solid #444;
+    border-radius: 8px;
+    font-size: 11px;
+}
+
+.im-what {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.im-what .li-path,
+.im-kind {
+    color: var(--muted);
+}
+
+.im-kind {
+    margin-left: 8px;
+    font-size: 12px;
+}
+
+.im-badge {
+    display: inline-block;
+    margin-right: 6px;
+    padding: 1px 8px;
+    border-radius: 5px;
+    background: #333;
+    color: #ccc;
+    font-size: 11.5px;
+    font-weight: 600;
+}
+
+.im-badge.ok {
+    background: rgba(31, 184, 166, .16);
+    color: #9fe3d9;
+}
+
+.im-badge.bad {
+    background: rgba(217, 83, 79, .2);
+    color: #ffb1ae;
+}
+
+.im-badge.warn {
+    background: rgba(232, 180, 60, .18);
+    color: #f0cf87;
+}
+
+.im-acts {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 6px;
+}
+
+.im-acts .eng-btn {
+    padding: 4px 10px;
+    font-size: 12px;
+    text-decoration: none;
+}
+
+/* What a button did, or why it cannot, on a line of its own: beside the buttons it would move them under the mouse. */
+.im-said {
+    flex-basis: 100%;
+    color: var(--muted);
+    font-size: 12px;
+    text-align: right;
+}
+
+.im-said:empty {
+    display: none;
+}
+
+.im-back {
+    display: inline-block;
+    margin-top: 12px;
+    color: var(--muted);
+    text-decoration: none;
+}
+
+.im-back:hover {
+    color: var(--accent);
+}
+
+.im-heading {
+    margin: 12px 0 0;
+    font-size: 1.3rem;
+    font-weight: 600;
+}
+
+.im-heading.ok {
+    color: #9fe3d9;
+}
+
+.im-heading.bad {
+    color: #ffb1ae;
+}
+
+.im-heading.warn {
+    color: #f0cf87;
+}
+
+.im-heading + .im-lead {
+    margin-top: 4px;
+}
+
+.im-split {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    align-items: start;
+    gap: 14px;
+    margin-top: 16px;
+}
+
+.im-panel {
+    min-width: 0;
+    padding: 12px 14px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--panel);
+}
+
+.im-panel-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 8px;
+}
+
+.im-panel h2 {
+    margin: 0;
+    font-size: 1rem;
+    font-weight: 600;
+}
+
+.im-log,
+.im-report {
+    max-height: 60vh;
+    margin: 0;
+    overflow: auto;
+}
+
+.im-log {
+    padding: 8px 10px;
+    border-radius: 6px;
+    background: #161617;
+    font-family: Consolas, "Courier New", monospace;
+    font-size: 11.5px;
+    line-height: 1.45;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.im-report table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12px;
+}
+
+.im-report th,
+.im-report td {
+    padding: 5px 8px 5px 0;
+    border-bottom: 1px solid var(--border);
+    text-align: left;
+    vertical-align: top;
+    overflow-wrap: anywhere;
+}
+
+.im-report th {
+    position: sticky;
+    top: 0;
+    background: var(--panel);
+    color: var(--muted);
+    font-weight: 600;
+}
+
+.im-report tr.warn td {
+    color: #f0cf87;
+}

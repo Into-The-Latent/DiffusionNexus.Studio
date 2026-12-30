@@ -1,0 +1,96 @@
+@implements IDisposable
+@using System.Globalization
+@using DiffusionNexus.Installer.SDK.Services.History
+@using DiffusionNexus.Studio.Core.Logging
+@using DiffusionNexus.Studio.Electron.Services
+@using DiffusionNexus.Studio.Electron.Services.Installs
+@inject IInstallHistory Runs
+@inject IDesktopShell Desktop
+@inject IClipboard Clipboard
+@inject TimeProvider Clock
+@inject ILogger<RunLogButtons> Logger
+
+@* "Open log" and "Copy log" of one recorded run (#25), in the list and on the run's own page. The log is the history's file, read when asked for. *@
+<button type="button" class="eng-btn im-open-log" disabled="@(!HasLog)" @onclick="OpenAsync">Open log</button>
+<button type="button" class="eng-btn im-copy-log" disabled="@(!HasLog || _isCopying)" @onclick="CopyAsync">Copy log</button>
+<span class="im-said" role="status">@(HasLog ? _said : NoLog)</span>
+
+@code {
+    /// <summary>Why both buttons cannot work, and what is said when the log has gone since.</summary>
+    internal const string NoLog = "No log was saved for this run.";
+
+    internal const string NotOpened = "Windows could not open the log. The Console says why.";
+
+    [Parameter, EditorRequired] public string RunId { get; set; } = "";
+
+    [Parameter, EditorRequired] public bool HasLog { get; set; }
+
+    private string? _said;
+    private bool _isCopying;
+    private ITimer? _timer;
+
+    private async Task OpenAsync()
+    {
+        Say(null);
+        if (await Task.Run(() => Runs.LogPath(RunId)) is not { } path) Say(NoLog);
+        else if (!await Desktop.OpenTextFileAsync(path)) Say(NotOpened);
+    }
+
+    private async Task CopyAsync()
+    {
+        Say(null);
+        _isCopying = true;
+        try
+        {
+            // Off the page's thread: it can be 20 MB.
+            var id = RunId;
+            if (await Task.Run(async () => await Runs.ReadLogAsync(id) is { } log ? RunLogEnd.ToCopy(log) : null) is not { } end)
+            {
+                Say(NoLog);
+                return;
+            }
+
+            if (end.Lines == 0)
+            {
+                Say("The log does not fit on the clipboard. Open log shows it.");
+                return;
+            }
+
+            await Clipboard.SetTextAsync(end.Text);
+            if (end.IsWhole) SayBriefly("Copied");
+            else Say(string.Create(CultureInfo.InvariantCulture, $"The last {end.Lines:N0} of {end.All:N0} lines copied: more do not fit on the clipboard."));
+        }
+        catch (Exception ex)
+        {
+            // Nobody else would catch it: the whole window would stop.
+            Say("Not copied");
+            Logger.Warning("The log of an install could not be copied.", exception: ex);
+        }
+        finally
+        {
+            _isCopying = false;
+        }
+    }
+
+    private void Say(string? text)
+    {
+        _timer?.Dispose();
+        (_timer, _said) = (null, text);
+    }
+
+    private void SayBriefly(string text)
+    {
+        Say(text);
+        ITimer? mine = null;
+        mine = _timer = Clock.CreateTimer(_ => InvokeAsync(() =>
+        {
+            // Its end may have been on its way when a button was clicked again.
+            if (!ReferenceEquals(mine, _timer)) return;
+
+            Say(null);
+            StateHasChanged();
+        }), null, CopyButton.Says, Timeout.InfiniteTimeSpan);
+    }
+
+    public void Dispose() => Say(null);
+}
