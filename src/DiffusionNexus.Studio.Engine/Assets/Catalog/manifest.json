@@ -1,15 +1,15 @@
 {
   "schemaVersion": 1,
-  "catalogVersion": 10,
-  "channel": "Stable",
-  "commit": "565b356ac2eea17f27d630dd65d92d15c1aa4bed",
-  "generatedAt": "2026-12-26T11:50:18.8992157+00:00",
-  "sharedHash": "5772ffdc3786e6c41bebbc8d87ef5bf1c0511c5a2776b53ab30c34506fca5416",
+  "catalogVersion": 11,
+  "channel": "Preview",
+  "commit": "b47d0d8d2cac3c6f75836e619a7e09a14071c7a3",
+  "generatedAt": "2026-12-29T21:05:54.5954981+00:00",
+  "sharedHash": "3437eb57c5c00c71c18de07975068eaac1650eb3f4a27109ac2783b49c0131a5",
   "hashVersion": 1,
   "archive": {
     "name": "catalog.zip",
-    "sha256": "26e598c6d6102a2638c41f103281f0b90d65271a1fd6ad788baebcb20434f7ec",
-    "bytes": 2600792
+    "sha256": "356fcaa82f41eca7e763dee585a019da41dcb5aefbae8b1b5dd4d02961e2efec",
+    "bytes": 2596267
   },
   "workloads": [
     {
@@ -83,6 +83,15 @@
       "isReleaseConfig": true,
       "target": "Installer",
       "hash": "a4869bb7c5f991cea7e93ec6df9e1f922686580f2988b15b8a2377d5c5e8a30f"
+    },
+    {
+      "id": "450db240-24f8-4372-a16f-03a624c49b19",
+      "name": "Studio Engine: Captions",
+      "version": 1,
+      "subVersion": 0,
+      "isReleaseConfig": true,
+      "target": "Studio",
+      "hash": "0bd91a6b7b8d2b8b9d62e2080830f19410c2dfdefe422e539dbf29df2be76323"
     },
     {
       "id": "4c486765-a4c1-4e94-acc2-bbac0e405b6a",

@@ -1050,6 +1050,7 @@ installs, starts, stops and removes a ComfyUI of its own; its first job is capti
   several times a second during a download. They redraw through `RedrawLimit` and `InvokeAsync`. What asks the disk or the driver runs in `Task.Run`.
 - **What belongs into the engine stands in the catalog**, in its own entry (`EngineEntry`), not in the code. Studio brings a catalog along
   (`Assets/Catalog`, embedded): `Scripts/Update-CatalogSeed.ps1` replaces it, `Test-CatalogSeed.ps1` stops a release whose catalog lacks the entry.
+  **Since #126 it is the Preview catalog** (`-Preview`), because no Stable one has the entry yet; that check refuses a release until the Stable one is embedded.
   `DIFFUSIONNEXUS_CATALOG_PATH` names a checkout for a try; `tests/DiffusionNexus.Studio.Engine.Tests/TestData/Catalog` is a complete small one.
   The entry's `workloadTarget` is `Studio` (Installer SDK 2.9.0 and newer, #121): an older SDK skips an entry whose target it does not know.
   - **The node pack and the llama.cpp wheel belong together.** The SDK always takes a pack's newest state, and the pack's `requirements.txt` names the

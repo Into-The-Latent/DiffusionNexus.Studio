@@ -74,8 +74,8 @@ function New-CatalogFixture {
 # manifest with the zip's sha256. -Commit defaults to a sha derived from the version, so two
 # versions never share one; two packs of the same version with different -Content share version
 # and commit and differ in bytes, like a re-pack.
-function Publish-CatalogRelease($Fixture, [int]$Version, [string]$Commit, [string]$Channel = 'Stable', [string]$Content, [switch]$NotLatest, [string[]]$Workloads = @()) {
-    $dir = Join-Path $Fixture.Releases 'download' "v$Version"
+function Publish-CatalogRelease($Fixture, [int]$Version, [string]$Commit, [string]$Channel = 'Stable', [string]$Content, [switch]$NotLatest, [string[]]$Workloads = @(), [string]$Tag = "v$Version") {
+    $dir = Join-Path $Fixture.Releases 'download' $Tag
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
     $stage = Join-Path $dir 'stage'
     New-Item -ItemType Directory -Force -Path $stage | Out-Null

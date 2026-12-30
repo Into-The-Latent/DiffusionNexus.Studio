@@ -105,6 +105,20 @@ public sealed class EngineSdkTests : IDisposable
         torch.TorchVersion.Should().Be("2.11.0");
     }
 
+    // The other tests bring a catalog of their own, so they stay green when the one in the build has no engine (#126).
+    [Fact]
+    public async Task The_catalog_in_this_build_has_the_engine()
+    {
+        using var sdk = new EngineSdk(_programs, _folder.At("catalog"), null, EngineSdk.Seed("catalog.zip"), EngineSdk.Seed("manifest.json"), _log.For<EngineSdk>());
+
+        var entry = await sdk.EntryAsync(default);
+
+        entry.Should().NotBeNull();
+        entry!.Configuration.Torch.CudaVersion.Should().Be(CardVerdict.Cuda, "the cards that fit were looked up for this version");
+        entry.Sizes.Should().NotBeEmpty();
+        entry.WheelUrl.Should().NotBeNullOrEmpty();
+    }
+
     [Fact]
     public async Task A_catalog_without_the_entry_says_so()
     {

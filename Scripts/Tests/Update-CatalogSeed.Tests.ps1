@@ -74,6 +74,28 @@ Test-Case 'a Preview manifest is refused: the seed is always a stable catalog' {
     Assert-Same ((Get-SeedHashes $f) -join ' ') ($before -join ' ') 'seed files'
 }
 
+Test-Case '-Preview embeds the preview release, and the gate refuses to release it' {
+    $f = New-CatalogFixture
+    Set-CatalogSeed $f -From (Publish-CatalogRelease $f -Version 5) | Out-Null
+    $pack = Publish-CatalogRelease $f -Version 6 -Channel 'Preview' -Tag 'preview' -NotLatest
+    Assert-Result (Invoke-SeedUpdate $f -ExtraArgs @('-Preview')) 0 -Contains 'Embedded catalog v6 (0000000, preview)', "$($f.ReleaseUrl)/download/preview",
+        'git commit -m "chore(catalog): embed the v6 preview catalog seed"', 'No Studio can be released with it'
+    $expected = @('manifest.json', 'catalog.zip' | ForEach-Object { (Get-FileHash -LiteralPath (Join-Path $pack $_) -Algorithm SHA256).Hash })
+    Assert-Same ((Get-SeedHashes $f) -join ' ') ($expected -join ' ') 'seed files after the update'
+    Invoke-FixtureGit $f.Repo @('add', '--all'); Invoke-FixtureGit $f.Repo @('commit', '--quiet', '-m', 'seed')
+    Assert-Result (Invoke-CatalogSeedCheck $f) 4 -Contains 'is a Preview manifest'
+}
+
+Test-Case '-Preview takes nothing but a Preview manifest, and no -Version' {
+    $f = New-CatalogFixture
+    Set-CatalogSeed $f -From (Publish-CatalogRelease $f -Version 5) | Out-Null
+    $before = Get-SeedHashes $f
+    Publish-CatalogRelease $f -Version 6 -Tag 'preview' -NotLatest | Out-Null
+    Assert-Result (Invoke-SeedUpdate $f -ExtraArgs @('-Preview')) 2 -Contains 'NOT updated', 'is a Stable manifest, not a Preview one'
+    Assert-Result (Invoke-SeedUpdate $f -ExtraArgs @('-Preview', '-Version', '5')) 2 -Contains 'NOT updated', '-Preview has no versions'
+    Assert-Same ((Get-SeedHashes $f) -join ' ') ($before -join ' ') 'seed files'
+}
+
 Test-Case 'a tag whose manifest says another version replaces nothing' {
     $f = New-CatalogFixture
     Set-CatalogSeed $f -From (Publish-CatalogRelease $f -Version 4) | Out-Null
