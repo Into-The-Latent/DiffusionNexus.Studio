@@ -1,6 +1,6 @@
 # The dataset pre-check
 
-Date: 2026-12-30. Status: waiting for the owner's approval.
+Date: 2026-12-30. Status: approved by the owner on 2026-12-30.
 
 ## Intent
 
