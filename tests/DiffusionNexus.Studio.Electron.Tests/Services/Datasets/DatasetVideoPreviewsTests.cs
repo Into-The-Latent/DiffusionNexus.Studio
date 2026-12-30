@@ -170,29 +170,31 @@ public sealed class DatasetVideoPreviewsTests : IDisposable
         _log.Log.Lines[0].Detail.Should().Contain("clip_thumb.webp");
     }
 
-    /// <summary>Breaks the step before the wait, as a thread that cannot be started would.</summary>
+    /// <summary>Breaks the step between the start of a read and the wait for it.</summary>
     private sealed class BrokenClock : TimeProvider
     {
-        public bool IsBroken { get; set; } = true;
-
-        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period) =>
-            IsBroken ? throw new OutOfMemoryException() : base.CreateTimer(callback, state, dueTime, period);
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period) => throw new OutOfMemoryException();
     }
 
+    // Each ask begins a read of its own: the entry of the one before is gone, and its turn is free again. The reads that began are held and
+    // bring nothing, or they would all write the same preview at once.
     [Fact]
     public async Task AFaultOfTheQueueItself_IsForgotten_WithItsTurnGivenBack()
     {
         using var hold = _windows.Hold = new ManualResetEventSlim();
-        var clock = new BrokenClock();
-        var previews = new DatasetPreviews(_fixture.Previews, _log.For<DatasetPreviews>(), _windows, clock);
+        _windows.Size = null;
+        var previews = new DatasetPreviews(_fixture.Previews, _log.For<DatasetPreviews>(), _windows, new BrokenClock());
         var media = Video();
-        for (var i = 0; i <= VideoReads.AtOnce; i++) (await previews.GetAsync(media)).Should().BeNull();
 
-        clock.IsBroken = false;
-        hold.Set();
+        for (var i = 1; i <= VideoReads.AtOnce + 1; i++)
+        {
+            (await previews.GetAsync(media)).Should().BeNull();
+            await Wait.Until(() => _windows.Asked.Count == i, $"read {i}");
+        }
 
-        (await previews.GetAsync(media)).Should().NotBeNull();
         _log.Messages.Should().Equal("The preview picture of a video could not be made.");
+        hold.Set();
+        await Wait.Until(() => _windows.Running == 0, "the held reads");
     }
 
     [Fact]
