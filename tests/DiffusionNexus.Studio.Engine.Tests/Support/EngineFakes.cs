@@ -67,7 +67,11 @@ internal sealed class FakeSdk : IEngineSdk
                 return InstallationResult.Cancelled("Installation cancelled.");
             }
 
-            if (Fails is { } fails && fails.Step == Order[i]) return InstallationResult.Failure($"Installation failed at step {Order[i]}: {fails.Message}");
+            if (Fails is { } fails && fails.Step == Order[i])
+            {
+                row(new() { PlannedOperation = $"The SDK's {Order[i]}", Category = InstallReportCategory.Step, Outcome = InstallReportOutcome.Failed, Comment = fails.Message });
+                return InstallationResult.Failure($"Installation failed at step {Order[i]}: {fails.Message}");
+            }
             if (Order[i] == InstallationStep.CloneMainRepository)
             {
                 Write(root, @"ComfyUI\main.py");

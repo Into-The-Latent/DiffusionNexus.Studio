@@ -227,7 +227,7 @@ internal sealed class EngineProcess : IEngineProcess, IDisposable
                 if (program.Exited.IsCompleted)
                 {
                     var code = await program.Exited.ConfigureAwait(false);
-                    Fail(run, "The engine did not start: it ended by itself.");
+                    Fail(run, "The engine did not start: it ended by itself.", $"Its process ended with code {code}.");
                     step.Failed(detail: run.Output.Last, result: $"it ended by itself, code {code}");
                     return;
                 }
@@ -276,16 +276,18 @@ internal sealed class EngineProcess : IEngineProcess, IDisposable
         catch (Exception ex)
         {
             run.Program?.End();
-            Fail(run, "The engine did not start. The Console says why.");
+            Fail(run, "The engine did not start. The Console says why.", ex.Message);
             step.Failed(ex);
         }
     }
 
-    private void Fail(Run run, string sentence)
+    /// <param name="why">What the sentence does not say, for whoever waits and writes a log of its own: the installation (#131).</param>
+    private void Fail(Run run, string sentence, string? why = null)
     {
         run.Output!.Flush();
         Off(run, sentence);
-        run.Ready.TrySetException(new EngineProblemException(sentence, run.Output.Last) { IsInLog = true });
+        var detail = string.Join('\n', new[] { why, run.Output.Last }.OfType<string>());
+        run.Ready.TrySetException(new EngineProblemException(sentence, detail.Length > 0 ? detail : null) { IsInLog = true });
 
         // Nobody may be waiting any more: it is said above.
         _ = run.Ready.Task.Exception;

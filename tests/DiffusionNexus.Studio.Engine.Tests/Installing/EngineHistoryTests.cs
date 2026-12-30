@@ -66,8 +66,7 @@ public sealed class EngineHistoryTests : IDisposable
         (run.Status, run.Record.Headline).Should().Be((InstallRunStatus.Failed, "Installation failed"));
         run.Record.Message.Should().Be("PyTorch could not be installed. The log says why.", "the history is no place where a Console is at hand");
         log.Should().ContainAll("[Error] Installing the engine: failed after", "No matching distribution found for torch==2.11.0+cu130");
-        run.Record.Report.Should().ContainSingle(r => r.Outcome == InstallReportOutcome.Failed).Which.Should().BeEquivalentTo(
-            new { PlannedOperation = "Installing PyTorch", Comment = "PyTorch could not be installed. The log says why." });
+        run.Record.Report.Should().ContainSingle(r => r.Outcome == InstallReportOutcome.Failed).Which.PlannedOperation.Should().Be("The SDK's InstallTorch", "it says it already");
     }
 
     // The SDK reports success then: its heading must not say so over an engine that is none.
@@ -81,6 +80,28 @@ public sealed class EngineHistoryTests : IDisposable
         var (run, _) = await OnlyRunAsync();
         (run.Status, run.Record.Message).Should().Be((InstallRunStatus.Failed, "The engine is there, but its test caption did not work. The log says why."));
         run.Record.Report[^1].Should().BeEquivalentTo(new { PlannedOperation = "Trying the engine out", Outcome = InstallReportOutcome.Failed });
+    }
+
+    // The SDK was content, and Studio is not: nobody else says so.
+    [Fact]
+    public async Task What_only_Studio_finds_is_a_row_of_its_own()
+    {
+        _bench.Process.Comfy.Nodes.Remove("SimpleQwenUnload");
+
+        await _bench.InstalledAsync();
+
+        (await OnlyRunAsync()).Run.Record.Report.Should().ContainSingle(r => r.Outcome == InstallReportOutcome.Failed).Which.Should().BeEquivalentTo(
+            new { PlannedOperation = "Installing the parts that write captions", Comment = "The parts that write captions could not be installed. The log says why." });
+    }
+
+    [Fact]
+    public async Task Of_a_message_with_several_lines_all_are_in_the_log()
+    {
+        _bench.Sdk.Line = "[pip] Failed to install packages\r\n  the reason\r\nhint: last";
+
+        await _bench.InstalledAsync();
+
+        (await OnlyRunAsync()).Log.ReplaceLineEndings("\n").Should().Contain("[Info] [pip] Failed to install packages\n      the reason\n    hint: last\n");
     }
 
     // The row of the SDK says it already.
@@ -180,6 +201,89 @@ public sealed class EngineHistoryTests : IDisposable
             (InstallRunKind.ModelDownload, "Download failed"), (InstallRunKind.ModelDownload, "Download complete"));
     }
 
+    // Its test caption failed twice, so all of it is installed again, and that is interrupted at the model.
+    [Fact]
+    public async Task An_engine_that_is_installed_anew_is_no_model_download()
+    {
+        await _bench.InstalledAsync();
+        File.Delete(_bench.Host.Current.Installed!.Model.Model);
+        _bench.Model.There = null;
+        _bench.Process.Comfy.Answer = (_, _) => new ComfyAnswer("…", null);
+        _bench.Clock.Advance(TimeSpan.FromMinutes(1));
+        _bench.Host.FetchModel();
+        await _bench.EndedAsync();
+        await AgainAsync();
+        _bench.Model.There = null;
+        _bench.Model.While = (_, _) => throw new EngineProblemException("The download of the caption model is paused.");
+        foreach (var file in Directory.GetFiles(Path.Combine(_bench.Comfy, "models", "LLM"))) File.Delete(file);
+        await AgainAsync();
+        _bench.Note.Step.Should().Be(6);
+        _bench.Model.While = null;
+        _bench.Process.Comfy.Answer = (_, _) => new ComfyAnswer("A red house.", null);
+        await AgainAsync();
+
+        (await _bench.RunsAsync()).Select(r => (r.Record.Kind, r.Status)).Should().Equal(
+            (InstallRunKind.Install, InstallRunStatus.Completed), (InstallRunKind.ModelDownload, InstallRunStatus.Failed),
+            (InstallRunKind.Install, InstallRunStatus.Failed), (InstallRunKind.Install, InstallRunStatus.Failed), (InstallRunKind.Install, InstallRunStatus.Completed));
+
+        async Task AgainAsync()
+        {
+            _bench.Clock.Advance(TimeSpan.FromMinutes(1));
+            _bench.Host.TryAgain();
+            await _bench.EndedAsync();
+        }
+    }
+
+    // The note of the engine that was complete names its last step; this try has begun none.
+    [Fact]
+    public async Task What_was_not_tried_is_not_reported_as_failed()
+    {
+        await _bench.InstalledAsync();
+        _bench.Clock.Advance(TimeSpan.FromMinutes(1));
+        _bench.Cards.Answer = new([], [], true);
+
+        _bench.Host.FetchModel();
+        await _bench.EndedAsync();
+
+        var run = (await _bench.RunsAsync())[^1];
+        (run.Status, run.Record.Report.Count).Should().Be((InstallRunStatus.Failed, 0));
+        run.Record.Message.Should().Contain("does not answer");
+    }
+
+    [Fact]
+    public async Task A_step_is_not_reported_as_done_and_failed()
+    {
+        FileStream? held = null;
+        _bench.Process.Comfy.Answer = (_, _) =>
+        {
+            held ??= new FileStream(Path.Combine(_bench.Engine, EngineNote.FileName), FileMode.Open, FileAccess.Read, FileShare.Read);
+            return new ComfyAnswer("A red house.", null);
+        };
+
+        await _bench.InstalledAsync();
+        held!.Dispose();
+
+        var row = (await OnlyRunAsync()).Run.Record.Report.Should().ContainSingle(r => r.PlannedOperation == "Trying the engine out").Subject;
+        (row.Outcome, row.Comment).Should().Be((InstallReportOutcome.Failed, "The engine is there, but Studio could not write into its folder. The log says why."));
+    }
+
+    [Fact]
+    public async Task What_could_not_be_removed_is_in_the_log_too()
+    {
+        _bench.Sdk.Fails = (InstallationStep.InstallTorch, "x");
+        await _bench.InstalledAsync();
+        _bench.Clock.Advance(TimeSpan.FromMinutes(1));
+        using (new FileStream(Path.Combine(_bench.Comfy, "venv", "Scripts", "python.exe"), FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            _bench.Host.TryAgain();
+            await _bench.EndedAsync();
+        }
+
+        var run = (await _bench.RunsAsync())[^1];
+        run.Record.Message.Should().Be("What the last try left could not be removed. Another program may use it; the log says which file.");
+        (await _bench.History.ReadLogAsync(run.Record.Id)).Should().Contain("python.exe");
+    }
+
     // Going on with the download of an installation that was never finished is no model download.
     [Fact]
     public async Task Going_on_with_the_download_is_still_the_installation()
@@ -199,7 +303,7 @@ public sealed class EngineHistoryTests : IDisposable
     public async Task One_that_cannot_even_begin_is_recorded_too()
     {
         var offer = await _bench.Host.OfferAsync(null);
-        _bench.Folder.File(@"DiffusionNexusEngine\mine.txt");
+        _bench.Folder.File(@"DiffusionNexusEngine\ComfyUI\mine.txt");
 
         _bench.Host.Install(offer);
         await _bench.EndedAsync();
@@ -207,6 +311,7 @@ public sealed class EngineHistoryTests : IDisposable
         var (run, log) = await OnlyRunAsync();
         (run.Status, run.Record.Message).Should().Be((InstallRunStatus.Failed, "There is something in this folder now. Choose another one."));
         log.Should().Contain("The installation of the engine could not begin.");
+        run.Record.RepositoryPath.Should().BeNull("what lies there is not Studio's");
     }
 
     [Fact]
@@ -232,7 +337,8 @@ public sealed class EngineHistoryTests : IDisposable
 
         await _bench.InstalledAsync();
 
-        var (_, log) = await OnlyRunAsync();
+        var (run, log) = await OnlyRunAsync();
+        run.Record.Report.Should().Contain(r => r.Comment == "401 for ***");
         log.Should().Contain("fetching https://x/?token=***").And.Contain("401 for ***").And.NotContain("hf_abc").And.NotContain("\u001b");
     }
 

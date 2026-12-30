@@ -49,8 +49,8 @@ internal sealed class EngineInstaller(
         var run = new Run(folder, note, report, clock, _log);
         var since = clock.GetLocalNow();
 
-        // An engine that was complete once, and nothing but its model or the test caption is done again.
-        var isModelOnly = plan.FromStep >= 6 && note.ComfyVersion is not null;
+        // The engine was complete, and what it misses is its model. A test caption alone downloads nothing.
+        var isModelOnly = plan.FromStep == 6 && note.Catalog is not null;
         LogStep? all = null;
         try
         {
@@ -109,7 +109,7 @@ internal sealed class EngineInstaller(
             var why = string.Join('\n', new[] { problem?.Message, problem?.Detail }.OfType<string>());
             if (problem is { IsInLog: true }) all.Stopped(run.Where, why, LogLevel.Warning);
             else all.Failed(problem is null ? ex : null, why.Length > 0 ? why : folder, run.Where);
-            run.Record?.Failed(run.Note.Step, run.Note.Reason!);
+            run.Record?.Failed(run.Begun, run.Note.Reason!);
             return run.Note;
         }
 
@@ -162,7 +162,7 @@ internal sealed class EngineInstaller(
         if (plan.RemoveEnvironmentAndNodes)
         {
             // It says step 2 and what is gone before anything is removed: also a removal that is interrupted is then done again.
-            run.Write(run.Note with { Step = 2, End = NoteEnd.Running, Reason = null, FailedTests = 0, HasComfy = run.Note.HasComfy && !plan.RemoveComfy });
+            run.Write(run.Note with { Step = 2, End = NoteEnd.Running, Reason = null, FailedTests = 0, HasComfy = run.Note.HasComfy && !plan.RemoveComfy, Catalog = null });
             process.Use(null);
             await process.StopAsync(StopReason.Uninstall).ConfigureAwait(false);
             await Task.Run(() => RemoveParts(run.Folder, entry, plan.RemoveComfy, ct), ct).ConfigureAwait(false);
@@ -345,6 +345,9 @@ internal sealed class EngineInstaller(
 
         /// <summary>The test caption was right.</summary>
         public bool IsTried => _step == InstallState.Steps && Log is null;
+
+        /// <summary>The step this try is at; null: it has begun none. The note may name one of an earlier try.</summary>
+        public int? Begun => _step == 0 ? null : _step;
 
         public void Begin(int step)
         {

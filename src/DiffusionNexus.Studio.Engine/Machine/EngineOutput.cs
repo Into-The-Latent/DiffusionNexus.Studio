@@ -25,17 +25,21 @@ internal sealed partial class EngineOutput(ILogger log, string who, TimeProvider
     {
         ArgumentNullException.ThrowIfNull(line);
 
-        var text = Clean(line);
-        if (text.Length == 0) return;
+        var texts = Lines(line);
+        if (texts.Count == 0) return;
 
         lock (_gate)
         {
             if (_isDisposed) return;
 
-            _last.Enqueue(text);
-            if (_last.Count > KeptAtTheEnd) _last.Dequeue();
-            if (_waiting.Count < MostInOneLine) _waiting.Add(text);
-            _count++;
+            foreach (var text in texts)
+            {
+                _last.Enqueue(text);
+                if (_last.Count > KeptAtTheEnd) _last.Dequeue();
+                if (_waiting.Count < MostInOneLine) _waiting.Add(text);
+                _count++;
+            }
+
             _timer ??= clock.CreateTimer(_ => Flush(), null, Pause, Timeout.InfiniteTimeSpan);
         }
     }
@@ -73,8 +77,11 @@ internal sealed partial class EngineOutput(ILogger log, string who, TimeProvider
         Flush();
     }
 
-    /// <summary>Without colours, a window's title, a bell. Of a line that a program writes again and again over itself, the last state counts.</summary>
-    internal static string Clean(string line)
+    /// <summary>What was printed, line by line and without the empty ones: the SDK's own messages have several at times.</summary>
+    internal static List<string> Lines(string printed) => [.. LineEnds().Split(printed).Select(Clean).Where(l => l.Length > 0)];
+
+    // Colours, a window's title, a bell. Of a line that a program writes again and again over itself, the last state counts.
+    private static string Clean(string line)
     {
         line = Escapes().Replace(line, "").TrimEnd('\r', '\n');
         var again = line.LastIndexOf('\r');
@@ -83,6 +90,10 @@ internal sealed partial class EngineOutput(ILogger log, string who, TimeProvider
 
     [GeneratedRegex(@"\x1B(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1B]*(?:\x07|\x1B\\)|[@-Z\\^_])")]
     private static partial Regex Escapes();
+
+    // pip's messages end with two returns.
+    [GeneratedRegex(@"\r*\n")]
+    private static partial Regex LineEnds();
 
     [GeneratedRegex(@"[\x00-\x08\x0B-\x1F\x7F]")]
     private static partial Regex Controls();

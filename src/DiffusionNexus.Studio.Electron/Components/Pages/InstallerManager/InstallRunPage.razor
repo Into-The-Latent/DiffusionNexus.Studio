@@ -125,7 +125,8 @@
         {
             _ = InvokeAsync(async () =>
             {
-                if (_isDisposed || _entry is not { Status: InstallRunStatus.Running }) return;
+                // Without an entry the first look is still under way, and it may have seen what has changed since.
+                if (_isDisposed || _entry is { Status: not InstallRunStatus.Running }) return;
 
                 await ReadAsync();
                 StateHasChanged();

@@ -39,7 +39,10 @@ internal sealed class EngineHistory(IInstallHistory history, InstallRunApp app, 
     }
 }
 
-/// <summary>One try in the history. Without an <see cref="End"/> the history shows it as "Did not finish" once Studio is gone.</summary>
+/// <summary>
+/// One try in the history. Without an <see cref="End"/> the history shows it as "Did not finish" once Studio is gone. Everything in it goes through
+/// <see cref="LogSecrets"/>: another app shows it, and the user may send it to somebody.
+/// </summary>
 internal sealed class EngineRecord(InstallRunKind kind, string folder, LogSecrets secrets, TimeProvider clock, IInstallRun run)
 {
     private const string ReadyText = "Studio's engine is ready.";
@@ -52,12 +55,13 @@ internal sealed class EngineRecord(InstallRunKind kind, string folder, LogSecret
     /// <summary>A line of the SDK or of a program it runs, as it comes.</summary>
     public void Add(SdkLogLevel level, string line)
     {
-        // Another app shows this file, and the user may send it to somebody.
-        if (secrets.Redact(EngineOutput.Clean(line)) is { Length: > 0 } text) run.AppendLog(clock.GetLocalNow(), level, text);
+        var lines = EngineOutput.Lines(line);
+        if (lines.Count > 0) run.AppendLog(clock.GetLocalNow(), level, secrets.Redact(string.Join(UnderIt, lines)));
     }
 
     public void Report(InstallReportEntry row)
     {
+        row = row with { PlannedOperation = secrets.Redact(row.PlannedOperation), Comment = secrets.Redact(row.Comment) };
         lock (_rows) _rows.Add(row);
     }
 
@@ -74,13 +78,19 @@ internal sealed class EngineRecord(InstallRunKind kind, string folder, LogSecret
 
     public void Stopped(string reason) => End(InstallationResult.Cancelled(reason));
 
-    /// <param name="step">Where it ended; null: before the first one.</param>
+    /// <param name="step">The one this try was at; null: it had begun none.</param>
     public void Failed(int? step, string reason)
     {
         // Whoever reads the history has the run's log at hand, perhaps days later or in the other app, and not Studio's Console of that time.
-        reason = reason.Replace("The Console says", "The log says", StringComparison.Ordinal);
-        if (step is { } at && !(at is >= 2 and <= 5 && IsToldBySdk())) Report(at, InstallReportOutcome.Failed, reason);
-        End(InstallationResult.Failure(reason));
+        reason = reason.Replace("he Console says", "he log says", StringComparison.Ordinal);
+        if (step is { } at && !(at is >= 2 and <= 5 && IsToldBySdk()))
+        {
+            // Its own work was done, and then something else of it went wrong.
+            lock (_rows) _rows.RemoveAll(r => r.PlannedOperation == EngineInstaller.StepNames[at - 1]);
+            Report(at, InstallReportOutcome.Failed, reason);
+        }
+
+        End(InstallationResult.Failure(reason), hasBegun: step is not null);
     }
 
     // What stopped the SDK is no warning in its report; a part that captions need may be one there.
@@ -89,7 +99,7 @@ internal sealed class EngineRecord(InstallRunKind kind, string folder, LogSecret
         lock (_rows) return _rows.Exists(r => r.Outcome == InstallReportOutcome.Failed && (!r.IsWarning || SdkSteps.IsFatal(r)));
     }
 
-    private void End(InstallationResult result)
+    private void End(InstallationResult result, bool hasBegun = true)
     {
         List<InstallReportEntry> rows;
         lock (_rows) rows = [.. _rows];
@@ -100,10 +110,12 @@ internal sealed class EngineRecord(InstallRunKind kind, string folder, LogSecret
         {
             Outcome = verdict.Outcome,
             Headline = verdict.Headline,
-            Message = result.Message,
-            OutcomeText = $"{verdict.Headline}: {result.Message}",
+            Message = secrets.Redact(result.Message),
+            OutcomeText = secrets.Redact($"{verdict.Headline}: {result.Message}"),
             EndedAt = clock.GetLocalNow(),
-            RepositoryPath = Directory.Exists(EngineFolder.Comfy(folder)) ? EngineFolder.Comfy(folder) : null,
+
+            // Before the first step it may be somebody else's: that is why Studio did not begin.
+            RepositoryPath = hasBegun && Directory.Exists(EngineFolder.Comfy(folder)) ? EngineFolder.Comfy(folder) : null,
             Report = rows,
         });
     }
