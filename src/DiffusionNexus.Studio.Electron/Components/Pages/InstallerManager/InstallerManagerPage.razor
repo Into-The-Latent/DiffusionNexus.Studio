@@ -1,0 +1,186 @@
+@page "/installer-manager"
+@implements IDisposable
+@using DiffusionNexus.Installer.SDK.Models.History
+@using DiffusionNexus.Installer.SDK.Services.History
+@using DiffusionNexus.Studio.Core.Logging
+@using DiffusionNexus.Studio.Electron.Components.Pages.LoraViewer
+@using DiffusionNexus.Studio.Electron.Services
+@using DiffusionNexus.Studio.Electron.Services.Installs
+@inject IInstallHistory Runs
+@inject IFolderReachability Reach
+@inject IDesktopShell Desktop
+@inject WindowFocus Focus
+@inject TimeProvider Clock
+@inject ILogger<InstallerManagerPage> Logger
+
+@* The install history both apps share (#25). What a row says and what a pill counts is the Installer SDK's, so that the two apps cannot word or count
+   the same runs differently; this page is markup. *@
+<PageTitle>DiffusionNexus Studio</PageTitle>
+<PageHeader Title="Installer Manager" />
+
+<div class="im-page">
+    <div class="im-tabs" role="tablist">
+        <button type="button" role="tab" aria-selected="false" disabled title="Start, update, repair or remove the installs on this PC. Comes in a later slice.">Installations<span class="tag">planned</span></button>
+        <button type="button" role="tab" aria-selected="true" class="on">History</button>
+    </div>
+    <p class="im-lead">Installs, updates and model downloads that were run on this PC, each with its full log.</p>
+
+    @if (_entries is not { } entries)
+    {
+        <LibraryWaiting Class="im-loading" Text="Reading the history" />
+    }
+    else
+    {
+        var view = InstallHistoryView.Build(entries, _problemsOnly, _app);
+        <div class="im-pills">
+            <div role="group" aria-label="Which runs">
+                @Pill("All", view.AllCount, !_problemsOnly, () => _problemsOnly = false)
+                @Pill("Problems", view.ProblemsCount, _problemsOnly, () => _problemsOnly = true)
+            </div>
+            @if (view.Apps.Count > 0)
+            {
+                @* The choice that was applied, not the page's own: an app whose last run has left the history counts as "All apps". *@
+                <div role="group" aria-label="Run by which app">
+                    @Pill("All apps", view.AllAppsCount, view.App is null, () => _app = null)
+                    @foreach (var app in view.Apps)
+                    {
+                        @Pill(app.Name, app.Count, view.App == app.Name, () => _app = app.Name)
+                    }
+                </div>
+            }
+            <span class="im-limit">The newest 50 runs are kept.</span>
+        </div>
+
+        @if (view.Rows.Count == 0)
+        {
+            <p class="im-empty">@(entries.Count == 0 ? "Nothing has been run yet." : "No runs match these filters.")</p>
+        }
+        @foreach (var entry in view.Rows)
+        {
+            var run = entry.Record;
+            var folder = _folders[run.TargetFolder];
+            var isLooking = _opening.GetValueOrDefault(run.Id);
+            <article class="im-run" @key="run.Id" data-id="@run.Id">
+                <div class="im-when">
+                    <b>@InstallRunText.When(run.StartedAt, Clock.GetLocalNow(), Clock.LocalTimeZone)</b>
+                    <span>@InstallRunText.Duration(entry)</span>
+                    <span class="im-app">@run.App.Name</span>
+                </div>
+                <div class="im-what">
+                    <div><b>@run.WorkloadName</b><span class="im-kind">@InstallRunText.KindLabel(run.Kind)</span></div>
+                    <div class="li-path">@run.TargetFolder</div>
+                    <div class="im-outcome">
+                        <span class="im-badge @RunLook.Of(entry.Status)">@InstallRunText.Badge(entry)</span>
+                        <span class="im-message">@InstallRunText.Message(entry, Clock.LocalTimeZone)</span>
+                    </div>
+                </div>
+                <div class="im-acts">
+                    <a class="eng-btn go im-view" href="installer-manager/history/@run.Id">View</a>
+                    <button type="button" class="eng-btn im-open-folder" disabled="@(folder is RunFolder.Gone or RunFolder.Away || isLooking)" @onclick="() => OpenFolderAsync(run)">Open folder</button>
+                    <RunLogButtons RunId="@run.Id" HasLog="entry.HasLog" />
+                    @if (isLooking || RunLook.Of(folder) is not null)
+                    {
+                        <span class="im-said im-folder">@(isLooking ? "Looking for the folder…" : RunLook.Of(folder))</span>
+                    }
+                </div>
+            </article>
+        }
+    }
+</div>
+
+@code {
+    /// <summary>
+    /// How long the first list waits for its folders. An ordinary folder answers well inside it, so nothing on the page changes a moment later; and how long
+    /// "Open folder" may take before its row says that it is still looking.
+    /// </summary>
+    internal static readonly TimeSpan Brief = TimeSpan.FromMilliseconds(200);
+
+    // Null until the first read is through: the page never says "nothing" before it has looked.
+    private IReadOnlyList<InstallRunEntry>? _entries;
+    private bool _problemsOnly;
+    private string? _app;
+    private int _reads;
+    private bool _isDisposed;
+    private RunFolders _folders = null!;
+
+    // The runs whose "Open folder" was clicked and has no answer yet; true once that takes long enough to say so.
+    private readonly Dictionary<string, bool> _opening = [];
+
+    private RenderFragment Pill(string label, int count, bool isOn, Action choose) =>
+        @<button type="button" class="@(isOn ? "on" : null)" aria-pressed="@(isOn ? "true" : "false")" @onclick="choose">@label @count</button>;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _folders = new RunFolders(Reach, Logger);
+        if (!RendererInfo.IsInteractive) return;
+
+        // The installer may have run something meanwhile.
+        Focus.Returned += OnReturned;
+        await ReadAsync();
+    }
+
+    private void OnReturned() => _ = InvokeAsync(async () =>
+    {
+        if (_isDisposed) return;
+
+        await ReadAsync();
+        StateHasChanged();
+    });
+
+    private async Task ReadAsync()
+    {
+        var read = ++_reads;
+        var step = Logger.Step("Reading the install history", clock: Clock);
+        var entries = await Task.Run(() => Runs.ListAsync());
+        step.Done(LogText.Count(entries.Count, "run", "runs"));
+
+        var asked = _folders.AskAsync(entries.Select(e => e.Record.TargetFolder), Redraw);
+        if (_entries is null) await Task.WhenAny(asked, Task.Delay(Brief, Clock));
+
+        // One that began later knows more: the slower, older one must not put its list back.
+        if (read == _reads) _entries = entries;
+    }
+
+    private void Redraw()
+    {
+        try
+        {
+            _ = InvokeAsync(() =>
+            {
+                if (!_isDisposed) StateHasChanged();
+            });
+        }
+        catch (ObjectDisposedException) { }
+    }
+
+    private async Task OpenFolderAsync(InstallRunRecord run)
+    {
+        // Each click would open a window of its own once the folder answers.
+        if (!_opening.TryAdd(run.Id, false)) return;
+
+        try
+        {
+            // Asked again: it may have gone since, and then the row says so.
+            var asked = _folders.AskAsync([run.TargetFolder]);
+            if (await Task.WhenAny(asked, Task.Delay(Brief, Clock)) != asked)
+            {
+                _opening[run.Id] = true;
+                StateHasChanged();
+                await asked;
+            }
+
+            // Left meanwhile: a window over another page is not what was asked for any more.
+            if (!_isDisposed && _folders[run.TargetFolder] is RunFolder.There) await Desktop.OpenFolderAsync(run.TargetFolder);
+        }
+        finally
+        {
+            _opening.Remove(run.Id);
+        }
+    }
+
+    public void Dispose()
+    {
+        _isDisposed = true;
+        Focus.Returned -= OnReturned;
+    }
+}

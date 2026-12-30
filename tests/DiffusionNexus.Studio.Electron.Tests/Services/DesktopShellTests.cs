@@ -1,4 +1,6 @@
 using DiffusionNexus.Studio.Electron.Services;
+using DiffusionNexus.Studio.Electron.Tests.Support;
+using DiffusionNexus.Studio.Tests.Support;
 using FluentAssertions;
 using Xunit;
 
@@ -41,6 +43,59 @@ public class DesktopShellTests
     public void IsShowablePath_FullPathsOnly(string? path, bool expected)
     {
         DesktopShellRules.IsShowablePath(path).Should().Be(expected);
+    }
+
+    // Windows runs what it is given: only a text file may be opened (#25).
+    [Theory]
+    [InlineData(@"C:\history\a.log.txt", true)]
+    [InlineData(@"C:\history\a.TXT", true)]
+    [InlineData(@"C:\history\a.txt.exe", false)]
+    [InlineData(@"C:\history\a.bat", false)]
+    [InlineData(@"C:\history\txt", false)]
+    [InlineData("a.txt", false)]
+    [InlineData("", false)]
+    [InlineData(null, false)]
+    public void IsOpenableText_FullPathsToTextFilesOnly(string? path, bool expected)
+    {
+        DesktopShellRules.IsOpenableText(path).Should().Be(expected);
+    }
+
+    // Electron.NET keeps one listener for the answer: a question asked meanwhile takes the first one's answer, and the first waits for ever.
+    [Fact]
+    public async Task TwoThingsOpenedAtOnce_AreAskedOneAfterTheOther_AndGetTheirOwnAnswers()
+    {
+        var asked = new List<(string Path, TaskCompletionSource<string> Answer)>();
+        var shell = new ElectronDesktopShell(path =>
+        {
+            var answer = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+            lock (asked) asked.Add((path, answer));
+            return answer.Task;
+        }, PatientWaits.Hold);
+
+        var folder = shell.OpenFolderAsync(@"X:\ComfyUI");
+        var log = shell.OpenTextFileAsync(@"X:\history\a.log.txt");
+        asked.Should().ContainSingle().Which.Path.Should().Be(@"X:\ComfyUI");
+
+        asked[0].Answer.SetResult("Failed to open path");
+        await folder.WaitAsync(PatientWaits.Guard);
+        await Wait.Until(() => { lock (asked) return asked.Count == 2; }, "the log to be opened");
+        asked[1].Answer.SetResult("");
+        (await log.WaitAsync(PatientWaits.Guard)).Should().BeTrue("the refusal was the folder's");
+    }
+
+    [Fact]
+    public async Task AnAnswerThatNeverComes_IsAWarning_AndHoldsUpNobody()
+    {
+        var log = new TestLog();
+        var isLost = true;
+        var shell = new ElectronDesktopShell(
+            _ => isLost ? new TaskCompletionSource<string>().Task : Task.FromResult(""), TimeSpan.FromMilliseconds(50), log.For<ElectronDesktopShell>());
+
+        await shell.OpenFolderAsync(@"X:\ComfyUI").WaitAsync(PatientWaits.Guard);
+        log.Line("A folder could not be opened.").Detail.Should().Contain(@"X:\ComfyUI");
+
+        isLost = false;
+        (await shell.OpenTextFileAsync(@"X:\history\a.log.txt").WaitAsync(PatientWaits.Guard)).Should().BeTrue();
     }
 
     [Fact]

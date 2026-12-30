@@ -26,6 +26,10 @@ public interface IDesktopShell
     /// <summary>Opens a folder in Explorer. Does nothing for an empty or relative path.</summary>
     Task OpenFolderAsync(string path);
 
+    /// <summary>Opens a text file with the program Windows uses for <c>.txt</c>. Any other kind of file does nothing: it could be a program.</summary>
+    /// <returns>False: it was not opened.</returns>
+    Task<bool> OpenTextFileAsync(string path);
+
     /// <summary>The choose-folder dialog; null when it was cancelled.</summary>
     /// <param name="start">The folder it opens in; null leaves that to Windows.</param>
     Task<string?> PickFolderAsync(string title, string? start = null);
@@ -56,12 +60,31 @@ public static class DesktopShellRules
     /// <summary>Only full paths: a relative one would resolve against whatever the working folder is.</summary>
     public static bool IsShowablePath(string? path) =>
         !string.IsNullOrWhiteSpace(path) && Path.IsPathFullyQualified(path);
+
+    /// <summary>Only a full path to a <c>.txt</c>.</summary>
+    public static bool IsOpenableText(string? path) =>
+        IsShowablePath(path) && Path.GetExtension(path)!.Equals(".txt", StringComparison.OrdinalIgnoreCase);
 }
 
 /// <summary>Electron's shell and dialog, through Electron.NET's bridge. An action that fails does nothing on the screen, and is in the log.</summary>
-public sealed class ElectronDesktopShell(ILogger<ElectronDesktopShell>? logger = null) : IDesktopShell
+public sealed class ElectronDesktopShell : IDesktopShell
 {
-    private readonly ILogger _log = logger ?? NullLogger<ElectronDesktopShell>.Instance;
+    private readonly Func<string, Task<string>> _openPath;
+    private readonly TimeSpan _openLimit;
+    private readonly ILogger _log;
+
+    // One at a time, folders and files alike: Electron.NET's answer does not say what it is for, and only the newest question gets one. Two at
+    // once, and the first would wait for ever (review of #25).
+    private readonly SemaphoreSlim _opening = new(1, 1);
+
+    public ElectronDesktopShell(ILogger<ElectronDesktopShell>? logger = null)
+        : this(path => ElectronNET.API.Electron.Shell.OpenPathAsync(path), TimeSpan.FromSeconds(30), logger)
+    {
+    }
+
+    /// <param name="openLimit">After this an answer that never came holds up nobody any more.</param>
+    internal ElectronDesktopShell(Func<string, Task<string>> openPath, TimeSpan openLimit, ILogger<ElectronDesktopShell>? logger = null) =>
+        (_openPath, _openLimit, _log) = (openPath, openLimit, logger ?? NullLogger<ElectronDesktopShell>.Instance);
 
     public bool HasDialogs => ElectronDetection.HasWindow;
 
@@ -119,11 +142,43 @@ public sealed class ElectronDesktopShell(ILogger<ElectronDesktopShell>? logger =
 
         try
         {
-            LogRefusal("A folder could not be opened.", path, await ElectronNET.API.Electron.Shell.OpenPathAsync(path));
+            LogRefusal("A folder could not be opened.", path, await OpenPathAsync(path));
         }
         catch (Exception ex)
         {
             _log.Warning("A folder could not be opened.", path, ex);
+        }
+    }
+
+    public async Task<bool> OpenTextFileAsync(string path)
+    {
+        if (!DesktopShellRules.IsOpenableText(path))
+            return false;
+
+        const string failed = "A text file could not be opened.";
+        try
+        {
+            var answer = await OpenPathAsync(path);
+            LogRefusal(failed, path, answer);
+            return string.IsNullOrEmpty(answer);
+        }
+        catch (Exception ex)
+        {
+            _log.Warning(failed, path, ex);
+            return false;
+        }
+    }
+
+    private async Task<string> OpenPathAsync(string path)
+    {
+        await _opening.WaitAsync();
+        try
+        {
+            return await _openPath(path).WaitAsync(_openLimit);
+        }
+        finally
+        {
+            _opening.Release();
         }
     }
 
@@ -223,6 +278,8 @@ public sealed class NullDesktopShell : IDesktopShell
     public Task<string?> PickDatabaseFileAsync() => Task.FromResult<string?>(null);
 
     public Task OpenFolderAsync(string path) => Task.CompletedTask;
+
+    public Task<bool> OpenTextFileAsync(string path) => Task.FromResult(false);
 
     public Task<string?> PickFolderAsync(string title, string? start = null) => Task.FromResult<string?>(null);
 
