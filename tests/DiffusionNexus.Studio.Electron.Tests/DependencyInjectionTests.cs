@@ -60,6 +60,7 @@ public class DependencyInjectionTests
         typeof(DiffusionNexus.Studio.Electron.Services.Accounts.IApiKeyCheck),
         typeof(IFolderReachability),
         typeof(DiffusionNexus.Installer.SDK.Services.History.IInstallHistory),
+        typeof(DiffusionNexus.Studio.Electron.Services.Installs.OwnInstallRuns),
         typeof(LoraFolderChanges),
         typeof(ModelFolderChanges),
         typeof(GalleryFolderChanges),
@@ -147,6 +148,18 @@ public class DependencyInjectionTests
         var folder = provider.GetRequiredService<DiffusionNexus.Installer.SDK.Services.History.InstallHistoryOptions>().Folder;
         folder.Should().StartWith(Support.OwnDataFolder.Path);
         Directory.Exists(folder).Should().BeFalse("resolving it makes no folder");
+    }
+
+    // The two apps are told apart by this name, and the installer shows it (#131).
+    [Fact]
+    public void Studio_records_its_runs_under_its_own_name_and_tells_its_pages()
+    {
+        using var provider = BuildAppContainer();
+        var app = provider.GetRequiredService<DiffusionNexus.Installer.SDK.Models.History.InstallRunApp>();
+        (app.Name, app.Version).Should().Be(("DiffusionNexus Studio", AppVersion.Display));
+
+        provider.GetRequiredService<DiffusionNexus.Installer.SDK.Services.History.IInstallHistory>()
+            .Should().BeOfType<DiffusionNexus.Studio.Electron.Services.Installs.ToldInstallHistory>();
     }
 
     [Fact]

@@ -1,3 +1,5 @@
+using DiffusionNexus.Installer.SDK.Models.History;
+using DiffusionNexus.Installer.SDK.Services.History;
 using DiffusionNexus.Studio.Electron.Tests.Support;
 using DiffusionNexus.Studio.Engine.Installing;
 using DiffusionNexus.Studio.Engine.Tests.Captions;
@@ -10,6 +12,9 @@ namespace DiffusionNexus.Studio.Engine.Tests.Installing;
 internal sealed class EngineBench : IDisposable
 {
     public TempFolder Folder { get; } = new();
+
+    /// <summary>Not in <see cref="Folder"/>: the tests of the removal count what is left there.</summary>
+    public TempFolder HistoryFolder { get; } = new();
     public ManualClock Clock { get; } = new(new DateTimeOffset(2026, 12, 27, 12, 0, 0, TimeSpan.Zero));
     public TestLog Log { get; } = new();
     public FakeSdk Sdk { get; } = new();
@@ -21,7 +26,17 @@ internal sealed class EngineBench : IDisposable
     public FakeStudioSettingsStore Settings { get; } = new();
     public EngineHost Host { get; private set; }
 
-    public EngineBench() => Host = NewHost();
+    /// <summary>The Installer SDK's own, in the test's folder: what the installer would read there.</summary>
+    public IInstallHistory History { get; }
+
+    public EngineBench()
+    {
+        History = new FileInstallHistory(new InstallHistoryOptions { Folder = HistoryFolder.At("runs") });
+        Host = NewHost();
+    }
+
+    /// <summary>The recorded tries, the oldest first.</summary>
+    public async Task<List<InstallRunEntry>> RunsAsync() => [.. (await History.ListAsync()).Reverse()];
 
     public string Engine => Folder.At("DiffusionNexusEngine");
 
@@ -37,7 +52,9 @@ internal sealed class EngineBench : IDisposable
     private EngineHost NewHost()
     {
         var check = new EngineCheck(Sdk, Cards, Model, Space, Folder.At("DiffusionNexusEngine"), @"C:\Windows-Test", Log.For<EngineCheck>());
-        return new EngineHost(check, new EngineInstaller(Sdk, Process, Model, check, Memory, Folder.At("input"), Clock, Log.For<EngineInstaller>()),
+        return new EngineHost(check, new EngineInstaller(
+                Sdk, Process, Model, check, Memory, new EngineHistory(History, new InstallRunApp("DiffusionNexus Studio", "9.8.7"), Log.Secrets, Clock), Folder.At("input"), Clock,
+                Log.For<EngineInstaller>()),
             new EngineRemoval(Sdk, Model, Clock, Log.For<EngineRemoval>()), Process, Settings, Folder.At("input"), Clock, Log.For<EngineHost>());
     }
 
@@ -68,5 +85,6 @@ internal sealed class EngineBench : IDisposable
         Host.Dispose();
         foreach (var file in Directory.EnumerateFiles(Folder.Path, "*", SearchOption.AllDirectories)) File.SetAttributes(file, FileAttributes.Normal);
         Folder.Dispose();
+        HistoryFolder.Dispose();
     }
 }

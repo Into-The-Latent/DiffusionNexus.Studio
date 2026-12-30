@@ -45,6 +45,7 @@ internal sealed record EngineNote
     /// <summary>In a row.</summary>
     public int FailedTests { get; init; }
 
+    /// <summary>What it was installed from. Only an engine that was complete has it; a new installation of its parts takes it away.</summary>
     public string? Catalog { get; init; }
 
     public string? Model { get; init; }

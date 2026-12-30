@@ -14,6 +14,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using InstallationOptions = DiffusionNexus.Installer.SDK.Services.InstallationOptions;
+using SdkLogLevel = DiffusionNexus.Installer.SDK.Models.Enums.LogLevel;
 
 namespace DiffusionNexus.Studio.Engine.Catalog;
 
@@ -32,7 +33,7 @@ internal interface IEngineSdk
     /// <param name="row">What the SDK reports as done, skipped or failed.</param>
     /// <param name="line">What it and its programs print.</param>
     Task<InstallationResult> InstallAsync(
-        EngineEntry entry, string root, Action<InstallationProgress> step, Action<InstallReportEntry> row, Action<string> line, CancellationToken ct);
+        EngineEntry entry, string root, Action<InstallationProgress> step, Action<InstallReportEntry> row, Action<SdkLogLevel, string> line, CancellationToken ct);
 
     /// <summary>
     /// The installation tells Git that the engine's folder is safe, in the user's own settings. This takes that line out again, and only that one. A failure
@@ -101,7 +102,7 @@ internal sealed partial class EngineSdk : IEngineSdk, IDisposable
     }
 
     public Task<InstallationResult> InstallAsync(
-        EngineEntry entry, string root, Action<InstallationProgress> step, Action<InstallReportEntry> row, Action<string> line, CancellationToken ct)
+        EngineEntry entry, string root, Action<InstallationProgress> step, Action<InstallReportEntry> row, Action<SdkLogLevel, string> line, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(entry);
 
@@ -121,7 +122,7 @@ internal sealed partial class EngineSdk : IEngineSdk, IDisposable
         };
         return _sdk.Value.GetRequiredService<IInstallationOrchestrator>().InstallAsync(
             entry.Configuration, root, options,
-            new Direct<InstallLogEntry>(e => line(string.IsNullOrEmpty(e.Command) || e.Message.Contains(e.Command, StringComparison.Ordinal) ? e.Message : $"{e.Message} {e.Command}")),
+            new Direct<InstallLogEntry>(e => line(e.Level, string.IsNullOrEmpty(e.Command) || e.Message.Contains(e.Command, StringComparison.Ordinal) ? e.Message : $"{e.Message} {e.Command}")),
             new Direct<InstallationProgress>(step), cancellationToken: ct);
     }
 

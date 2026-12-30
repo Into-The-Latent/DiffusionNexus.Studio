@@ -1,4 +1,7 @@
+using DiffusionNexus.Installer.SDK.Models.History;
+using DiffusionNexus.Installer.SDK.Services.History;
 using DiffusionNexus.Studio.Core.Datasets;
+using DiffusionNexus.Studio.Core.Logging;
 using DiffusionNexus.Studio.Core.Settings;
 using DiffusionNexus.Studio.Engine.Captions;
 using DiffusionNexus.Studio.Engine.Catalog;
@@ -15,7 +18,8 @@ public static class EngineServiceCollectionExtensions
 {
     /// <summary>
     /// Registers <see cref="IEngine"/> and <see cref="ICaptionWriter"/>. They need <see cref="IStudioSettingsStore"/> (AddStudioCore), the download queue
-    /// (AddStudioDownloads), and from the host <see cref="DatasetEditor"/> and <see cref="IEnginePictures"/>. Resolving them does nothing;
+    /// (AddStudioDownloads), and from the host <see cref="DatasetEditor"/>, <see cref="IEnginePictures"/>, the install history (<see cref="IInstallHistory"/>)
+    /// and what Studio is called in it (<see cref="InstallRunApp"/>). Resolving them does nothing;
     /// <c>Program.cs</c> starts the engine's.
     /// </summary>
     public static IServiceCollection AddStudioEngine(this IServiceCollection services)
@@ -31,10 +35,14 @@ public static class EngineServiceCollectionExtensions
         services.AddSingleton<EngineCheck>();
         services.AddSingleton<EngineRemoval>();
 
+        services.AddSingleton(sp => new EngineHistory(
+            sp.GetRequiredService<IInstallHistory>(), sp.GetRequiredService<InstallRunApp>(), sp.GetRequiredService<LogSecrets>(), sp.GetRequiredService<TimeProvider>()));
+
         // By hand: both are told which folder the engine finds its pictures in.
         services.AddSingleton(sp => new EngineInstaller(
             sp.GetRequiredService<IEngineSdk>(), sp.GetRequiredService<IEngineProcess>(), sp.GetRequiredService<ICaptionModel>(), sp.GetRequiredService<EngineCheck>(),
-            sp.GetRequiredService<IGraphicsMemory>(), StudioPaths.EngineInputFolder, sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<ILogger<EngineInstaller>>()));
+            sp.GetRequiredService<IGraphicsMemory>(), sp.GetRequiredService<EngineHistory>(), StudioPaths.EngineInputFolder, sp.GetRequiredService<TimeProvider>(),
+            sp.GetRequiredService<ILogger<EngineInstaller>>()));
         services.AddSingleton<IEngine>(sp => new EngineHost(
             sp.GetRequiredService<EngineCheck>(), sp.GetRequiredService<EngineInstaller>(), sp.GetRequiredService<EngineRemoval>(),
             sp.GetRequiredService<IEngineProcess>(), sp.GetRequiredService<IStudioSettingsStore>(), StudioPaths.EngineInputFolder,

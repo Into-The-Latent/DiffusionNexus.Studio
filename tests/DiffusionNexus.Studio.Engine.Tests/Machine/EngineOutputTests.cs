@@ -67,6 +67,17 @@ public sealed class EngineOutputTests
         output.Last.Should().Be(kept);
     }
 
+    // The SDK's own messages have several lines at times, and pip's end with two returns.
+    [Fact]
+    public void A_text_of_several_lines_keeps_all_of_them()
+    {
+        using var output = Output();
+
+        output.Add("[pip] Failed to install packages (exit code 1)\r\r\n  the reason\r\n\r\n 10%\r 20%\r\nhint: last\n");
+
+        output.Last.Should().Be("[pip] Failed to install packages (exit code 1)\n  the reason\n 20%\nhint: last");
+    }
+
     [Fact]
     public void Last_has_the_last_fifty_lines_also_after_they_were_written()
     {

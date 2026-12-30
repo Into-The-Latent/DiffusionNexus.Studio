@@ -4,6 +4,7 @@ using DiffusionNexus.Installer.SDK.Models.Installation;
 using DiffusionNexus.Installer.SDK.Services.History;
 using DiffusionNexus.Studio.Electron.Components.Pages.InstallerManager;
 using DiffusionNexus.Studio.Electron.Services;
+using DiffusionNexus.Studio.Electron.Services.Installs;
 using DiffusionNexus.Studio.Electron.Services.Viewer;
 using DiffusionNexus.Studio.Electron.Tests.Components.Settings;
 using DiffusionNexus.Studio.Electron.Tests.Support;
@@ -30,6 +31,8 @@ public abstract class InstallerManagerContext : BunitContext
 
     internal WindowFocus Focus { get; } = new();
 
+    internal OwnInstallRuns Own { get; } = new();
+
     internal TestLog Log { get; } = new();
 
     internal ManualClock Clock { get; } = new(new DateTimeOffset(2026, 12, 30, 12, 0, 0, TimeSpan.Zero));
@@ -42,6 +45,7 @@ public abstract class InstallerManagerContext : BunitContext
         Services.AddSingleton<IDesktopShell>(Desktop);
         Services.AddSingleton<IClipboard>(Clipboard);
         Services.AddSingleton(Focus);
+        Services.AddSingleton(Own);
         Services.AddSingleton<TimeProvider>(Clock);
         Services.AddSingleton<ILogger<InstallerManagerPage>>(Log.For<InstallerManagerPage>());
         Services.AddSingleton<ILogger<InstallRunPage>>(Log.For<InstallRunPage>());
@@ -91,7 +95,7 @@ public abstract class InstallerManagerContext : BunitContext
         /// <summary>When set, it answers instead.</summary>
         public IInstallHistory? Real { get; set; }
 
-        public IInstallRun Begin(InstallRunStart start) => throw new NotSupportedException("Studio records nothing yet.");
+        public IInstallRun Begin(InstallRunStart start) => throw new NotSupportedException("A page only reads.");
 
         public async Task<IReadOnlyList<InstallRunEntry>> ListAsync(CancellationToken cancellationToken = default)
         {

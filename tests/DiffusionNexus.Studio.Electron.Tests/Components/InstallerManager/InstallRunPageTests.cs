@@ -126,6 +126,39 @@ public class InstallRunPageTests : InstallerManagerContext
     }
 
     [Fact]
+    public void ARunOfStudiosOwn_ShowsItsEndAtOnce()
+    {
+        History.Runs.Add(Run("a", InstallRunStatus.Running, Studio));
+        History.Logs["a"] = Lines(1);
+        var cut = Page("a");
+
+        History.Runs[0] = Run("a", app: Studio);
+        History.Logs["a"] = Lines(2);
+        Own.RaiseChanged();
+
+        cut.WaitForAssertion(() => cut.Find("h1").TextContent.Should().Be("Completed"), PatientWaits.Guard);
+        cut.Find(".im-log").TextContent.Should().EndWith("line 2");
+    }
+
+    // It was opened a moment before the end: the first look has seen "Running", and is not on the page yet.
+    [Fact]
+    public async Task ARunOfStudiosOwnThatEndsWhileThePageIsRead_IsNotLeftRunning()
+    {
+        History.Runs.Add(Run("a", InstallRunStatus.Running, Studio));
+        var held = History.HeldRuns["a"] = new TaskCompletionSource();
+        var cut = Render<InstallRunPage>(p => p.Add(x => x.Id, "a"));
+        await Wait.Until(() => History.Gets == 1, "the first look");
+
+        History.Runs[0] = Run("a", app: Studio);
+        Own.RaiseChanged();
+        cut.WaitForAssertion(() => cut.Find("h1").TextContent.Should().Be("Completed"), PatientWaits.Guard);
+
+        held.SetResult();
+        await cut.InvokeAsync(() => { });
+        cut.Find("h1").TextContent.Should().Be("Completed");
+    }
+
+    [Fact]
     public async Task ARunThatWasUnderWay_IsReadAgainWhenTheUserComesBack()
     {
         History.Runs.Add(Run("a", InstallRunStatus.Running));

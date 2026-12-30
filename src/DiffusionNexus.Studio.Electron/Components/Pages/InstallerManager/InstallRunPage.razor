@@ -10,6 +10,7 @@
 @inject IInstallHistory Runs
 @inject IFolderReachability Reach
 @inject WindowFocus Focus
+@inject OwnInstallRuns Own
 @inject TimeProvider Clock
 @inject ILogger<InstallRunPage> Logger
 
@@ -102,7 +103,10 @@
     protected override void OnInitialized()
     {
         _folders = new RunFolders(Reach, Logger);
-        if (RendererInfo.IsInteractive) Focus.Returned += OnReturned;
+        if (!RendererInfo.IsInteractive) return;
+
+        Focus.Returned += ReadAgain;
+        Own.Changed += ReadAgain;
     }
 
     // Another run's address uses the same page again.
@@ -115,13 +119,21 @@
     }
 
     // A run that was under way may be over, or has written more.
-    private void OnReturned() => _ = InvokeAsync(async () =>
+    private void ReadAgain()
     {
-        if (_isDisposed || _entry is not { Status: InstallRunStatus.Running }) return;
+        try
+        {
+            _ = InvokeAsync(async () =>
+            {
+                // Without an entry the first look is still under way, and it may have seen what has changed since.
+                if (_isDisposed || _entry is { Status: not InstallRunStatus.Running }) return;
 
-        await ReadAsync();
-        StateHasChanged();
-    });
+                await ReadAsync();
+                StateHasChanged();
+            });
+        }
+        catch (ObjectDisposedException) { }
+    }
 
     private async Task ReadAsync()
     {
@@ -162,6 +174,7 @@
     public void Dispose()
     {
         _isDisposed = true;
-        Focus.Returned -= OnReturned;
+        Focus.Returned -= ReadAgain;
+        Own.Changed -= ReadAgain;
     }
 }

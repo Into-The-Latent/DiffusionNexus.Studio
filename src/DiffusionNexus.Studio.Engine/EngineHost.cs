@@ -255,7 +255,7 @@ internal sealed class EngineHost : IEngine, IDisposable
         catch (Exception ex)
         {
             if (ex is EngineProblemException) problem = ex.Message;
-            _log.Error("The installation of the engine could not begin.", ex is EngineProblemException ? null : ex, folder);
+            _installer.CouldNotBegin(folder, problem, ex is EngineProblemException ? null : ex);
         }
 
         if (note is not null)

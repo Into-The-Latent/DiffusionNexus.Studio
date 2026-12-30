@@ -10,6 +10,7 @@
 @inject IFolderReachability Reach
 @inject IDesktopShell Desktop
 @inject WindowFocus Focus
+@inject OwnInstallRuns Own
 @inject TimeProvider Clock
 @inject ILogger<InstallerManagerPage> Logger
 
@@ -115,17 +116,27 @@
         if (!RendererInfo.IsInteractive) return;
 
         // The installer may have run something meanwhile.
-        Focus.Returned += OnReturned;
+        Focus.Returned += ReadAgain;
+
+        // Studio has: its engine's installation began or ended while this page is open.
+        Own.Changed += ReadAgain;
         await ReadAsync();
     }
 
-    private void OnReturned() => _ = InvokeAsync(async () =>
+    private void ReadAgain()
     {
-        if (_isDisposed) return;
+        try
+        {
+            _ = InvokeAsync(async () =>
+            {
+                if (_isDisposed) return;
 
-        await ReadAsync();
-        StateHasChanged();
-    });
+                await ReadAsync();
+                StateHasChanged();
+            });
+        }
+        catch (ObjectDisposedException) { }
+    }
 
     private async Task ReadAsync()
     {
@@ -181,6 +192,7 @@
     public void Dispose()
     {
         _isDisposed = true;
-        Focus.Returned -= OnReturned;
+        Focus.Returned -= ReadAgain;
+        Own.Changed -= ReadAgain;
     }
 }

@@ -1,3 +1,4 @@
+using DiffusionNexus.Installer.SDK.Models.History;
 using DiffusionNexus.Installer.SDK.Services.History;
 using DiffusionNexus.Studio.Core.Datasets;
 using DiffusionNexus.Studio.Core.Logging;
@@ -6,6 +7,7 @@ using DiffusionNexus.Studio.Electron.Services.Accounts;
 using DiffusionNexus.Studio.Electron.Services.Datasets;
 using DiffusionNexus.Studio.Electron.Services.Gallery;
 using DiffusionNexus.Studio.Electron.Services.Gallery.Tagging;
+using DiffusionNexus.Studio.Electron.Services.Installs;
 using DiffusionNexus.Studio.Electron.Services.Library;
 using DiffusionNexus.Studio.Electron.Services.Viewer;
 using DiffusionNexus.Studio.Electron.Updates;
@@ -89,6 +91,12 @@ public static class HostServiceCollectionExtensions
         {
             if (StudioPaths.TestInstallHistoryFolder is { } folder) options.Folder = folder;
         });
+
+        // Studio writes into it too (#131): under this name, and its open pages hear of it.
+        services.AddSingleton(new InstallRunApp("DiffusionNexus Studio", AppVersion.Display));
+        services.AddSingleton<OwnInstallRuns>();
+        services.AddSingleton<IInstallHistory>(sp => new ToldInstallHistory(
+            new FileInstallHistory(sp.GetRequiredService<InstallHistoryOptions>()), sp.GetRequiredService<OwnInstallRuns>(), sp.GetRequiredService<ILogger<ToldInstallHistory>>()));
         services.AddSingleton<IApiKeyCheck>(sp => new ApiKeyCheck(
             new HttpClient { Timeout = TimeSpan.FromSeconds(15) }, sp.GetRequiredService<LogSecrets>()));
 

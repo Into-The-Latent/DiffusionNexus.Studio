@@ -19,6 +19,7 @@ public sealed class EngineProcessTests : IDisposable
     private readonly FakeComfy _comfy = new() { IsReady = true };
     private readonly EngineProcess _engine;
     private readonly EngineStart _start;
+    private Exception? _notStarted;
     private Queue<int> _free = new([50123, 50124, 50125, 50126]);
 
     public EngineProcessTests()
@@ -37,6 +38,7 @@ public sealed class EngineProcessTests : IDisposable
 
     private IRunningProgram Start(ProcessStartInfo info, Action<string> line)
     {
+        if (_notStarted is { } why) throw why;
         var program = new FakeProgram(info, line, 4711 + _programs.Count);
         lock (_programs) _programs.Add(program);
         return program;
@@ -184,7 +186,8 @@ public sealed class EngineProcessTests : IDisposable
         _programs[0].Exit(1);
 
         // The clock stands still: nothing waits for the two minutes.
-        (await need.Invoking(n => n.WaitAsync(Wait.Guard)).Should().ThrowAsync<EngineProblemException>()).WithMessage("The engine did not start: it ended by itself.");
+        (await need.Invoking(n => n.WaitAsync(Wait.Guard)).Should().ThrowAsync<EngineProblemException>()).WithMessage("The engine did not start: it ended by itself.")
+            .Which.Detail.Should().Contain("code 1").And.Contain("No module named 'torch'");
         _log.Line("Starting the engine: failed after * (it ended by itself, code 1)").Detail.Should().Contain("No module named 'torch'");
         _engine.Power.Should().Be(EnginePower.Off);
     }
@@ -384,6 +387,17 @@ public sealed class EngineProcessTests : IDisposable
 
         why.Which.IsInLog.Should().BeTrue();
         _log.Log.Lines.Should().ContainSingle(l => l.Level == LineLevel.Error);
+    }
+
+    // A virus scanner. The installation has a log of its own, and there nobody else says why (#131).
+    [Fact]
+    public async Task A_program_that_Windows_does_not_start_says_why_to_whoever_needs_it()
+    {
+        _notStarted = new System.ComponentModel.Win32Exception(5, "Access is denied.");
+
+        var why = await FluentActions.Awaiting(() => _engine.NeedAsync(default).WaitAsync(Wait.Guard)).Should().ThrowAsync<EngineProblemException>();
+
+        (why.Which.Message, why.Which.Detail).Should().Be(("The engine did not start. The Console says why.", "Access is denied."));
     }
 
     [Fact]
