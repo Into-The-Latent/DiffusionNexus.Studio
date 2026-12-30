@@ -229,7 +229,7 @@ The format is the old app's. Nothing in it changes.
 - **Small previews** (480 px, WebP) are made on first use and kept in `cache\datasets`. Those not used for 90 days are removed at start.
   They respect a photo's stored rotation. Needs **SkiaSharp**, see below.
 - **Videos** show the old app's preview picture when there is one, else their first frame through Chromium, else an icon
-  for a type Chromium cannot play. No FFmpeg.
+  for a type Chromium cannot play. No FFmpeg. Since #93 a picture made by Windows comes before the first frame and the icon.
 - **Dropped files:** `shell.js` asks Electron for the path of each dropped file and hands the paths to the page. A file dropped anywhere
   else in Studio is ignored instead of opening in place of the app.
 - **The mockup goes:** the dataset pages, their store and their search source in the two `Mockups` folders are deleted.

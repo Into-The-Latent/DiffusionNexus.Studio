@@ -12,7 +12,7 @@ public static class DatasetMediaEndpoint
 {
     private const string OctetStream = "application/octet-stream";
 
-    /// <summary>The video types the window can play itself; the others show an icon.</summary>
+    /// <summary>The video types the window can play itself; a tile shows the others by their type when they have no preview.</summary>
     public static bool IsPlayable(string path) => ContentTypeFor(path).StartsWith("video/", StringComparison.Ordinal);
 
     public static string ContentTypeFor(string path) => Path.GetExtension(path).ToLowerInvariant() switch
@@ -46,7 +46,7 @@ public static class DatasetMediaEndpoint
                 }
 
                 // A picture without a preview answers with the file: the window may know the format, and if not, the tile
-                // says "No preview". A video is no picture.
+                // says "No preview". A video is no picture: its tile shows the video itself then, or its type.
                 else if ((!thumb || !media.IsVideo) && TryOpen(media.Path) is { } file)
                 {
                     // Asked once it is open: from here on another file may take its name, and this one is still answered with.

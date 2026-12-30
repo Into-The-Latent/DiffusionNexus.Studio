@@ -10,9 +10,15 @@
 <div @key="url" class="ds-thumb @(Media is null ? "no-pic" : null)">
     @if (Media is { IsVideo: true, VideoPreviewPath: null } video)
     {
-        @if (DatasetMediaEndpoint.IsPlayable(video.Name))
+        @if (_withoutPicture != url)
         {
-            @* No preview picture: the window shows the video's own first frame. *@
+            @* Windows is asked for its picture (#93), and nobody knows before whether it has one. So this failed load is one the page hears of: it
+               draws something else then. One handler, but only on videos without a preview picture of the old app. *@
+            <img loading="lazy" alt="" draggable="false" src="@url" @onerror="() => _withoutPicture = url" />
+        }
+        else if (DatasetMediaEndpoint.IsPlayable(video.Name))
+        {
+            @* The window shows the video's own first frame. *@
             <video preload="metadata" muted src="@(Keys.Url(video, MediaSize.Full))#t=0.1" onerror="this.parentElement.classList.add('no-pic')"></video>
         }
         else
@@ -33,6 +39,9 @@
 </div>
 
 @code {
+    // The address that brought no picture. Another file's, or this one's after a change, is another address and gets its own try.
+    private string? _withoutPicture;
+
     /// <summary>Null: there is nothing to show, and <see cref="EmptyText"/> says why.</summary>
     [Parameter, EditorRequired] public DatasetMedia? Media { get; set; }
 

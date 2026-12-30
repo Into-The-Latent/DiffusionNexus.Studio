@@ -111,7 +111,8 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
   focus, the window's focus coming back, and the last text box when the window closes. Ctrl K focuses the box in the script itself: through C#, a key typed during the round trip is lost.
   - The one allowed inline handler is the `onerror` class swap on a picture (`LoraTile`, `LoraPictureStrip`,
     `DatasetThumb`, `CivitaiCard`, and the download dialog's `ModelHead`, #63), which shows "No preview" when it fails to load. A Blazor handler would
-    cost one event handler per tile and a round trip per failed picture. No other inline script.
+    cost one event handler per tile and a round trip per failed picture. No other inline script. A video without a preview picture of the old app
+    has the Blazor handler all the same (#93): its tile draws something else when Windows has no picture either.
 - **The sidebar's collapsed state** is in the settings file. The store saves one field at a time
   (`SaveChannelAsync`, `SaveSidebarCollapsedAsync`), each writing only its own key under one lock, so
   the channel and the sidebar state never overwrite each other, not even a channel value this build
@@ -624,6 +625,14 @@ same format**: both apps work on them side by side. There is no database and no 
   Whether a picture has a caption is decided by `DatasetCaptions.HasText` alone (a file with only blanks is none).
 - **Pictures** (`/datasets-media/{key}`): `DatasetMediaKeys` gives out a key per file, size and time; a request never names a path.
   Tiles show a 480 px WebP from `cache\datasets` (`DatasetPreviews`, SkiaSharp), made on first use.
+  - **A video's preview** (#93) is the old app's picture (`.thumbnails`) when there is one, else the one Windows makes of it
+    (`IVideoPictures`, `WindowsVideoPictures`), kept like every other. No FFmpeg: no library, no licence question. Only when Windows has none
+    (FLV and ProRes on a plain Windows 11, a broken file, a missing codec) does the tile show the video itself, or its type when the window cannot play it.
+    - **Windows is told to keep nothing** (`WTS_EXTRACTDONOTCACHE`): it would put a `Thumbs.db` into a network folder, and Studio writes nothing
+      into the folders it shows. So never the simpler `IShellItemImageFactory`, which has no such switch.
+    - Three at a time, apart from the pictures, and a tile waits 5 s at most (`VideosAtOnce`, `VideoLimit`): Windows cannot be stopped, and the
+      window loads only six pictures at once. What comes late is kept for the next look.
+    - The proportions of such a tile stay 16:9 in the Gallery: only an old preview picture beside the video says more (`GalleryItem.ReadSize`).
   - **An address is for the file as it was listed, and for no other** (review round 1 of #89): when the size or the time on the disk is
     another one, it answers "not found", the small picture too, and no preview is made (`DatasetMediaKeys.IsAsListed`). The page knows
     something of the file it listed, for one that it is safe, and that is not true of the new one. A tile that was not drawn yet says

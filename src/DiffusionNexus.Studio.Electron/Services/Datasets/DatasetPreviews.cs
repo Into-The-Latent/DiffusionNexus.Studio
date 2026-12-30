@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Runtime.InteropServices;
 using DiffusionNexus.Studio.Core.Datasets;
 using DiffusionNexus.Studio.Core.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -17,8 +18,20 @@ internal readonly record struct PictureSize((int Width, int Height)? Size, bool 
 /// </summary>
 /// <param name="folder">Studio's cache folder for them. May be deleted at any time.</param>
 /// <param name="logger">Of whoever owns the folder: its lines have that name. Null: nothing is written.</param>
-public sealed class DatasetPreviews(string folder, ILogger? logger = null)
+/// <param name="videos">Where the picture of a video comes from that the old app made none of (#93). Null: such a video has no preview.</param>
+/// <param name="clock">For <see cref="VideoLimit"/>.</param>
+public sealed class DatasetPreviews(string folder, ILogger? logger = null, IVideoPictures? videos = null, TimeProvider? clock = null)
 {
+    /// <summary>How many videos Windows is asked for at a time. One that hangs keeps its place, so no more than these ever hang.</summary>
+    internal const int VideosAtOnce = 3;
+
+    /// <summary>
+    /// How long a tile waits for a video's picture, its turn included. The window loads six pictures at a time from Studio: slow videos would
+    /// keep all the others waiting.
+    /// </summary>
+    internal static readonly TimeSpan VideoLimit = TimeSpan.FromSeconds(5);
+
+    private readonly TimeProvider _clock = clock ?? TimeProvider.System;
     private readonly ILogger _log = logger ?? NullLogger.Instance;
     private const int LongSide = 480;
     private const int Quality = 82;
@@ -26,6 +39,10 @@ public sealed class DatasetPreviews(string folder, ILogger? logger = null)
 
     // Each decode needs the whole picture in memory: a few at a time, however many tiles ask.
     private readonly SemaphoreSlim _decodes = new(4, 4);
+
+    // Apart from the pictures, which do not wait for a video that hangs.
+    private readonly SemaphoreSlim _videoReads = new(VideosAtOnce, VideosAtOnce);
+    private readonly FirstOfARow _videoFaults = new();
     private readonly ConcurrentDictionary<string, Lazy<Task<string?>>> _running = new();
     private readonly ConcurrentDictionary<string, PictureSize> _dimensions = new();
     private int _made;
@@ -34,15 +51,17 @@ public sealed class DatasetPreviews(string folder, ILogger? logger = null)
     internal int Made => Volatile.Read(ref _made);
 
     /// <summary>
-    /// The preview's file. Null when there is none: the file is gone, another one or no picture, or a video the old app made no
-    /// preview of. Never throws for the file.
+    /// The preview's file. Null when there is none: the file is gone, another one or no picture, or a video that neither the old app nor
+    /// Windows has a picture of, or whose picture takes longer than <see cref="VideoLimit"/>: that one is there for a later look. Never throws
+    /// for the file.
     /// </summary>
     public async Task<string?> GetAsync(DatasetMedia media)
     {
         ArgumentNullException.ThrowIfNull(media);
 
+        // Null: a video the old app made no preview of.
         var source = media.IsVideo ? media.VideoPreviewPath : media.Path;
-        if (source is null) return null;
+        if (source is null && videos is null) return null;
 
         var key = DatasetMediaKeys.KeyOf(media);
         var target = Path.Combine(folder, key + ".webp");
@@ -53,10 +72,29 @@ public sealed class DatasetPreviews(string folder, ILogger? logger = null)
         }
 
         // Several tiles, or a tile and the search, may ask for one picture at once.
-        var work = _running.GetOrAdd(key, _ => new Lazy<Task<string?>>(() => MakeAsync(media, source, target)));
+        var work = _running.GetOrAdd(key, _ => new Lazy<Task<string?>>(() => RunAsync(key, media, source, target)));
+        if (source is not null) return await work.Value;
+
         try
         {
-            return await work.Value;
+            var made = await work.Value.WaitAsync(VideoLimit, _clock);
+            if (made is not null) _videoFaults.Worked();
+            return made;
+        }
+        catch (TimeoutException)
+        {
+            // Nothing can stop Windows. The work goes on, and whoever asks meanwhile waits for the same one.
+            if (_videoFaults.Failed()) _log.Warning("Making the preview picture of a video takes too long.", media.Path);
+            return null;
+        }
+    }
+
+    // The work itself ends its entry, not whoever asked: they may have given up before.
+    private async Task<string?> RunAsync(string key, DatasetMedia media, string? source, string target)
+    {
+        try
+        {
+            return source is null ? await MakeOfVideoAsync(media, target) : await MakeAsync(media, source, target);
         }
         finally
         {
@@ -150,6 +188,44 @@ public sealed class DatasetPreviews(string folder, ILogger? logger = null)
         }
     }
 
+    private async Task<string?> MakeOfVideoAsync(DatasetMedia media, string target)
+    {
+        await _videoReads.WaitAsync();
+        try
+        {
+            // A thread of its own: one that hangs is missing nowhere else.
+            return await Task.Factory.StartNew(
+                () => MakeOfVideo(media, target), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or COMException or InvalidCastException)
+        {
+            if (_videoFaults.Failed()) _log.Warning("The preview picture of a video could not be made.", media.Path, ex);
+            return null;
+        }
+        finally
+        {
+            _videoReads.Release();
+        }
+    }
+
+    private string? MakeOfVideo(DatasetMedia media, string target)
+    {
+        // Again: the one before may have just finished it.
+        if (File.Exists(target)) return target;
+
+        // It was replaced or deleted while it waited for its turn.
+        if (!DatasetMediaKeys.IsAsListed(media)) return null;
+
+        using var picture = videos!.Read(media.Path, LongSide);
+        if (picture is null) return null;
+
+        var scale = Math.Min(1f, (float)LongSide / Math.Max(picture.Width, picture.Height));
+        if (scale == 1f) return Keep(picture, media, target);
+
+        using var small = Shrink(picture, picture.Width, picture.Height, scale);
+        return small is null ? null : Keep(small, media, target);
+    }
+
     private string? Make(DatasetMedia media, string source, string target)
     {
         using var stream = Open(source);
@@ -165,14 +241,26 @@ public sealed class DatasetPreviews(string folder, ILogger? logger = null)
         // Incomplete: a file that is cut off shows the part that is there, as the browser does.
         if (codec.GetPixels(decoded.Info, decoded.GetPixels()) is not (SKCodecResult.Success or SKCodecResult.IncompleteInput)) return null;
 
-        var size = new SKImageInfo(
-            Math.Max(1, (int)Math.Round(codec.Info.Width * scale)), Math.Max(1, (int)Math.Round(codec.Info.Height * scale)),
-            SKImageInfo.PlatformColorType, SKAlphaType.Premul);
-        using var small = decoded.Resize(size, new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear));
+        using var small = Shrink(decoded, codec.Info.Width, codec.Info.Height, scale);
         if (small is null) return null;
 
         using var upright = Upright(small, codec.EncodedOrigin);
-        using var image = SKImage.FromBitmap(upright ?? small);
+        return Keep(upright ?? small, media, target);
+    }
+
+    /// <param name="bitmap">The pixels, maybe fewer than the picture has.</param>
+    /// <param name="width">The picture's own width.</param>
+    /// <param name="height">The picture's own height.</param>
+    /// <param name="scale">Of the picture's own size.</param>
+    private static SKBitmap? Shrink(SKBitmap bitmap, int width, int height, float scale) => bitmap.Resize(
+        new SKImageInfo(
+            Math.Max(1, (int)Math.Round(width * scale)), Math.Max(1, (int)Math.Round(height * scale)),
+            SKImageInfo.PlatformColorType, SKAlphaType.Premul),
+        new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear));
+
+    private string? Keep(SKBitmap preview, DatasetMedia media, string target)
+    {
+        using var image = SKImage.FromBitmap(preview);
         using var data = image.Encode(SKEncodedImageFormat.Webp, Quality);
         if (data is null) return null;
 

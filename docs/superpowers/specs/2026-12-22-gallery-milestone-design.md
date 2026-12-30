@@ -74,7 +74,7 @@ marking a picture the tagger never saw; marking videos.
 | "Add Selected To… → Training Run" | Training is not built in Studio. |
 | "Send Selected To…": Image Editor, Comparer, Batch Upscale, Batch Crop/Scale, Captioning, Workflows (Anime-To-Real, Image Edit, Batch Metadata Distiller) | None of those pages is real yet; the Image Editor is the owner's to design. The real Gallery has no "Send to" menu until the first of them exists. The sample page's hand-off to the Image Editor sample goes with the sample page. |
 | Gallery folders added by themselves for an installation (`LinkOutputFolderAsync`) and for `<exe>\outputs` | The Installer Manager is a sample page, and Studio generates nothing yet. |
-| Video preview pictures made with FFmpeg | A downloaded FFmpeg is LGPL or GPL software: an exception to the licence rule, which is the owner's decision. Studio shows the old app's preview picture when it is there, else the video's first frame drawn by the window, else the file type. |
+| Video preview pictures made with FFmpeg | A downloaded FFmpeg is LGPL or GPL software: an exception to the licence rule, which is the owner's decision. Studio shows the old app's preview picture when it is there, else the video's first frame drawn by the window, else the file type. **Since #93 Windows makes the missing ones**, without FFmpeg. |
 | Settings export / import of the folders | Studio has no settings export. |
 
 ## Decisions
@@ -909,3 +909,4 @@ Designed when its turn comes; the issue holds scope and rules.
    to be read from the sources before #82 is planned (expected: MIT and Apache-2.0, not verified here).
    **Answered on 2026-12-23: yes, the plain package**, with two exceptions for what its notices name (`docs/third-party-licenses.md`).
 3. **Video previews with FFmpeg** (left out above): wanted as an exception, or not?
+   **Answered on 2026-12-23: not for now.** Built on 2026-12-30 with the pictures Windows makes (#93), so no exception is needed.
