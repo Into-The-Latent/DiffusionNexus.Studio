@@ -343,8 +343,9 @@ public sealed partial class DownloadQueueTests
 
         // Saves work again: the list on the disk has b alone.
         _beforeSave = null;
-        await ListSaysAfterTries(clock, "\"key\": \"b\"");
-        (await SettledListAsync()).Should().NotContain("\"key\": \"a\"");
+        // Both at once: the save that was held above went through and has b beside a, so "b is there" is true before any retry.
+        // The retry sets its timer on a thread of its own, and a clock that moves before that wakes nobody.
+        await AfterTries(clock, () => ListText() is var list && list.Contains("\"key\": \"b\"") && !list.Contains("\"key\": \"a\""), "the list on the disk to have b alone");
     }
 
     // ---------- Fix 2: a removal always runs to its end ----------
