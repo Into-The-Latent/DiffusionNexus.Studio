@@ -34,7 +34,7 @@ public sealed class CivitaiLinkSearchSourceTests
         if (first.Message != CivitaiLinkSearchSource.LookingUp)
             return first;
 
-        await changed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await changed.Task.WaitAsync(PatientWaits.Guard);
         return source.Find(text, mode);
     }
 

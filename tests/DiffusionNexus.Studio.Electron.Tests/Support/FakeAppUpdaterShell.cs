@@ -32,9 +32,13 @@ internal sealed class FakeAppUpdaterShell : IAppUpdaterShell
     /// <summary>When set, the check parks here until the test completes it.</summary>
     public TaskCompletionSource? CheckGate { get; set; }
 
+    /// <summary>What the updater's events do while a check runs, like electron-updater's own.</summary>
+    public Action? Events { get; set; }
+
     public async Task CheckForUpdatesAsync()
     {
         Calls.Add("check");
+        Events?.Invoke();
         if (CheckGate is not null) await CheckGate.Task;
         if (CheckFailure is not null) throw CheckFailure;
     }
