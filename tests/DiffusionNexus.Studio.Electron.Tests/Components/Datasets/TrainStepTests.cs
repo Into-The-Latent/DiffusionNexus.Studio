@@ -264,27 +264,73 @@ public class TrainStepTests : DatasetPagesContext
     [Fact]
     public void StepsForAnotherNumberOfPictures_AreProposed_AndTakenOnAClick()
     {
-        var folder = Directory.CreateDirectory(Path.Combine(Fixture.Other, "old pictures")).FullName;
-        for (var i = 0; i < 4; i++) File.WriteAllText(Path.Combine(folder, $"{i}.png"), "x");
-        Template(p => p["datasets"]![0]!["folder_path"] = folder);
+        Template(p => p["datasets"]![0]!["folder_path"] = Pictures("old pictures", 4));
         var cut = OpenDialog();
 
-        cut.WaitForAssertion(() => Text(cut.Find(".tr-fit")).Should().Be("The job had 4 pictures for its 2,000 steps. With the 2 here, 1,000 steps show each as often. Take 1,000"), PatientWaits.Guard);
+        cut.WaitForAssertion(() => Text(cut.Find(".tr-fit")).Should().Be("The job has 2,000 steps, and 4 pictures in its folder. With the 2 here, 1,000 steps show each about as often. Take 1,000"), PatientWaits.Guard);
         Value(cut, ".tr-steps").Should().Be("2000", "nothing is changed unasked");
 
         Press(cut, "Take 1,000");
 
         Value(cut, ".tr-steps").Should().Be("1000");
         cut.FindAll(".tr-fit").Should().BeEmpty();
+        JSInterop.VerifyFocusAsyncInvoke().Arguments[0].Should().BeOfType<ElementReference>("the button had the focus and is gone, and without it Esc does not close the dialog");
+    }
+
+    private string Pictures(string name, int count)
+    {
+        var folder = Directory.CreateDirectory(Path.Combine(Fixture.Other, name)).FullName;
+        for (var i = 0; i < count; i++) File.WriteAllText(Path.Combine(folder, $"{i}.png"), "x");
+        return folder;
+    }
+
+    private static string Fit(IRenderedComponent<IComponent> cut) => string.Concat(cut.FindAll(".tr-fit").Select(Text));
+
+    // The user changed the job in AI-Toolkit while the dialog was open.
+    [Fact]
+    public void TheSameJobWithOtherPictures_IsCountedAgain()
+    {
+        Template(p => p["datasets"]![0]!["folder_path"] = Pictures("old pictures", 4));
+        var cut = OpenDialog();
+        cut.WaitForAssertion(() => Fit(cut).Should().Contain("and 4 pictures"), PatientWaits.Guard);
+
+        Template(p =>
+        {
+            p["datasets"]![0]!["folder_path"] = Pictures("more pictures", 20);
+            p["train"]!["steps"] = 9000;
+        });
+        BackInTheWindow(cut);
+
+        cut.WaitForAssertion(() => Fit(cut).Should().Contain("9,000 steps, and 20 pictures").And.Contain("Take 900"), PatientWaits.Guard);
+    }
+
+    [Fact]
+    public void AnotherJob_IsCountedForItself_AndVideosHereAreNot()
+    {
+        Fixture.Write(@"Robot\V1\film.mp4", "x");
+        Template(p => p["datasets"]![0]!["folder_path"] = Pictures("old pictures", 4));
+        var other = FakeAiToolkit.Config();
+        other["config"]!["process"]![0]!["datasets"]![0]!["folder_path"] = Pictures("more pictures", 8);
+        var none = FakeAiToolkit.Config();
+        none["config"]!["process"]![0]!["datasets"]![0]!["folder_path"] = Path.Combine(Fixture.Other, "gone");
+        Toolkit.Jobs.Add(FakeAiToolkit.Job("u", "other", config: other));
+        Toolkit.Jobs.Add(FakeAiToolkit.Job("v", "third", config: none));
+        var cut = OpenDialog();
+        Do(cut, () => cut.Find(".tr-like").Change("t"));
+        cut.WaitForAssertion(() => Fit(cut).Should().Contain("and 4 pictures").And.Contain("the 2 here"), PatientWaits.Guard);
+
+        Do(cut, () => cut.Find(".tr-like").Change("u"));
+        cut.WaitForAssertion(() => Fit(cut).Should().Contain("and 8 pictures").And.Contain("Take 500"), PatientWaits.Guard);
+
+        Do(cut, () => cut.Find(".tr-like").Change("v"));
+        Fit(cut).Should().BeEmpty("what is said of one job is not true of the next");
     }
 
     // Whoever has typed a number knows what he wants.
     [Fact]
     public void StepsOfTheUser_AreNotDoubted()
     {
-        var folder = Directory.CreateDirectory(Path.Combine(Fixture.Other, "old pictures")).FullName;
-        for (var i = 0; i < 4; i++) File.WriteAllText(Path.Combine(folder, $"{i}.png"), "x");
-        Template(p => p["datasets"]![0]!["folder_path"] = folder);
+        Template(p => p["datasets"]![0]!["folder_path"] = Pictures("old pictures", 4));
         var cut = OpenDialog();
         cut.WaitForAssertion(() => cut.FindAll(".tr-fit").Should().ContainSingle(), PatientWaits.Guard);
 

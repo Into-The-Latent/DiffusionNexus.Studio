@@ -103,6 +103,12 @@ public sealed class TrainingTemplateTests
             Count(Set(folder, ", \"num_frames\": 41")).Should().BeNull("those are videos");
             Count(Set(empty)).Should().BeNull();
             Count(Set(Path.Combine(folder, "gone"))).Should().BeNull();
+            foreach (var (batch, count) in new (int, int?)[] { (1, 4), (2, 4), (4, null) })
+                TrainingTemplate.CountPictures(Config(p =>
+                {
+                    p["datasets"] = new JsonArray(JsonNode.Parse(Set(folder)));
+                    p["train"]!["batch_size"] = batch;
+                })).Should().Be(count, "a batch holds pictures of one shape and is not filled up: with large ones the steps say little of how often each is seen");
             Count(Set("datasets/mine")).Should().BeNull("it is below AI-Toolkit, wherever that is");
         }
         finally
@@ -119,7 +125,9 @@ public sealed class TrainingTemplateTests
     [InlineData(3000, 40, 33, null)]
     [InlineData(3000, 40, 31, 2300)]
     [InlineData(3000, 40, 6, null)]
-    [InlineData(500000, 1, 5000, 1000000)]
+    [InlineData(3000, 20, 300, null)]
+    [InlineData(3000, 30, 101, null)]
+    [InlineData(30000, 100, 50, 15000)]
     [InlineData(3000, 40, 0, null)]
     [InlineData(3000, 0, 12, null)]
     public void TheStepsThatFit_ShowEachPictureAsOften(int steps, int there, int here, int? fitting) => TrainingTemplate.StepsFor(steps, there, here).Should().Be(fitting);

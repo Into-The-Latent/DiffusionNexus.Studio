@@ -75,7 +75,7 @@
                 <input type="text" class="tr-trigger" value="@_trigger" @oninput="e => (_trigger, _error) = (Of(e), null)" />
             </label>
             <label class="dlg-field">Steps
-                <input type="text" inputmode="numeric" class="tr-steps" value="@StepsText" @oninput="e => (_steps, _error) = (Of(e), null)" />
+                <input type="text" inputmode="numeric" class="tr-steps" @ref="_stepsBox" value="@StepsText" @oninput="e => (_steps, _error) = (Of(e), null)" />
             </label>
             @if (Facts!.ProtectedClass is { } there)
             {
@@ -87,8 +87,8 @@
         </div>
         @if (_steps is null && _there is { } before && Here is var here && TrainingTemplate.StepsFor(Facts!.Steps, before, here) is { } fitting)
         {
-            <p class="tr-note tr-fit">The job had @LibraryText.Count(before, "picture", "pictures") for its @LibraryText.Number(Facts!.Steps) steps. With @(here == 1 ? "the 1" : $"the {LibraryText.Number(here)}") here, @LibraryText.Number(fitting) steps show each as often.
-                <button type="button" class="text-button" @onclick="() => (_steps, _error) = (fitting.ToString(System.Globalization.CultureInfo.InvariantCulture), null)">Take @LibraryText.Number(fitting)</button></p>
+            <p class="tr-note tr-fit">The job has @LibraryText.Number(Facts!.Steps) steps, and @LibraryText.Count(before, "picture", "pictures") in its folder. With @(here == 1 ? "the 1" : $"the {LibraryText.Number(here)}") here, @LibraryText.Number(fitting) steps show each about as often.
+                <button type="button" class="text-button" @onclick="() => TakeAsync(fitting)">Take @LibraryText.Number(fitting)</button></p>
         }
         @if (Facts!.HasSampling)
         {
@@ -157,6 +157,8 @@
 
     // How many pictures the template learned from; null: not known (yet).
     private int? _there;
+    private CancellationTokenSource? _count;
+    private ElementReference _stepsBox;
     private string? _class;
     private bool _ready = true;
     private bool _unrated = true;
@@ -310,42 +312,58 @@
     {
         var usable = Jobs.Where(j => TrainingTemplate.WhyNot(j.Config) is null).ToList();
         var chosen = usable.Find(j => j.Id == _template?.Id) ?? usable.FirstOrDefault();
-        if (chosen?.Id == _template?.Id)
-        {
-            _template = chosen;
-            return;
-        }
+        if (chosen?.Id != _template?.Id) (_steps, _class) = (null, null);
 
-        (_template, _steps, _class) = (chosen, null, null);
-        _ = CountAsync();
+        // What was counted stays until it is counted anew, but only for the same folder.
+        if (chosen?.Id != _template?.Id || !TrainingTemplate.PicturesOf(chosen?.Config).SequenceEqual(TrainingTemplate.PicturesOf(_template?.Config))) _there = null;
+        if (!ReferenceEquals(chosen, _template)) _ = CountAsync(chosen);
+        _template = chosen;
     }
 
     private void ChooseTemplate(ChangeEventArgs e)
     {
         if (Jobs.FirstOrDefault(j => j.Id == Of(e)) is not { } job || TrainingTemplate.WhyNot(job.Config) is not null) return;
 
-        (_template, _steps, _class, _error) = (job, null, null, null);
-        _ = CountAsync();
+        (_template, _steps, _class, _error, _there) = (job, null, null, null, null);
+        _ = CountAsync(job);
     }
 
     // Nothing waits for it: the job's folder may be on a drive that takes its time.
-    private async Task CountAsync()
+    private async Task CountAsync(ToolkitJob? template)
     {
-        _there = null;
-        if (_template is not { } template) return;
+        _count?.Cancel();
+        if (template is null) return;
 
+        using var count = _count = CancellationTokenSource.CreateLinkedTokenSource(_cancel.Token);
+        int? there = null;
         try
         {
-            var there = await Task.Run(() => TrainingTemplate.CountPictures(template.Config!, _cancel.Token), _cancel.Token);
-            if (_template?.Id != template.Id) return;
-
-            _there = there;
-            StateHasChanged();
+            there = await Task.Run(() => TrainingTemplate.CountPictures(template.Config!, count.Token), count.Token);
         }
         catch (OperationCanceledException)
         {
-            // The dialog was closed.
+            // The dialog was closed, or another count has begun.
         }
+        catch (Exception ex)
+        {
+            Logger.Debug("The pictures of the job that is copied could not be counted", $"{string.Join(", ", TrainingTemplate.PicturesOf(template.Config))}: {ex.Message}");
+        }
+
+        // Also of a count that was over right before the next one began.
+        if (_count != count) return;
+
+        _count = null;
+        if (_cancel.IsCancellationRequested) return;
+
+        _there = there;
+        StateHasChanged();
+    }
+
+    // The button goes with the click, and the focus with it: without one the dialog hears no Esc.
+    private async Task TakeAsync(int steps)
+    {
+        (_steps, _error) = (steps.ToString(System.Globalization.CultureInfo.InvariantCulture), null);
+        await _stepsBox.FocusAsync();
     }
 
     private void OnMode() => _ = InvokeAsync(() =>
