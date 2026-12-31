@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.IO.Compression;
 using System.Text;
 using DiffusionNexus.Studio.Core.Datasets;
@@ -238,12 +239,6 @@ public sealed class DatasetExportTests : IDisposable
     [InlineData("a.bmp", true), InlineData("a.GIF", true), InlineData("a.png", false), InlineData("a.jpeg", false), InlineData("a.webp", false), InlineData("a.mp4", false)]
     public void WhatBecomesAPng(string name, bool expected) => DatasetExport.BecomesPng(name).Should().Be(expected);
 
-    private IReadOnlyList<DatasetItem> ItemsOf(string dataset)
-    {
-        var reader = new DatasetReader();
-        return reader.ReadContent(reader.Read(_folder.Root, dataset)!.Versions.Single()).Items;
-    }
-
     private async Task<Dictionary<string, byte[]>> HandOverAsync(IReadOnlyList<DatasetItem> items, Way way)
     {
         if (way == Way.Zip)
@@ -268,12 +263,13 @@ public sealed class DatasetExportTests : IDisposable
 
     private sealed class FakePng : IPngMaker
     {
-        public const string Broken = "broken";
+        public const string Broken = "broken", Odd = "odd";
 
         public void Make(string picture, Stream png)
         {
             var text = File.ReadAllText(picture);
             if (text == Broken) throw new InvalidDataException("It is no picture.");
+            if (text == Odd) throw new InvalidOperationException("Something odd.");
             png.Write(Encoding.UTF8.GetBytes("png of " + text));
         }
     }
@@ -388,6 +384,137 @@ public sealed class DatasetExportTests : IDisposable
 
         await export.Should().ThrowAsync<DatasetFileException>();
         Directory.Exists(_folder.PathOf("set", "V2", "inside")).Should().BeFalse();
+    }
+
+    // ---------- review round 2: what leads to a folder says nothing about which one it is ----------
+
+    // A junction in place of a copy: "Keep" put one more copy of every BMP into the dataset at each export, and "empty first" took the pictures away.
+    [Theory]
+    [InlineData(@"set\V2", true), InlineData(@"set\V2", false)]
+    [InlineData("set", true), InlineData("set", false)]
+    public async Task ToToolkit_ThroughALinkToTheDataset_IsRefused(string to, bool emptyFirst)
+    {
+        _target.Folder("datasets");
+        _target.Junction(@"datasets\link", _folder.PathOf(to));
+        await IsRefusedAsync(_items, _target.PathOf("datasets"), "link", emptyFirst);
+    }
+
+    // AI-Toolkit's whole folder leads to the datasets, and this one is of the time before versions.
+    [Theory]
+    [InlineData(true), InlineData(false)]
+    public async Task ToToolkit_IntoALinkToTheDatasets_IsRefusedForTheDatasetItself(bool emptyFirst)
+    {
+        _folder.Write(@"old\a.bmp", "a");
+        _folder.Write(@"old\trash.png", "t");
+        _target.Junction("datasets", _folder.Root);
+
+        await IsRefusedAsync(ItemsOf("old"), _target.PathOf("datasets"), "old", emptyFirst);
+    }
+
+    // The new folder would lie in the version, and the next look at the dataset would find it there.
+    [Fact]
+    public async Task ToToolkit_IntoALinkToTheVersion_IsRefused()
+    {
+        _target.Junction("datasets", _folder.PathOf("set", "V2"));
+        await IsRefusedAsync(_items, _target.PathOf("datasets"), "new", emptyFirst: false);
+    }
+
+    private async Task IsRefusedAsync(IReadOnlyList<DatasetItem> items, string datasets, string name, bool emptyFirst)
+    {
+        var before = _folder.Snapshot();
+
+        await FluentActions.Awaiting(() => _export.ToToolkitAsync(items, datasets, name, emptyFirst, null)).Should().ThrowAsync<DatasetFileException>();
+
+        _folder.Snapshot().Should().Equal(before);
+        _bin.Taken.Should().BeEmpty();
+        DatasetExport.WhyNotTo(items, datasets, name).Should().Contain("Choose another name.");
+    }
+
+    private IReadOnlyList<DatasetItem> ItemsOf(string dataset)
+    {
+        var reader = new DatasetReader();
+        return reader.ReadContent(reader.Read(_folder.Root, dataset)!.Versions.Single()).Items;
+    }
+
+    // WSL and some network drives have both names in one folder. Where Windows cannot have them this shows nothing.
+    [Fact]
+    public async Task TwoPicturesWhoseNamesDifferOnlyInCase()
+    {
+        var folder = _folder.Folder(@"cased\V1");
+        using (var fsutil = Process.Start(new ProcessStartInfo("fsutil.exe", ["file", "setCaseSensitiveInfo", folder, "enable"]) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true })!)
+        {
+            await fsutil.StandardOutput.ReadToEndAsync();
+            await fsutil.WaitForExitAsync();
+        }
+
+        _folder.Write(@"cased\V1\a.bmp", "small");
+        _folder.Write(@"cased\V1\A.bmp", "large");
+        if (Directory.GetFiles(folder).Length < 2) return;
+
+        var path = await _export.ToFolderAsync(ItemsOf("cased"), _target.Root, "out", null);
+        Directory.GetFiles(path).Select(File.ReadAllText).Should().BeEquivalentTo("png of small", "png of large");
+
+        // Of a file that keeps its name the second would replace the first one without a word.
+        _folder.Write(@"cased\V1\b.png", "small");
+        _folder.Write(@"cased\V1\B.png", "large");
+        (await FluentActions.Awaiting(() => _export.ToFolderAsync(ItemsOf("cased"), _target.Root, "out", null)).Should().ThrowAsync<DatasetFileException>())
+            .Which.Message.Should().ContainEquivalentOf("b.png");
+        _target.Names().Should().Equal("out");
+    }
+
+    // Studio ends with its window, in the middle of a copy too: half a set must not look like a whole one.
+    [Fact]
+    public async Task ToFolder_HasItsNameOnlyWhenItIsWhole()
+    {
+        var seen = new List<bool>();
+
+        await _export.ToFolderAsync(_items, _target.Root, "set_V2", new Progress(_ => seen.Add(Directory.Exists(_target.PathOf("set_V2")))));
+
+        seen.Should().Equal(false, false);
+        _target.Names().Should().Equal("set_V2");
+    }
+
+    // Copying takes minutes, and somebody may use the name meanwhile: that folder is not Studio's.
+    [Fact]
+    public async Task ToFolder_ANameThatIsTakenMeanwhile_IsLeftAlone()
+    {
+        var path = await _export.ToFolderAsync(_items, _target.Root, "set_V2", new Progress(p =>
+        {
+            if (p.Done == 1) _target.Write(@"set_V2\mine.png", "mine");
+        }));
+
+        path.Should().Be(_target.PathOf("set_V2 (2)"));
+        _target.Names("set_V2").Should().Equal("mine.png");
+        _target.Names("set_V2 (2)").Should().Equal("a.png", "a.txt", "b.png");
+    }
+
+    // The same for a link to the dataset that is made while the copies are.
+    [Fact]
+    public async Task ToToolkit_ALinkThatIsMadeMeanwhile_IsRefused()
+    {
+        _target.Folder("datasets");
+        var before = _folder.Snapshot();
+
+        var export = () => _export.ToToolkitAsync(_items, _target.PathOf("datasets"), "link", emptyFirst: true, new Progress(p =>
+        {
+            if (p.Done == 1) _target.Junction(@"datasets\link", _folder.PathOf("set", "V2"));
+        }));
+
+        await export.Should().ThrowAsync<DatasetFileException>();
+        _folder.Snapshot().Should().Equal(before);
+        _bin.Taken.Should().BeEmpty();
+        _target.Names("datasets").Should().Equal("link");
+    }
+
+    // Whatever the maker of pictures throws: the window has to outlive it.
+    [Fact]
+    public async Task AnErrorNobodyExpected_IsASentence()
+    {
+        _folder.Write(@"odd\V1\a.bmp", FakePng.Odd);
+
+        (await FluentActions.Awaiting(() => _export.ToFolderAsync(ItemsOf("odd"), _target.Root, "out", null)).Should().ThrowAsync<DatasetFileException>())
+            .Which.Message.Should().StartWith("The export failed: ");
+        _target.Names().Should().BeEmpty();
     }
 
     [Fact]

@@ -22,7 +22,10 @@ internal sealed class SkiaPngMaker : IPngMaker
         PutOnWhite(decoded.GetPixelSpan(), codec.EncodedFormat == SKEncodedImageFormat.Bmp);
 
         // Packed quickly: as small as it can be takes seconds for a large picture.
-        using var opaque = new SKPixmap(info.WithAlphaType(SKAlphaType.Opaque), decoded.GetPixels());
+        // A photo that was given one of these endings says how to turn it, and a PNG cannot.
+        using var turned = DatasetPreviews.Upright(decoded, codec.EncodedOrigin);
+        var upright = turned ?? decoded;
+        using var opaque = new SKPixmap(upright.Info.WithAlphaType(SKAlphaType.Opaque), upright.GetPixels());
         using var data = opaque.Encode(new SKPngEncoderOptions(SKPngEncoderFilterFlags.Sub, 1)) ?? throw new InvalidDataException("It is too large.");
         data.SaveTo(png);
     }
