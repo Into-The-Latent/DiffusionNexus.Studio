@@ -77,8 +77,8 @@ public sealed class TaggerFilesTests : IDisposable
 
         var asked = _downloads.Added.Single();
         asked.Select(r => (r.Title, r.Detail, r.AskedBy, r.Kind, r.Auth, r.TargetDirectory)).Should().Equal(
-            ("Picture tagger", "model", "Picture tagger", DownloadKind.StudioTool, DownloadAuth.None, Folder),
-            ("Picture tagger", "tag list", "Picture tagger", DownloadKind.StudioTool, DownloadAuth.None, Folder));
+            ("Picture tagger", "model", "Studio", DownloadKind.StudioTool, DownloadAuth.None, Folder),
+            ("Picture tagger", "tag list", "Studio", DownloadKind.StudioTool, DownloadAuth.None, Folder));
         asked.Select(r => (r.Sha256, r.SizeBytes)).Should().Equal((_model.Sha256, 9), (_words.Sha256, 5));
 
         Set(_model, j => j with { State = DownloadState.Running, BytesDone = 4 });

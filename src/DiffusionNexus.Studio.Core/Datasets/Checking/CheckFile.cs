@@ -24,6 +24,13 @@ public sealed record CheckRecord(
     /// <summary>Null: never checked.</summary>
     public CheckedOnce? Last => History.Count > 0 ? History[^1] : null;
 
+    /// <summary>The line of the check of that time says this now: its numbers were counted before it was over. Nothing changes when there is no such line.</summary>
+    public CheckRecord WithLine(CheckedOnce line)
+    {
+        ArgumentNullException.ThrowIfNull(line);
+        return History.Any(h => h.AtUtc == line.AtUtc && h != line) ? this with { History = [.. History.Select(h => h.AtUtc == line.AtUtc ? line : h)] } : this;
+    }
+
     /// <summary>This result of a run that could not be saved, put into what is kept by now. What the user has said is there, and a check that ended later counts more.</summary>
     public CheckRecord Into(CheckRecord kept)
     {

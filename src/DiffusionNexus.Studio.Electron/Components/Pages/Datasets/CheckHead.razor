@@ -34,6 +34,11 @@
             }
         </div>
     }
+    else if (IsRunHere && Run is { } over && over.Id == _seen)
+    {
+        @* The line stays: the user is at the rows under it. *@
+        <div class="ck-run over"><span role="status">@CheckWords.Ended(over)</span><span class="eng-bar"></span></div>
+    }
     @if (Problem is not null)
     {
         <p class="ck-problem" role="alert">@Problem</p>
@@ -68,12 +73,12 @@
         }
     </div>
 
-    @if (View.WasChecked && CheckWords.LeftOut(View) is { Count: > 0 } left)
+    @if (View.WasChecked && CheckWords.LeftOut(View, IsRunHere ? Run : null) is { Count: > 0 } left)
     {
         <ul class="ck-left">
             @foreach (var sentence in left)
             {
-                <li>@sentence</li>
+                <li>@sentence@if (CanCompare && sentence == left[0]) { <button type="button" class="eng-btn" @onclick="OnCompare">Compare them…</button> }</li>
             }
         </ul>
     }
@@ -94,6 +99,19 @@
     [Parameter] public EventCallback OnStop { get; set; }
 
     [Parameter] public EventCallback<CheckSettings> OnSettings { get; set; }
+
+    /// <summary>The captions are to be compared with their pictures after all.</summary>
+    [Parameter] public EventCallback OnCompare { get; set; }
+
+    // The run whose tagger was at work while the rows were on this page.
+    private int? _seen;
+
+    protected override void OnParametersSet()
+    {
+        if (IsRunningHere && Run!.IsWithTagger) _seen = Run.Id;
+    }
+
+    private bool CanCompare => View.NotCompared > 0 && View.Captions >= CaptionMatch.LeastPictures && Run is not { End: CheckEnd.None };
 
     private CheckSettings Settings => View.Record.Settings;
 

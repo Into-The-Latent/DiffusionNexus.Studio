@@ -10,7 +10,7 @@
 
 @* Step 3 (#139): is this version ready to train, and if not, what to look at. It blocks nothing. *@
 <div class="ck-main">
-    <CheckHead View="View" Run="Run" IsRunHere="IsRunHere" Problem="@Problem" OnStart="() => BeginOrStop(OnStart)" OnStop="() => BeginOrStop(OnStop)" OnSettings="OnSettings" />
+    <CheckHead View="View" Run="Run" IsRunHere="IsRunHere" Problem="@Problem" OnStart="() => BeginOrStop(OnStart)" OnStop="() => BeginOrStop(OnStop)" OnCompare="() => BeginOrStop(OnCompare)" OnSettings="OnSettings" />
 
     @if (View.WasChecked)
     {
@@ -66,6 +66,8 @@
 
     [Parameter] public EventCallback OnStop { get; set; }
 
+    [Parameter] public EventCallback OnCompare { get; set; }
+
     [Parameter] public EventCallback<CheckSettings> OnSettings { get; set; }
 
     [Parameter] public EventCallback<(CheckFinding Finding, bool IsFine)> OnFine { get; set; }
@@ -101,8 +103,8 @@
         if (_better is not null && !Items.Contains(_better)) _better = null;
         if (ReferenceEquals(_seen, View)) return;
 
-        // Another check, or other settings, is another list. But not under the hands of somebody who is typing in one of its boxes.
-        var isAnother = _seen is null || !Equals(_seen.Record.Last, View.Record.Last) || _seen.Record.Settings != View.Record.Settings;
+        // Another check, or other settings, is another list; the end of the tagger's part is the same check. But not under the hands of somebody who is typing in one of its boxes.
+        var isAnother = _seen is null || _seen.Record.Last?.AtUtc != View.Record.Last?.AtUtc || _seen.Record.Settings != View.Record.Settings;
         _rows = isAnother && !_isTyping ? CheckRows.Of(View, _filter) : CheckRows.Merge(_rows, View, Items, _filter);
         _seen = View;
         _counts = Enum.GetValues<CheckFilter>().ToDictionary(f => f, f => CheckRows.Of(View, f).Count);

@@ -58,6 +58,8 @@ public static class HostServiceCollectionExtensions
 
         // The check before a training (#139): one run in the whole app, which goes on whatever page is open.
         services.AddSingleton<Datasets.Checking.IDatasetChecks, Datasets.Checking.DatasetChecks>();
+        services.AddSingleton(sp => new Datasets.Checking.TaggerScores(
+            StudioPaths.CheckCacheFolder, TaggerModel.Revision, sp.GetRequiredService<ILogger<Datasets.Checking.TaggerScores>>()));
 
         // The engine asks for small copies of the pictures it describes (#117); the library that can make them is here.
         services.AddSingleton<DiffusionNexus.Studio.Engine.Captions.IEnginePictures, Engine.EnginePictures>();

@@ -28,6 +28,7 @@
 @inject ICaptionWriter Writer
 @inject IStudioSettingsStore Settings
 @inject IDatasetChecks Checks
+@inject TaggerScores TheScores
 @inject TimeProvider Clock
 
 @* The open version: its pictures, their ratings and captions, shared by the steps, the side panel and the viewer. It
@@ -38,7 +39,7 @@
     <p class="ds-problem" role="alert">@problem</p>
 }
 
-@if (_items is null)
+@if (_items is null || (NeedsScores && !_areScoresRead))
 {
     <LibraryWaiting Class="lv-loading ds-loading" Text="@LibraryWaiting.LoadingText" />
 }
@@ -59,7 +60,7 @@ else
                 break;
             case "check":
                 <CheckStep View="CheckNow()" Items="_items" Run="Checks.Current" IsRunHere="@IsOfThis(Checks.Current)" Problem="@CheckProblem" CaptionsLink="@DatasetLinks.Page(Dataset.Name, Version.Number, "captions")"
-                           CanWrite="_canWrite" Wish="WishAsync" OnStart="StartCheckAsync" OnStop="Checks.Stop" OnSettings="SetCheckAsync" OnFine="SetFineAsync"
+                           CanWrite="_canWrite" Wish="WishAsync" OnStart="() => AskForCheckAsync(false)" OnStop="Checks.Stop" OnCompare="() => AskForCheckAsync(true)" OnSettings="SetCheckAsync" OnFine="SetFineAsync"
                            OnOpen="Open" OnCommitted="SaveCaptionAsync" OnRate="RateAsync" OnMore="OpenMenu" />
                 break;
             case "train":
@@ -103,6 +104,10 @@ else
 @if (_captionSetting is { } setting && _items is not null)
 {
     <WriteCaptionsDialog Items="_items" Selected="_selection.Selected" Setting="setting" OnWrite="WriteCaptionsAsync" OnClose="() => _captionSetting = null" />
+}
+@if (_question is { } question)
+{
+    <GetTaggerDialog Bytes="question.Bytes" OnDownload="() => AnswerAsync(question, isWanted: true)" OnNotNow="() => AnswerAsync(question, isWanted: false)" />
 }
 @if (_full is { } full)
 {
@@ -175,7 +180,15 @@ else
     private readonly List<Func<CheckRecord, CheckRecord>> _checkSaid = [];
     private Task _checkSave = Task.CompletedTask;
     private string? _checkProblem;
-    private int _checkTaken;
+    private CheckRecord? _checkTaken;
+
+    // What the tagger saw in the pictures (#141). Only two steps need it, and it is some MB: the look at the folder reads it for them.
+    private WordScores? _scores;
+    private bool _areScoresRead;
+    private TaggerQuestion? _question;
+
+    /// <param name="IsToCompare">The user asked for the comparison itself: the rest is checked.</param>
+    private sealed record TaggerQuestion(long Bytes, bool IsToCompare);
     private RedrawLimit _checkRedraw = null!;
 
     protected override void OnInitialized()
@@ -187,7 +200,7 @@ else
         Engine.Changed += OnEngine;
 
         // One that ended before is in the version's folder already, unless it could not be saved.
-        if (Checks.Current is { Problem: null, End: not CheckEnd.None } ended) _checkTaken = ended.Id;
+        if (Checks.Current is { Problem: null, End: not CheckEnd.None } ended) _checkTaken = ended.Result;
         _checkRedraw = new RedrawLimit(Clock, () => _ = InvokeAsync(ShowCheck));
         Checks.Changed += _checkRedraw.Ask;
         TakeCheck();
@@ -202,7 +215,12 @@ else
     protected override async Task OnParametersSetAsync()
     {
         // The folder of an old dataset's only version changes when it gets a second one.
-        if (_folder == Version.Folder) return;
+        if (Step != "check") _question = null;
+        if (_folder == Version.Folder)
+        {
+            if (NeedsScores && !_areScoresRead) await LookAsync();
+            return;
+        }
 
         _folder = Version.Folder;
         await LookAsync();
@@ -237,8 +255,12 @@ else
             {
                 _lookAgain = false;
                 var (writes, checks) = (_writes, _checkChanges);
-                var version = Version;
-                var (content, check) = await Task.Run(() => (Reader.ReadContent(version), CheckFile.Read(version.Folder)));
+                var (version, withScores) = (Version, NeedsScores);
+                var (content, check, scores) = await Task.Run(() =>
+                {
+                    var there = Reader.ReadContent(version);
+                    return (there, CheckFile.Read(version.Folder), withScores ? TheScores.Read(there.Items.Where(i => !i.Media.IsVideo).Select(i => i.Media)) : null);
+                });
                 if (_disposed) return;
 
                 if (_writing > 0 || writes != _writes)
@@ -247,6 +269,8 @@ else
                 }
                 else
                 {
+                    // By file name, so they are of these very files alone.
+                    (_scores, _areScoresRead) = (scores, withScores);
                     if (checks == _checkChanges) TakeKept(check);
                     Take(content);
                 }
@@ -268,6 +292,9 @@ else
         }
 
         if (_disposed) return;
+
+        // The folder could not be read: what is known of it is shown all the same.
+        if (_folderProblem is not null) _areScoresRead = true;
 
         // Asked for while a look that failed was under way, e.g. because the folder has another place now.
         if (_lookAgain && _writing == 0) await LookAsync();
@@ -596,7 +623,9 @@ else
     // ---------- the check before a training (#139) ----------
 
     private CheckView CheckNow() =>
-        _checkView = CheckView.Of(_check, _items ?? [], CheckView.Proposed(Dataset.Category is { } i && i >= 0 && i < Categories.Count ? Categories[i] : null), _checkView);
+        _checkView = CheckView.Of(_check, _items ?? [], CheckView.Proposed(Dataset.Category is { } i && i >= 0 && i < Categories.Count ? Categories[i] : null), _scores, _checkView);
+
+    private bool NeedsScores => Step is "check" or "train";
 
     private bool IsOfThis(CheckRun? run) => run is not null && string.Equals(run.Folder, Version.Folder, StringComparison.OrdinalIgnoreCase);
 
@@ -615,10 +644,11 @@ else
 
     private void TakeCheck()
     {
-        if (Checks.Current is not { End: not CheckEnd.None } run || run.Id == _checkTaken || !IsOfThis(run)) return;
+        // There are two of a run with the tagger: that of its quick part, and that of its end.
+        if (Checks.Current is not { Result: { } result } run || ReferenceEquals(result, _checkTaken) || !IsOfThis(run)) return;
 
-        _checkTaken = run.Id;
-        if (run.Result is not { } result) return;
+        _checkTaken = result;
+        if (_areScoresRead && NeedsScores && run.Scores is not null) _scores = run.Scores;
 
         // What the user has said meanwhile is newer than what the run found in the file.
         if (run.Problem is not null) _checkResult = result;
@@ -651,7 +681,25 @@ else
 
     private CheckRecord WithUnsaved(CheckRecord kept) => _checkSaid.Aggregate(_checkResult?.Into(kept) ?? kept, (r, say) => say(r));
 
-    private async Task StartCheckAsync()
+    // What is not there is downloaded only when the user says so, and only when there is something to compare.
+    private async Task AskForCheckAsync(bool isToCompare)
+    {
+        await TypedCaptionsAsync();
+        var bytes = await Task.Run(Checks.BytesToFetch);
+        if (_disposed) return;
+
+        if (bytes > 0 && CheckNow().Captioned >= CaptionMatch.LeastPictures && (isToCompare || !Checks.IsTaggerDeclined)) _question = new TaggerQuestion(bytes, isToCompare);
+        else await StartCheckAsync(withTagger: bytes == 0);
+    }
+
+    private Task AnswerAsync(TaggerQuestion question, bool isWanted)
+    {
+        _question = null;
+        Checks.IsTaggerDeclined = !isWanted;
+        return isWanted || !question.IsToCompare ? StartCheckAsync(isWanted) : Task.CompletedTask;
+    }
+
+    private async Task StartCheckAsync(bool withTagger)
     {
         // What was typed or clicked last must be on the disk: the check reads it from there.
         await TypedCaptionsAsync();
@@ -660,7 +708,7 @@ else
         if (_disposed) return;
 
         if (!HasUnsavedCheck) _checkProblem = null;
-        if (!Checks.Start(Version, CheckNow().Kind) && !IsOfThis(Checks.Current)) Say("Another dataset is being checked.");
+        if (!Checks.Start(Version, CheckNow().Kind, withTagger) && !IsOfThis(Checks.Current)) Say("Another dataset is being checked.");
     }
 
     // Only what was changed: the others may be known to the file alone.

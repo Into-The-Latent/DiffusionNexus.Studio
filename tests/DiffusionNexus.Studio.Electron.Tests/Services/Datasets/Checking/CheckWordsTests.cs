@@ -1,3 +1,4 @@
+using DiffusionNexus.Studio.Core;
 using DiffusionNexus.Studio.Core.Datasets.Checking;
 using DiffusionNexus.Studio.Electron.Services.Datasets.Checking;
 using FluentAssertions;
@@ -47,7 +48,7 @@ public class CheckWordsTests
     [MemberData(nameof(Kinds))]
     public void EveryKind_HasATitleAndAReason(CheckKind kind)
     {
-        var finding = new CheckFinding(kind, CheckWeight.Look, ["a.png", "b.png"], false, "", new CheckFacts(640, 480, 3, "sks", SameHow.Picture));
+        var finding = new CheckFinding(kind, CheckWeight.Look, ["a.png", "b.png"], false, "", new CheckFacts(640, 480, 3, "sks", SameHow.Picture, false, ["a", "b"], ["c"], [new SharedWord("indoors", 9)], 10));
 
         foreach (var text in new[] { CheckWords.Title(finding), CheckWords.Why(finding) }) text.Should().NotBeNullOrWhiteSpace().And.NotContain("  ");
         CheckWords.Title(finding).Should().NotEndWith(".");
@@ -69,6 +70,44 @@ public class CheckWordsTests
     [Theory]
     [InlineData(CheckPhase.Looking, "Looking at the pictures, 12 of 1,037")]
     [InlineData(CheckPhase.Comparing, "Comparing them with each other, 12 of 1,037")]
+    [InlineData(CheckPhase.Loading, "Starting the picture tagger")]
+    [InlineData(CheckPhase.Reading, "The tagger looks at the pictures, 12 of 1,037")]
     public void TheProgress(CheckPhase phase, string text) =>
         CheckWords.Progress(new CheckRun(1, "f", phase, 12, 1037, CheckEnd.None, null, null)).Should().Be(text);
+
+    [Fact]
+    public void TheDownload_IsToldInMegabytes()
+    {
+        var run = new CheckRun(1, "f", CheckPhase.Fetching, 100_000_000, 380_000_000, CheckEnd.None, null, null);
+
+        CheckWords.Progress(run).Should().Be($"Downloading the picture tagger, {SizeText.Of(100_000_000)} of {SizeText.Of(380_000_000)}");
+        CheckWords.Elsewhere(run).Should().Be("Another dataset is being checked");
+        CheckWords.Elsewhere(run with { Phase = CheckPhase.Reading, Done = 3, Total = 37 }).Should().Be("Another dataset is being checked, 3 of 37");
+    }
+
+    // ---------- captions against pictures (#141) ----------
+
+    private static CheckFinding Seen(CheckKind kind, CheckFacts facts, CheckWeight weight = CheckWeight.Note) => new(kind, weight, ["a.png"], false, "", facts);
+
+    [Fact]
+    public void AWrongCaption_SaysWhatBothSee()
+    {
+        var both = Seen(CheckKind.WrongCaption, new CheckFacts(Says: ["beach", "straw_hat"], Sees: ["indoors", "standing"]), CheckWeight.Look);
+
+        CheckWords.Title(both).Should().Be("The caption does not seem to be about this picture");
+        CheckWords.Title(both with { Weight = CheckWeight.Note }).Should().Be("The caption may not fit this picture");
+        CheckWords.Why(both).Should().Be("It says: beach, straw hat. The tagger sees: indoors, standing.");
+        CheckWords.Why(both with { Facts = new CheckFacts(Says: [], Sees: ["indoors"]) }).Should().Be("The tagger sees: indoors.");
+        CheckWords.Why(both with { Facts = new CheckFacts(Says: ["beach"], Sees: []) }).Should().Be("It says: beach, and the tagger does not see that.");
+        CheckWords.Why(both with { Facts = new CheckFacts(Says: [], Sees: []) }).Should().Be("What it says fits other pictures of this version better.");
+    }
+
+    [Fact]
+    public void AColour_Writing_AndWhatAllShare_AreSaid()
+    {
+        CheckWords.Why(Seen(CheckKind.WrongColour, new CheckFacts(Says: ["red hair"], Sees: ["blonde hair"]))).Should().Be("The caption says red hair, the tagger sees blonde hair.");
+        CheckWords.Why(Seen(CheckKind.Writing, new CheckFacts(Word: "artist_name"))).Should().Be("The tagger sees: artist name. The LoRA may learn to draw it. When it belongs there, say so in the caption.");
+        CheckWords.Why(Seen(CheckKind.Shared, new CheckFacts(Shared: [new("white_background", 36), new("looking_at_viewer", 35)], Of: 37)))
+            .Should().Be("A white background (36 of 37), looking at the viewer (35 of 37). The LoRA learns that as part of its subject.");
+    }
 }
