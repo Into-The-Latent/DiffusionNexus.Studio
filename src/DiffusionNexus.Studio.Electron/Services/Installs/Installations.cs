@@ -38,6 +38,9 @@ public sealed class Installations : IInstallations, IDisposable
 
     // Those that run because of Studio; the value is their page once it has answered. A program that is busy may not answer later on, and runs all the same.
     private readonly Dictionary<string, string?> _mine = [];
+
+    // Started by this very Studio, and not there yet: nobody can have begun anything in them.
+    private readonly HashSet<string> _new = [];
     private readonly HashSet<string> _elsewhere = [];
     private readonly HashSet<string> _written = [];
     private IReadOnlyList<Installation> _list = [];
@@ -140,17 +143,17 @@ public sealed class Installations : IInstallations, IDisposable
         await InTurnAsync(async () =>
         {
             string? why = null;
+            var isStarted = false;
             try
             {
-                // Somebody may have started one since the last look, and a second one would not get its port.
-                if (installation.Kind != InstallationKind.AiToolkit || !await _pages.AnswersAsync(AiToolkitClient.Address).ConfigureAwait(false))
-                {
-                    if (_programs.Start(id, LaunchPlan.For(installation, _isInPath), FileOf(id))) _log.Info("A program was started.", $"{installation.Name}\n{installation.Folder}");
-                }
+                // Somebody may have started one since the last look, and a second one would not get its port. One that trains may be too busy to answer.
+                isStarted = (installation.Kind != InstallationKind.AiToolkit || !_pages.IsTaken(AiToolkitClient.Address)) && _programs.Start(id, LaunchPlan.For(installation, _isInPath), FileOf(id));
+                if (isStarted) _log.Info("A program was started.", $"{installation.Name}\n{installation.Folder}");
             }
-            catch (InstallationException ex)
+            catch (Exception ex)
             {
-                why = ex.Message;
+                // The settings may hold anything, and nobody else would catch it.
+                why = ex is InstallationException ? ex.Message : $"It could not be started: {ex.Message}";
                 _log.Warning("A program could not be started.", $"{installation.Name}\n{installation.Folder}", ex);
             }
 
@@ -158,6 +161,13 @@ public sealed class Installations : IInstallations, IDisposable
             {
                 _asked.Remove(id);
                 if (why is not null) _said[id] = why;
+
+                // Known from here on, so that its end is noticed also when it comes before the first look.
+                if (isStarted)
+                {
+                    _mine[id] = null;
+                    _new.Add(id);
+                }
             }
 
             await AskAsync(isWhole: true).ConfigureAwait(false);
@@ -180,7 +190,11 @@ public sealed class Installations : IInstallations, IDisposable
             lock (_gate)
             {
                 _asked.Remove(id);
-                if (hasEnded) _mine.Remove(id);
+                if (hasEnded)
+                {
+                    _mine.Remove(id);
+                    _new.Remove(id);
+                }
                 else _said[id] = "It could not be ended. Try again in a moment.";
             }
 
@@ -190,8 +204,13 @@ public sealed class Installations : IInstallations, IDisposable
         }).ConfigureAwait(false);
     }
 
-    public async Task<bool?> TrainsAsync()
+    public async Task<bool?> TrainsAsync(string id)
     {
+        lock (_gate)
+        {
+            if (_new.Contains(id)) return false;
+        }
+
         try
         {
             return (await _toolkit.JobsAsync().ConfigureAwait(false)).Any(j => j.IsOnCard);
@@ -305,7 +324,7 @@ public sealed class Installations : IInstallations, IDisposable
             IReadOnlyList<Installation> list;
             lock (_gate) list = _list;
             foreach (var installation in list) await AskAsync(installation).ConfigureAwait(false);
-            if (isWhole) await LookElsewhereAsync(list).ConfigureAwait(false);
+            if (isWhole) LookElsewhere(list);
         }
         catch (Exception ex)
         {
@@ -326,7 +345,8 @@ public sealed class Installations : IInstallations, IDisposable
 
             lock (_gate)
             {
-                _list = [.. load.Settings.Installations.Select(i => new Installation(i.Id, i.Name, i.Folder, KindOf(i.Kind), i.Script, i.IsForTraining))];
+                // The id is the name of a file and of a job: one that somebody has written there by hand may lead anywhere.
+                _list = [.. load.Settings.Installations.Where(i => Guid.TryParseExact(i.Id, "N", out _) && !string.IsNullOrWhiteSpace(i.Name)).DistinctBy(i => i.Id, StringComparer.OrdinalIgnoreCase).Select(i => new Installation(i.Id, i.Name, i.Folder, KindOf(i.Kind), i.Script, i.IsForTraining))];
                 (_isKnown, _problem) = (true, null);
             }
         }
@@ -347,6 +367,7 @@ public sealed class Installations : IInstallations, IDisposable
             else _written.Remove(id);
             if (!isRunning)
             {
+                _new.Remove(id);
                 if (!_mine.Remove(id, out var was) || _asked.ContainsKey(id)) return;
 
                 _said[id] = was is null && installation.Kind != InstallationKind.Other ? "It ended before its page was there." : "It has ended.";
@@ -361,10 +382,14 @@ public sealed class Installations : IInstallations, IDisposable
         if (page is not null || ProgramOutput.AddressIn(installation.Kind == InstallationKind.AiToolkit || !hasOutput ? "" : Read(FileOf(id), fromEnd: false).Text, installation.Kind) is not { } address) return;
         if (!await _pages.AnswersAsync(address).ConfigureAwait(false)) return;
 
-        lock (_gate) _mine[id] = address;
+        lock (_gate)
+        {
+            _mine[id] = address;
+            _new.Remove(id);
+        }
     }
 
-    private async Task LookElsewhereAsync(IReadOnlyList<Installation> list)
+    private void LookElsewhere(IReadOnlyList<Installation> list)
     {
         List<Installation> others;
         lock (_gate) others = [.. list.Where(i => !_mine.ContainsKey(i.Id))];
@@ -372,7 +397,7 @@ public sealed class Installations : IInstallations, IDisposable
         var folders = _programs.RunningFrom([.. others.Where(i => i.Kind != InstallationKind.AiToolkit).Select(i => i.Folder)]);
 
         // One of Studio's own has the address: then nobody else does.
-        var isToolkitThere = toolkits.Count > 0 && toolkits.Count == list.Count(i => i.Kind == InstallationKind.AiToolkit) && await _pages.AnswersAsync(AiToolkitClient.Address).ConfigureAwait(false);
+        var isToolkitThere = toolkits.Count > 0 && toolkits.Count == list.Count(i => i.Kind == InstallationKind.AiToolkit) && _pages.IsTaken(AiToolkitClient.Address);
         lock (_gate)
         {
             _elsewhere.Clear();
@@ -428,7 +453,8 @@ public sealed class Installations : IInstallations, IDisposable
         var isToolkit = installation.Kind == InstallationKind.AiToolkit;
         return new InstallationRow(
             installation, state, state == ProgramState.Running ? page : state == ProgramState.Elsewhere && isToolkit ? AiToolkitClient.Address : null,
-            state == ProgramState.Elsewhere ? null : _said.GetValueOrDefault(id),
+            state != ProgramState.Elsewhere ? _said.GetValueOrDefault(id)
+                : isToolkit && _list.Count(i => i.Kind == InstallationKind.AiToolkit) > 1 ? "An AI-Toolkit is running that was started outside Studio. Studio cannot tell which one it is." : null,
             isToolkit && toolkitThatRuns is not null && toolkitThatRuns != id ? "Another AI-Toolkit is running, and both use the same address." : null, _written.Contains(id));
     }
 }

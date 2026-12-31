@@ -77,13 +77,65 @@ public sealed class WindowsStartedProgramsTests : IDisposable
     public async Task WhatItHasStarted_BelongsToIt_AlsoWhenItIsGoneItself()
     {
         _programs.Start(_id, Script("start /b ping -n 120 127.0.0.1", "echo over"), Output);
-        await Wait.Until(() => Written().Contains("over"), "the script to end");
-        await Task.Delay(300);
+        await Wait.Until(() => Written().Contains("over") && _programs.CountOf(_id) == 1, "the script to end");
 
         _programs.IsRunning(_id).Should().BeTrue();
         _programs.End(_id).Should().BeTrue();
         _programs.IsRunning(_id).Should().BeFalse();
     }
+
+    // ComfyUI and Forge open their page themselves. When no browser was open, all of it is theirs, and with it whatever the user does there.
+    [Fact]
+    public async Task ABrowserItHasOpened_IsNeverEnded_NorWhatCameOfThat()
+    {
+        var folder = Directory.CreateDirectory(Path.Combine(_root, "web")).FullName;
+        File.Copy(Path.Combine(Environment.SystemDirectory, "cmd.exe"), Path.Combine(folder, "browser.exe"));
+        var programs = new WindowsStartedPrograms(() => [folder]);
+        var marks = new[] { "1171", "1172" };
+        try
+        {
+            programs.Start(_id, Script($"start \"\" /b \"%~dp0web\\browser.exe\" /d /c ping -n {marks[0]} 127.0.0.1", $"ping -n {marks[1]} 127.0.0.1"), Output);
+
+            // The browser, its ping, the script, and its ping.
+            await Wait.Until(() => new WindowsStartedPrograms(() => []).CountOf(_id) == 4, "all four of them");
+            programs.CountOf(_id).Should().Be(2);
+            var browser = Process.GetProcessesByName("browser").Single(p => p.MainModule?.FileName.StartsWith(folder, StringComparison.OrdinalIgnoreCase) == true);
+
+            programs.End(_id).Should().BeTrue();
+            browser.HasExited.Should().BeFalse();
+            programs.IsRunning(_id).Should().BeFalse();
+            Pings().Should().Be(1, "the browser's own goes on");
+            browser.Kill(entireProcessTree: true);
+            await browser.WaitForExitAsync();
+        }
+        finally
+        {
+            foreach (var left in Process.GetProcessesByName("browser").Where(p => p.MainModule?.FileName.StartsWith(folder, StringComparison.OrdinalIgnoreCase) == true)) left.Kill(entireProcessTree: true);
+        }
+
+        // Of this test alone: others ping as well.
+        int Pings()
+        {
+            using var search = new System.Diagnostics.Process
+            {
+                StartInfo = new("powershell.exe", $"-NoProfile -Command \"@(Get-CimInstance Win32_Process -Filter \\\"Name='PING.EXE'\\\" | Where-Object {{ $_.CommandLine -match '{marks[0]}|{marks[1]}' }}).Count\"")
+                    { RedirectStandardOutput = true, UseShellExecute = false, CreateNoWindow = true }
+            };
+            search.Start();
+            return int.Parse(search.StandardOutput.ReadToEnd().Trim());
+        }
+    }
+
+    [Theory]
+    [InlineData("\"C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe\" --single-argument %1", @"C:\Program Files\Google\Chrome\Application")]
+    [InlineData(@"C:\Browsers\Fire fox\firefox.exe -osint", @"C:\Browsers\Fire fox")]
+    [InlineData(@"C:\Windows\System32\OpenWith.exe %1", null)]
+    [InlineData(@"C:\Program Files\web.exe", null)]
+    [InlineData(@"C:\web.exe", null)]
+    [InlineData("firefox.exe", null)]
+    [InlineData("\"C:\\broken", null)]
+    [InlineData("", null)]
+    public void ABrowsersFolder_IsItsOwn_NeverOneThatIsShared(string command, string? folder) => WindowsStartedPrograms.FolderOf(command).Should().Be(folder);
 
     [Fact]
     public async Task OneThatHasEnded_IsNotRunning_AndCanBeStartedAgain()

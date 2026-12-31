@@ -5,6 +5,7 @@ using DiffusionNexus.Studio.Core.Installations;
 using DiffusionNexus.Studio.Core.Training;
 using DiffusionNexus.Studio.Electron.Components.Pages.InstallerManager;
 using DiffusionNexus.Studio.Electron.Tests.Support;
+using DiffusionNexus.Studio.Electron.Services.Installs;
 using FluentAssertions;
 using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.DependencyInjection;
@@ -72,6 +73,7 @@ public sealed class InstallationsPageTests : InstallationsContext
     public async Task WhatIsKnown_IsThereAtOnce_WhileItLooksAgain()
     {
         var id = await AddToolkit();
+        Programs.Running.Add(id);
         var answer = new TaskCompletionSource();
         Pages.Until = answer.Task;
         var cut = Render<InstallationsPage>();
@@ -136,6 +138,38 @@ public sealed class InstallationsPageTests : InstallationsContext
         cut.WaitForAssertion(() => Badge(cut, id).Should().Be("Not running"), PatientWaits.Guard);
         Programs.Running.Should().BeEmpty();
         cut.FindAll(".dlg").Should().BeEmpty();
+    }
+
+    // Studio was started anew while it trains, and it is too busy to answer: it looks as if it were still starting.
+    [Fact]
+    public async Task AStopOfOneFromAnEarlierStudio_IsAsked_AlsoWhileItsPageDoesNotAnswer()
+    {
+        var id = await AddToolkit();
+        Programs.Running.Add(id);
+        Toolkit.Before = _ => throw new ToolkitException(ToolkitProblem.NotThere, "no");
+        var cut = Page();
+        Badge(cut, id).Should().Be("Starting");
+        await Click(cut, "Stop");
+        cut.Find(".dlg").TextContent.Should().Contain("It does not say whether a training is running in it.");
+        Programs.Running.Should().ContainSingle();
+    }
+
+    // Nobody knows what "alpha" does.
+    [Fact]
+    public async Task WhenNobodyCanTell_TheUserSaysWhatItIsStartedWith()
+    {
+        Desktop.PickedFolder = Folder("Mine", "alpha.bat", "beta.bat");
+        var cut = Page();
+        await Click(cut, "+ Add an installation");
+        await Click(cut, "Choose…");
+        cut.WaitForAssertion(() => cut.Find(".dlg").TextContent.Should().Contain("Choose what it is started with."), PatientWaits.Guard);
+        cut.Find(".dlg-go").HasAttribute("disabled").Should().BeTrue();
+        cut.FindAll(".in-script option").Select(o => o.TextContent).Should().Equal("Choose…", "alpha.bat", "beta.bat");
+
+        cut.Find(".in-script").Change("beta.bat");
+        cut.Find(".dlg-go").HasAttribute("disabled").Should().BeFalse();
+        await Click(cut, "Add");
+        cut.WaitForAssertion(() => Store.Settings.Installations.Should().ContainSingle().Which.Script.Should().Be("beta.bat"), PatientWaits.Guard);
     }
 
     [Fact]
@@ -302,10 +336,11 @@ public sealed class InstallationsPageTests : InstallationsContext
     [Fact]
     public async Task TheOldAppsInstallations_AreTakenOver_OrNot()
     {
-        Old.Found.Add(new Installation("", "Old Comfy", Folder("OC", "run.bat"), InstallationKind.ComfyUi, "run.bat"));
-        Old.Found.Add(new Installation("", "Old Forge", Folder("OF", "run.bat"), InstallationKind.Forge, "run.bat"));
+        Old.Found.Add(new OldInstallation(new("", "Old Comfy", Folder("OC", "run.bat"), InstallationKind.ComfyUi, "run.bat")));
+        Old.Found.Add(new OldInstallation(new("", "Old Forge", Folder("OF", "run.bat"), InstallationKind.Forge, "run.bat"), IsOtherScript: true));
         var cut = Page();
         cut.Find(".in-old").TextContent.Should().Contain("The old DiffusionNexus knows 2 installations.");
+        cut.Find(".in-others").TextContent.Should().Contain("which Studio did not find: Old Forge (run.bat).");
         await Click(cut, "Take them over");
         cut.WaitForAssertion(() => cut.FindAll(".in-old").Should().BeEmpty(), PatientWaits.Guard);
         Sut.Current.Rows.Select(r => r.Installation.Name).Should().Equal("Old Comfy", "Old Forge");
@@ -315,7 +350,7 @@ public sealed class InstallationsPageTests : InstallationsContext
     [Fact]
     public async Task NoThanks_IsForGood()
     {
-        Old.Found.Add(new Installation("", "Old Comfy", Folder("OC", "run.bat"), InstallationKind.ComfyUi, "run.bat"));
+        Old.Found.Add(new OldInstallation(new("", "Old Comfy", Folder("OC", "run.bat"), InstallationKind.ComfyUi, "run.bat")));
         var cut = Page();
         cut.Find(".in-old").TextContent.Should().Contain("knows 1 installation.").And.Contain("take it over");
         await Click(cut, "No, thanks");

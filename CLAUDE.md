@@ -1250,8 +1250,15 @@ installs, starts, stops and removes a ComfyUI of its own; its first job is capti
 - **The programs run on when Studio is closed** (the owner's choice, 2026-12-31). `WindowsStartedPrograms` puts each into a **named job object** (`Local\DiffusionNexus.Studio.Program.{id}`) and lets the program inherit a handle to it: the job
   lives as long as the program does, so the next Studio finds it by its name, with everything it has started. So never `ChildProcesses` for them, whose job ends with Studio, and never a limit on that job.
 - **Studio stops only what it has started.** Another AI-Toolkit is known by its page (127.0.0.1:8675), any other program by one that runs from its folder; both are "Running", without a Stop. A stop that may end a training is asked first.
+  - **A stop never ends the user's browser** (review round 1). ComfyUI, Forge and others open their page themselves, and when no browser was open all of it is then theirs and in the job. Every process in the folder of a browser that
+    Windows knows (`BrowserFolders`), and what came of it, is left alone and does not count as the program. So never `TerminateJobObject` without asking `OwnIn` first.
+  - **An AI-Toolkit "is there" when somebody listens at its port** (`ILocalPages.IsTaken`), not when it answers: one that trains may be too busy, and a second one would work on the same jobs.
+  - Whether a stop asks is `TrainsAsync(id)`: only one that this very Studio has started and whose page was never there trains nothing for certain.
+  - Known limit: Python's `subprocess` does not hand the job's handle on. When everything that has it is gone, a program that was left behind is not found any more.
 - **One AI-Toolkit at a time:** all use the same address. "For training" is the marked one, else the first; the training window starts that one (`ToolkitStarter`) and goes on by itself when its page answers, with the boxes as they were.
 - `InstallationFolder` (Core) says what a folder is and what starts it. **A script that ends other programs, updates or installs is never offered** (`IsNoStart`: "F-This-Noise.bat" ends every Node program of the PC). An AI-Toolkit is started without a script (`LaunchPlan`).
+  - Proposed is `FolderLook.Best` alone: a usual name, or the only script there is. Else the user chooses; a script nobody knows may do anything.
+- **The entries' ids are file and job names,** so one that is no GUID (or twice) is left out when the settings are read.
 - **A program's page is asked only when somebody listens at its port** (`LocalPages`): Windows tries a closed port for two seconds. A page shows what is known and looks meanwhile; it waits only when nothing is known yet.
 - `OpenLocalPageAsync` opens a page of this PC alone (`DesktopShellRules.IsLocalPage`): the address is read out of what a program wrote.
 - **What a program writes** is `logs\programs\{id}.txt`, anew at each start, and never in Studio's log. It is shown without the keys Studio knows (`LogSecrets`), and in SFW mode only after "Show it": it may name anything. The file itself has everything.

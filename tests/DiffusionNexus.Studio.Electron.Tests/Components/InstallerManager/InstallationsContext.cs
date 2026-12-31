@@ -86,11 +86,11 @@ public abstract class InstallationsContext : InstallerManagerContext
 
     internal sealed class FakeOldInstallations : IOldInstallations
     {
-        public List<Installation> Found { get; } = [];
+        public List<OldInstallation> Found { get; } = [];
 
         public int Settled { get; private set; }
 
-        public Task<IReadOnlyList<Installation>> FindAsync() => Task.FromResult<IReadOnlyList<Installation>>(Settled > 0 ? [] : [.. Found]);
+        public Task<IReadOnlyList<OldInstallation>> FindAsync() => Task.FromResult<IReadOnlyList<OldInstallation>>(Settled > 0 ? [] : [.. Found]);
 
         public Task SettleAsync()
         {

@@ -7,6 +7,9 @@ public interface ILocalPages
 {
     /// <summary>Whether anything answers at this address of this PC. Never throws, and takes a few seconds at most.</summary>
     Task<bool> AnswersAsync(string address);
+
+    /// <summary>Whether anybody has the port of this address, also one who is too busy to answer. Never throws, and takes no time.</summary>
+    bool IsTaken(string address);
 }
 
 /// <inheritdoc/>
@@ -23,12 +26,11 @@ public sealed class LocalPages : ILocalPages, IDisposable
 
     public async Task<bool> AnswersAsync(string address)
     {
+        // Windows tries a closed port again and again for two seconds, and knows at once whether anybody listens there.
+        if (!IsTaken(address)) return false;
+
         try
         {
-            // Windows tries a closed port again and again for two seconds, and knows at once whether anybody listens there.
-            var port = new Uri(address).Port;
-            if (IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners().All(l => l.Port != port)) return false;
-
             using var answer = await _http.GetAsync(address, HttpCompletionOption.ResponseHeadersRead).ConfigureAwait(false);
             return true;
         }
@@ -37,9 +39,22 @@ public sealed class LocalPages : ILocalPages, IDisposable
             // Its own certificate, which this PC does not trust: somebody is there.
             return ex.HttpRequestError == HttpRequestError.SecureConnectionError;
         }
-        catch (Exception ex) when (ex is OperationCanceledException or UriFormatException or InvalidOperationException or NetworkInformationException)
+        catch (Exception ex) when (ex is OperationCanceledException or UriFormatException or InvalidOperationException)
         {
             return false;
+        }
+    }
+
+    public bool IsTaken(string address)
+    {
+        try
+        {
+            return Uri.TryCreate(address, UriKind.Absolute, out var uri) && IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners().Any(l => l.Port == uri.Port);
+        }
+        catch (NetworkInformationException)
+        {
+            // Windows does not say: then it is asked.
+            return true;
         }
     }
 

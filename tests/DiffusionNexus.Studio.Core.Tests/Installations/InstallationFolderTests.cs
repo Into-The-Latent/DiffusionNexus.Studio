@@ -90,6 +90,30 @@ public sealed class InstallationFolderTests : IDisposable
         look.Scripts.Should().Equal("Start-AI-Toolkit.bat", @"AI-Toolkit\run_windows.bat", "abc.bat");
     }
 
+    [Theory]
+    [InlineData("comfy-install-windows.bat", true)]
+    [InlineData("git_update.bat", true)]
+    [InlineData("reinstall.bat", true)]
+    [InlineData("KillPython.cmd", true)]
+    [InlineData(@"tools\setup.bat", true)]
+    [InlineData("updateall.bat", true)]
+    [InlineData("webui-user.bat", false)]
+    [InlineData("launch-windows.bat", false)]
+    [InlineData("skill_server.bat", false)]
+    public void WhatInstallsUpdatesOrEnds_IsNoStart(string script, bool expected) => InstallationFolder.IsNoStart(script).Should().Be(expected);
+
+    // A script nobody knows may do anything: the user says which one it is.
+    [Fact]
+    public void OnlyAUsualNameIsProposed_OrTheOnlyOne()
+    {
+        File_("beta.bat");
+        Look().Best.Should().Be("beta.bat");
+        File_("alpha.bat");
+        (Look().Best, Look().CanStart).Should().Be((null, false));
+        File_("start.bat");
+        (Look().Best, Look().CanStart).Should().Be(("start.bat", true));
+    }
+
     // The folder in ComfyUI's own package: its scripts lie one up.
     [Fact]
     public void ScriptsOneUp_AreFoundForThePackageOfComfyUi()

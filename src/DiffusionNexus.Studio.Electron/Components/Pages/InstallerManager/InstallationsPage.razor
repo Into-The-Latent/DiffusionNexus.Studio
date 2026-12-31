@@ -40,7 +40,10 @@
         @if (_old.Count > 0)
         {
             <div class="in-old">
-                <span><b>The old DiffusionNexus knows @(_old.Count == 1 ? "1 installation" : $"{_old.Count} installations").</b> Studio can take @(_old.Count == 1 ? "it" : "them") over. Nothing changes there.</span>
+                <span><b>The old DiffusionNexus knows @(_old.Count == 1 ? "1 installation" : $"{_old.Count} installations").</b> Studio can take @(_old.Count == 1 ? "it" : "them") over. Nothing changes there.@if (_old.Where(o => o.IsOtherScript).Select(o => $"{o.Installation.Name} ({o.Installation.Script})").ToList() is { Count: > 0 } others)
+                    {
+                        <span class="in-others"> Started with another script than there, which Studio did not find: @string.Join(", ", others).</span>
+                    }</span>
                 <button type="button" class="eng-btn go" disabled="@_isTaking" @onclick="TakeOverAsync">Take @(_old.Count == 1 ? "it" : "them") over</button>
                 <button type="button" class="eng-btn" disabled="@_isTaking" @onclick="DismissAsync">No, thanks</button>
             </div>
@@ -118,7 +121,7 @@
 
 @code {
     private InstallationsState _state = InstallationsState.Empty;
-    private IReadOnlyList<Installation> _old = [];
+    private IReadOnlyList<OldInstallation> _old = [];
     private PopMenu _menu = default!;
     private bool _isRead, _isDisposed, _isDialogOpen, _isTaking;
     private string? _problem;
@@ -236,8 +239,7 @@
 
     private async Task StopAsync(InstallationRow row)
     {
-        // While its page is not there it trains nothing.
-        if (row is { State: ProgramState.Running, Installation.Kind: InstallationKind.AiToolkit } && await Programs.TrainsAsync() is not false and var trains)
+        if (row.Installation.Kind == InstallationKind.AiToolkit && await Programs.TrainsAsync(row.Installation.Id) is not false and var trains)
         {
             _stopped = (row, trains == true);
             return;
@@ -280,7 +282,7 @@
         {
             await TryAsync(async () =>
             {
-                foreach (var installation in _old) await Programs.AddAsync(installation);
+                foreach (var old in _old) await Programs.AddAsync(old.Installation);
                 await Old.SettleAsync();
                 _old = [];
             });

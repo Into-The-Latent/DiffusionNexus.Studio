@@ -58,8 +58,18 @@ public sealed class OldInstallationsTests : IDisposable
         ]);
 
         (await Sut().FindAsync()).Should().Equal(
-            new Installation("", "Mine", Path.Combine(_root, "c"), InstallationKind.ComfyUi, "own.bat"), new Installation("", "d", Path.Combine(_root, "d"), InstallationKind.Other, "run.bat"),
-            new Installation("", "Trainer", toolkit, InstallationKind.AiToolkit, null, true));
+            new OldInstallation(new("", "Mine", Path.Combine(_root, "c"), InstallationKind.ComfyUi, "own.bat")), new OldInstallation(new("", "d", Path.Combine(_root, "d"), InstallationKind.Other, "run.bat"), IsOtherScript: true),
+            new OldInstallation(new("", "Trainer", toolkit, InstallationKind.AiToolkit, null, true)));
+    }
+
+    // As the old app has them: a whole path for one that was picked, a bare name for one beside ComfyUI's own folder.
+    [Fact]
+    public async Task ItsScript_IsFoundHoweverTheOldAppWroteIt()
+    {
+        var package = Folder("p", "run_cpu.bat", "run_nvidia_gpu.bat", @"python_embeded\x", @"ComfyUI\comfy\x");
+        var other = Folder("o", "run.bat", @"tools\own.bat");
+        _old.AddRange([new("Up", Path.Combine(package, "ComfyUI"), InstallationKind.ComfyUi, "run_cpu.bat", false), new("Whole", other, InstallationKind.ComfyUi, Path.Combine(other, "tools", "own.bat"), false)]);
+        (await Sut().FindAsync()).Select(o => (o.Installation.Script, o.IsOtherScript)).Should().Equal((@"..\run_cpu.bat", false), (@"tools\own.bat", false));
     }
 
     [Fact]
@@ -90,7 +100,10 @@ public sealed class OldInstallationsTests : IDisposable
     public async Task WhatCannotBeRead_IsNotOffered_AndIsInTheLog()
     {
         _error = new IOException(@"X:\secret");
-        (await Sut().FindAsync()).Should().BeEmpty();
+        var sut = Sut();
+        (await sut.FindAsync()).Should().BeEmpty();
+        (await sut.FindAsync()).Should().BeEmpty();
+        _log.Messages.Should().ContainSingle();
         _log.Line("The old app's installations could not be read.");
         _log.NoMessageHolds("secret");
     }

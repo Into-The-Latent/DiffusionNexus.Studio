@@ -1,33 +1,46 @@
+using System.Text.RegularExpressions;
+
 namespace DiffusionNexus.Studio.Core.Installations;
 
 /// <summary>What a look into a folder says.</summary>
 /// <param name="Scripts">What it can be started with, from the folder on, the best one first.</param>
 /// <param name="CanStartDirectly">An AI-Toolkit whose own page is there: Studio needs none of its scripts.</param>
+/// <param name="Best">Which of them to propose; null: nobody can tell.</param>
 /// <param name="Pictures">Where it puts its pictures; null: that folder is not there, or nobody knows.</param>
-public sealed record FolderLook(InstallationKind Kind, IReadOnlyList<string> Scripts, bool CanStartDirectly, string? Pictures)
+public sealed record FolderLook(InstallationKind Kind, IReadOnlyList<string> Scripts, bool CanStartDirectly, string? Best, string? Pictures)
 {
-    public static FolderLook Nothing { get; } = new(InstallationKind.Other, [], false, null);
+    public static FolderLook Nothing { get; } = new(InstallationKind.Other, [], false, null, null);
+
+    /// <summary>There is a start Studio can choose by itself.</summary>
+    public bool CanStart => CanStartDirectly || Best is not null;
 }
 
 /// <summary>
 /// Recognises an installation by its folder, as the old app's "Add Existing" did it: by the repository it came from, then by its files. It reads and changes nothing, and nothing in a folder
 /// is an error: what cannot be read is not known.
 /// </summary>
-public static class InstallationFolder
+public static partial class InstallationFolder
 {
     // F-This-Noise.bat ends every Node program on the PC. The installer puts it beside an AI-Toolkit.
     private static readonly string[] NoStart = ["F-This-Noise", "update", "install", "uninstall"];
 
+    // Anywhere in the name, as a word of its own: "git_update", "comfy-install-windows", "KillPython".
+    private static readonly string[] NoStartWords = ["update", "updater", "upgrade", "install", "installer", "reinstall", "uninstall", "uninstaller", "setup", "kill"];
+
     /// <summary>Whether a script does something else than start the program.</summary>
-    public static bool IsNoStart(string script) => NoStart.Any(n => Path.GetFileName(script).StartsWith(n, StringComparison.OrdinalIgnoreCase));
+    public static bool IsNoStart(string script)
+    {
+        var name = Path.GetFileNameWithoutExtension(script);
+        return NoStart.Any(n => name.StartsWith(n, StringComparison.OrdinalIgnoreCase)) || Words().Split(name).Any(w => NoStartWords.Contains(w, StringComparer.OrdinalIgnoreCase));
+    }
 
     public static FolderLook Look(string folder)
     {
         if (!IsThere(folder)) return FolderLook.Nothing;
 
         var kind = KindOf(folder);
-        var scripts = ScriptsOf(folder, kind);
-        return new FolderLook(kind, scripts, kind == InstallationKind.AiToolkit && ToolkitPage(folder) is not null, PicturesOf(folder, kind, scripts));
+        var (scripts, best) = ScriptsOf(folder, kind);
+        return new FolderLook(kind, scripts, kind == InstallationKind.AiToolkit && ToolkitPage(folder) is not null, best, PicturesOf(folder, kind, scripts));
     }
 
     /// <summary>AI-Toolkit's own folder: this one, or the only one of its kind directly in it. Null: there is none.</summary>
@@ -108,7 +121,7 @@ public static class InstallationFolder
 
     private static bool IsToolkit(string folder) => Directory.Exists(Path.Combine(folder, "toolkit")) && File.Exists(Path.Combine(folder, "run.py"));
 
-    private static List<string> ScriptsOf(string folder, InstallationKind kind)
+    private static (List<string> All, string? Best) ScriptsOf(string folder, InstallationKind kind)
     {
         List<string> found = [.. FilesOf(folder).Select(f => Path.GetFileName(f)), .. FoldersOf(folder).SelectMany(FilesOf).Select(f => Path.GetRelativePath(folder, f))];
 
@@ -129,7 +142,8 @@ public static class InstallationFolder
         };
         int Rank(string script) => Array.FindIndex(best, b => b.Equals(Path.GetFileName(script), StringComparison.OrdinalIgnoreCase)) is >= 0 and var at ? at : best.Length;
 
-        return [.. found.Where(s => !IsNoStart(s)).OrderBy(Rank).ThenBy(s => s.Contains('\\')).ThenBy(s => s, StringComparer.OrdinalIgnoreCase)];
+        List<string> all = [.. found.Where(s => !IsNoStart(s)).OrderBy(Rank).ThenBy(s => s.Contains('\\')).ThenBy(s => s, StringComparer.OrdinalIgnoreCase)];
+        return (all, all.Count == 1 || all.Count > 0 && Rank(all[0]) < best.Length ? all[0] : null);
     }
 
     private static string? PicturesOf(string folder, InstallationKind kind, List<string> scripts)
@@ -168,6 +182,9 @@ public static class InstallationFolder
         Try(() => Directory.EnumerateFiles(folder).Where(f => Path.GetExtension(f).ToLowerInvariant() is ".bat" or ".cmd").ToList());
 
     private static List<string> FoldersOf(string folder) => Try(() => Directory.EnumerateDirectories(folder).ToList());
+
+    [GeneratedRegex("[^A-Za-z]+|(?<=[a-z])(?=[A-Z])")]
+    private static partial Regex Words();
 
     // A script is a few lines. What is larger is none.
     private static List<string> LinesOf(string file) => Try(() => new FileInfo(file) is { Exists: true, Length: < 1_000_000 } ? File.ReadLines(file).ToList() : []);

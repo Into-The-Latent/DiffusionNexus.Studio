@@ -68,8 +68,8 @@ public interface IInstallations
     /// <summary>Ends what Studio has started, and nothing else.</summary>
     Task StopAsync(string id);
 
-    /// <summary>Whether the AI-Toolkit that runs has a training on the graphics card; null: it does not say.</summary>
-    Task<bool?> TrainsAsync();
+    /// <summary>Whether this AI-Toolkit, which runs, has a training on the graphics card; null: it does not say. One this Studio has started and whose page was never there has none.</summary>
+    Task<bool?> TrainsAsync(string id);
 
     /// <summary>The last lines it wrote since it was started, without the keys Studio knows. Null: there is nothing.</summary>
     Task<RunLogEnd?> ReadOutputAsync(string id);

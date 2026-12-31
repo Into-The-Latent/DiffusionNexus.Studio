@@ -1,9 +1,11 @@
 @implements IDisposable
 @using DiffusionNexus.Studio.Core.Installations
+@using DiffusionNexus.Studio.Core.Library
 @using DiffusionNexus.Studio.Electron.Services
 @using DiffusionNexus.Studio.Electron.Services.Installs
 @inject IInstallations Programs
 @inject IDesktopShell Desktop
+@inject TimeProvider Clock
 
 @* AI-Toolkit does not answer (#166): starts the one that is for training, or the one the user shows, and says when it is there. *@
 <div class="ts">
@@ -20,9 +22,9 @@
     {
         <p class="ts-quiet" role="status">Looking for it…</p>
     }
-    else if (_row is { State: not ProgramState.Off })
+    else if (_row is { State: not ProgramState.Off } there)
     {
-        <p class="ts-quiet">It is running, but it does not answer right now.</p>
+        <p class="ts-quiet" role="status">@(there.State == ProgramState.Stopping ? "It is being stopped." : _isAsking ? "It is running. Asking it…" : "It is running, but it does not answer right now.")</p>
     }
     else
     {
@@ -50,7 +52,7 @@
             {
                 <button type="button" class="eng-btn go" disabled="@(_row is { CanStart: false })" @onclick="StartAsync">Start AI-Toolkit</button>
             }
-            @if (_row is null)
+            @if (_row is null or { Said: not null })
             {
                 <button type="button" class="eng-btn @(Folder is null ? "go" : null)" @onclick="ChooseAsync">@(Folder is null ? "Choose its folder…" : "Choose another folder…")</button>
             }
@@ -64,6 +66,8 @@
 </div>
 
 @code {
+    private const int Tries = 5;
+
     /// <summary>A folder Studio knows from elsewhere: it is proposed when there is none in the list and an AI-Toolkit is in it.</summary>
     [Parameter] public string? Known { get; set; }
 
@@ -75,7 +79,8 @@
 
     private InstallationRow? _row;
     private string? _proposed, _error;
-    private bool _isKnown, _isWorking, _isDisposed;
+    private bool _isKnown, _isWorking, _isAsking, _isDisposed;
+    private readonly CancellationTokenSource _cancel = new();
 
     private string? Folder => _row?.Installation.Folder ?? _proposed;
 
@@ -84,10 +89,45 @@
         Programs.Changed += OnChanged;
         await Programs.LookAsync();
         if (Known is { } known && await Task.Run(() => IsStartable(InstallationFolder.Look(known)))) _proposed = known;
-        (_row, _isKnown) = (Programs.ForTraining, true);
+        (_row, _isKnown) = (Row(), true);
+
+        // It got there while the window was opening.
+        if (IsThere) _ = AskAsync();
     }
 
-    private static bool IsStartable(FolderLook look) => look.Kind == InstallationKind.AiToolkit && (look.CanStartDirectly || look.Scripts.Count > 0);
+    private static bool IsStartable(FolderLook look) => look is { Kind: InstallationKind.AiToolkit, CanStart: true };
+
+    private bool IsThere => _row is { State: ProgramState.Running or ProgramState.Elsewhere };
+
+    // All of them have the same address: whichever runs is the one that answers.
+    private InstallationRow? Row() => Programs.Current.Rows.FirstOrDefault(r => r.Installation.Kind == InstallationKind.AiToolkit && r.State != ProgramState.Off) ?? Programs.ForTraining;
+
+    // Its page may be there a moment before it can say anything. A few times and not for ever: one that trains may be too busy for minutes.
+    private async Task AskAsync()
+    {
+        if (_isAsking) return;
+
+        _isAsking = true;
+        StateHasChanged();
+        try
+        {
+            for (var i = 0; i < Tries && IsThere && !_isDisposed; i++)
+            {
+                if (i > 0) await Task.Delay(TimeSpan.FromSeconds(1), Clock, _cancel.Token);
+                if (!_isDisposed) await OnReady.InvokeAsync();
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // It has answered, or the window was closed.
+        }
+        finally
+        {
+            _isAsking = false;
+        }
+
+        if (!_isDisposed) StateHasChanged();
+    }
 
     private void OnChanged()
     {
@@ -97,12 +137,10 @@
             {
                 if (_isDisposed) return;
 
-                var before = _row?.State;
-                _row = Programs.ForTraining;
+                var wasThere = IsThere;
+                _row = Row();
                 StateHasChanged();
-
-                // Only when it gets there: one that runs and does not answer would be asked again and again.
-                if (_isKnown && _row is { State: ProgramState.Running or ProgramState.Elsewhere } now && before != now.State) await OnReady.InvokeAsync();
+                if (_isKnown && IsThere && !wasThere) await AskAsync();
             });
         }
         catch (ObjectDisposedException) { }
@@ -134,7 +172,10 @@
                 return;
             }
 
-            var id = await Programs.AddAsync(new Installation("", InstallationKinds.Name(look.Kind), folder, look.Kind, look.CanStartDirectly ? null : look.Scripts[0], IsForTraining: true));
+            // The folder may be that of one in the list.
+            var id = Programs.Current.Rows.FirstOrDefault(r => r.Installation.Kind == InstallationKind.AiToolkit && FolderPaths.Same(r.Installation.Folder, folder))?.Installation.Id;
+            if (id is not null) await Programs.UseForTrainingAsync(id);
+            else id = await Programs.AddAsync(new Installation("", InstallationKinds.Name(look.Kind), folder, look.Kind, look.CanStartDirectly ? null : look.Best, IsForTraining: true));
             await Programs.StartAsync(id);
         }
         catch (InstallationException ex)
@@ -155,6 +196,7 @@
     public void Dispose()
     {
         _isDisposed = true;
+        _cancel.Cancel();
         Programs.Changed -= OnChanged;
     }
 }

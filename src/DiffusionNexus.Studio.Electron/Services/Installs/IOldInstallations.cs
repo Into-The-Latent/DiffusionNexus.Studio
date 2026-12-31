@@ -2,11 +2,15 @@ using DiffusionNexus.Studio.Core.Installations;
 
 namespace DiffusionNexus.Studio.Electron.Services.Installs;
 
+/// <param name="Installation">Ready to be added.</param>
+/// <param name="IsOtherScript">What the old app started it with cannot be found, so it is another one now.</param>
+public sealed record OldInstallation(Installation Installation, bool IsOtherScript = false);
+
 /// <summary>What the old app's Installer Manager knows and Studio does not (#166). It is offered until the user has answered, and only read.</summary>
 public interface IOldInstallations
 {
-    /// <summary>Ready to be added; none once the user has answered. Never throws.</summary>
-    Task<IReadOnlyList<Installation>> FindAsync();
+    /// <summary>None once the user has answered. Never throws.</summary>
+    Task<IReadOnlyList<OldInstallation>> FindAsync();
 
     /// <summary>The user has answered: they are not offered again.</summary>
     /// <exception cref="InstallationException">That could not be saved.</exception>

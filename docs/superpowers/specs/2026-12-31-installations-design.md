@@ -53,3 +53,7 @@ Updating, new installations, workloads, deleting from the disk, arguments of its
 - Found there: the page took two seconds at each opening, because Windows tries a closed port for so long. Now nobody is asked where nobody listens, and what is known shows at once.
 - The training window keeps its size while AI-Toolkit starts: it stands in the middle, and what grows moves everything under the mouse.
 - Known limit: AI-Toolkit may go on calling a training "running" that ended with it.
+- Review round 1 found that "Stop" could end the user's browser: ComfyUI and Forge open their page themselves, and when no browser was open, all of it belongs to them. A browser and what came of it is never ended now, and does not count.
+- An AI-Toolkit counts as running when somebody listens at its port, also when it is too busy to answer. The training window asks one that is there up to five times, a second apart.
+- Known limit: Python's `subprocess` does not hand the job's handle on. When everything that has it is gone, a program that was left behind is not found any more.
+- Known limit: a browser from the Microsoft Store does not say where it is, so it is not recognised.

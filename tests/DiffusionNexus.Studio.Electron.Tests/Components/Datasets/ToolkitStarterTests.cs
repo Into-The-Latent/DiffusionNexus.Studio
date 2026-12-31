@@ -25,9 +25,12 @@ public sealed class ToolkitStarterTests : DatasetPagesContext
         // It answers when its page does, as the real one.
         Toolkit.Before = _ =>
         {
+            Asked++;
             if (!LocalPages.Answering.Contains(ToolkitPage)) throw new ToolkitException(ToolkitProblem.NotThere, "AI-Toolkit is not running.");
         };
     }
+
+    private int Asked { get; set; }
 
     private string ToolkitFolder(string name = "Trainer")
     {
@@ -165,6 +168,72 @@ public sealed class ToolkitStarterTests : DatasetPagesContext
         cut.FindAll(".dlg .dlg-error").Select(e => e.TextContent.Trim()).Should().OnlyContain(t => t.Length == 0);
     }
 
+    // Its page is there a moment before it can say anything.
+    [Fact]
+    public async Task WhenTheFirstAnswerFails_ItIsAskedAgain()
+    {
+        await Add();
+        var refused = 0;
+        Toolkit.Before = _ =>
+        {
+            if (!LocalPages.Answering.Contains(ToolkitPage) || refused++ < 2) throw new ToolkitException(ToolkitProblem.NotThere, "AI-Toolkit is not running.");
+        };
+        var cut = OpenDialog();
+        Press(cut, "Start AI-Toolkit");
+        Says(cut, "Starting AI-Toolkit…");
+        LocalPages.Answering.Add(ToolkitPage);
+        await GoesOn(cut);
+    }
+
+    // It got ready between the window's question and the look at the list.
+    [Fact]
+    public async Task OneThatIsThereWhenTheWindowOpens_IsAskedAgain()
+    {
+        await Add();
+        LocalPages.Answering.Add(ToolkitPage);
+        var isFirst = true;
+        Toolkit.Before = _ =>
+        {
+            if (!isFirst) return;
+            isFirst = false;
+            throw new ToolkitException(ToolkitProblem.NotThere, "AI-Toolkit is not running.");
+        };
+        await GoesOn(OpenDialog());
+    }
+
+    // All of them have one address: the one that runs is the one that answers.
+    [Fact]
+    public async Task AnotherAiToolkitThatStarts_IsWaitedFor()
+    {
+        await Add();
+        var other = await Installations.AddAsync(new Installation("", "Other", ToolkitFolder("Other"), InstallationKind.AiToolkit, null));
+        await Installations.StartAsync(other);
+        var cut = OpenDialog();
+        Says(cut, "Starting AI-Toolkit…");
+        LocalPages.Answering.Add(ToolkitPage);
+        await GoesOn(cut);
+    }
+
+    [Fact]
+    public async Task WhenItsFolderIsGone_AnotherOneCanBeChosen()
+    {
+        await Add();
+        Directory.Delete(Path.Combine(Fixture.Other, "Trainer"), recursive: true);
+        var cut = OpenDialog();
+        Press(cut, "Start AI-Toolkit");
+        Says(cut, "Its folder is not there.");
+        Shell.PickedFolder = ToolkitFolder("Moved");
+        Press(cut, "Choose another folder…");
+        Says(cut, "Starting AI-Toolkit…");
+        cut.WaitForAssertion(() => Programs.Starts.Should().ContainSingle().Which.Command.Folder.Should().Contain("Moved"), PatientWaits.Guard);
+    }
+
+    private Task GoesOn(IRenderedComponent<IComponent> cut) => Wait.Until(() =>
+    {
+        _clock.Advance(TimeSpan.FromSeconds(1));
+        return cut.FindAll(".tr-name").Count > 0;
+    }, "the window to go on");
+
     // It answered once, and is too busy now: asking again and again by itself would never end.
     [Fact]
     public async Task OneThatRunsAndDoesNotAnswer_IsNotAskedForEver()
@@ -175,10 +244,16 @@ public sealed class ToolkitStarterTests : DatasetPagesContext
         await Installations.LookAsync();
         LocalPages.Answering.Clear();
         var cut = OpenDialog();
-        Says(cut, "It is running, but it does not answer right now.");
-        var asked = Toolkit.Calls.Count;
+        Says(cut, "It is running. Asking it…");
+        await Wait.Until(() =>
+        {
+            _clock.Advance(TimeSpan.FromSeconds(1));
+            return cut.Find(".ts").TextContent.Contains("It is running, but it does not answer right now.");
+        }, "the end of the asking");
+        var asked = Asked;
+        asked.Should().BeLessThan(10);
         for (var i = 0; i < 5; i++) await Later();
-        Toolkit.Calls.Count.Should().Be(asked);
+        Asked.Should().Be(asked);
 
         LocalPages.Answering.Add(ToolkitPage);
         Press(cut, "Try again");

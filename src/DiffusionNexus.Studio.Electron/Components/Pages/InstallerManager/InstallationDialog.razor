@@ -43,7 +43,11 @@
         {
             <label class="dlg-field">
                 Started with
-                <select class="in-script" @key="_scripts" value="@_script" title="What Studio runs when you click Start" @onchange="@(e => _script = e.Value as string ?? "")">
+                <select class="in-script" @key="_scripts" value="@(_script ?? "?")" title="What Studio runs when you click Start" @onchange="@(e => _script = e.Value as string is { } chosen && chosen != "?" ? chosen : null)">
+                    @if (_script is null)
+                    {
+                        <option value="?">Choose…</option>
+                    }
                     @foreach (var (script, text) in _scripts)
                     {
                         <option @key="script" value="@script">@text</option>
@@ -86,7 +90,10 @@
 
     [Parameter, EditorRequired] public EventCallback OnCancel { get; set; }
 
-    private string _folder = "", _name = "", _script = "";
+    private string _folder = "", _name = "";
+
+    // Null: nobody has said it yet.
+    private string? _script;
     private InstallationKind _kind;
     private bool _isForTraining, _showsPictures, _isLooking, _isGone, _hasNodeKiller;
     private FolderLook? _look;
@@ -98,6 +105,7 @@
     private string? Why =>
         _isGone ? "This folder is not there."
         : _look is not null && _scripts.Count == 0 ? "Studio finds nothing in it that starts a program."
+        : _look is not null && _script is null ? "Choose what it is started with."
         : null;
 
     protected override async Task OnInitializedAsync()
@@ -136,7 +144,7 @@
             _kind = found.Kind;
             _name = found.Kind == InstallationKind.Other ? Path.GetFileName(Path.TrimEndingDirectorySeparator(path)) : InstallationKinds.Name(found.Kind);
             _isForTraining = !HasTraining;
-            _script = found.CanStartDirectly ? Directly : found.Scripts.FirstOrDefault() ?? Directly;
+            _script = found.CanStartDirectly ? Directly : found.Best;
         }
 
         OfferStarts();
@@ -155,7 +163,7 @@
         if (Edited?.Script is { } own && !_look!.Scripts.Contains(own, StringComparer.OrdinalIgnoreCase)) starts.Add((own, $"{own} (not there any more)"));
         starts.AddRange(_look!.Scripts.Select(s => (s, s)));
         _scripts = starts;
-        if (!starts.Exists(s => s.Item1 == _script)) _script = starts.Count > 0 ? starts[0].Item1 : Directly;
+        if (!starts.Exists(s => s.Item1 == _script)) _script = starts.Count > 0 && starts[0].Item1 == Directly ? Directly : _look.Best;
     }
 
     private async Task SaveAsync()

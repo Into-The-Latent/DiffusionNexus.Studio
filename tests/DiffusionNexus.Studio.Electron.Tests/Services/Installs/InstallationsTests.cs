@@ -12,6 +12,7 @@ namespace DiffusionNexus.Studio.Electron.Tests.Services.Installs;
 /// <summary>The list of the user's AI programs and how each of them stands (#166).</summary>
 public sealed class InstallationsTests : IDisposable
 {
+    private const string Future = "0123456789abcdef0123456789abcdef";
     private const string ToolkitPage = "http://127.0.0.1:8675";
 
     private readonly string _root = Directory.CreateTempSubdirectory("dnx-installations-").FullName;
@@ -128,14 +129,64 @@ public sealed class InstallationsTests : IDisposable
     [Fact]
     public async Task OneOfANewerStudio_IsShown_AndStaysAsItIs()
     {
-        _store.Settings = _store.Settings with { Installations = [new InstallationSetting("n", "New", Folder("New"), "FromTheFuture", "a.bat")] };
+        _store.Settings = _store.Settings with { Installations = [new InstallationSetting(Future, "New", Folder("New"), "FromTheFuture", "a.bat")] };
         await AddComfy();
-        Row("n").Installation.Kind.Should().Be(InstallationKind.Other);
+        Row(Future).Installation.Kind.Should().Be(InstallationKind.Other);
 
-        await _sut.ChangeAsync("n", "Newer", InstallationKind.Other, "b.bat");
-        _store.Settings.Installations[0].Should().Be(new InstallationSetting("n", "Newer", Path.Combine(_root, "New"), "FromTheFuture", "b.bat"));
-        await _sut.ChangeAsync("n", "Newer", InstallationKind.Forge, "b.bat");
+        await _sut.ChangeAsync(Future, "Newer", InstallationKind.Other, "b.bat");
+        _store.Settings.Installations[0].Should().Be(new InstallationSetting(Future, "Newer", Path.Combine(_root, "New"), "FromTheFuture", "b.bat"));
+        await _sut.ChangeAsync(Future, "Newer", InstallationKind.Forge, "b.bat");
         _store.Settings.Installations[0].Kind.Should().Be("Forge");
+    }
+
+    // The id is the name of a file and of a job.
+    [Fact]
+    public async Task WhatSomebodyWroteIntoTheSettings_LeadsNowhereElse()
+    {
+        InstallationSetting Of(string id, string name) => new(id, name, Folder("X"), "Other", "a.bat");
+        _store.Settings = _store.Settings with { Installations = [Of(@"..\notes", "a"), Of("", "b"), Of(null!, "c"), Of(Future, "d"), Of(Future.ToUpperInvariant(), "e"), Of(Guid.NewGuid().ToString("N"), null!)] };
+        await _sut.LookAsync();
+        _sut.Current.Rows.Select(r => r.Installation.Name).Should().Equal("d");
+    }
+
+    [Fact]
+    public async Task AStartThatFailsInAnyWay_IsSaid_AndCanBeTriedAgain()
+    {
+        _store.Settings = _store.Settings with { Installations = [new InstallationSetting(Future, "Odd", Folder("Odd"), "ComfyUi", "a\0.bat")] };
+        await _sut.LookAsync();
+        await _sut.StartAsync(Future);
+        (Row(Future).State, Row(Future).CanStart).Should().Be((ProgramState.Off, true));
+        Row(Future).Said.Should().StartWith("It could not be started: ");
+    }
+
+    [Fact]
+    public async Task OneThatIsOverBeforeAnybodyLooks_SaysSo()
+    {
+        var id = await AddToolkit();
+        _programs.EndsAtOnce = true;
+        await _sut.StartAsync(id);
+        (Row(id).State, Row(id).Said).Should().Be((ProgramState.Off, "It ended before its page was there."));
+    }
+
+    // It trains, and is too busy to answer: a second one would work on the same jobs.
+    [Fact]
+    public async Task AnAiToolkitThatIsBusy_CountsAsRunning_AndNoSecondOneIsStarted()
+    {
+        var id = await AddToolkit();
+        _pages.Silent.Add(ToolkitPage);
+        await _sut.StartAsync(id);
+        _programs.Starts.Should().BeEmpty();
+        await _sut.LookAsync();
+        Row(id).State.Should().Be(ProgramState.Elsewhere);
+    }
+
+    [Fact]
+    public async Task WithTwoAiToolkits_NobodyClaimsToKnowWhichOneRuns()
+    {
+        var (first, second) = (await AddToolkit("A"), await AddToolkit("B"));
+        _pages.Answering.Add(ToolkitPage);
+        await _sut.LookAsync();
+        foreach (var id in new[] { first, second }) Row(id).Said.Should().Be("An AI-Toolkit is running that was started outside Studio. Studio cannot tell which one it is.");
     }
 
     [Fact]
@@ -334,11 +385,31 @@ public sealed class InstallationsTests : IDisposable
     [Fact]
     public async Task WhetherItTrains_IsAskedOfItself()
     {
-        (await _sut.TrainsAsync()).Should().BeFalse();
+        var id = await AddToolkit();
+        _programs.Running.Add(id);
+        await _sut.LookAsync();
+        (await _sut.TrainsAsync(id)).Should().BeFalse();
         _toolkit.Jobs.Add(FakeAiToolkit.Job("r", "x", ToolkitStatus.Running));
-        (await _sut.TrainsAsync()).Should().BeTrue();
+        (await _sut.TrainsAsync(id)).Should().BeTrue();
         _toolkit.Before = _ => throw new ToolkitException(ToolkitProblem.NotThere, "no");
-        (await _sut.TrainsAsync()).Should().BeNull();
+        (await _sut.TrainsAsync(id)).Should().BeNull();
+    }
+
+    // Only of one this Studio has started itself: an earlier one's may be training, and too busy to answer.
+    [Fact]
+    public async Task OneThatHasJustBeenStarted_TrainsNothing_UntilItsPageIsThere()
+    {
+        var id = await AddToolkit();
+        _toolkit.Before = _ => throw new ToolkitException(ToolkitProblem.NotThere, "no");
+        await _sut.StartAsync(id);
+        (await _sut.TrainsAsync(id)).Should().BeFalse();
+        using var later = New();
+        await later.LookAsync();
+        (await later.TrainsAsync(id)).Should().BeNull();
+
+        _pages.Answering.Add(ToolkitPage);
+        await Later(1);
+        (await _sut.TrainsAsync(id)).Should().BeNull();
     }
 
     [Fact]
