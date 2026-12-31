@@ -148,6 +148,30 @@ public class WriteCaptionsDialogTests : DatasetPagesContext
         _written.Single().Items.Single().Key.Should().Be("b.png");
     }
 
+    // Neither "every picture has one" nor "there is no picture" would be true.
+    [Fact]
+    public void WhenOnlyUnsavedCaptionsAreLeft_TheDialogSaysSo()
+    {
+        var items = Items(("a.png", null), ("b.png", "a robot"));
+        items[0].Caption.Commit("mine");
+        var cut = Open(items);
+        cut.Find(".dlg-sum.warn").TextContent.Should().Be("What you typed for 1 picture is not saved yet. Its box in the Captions step says why.");
+        Go(cut).HasAttribute("disabled").Should().BeTrue();
+
+        items[1].Caption.Commit("mine too");
+        Open(items).Find(".dlg-sum.warn").TextContent.Should().Be("What you typed for 2 pictures is not saved yet. Their boxes in the Captions step say why.");
+    }
+
+    // A screen reader reads what changes in a line that was there before.
+    [Fact]
+    public void TheLineOfTheWarning_IsAlwaysAStatus()
+    {
+        var cut = Open(Items(("a.png", null)));
+
+        cut.FindAll(".dlg-sum.warn").Should().BeEmpty();
+        cut.Find(".dlg-sum").GetAttribute("role").Should().Be("status");
+    }
+
     [Fact]
     public void AStyle_BringsItsText_AndAChangedTextIsAnOwnInstruction()
     {

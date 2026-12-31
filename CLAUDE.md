@@ -115,7 +115,7 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
     `DatasetThumb`, `CivitaiCard`, and the download dialog's `ModelHead`, #63), which shows "No preview" when it fails to load. A Blazor handler would
     cost one event handler per tile and a round trip per failed picture. No other inline script. A video has the Blazor handler
     all the same (#93): it is how the page hears that the preview has to be made.
-- **"Datasets" in the sidebar leads back** to the dataset, version and step that were open last in this window, when it is clicked on another page (#164); from inside the module it leads to the list. `Sidebar` keeps the address, nothing is saved.
+- **"Datasets" in the sidebar leads back** to the dataset, version and step that were open last in this window, when it is clicked on another page (#164); from inside the module it leads to the list. `Sidebar` keeps the address, nothing is saved. For 400 ms after such a return it still leads there, or a double-click would end at the list.
 - **The sidebar's collapsed state** is in the settings file. The store saves one field at a time
   (`SaveChannelAsync`, `SaveSidebarCollapsedAsync`), each writing only its own key under one lock, so
   the channel and the sidebar state never overwrite each other, not even a channel value this build
@@ -326,7 +326,8 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
   - The footer's counts of warnings and errors are filled badges (#107; as coloured text the owner had not noticed them). CSS alone draws them,
     the sign too (`::before`, with an empty spoken text): the button's text stays "1 warning".
 - **Shared parts** (`Components/Shared/`, #36): `Dialog` (the one modal frame: every question that blocks the page uses it; one
-  that goes busy keeps the keyboard focus inside itself, `dnShell.keepDialogFocus`, so Esc and Tab go on working),
+  that goes busy keeps the keyboard focus inside itself, `dnShell.keepDialogFocus`, so Esc and Tab go on working; Tab never leaves it, or the next key would change the page behind it: `stopsOf` in `shell.js` counts a group of radios as the
+  one stop it is for the browser, and `DialogKeysTests` runs it in Node),
   `PopMenu` (the "⋯" menu, one per page), `Toast` (what was just done; one per page, or two lie on top of each other),
   `DropArea` (files from Explorer; with `OnRightPaths` it takes them in two halves, #113), `CaptionBox` (as high as its text, by CSS alone), `WorkProgress` ("12 of 160"). A page that shows the disk looks again on
   `WindowFocus.Returned`.

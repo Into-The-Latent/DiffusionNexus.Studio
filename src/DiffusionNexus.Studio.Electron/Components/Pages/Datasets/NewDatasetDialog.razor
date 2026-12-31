@@ -1,7 +1,7 @@
 @using DiffusionNexus.Studio.Core.Datasets
 @inject DatasetEditor Editor
 
-<Dialog @ref="_dialog" Title="New dataset" Summary="@WhyNot" SummaryWarns="@(Beside is not null)" ConfirmLabel="Create" ConfirmDisabled="@(Reason is not null || IsBlocked)" OnConfirm="CreateAsync" OnCancel="OnCancel">
+<Dialog @ref="_dialog" Title="New dataset" Summary="@WhyNot" SummaryWarns="@(Beside is null ? null : true)" ConfirmLabel="Create" ConfirmDisabled="@(Reason is not null || IsBlocked)" OnConfirm="CreateAsync" OnCancel="OnCancel">
     @if (Beside is null)
     {
         @Form
@@ -42,6 +42,9 @@
     /// <summary>The name of the category the user has picked; null: none.</summary>
     [Parameter] public EventCallback<string?> OnCategoryPicked { get; set; }
 
+    /// <summary>Captions are going to be written, and the category settles what for.</summary>
+    [Parameter] public bool CategorySaysCaptions { get; set; }
+
     /// <summary>What stands above the name.</summary>
     [Parameter] public RenderFragment? Before { get; set; }
 
@@ -66,7 +69,7 @@
     </label>
     <p class="dlg-error" role="alert">@(_error ?? (_touched || _name.Length > 0 ? Reason : null))</p>
     <div class="dlg-cols">
-        <label class="dlg-field" title="@($"Datasets are grouped by it.{(OnCategoryPicked.HasDelegate ? " Character, Style and Concept also say what the captions are for." : null)}")">Category
+        <label class="dlg-field" title="@($"Datasets are grouped by it.{(CategorySaysCaptions ? " Character, Style and Concept also say what the captions are for." : null)}")">Category
             <select class="nd-category" @onchange="OnCategory">
                 <option value="">None</option>
                 @for (var i = 0; i < Categories.Count; i++)
@@ -92,8 +95,8 @@
 
     private string? Reason => DatasetNames.WhyNot(_name.Trim(), Taken);
 
-    // In the large window the field with the reason may be out of sight.
-    private string? WhyNot => _name.Trim().Length == 0 ? "It needs a name." : Beside is not null ? Reason : null;
+    // In the large window the field with the reason may be out of sight. After a failure the button stays on: it may work the next time.
+    private string? WhyNot => _name.Trim().Length == 0 ? "It needs a name." : Beside is not null ? _error ?? Reason : null;
 
     private DatasetType Type => _type ?? ProposedType;
 

@@ -22,7 +22,7 @@
 @if (_made is null)
 {
     <NewDatasetDialog @ref="_dialog" Root="@Root" Taken="Taken" Categories="Categories" ProposedName="@DatasetNames.Proposed(Paths, Taken)" ProposedType="@(_plan is not null && Pictures == 0 && Videos > 0 ? DatasetType.Video : DatasetType.Image)"
-                      IsBlocked="@(_plan is not { New.Count: > 0 })" MustBeNsfw="IsOfAnNsfwVersion" OnCategoryPicked="Categorized" OnCreated="Made" OnCancel="OnCancel">
+                      IsBlocked="@(_plan is not { New.Count: > 0 })" MustBeNsfw="IsOfAnNsfwVersion" OnCategoryPicked="Categorized" CategorySaysCaptions="@(WithoutCaption > 0 && WhyNoCaptions is null)" OnCreated="Made" OnCancel="OnCancel">
         <Before>
             @if (_lookProblem is not null)
             {

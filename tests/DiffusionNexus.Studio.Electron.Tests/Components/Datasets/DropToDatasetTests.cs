@@ -584,6 +584,9 @@ public class DropToDatasetTests : DatasetPagesContext
 
         Drop(cut, _pictures);
         cut.Find(".nd-category").ParentElement!.GetAttribute("title").Should().Contain("what the captions are for");
+
+        Do(cut, () => TheEngine.Current = EngineStates.None);
+        cut.WaitForAssertion(() => cut.Find(".nd-category").ParentElement!.GetAttribute("title").Should().Be("Datasets are grouped by it."), PatientWaits.Guard);
     }
 
     // Marked by the user himself: a set made of it is no safer.
@@ -602,6 +605,34 @@ public class DropToDatasetTests : DatasetPagesContext
         var box = cut.Find(".dlg input[data-opt=nsfw]");
         (box.HasAttribute("checked"), box.HasAttribute("disabled")).Should().Be((isNsfw, isNsfw));
         cut.Find(".dlg input[type=text]").GetAttribute("value").Should().Be("Hero 2");
+    }
+
+    [Fact]
+    public void WhatComesOutOfAnNsfwVersion_IsNotShownInSfwMode()
+    {
+        Mode.Mode = ContentMode.Sfw;
+        Fixture.Picture(@"Hero\V1\1.png");
+        Fixture.Settings("Hero", """{ "VersionNsfwFlags": { "1": true } }""");
+        var cut = Overview();
+
+        Drop(cut, Fixture.PathOf("Hero", "V1"));
+
+        cut.Find(".nd-pics").TextContent.Should().Contain("1 hidden by SFW mode");
+        Pictures(cut).Should().BeEmpty();
+    }
+
+    // Its field may be out of sight in a low window, and "Create" would seem to do nothing.
+    [Fact]
+    public void WhenItCannotBeMade_TheReasonStandsBesideTheButton()
+    {
+        var cut = Overview();
+        Drop(cut, _pictures);
+        Do(cut, () => cut.Find(".dlg input[type=text]").Input("Robots"));
+        Fixture.Picture(@"Robots\V1\1.png");
+
+        Do(cut, () => Button(cut, "Create").Click());
+
+        cut.WaitForAssertion(() => cut.Find(".dlg-sum.warn").TextContent.Should().Be(cut.Find(".dlg-error").TextContent).And.NotBeEmpty(), PatientWaits.Guard);
     }
 
     // One picture out of it is as NSFW as all of them, and a link is no way around that.

@@ -4,6 +4,7 @@
 @using DiffusionNexus.Studio.Electron.Updates
 @inject UpdaterLog Log
 @inject NavigationManager Navigation
+@inject TimeProvider Clock
 
 <nav class="pane @(Collapsed ? "collapsed" : null)">
     @foreach (var group in new[] { NavGroup.Train, NavGroup.Models, NavGroup.Images, NavGroup.Create })
@@ -46,6 +47,11 @@
     private string _lastOfDatasets = DatasetsHome;
     private bool _isInDatasets;
 
+    // Which return to the module the entry still leads to: the second click of a double-click is no wish for the list.
+    private int _returns;
+    private bool _hasJustReturned;
+    private static readonly TimeSpan DoubleClick = TimeSpan.FromMilliseconds(400);
+
     private const string DatasetsHome = "datasets";
 
     protected override void OnInitialized()
@@ -61,9 +67,19 @@
         Navigation.LocationChanged -= OnLocationChanged;
     }
 
-    private void OnLocationChanged(object? sender, LocationChangedEventArgs e) => _ = InvokeAsync(() =>
+    private void OnLocationChanged(object? sender, LocationChangedEventArgs e) => _ = InvokeAsync(async () =>
     {
+        var wasInDatasets = _isInDatasets;
         Remember(e.Location);
+        var isReturn = _isInDatasets && !wasInDatasets;
+        if (isReturn) _hasJustReturned = true;
+        StateHasChanged();
+        if (!isReturn) return;
+
+        var mine = ++_returns;
+        await Task.Delay(DoubleClick, Clock);
+        if (mine != _returns) return;
+        _hasJustReturned = false;
         StateHasChanged();
     });
 
@@ -75,7 +91,7 @@
     }
 
     // Inside the module it leads to the list, as ever.
-    private string HrefOf(NavItem item) => item.Href == DatasetsHome && !_isInDatasets ? _lastOfDatasets : item.Href;
+    private string HrefOf(NavItem item) => item.Href == DatasetsHome && (!_isInDatasets || _hasJustReturned) ? _lastOfDatasets : item.Href;
 
     // UpdaterLog is raised from Electron's updater events, off the render thread.
     private void OnLogChanged() => _ = InvokeAsync(StateHasChanged);

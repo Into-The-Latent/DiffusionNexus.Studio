@@ -190,11 +190,16 @@
 
     // Why the button is off, and what to do.
     private string? WhyNot =>
-        Of(Choice.All).Count == 0 ? "There is no picture to write for."
+        _chosen.Count == 0 && Unsaved is > 0 and var unsaved
+            ? $"What you typed for {LibraryText.Count(unsaved, "picture", "pictures")} is not saved yet. {(unsaved == 1 ? "Its box" : "Their boxes")} in the Captions step {(unsaved == 1 ? "says" : "say")} why."
+        : Of(Choice.All).Count == 0 ? "There is no picture to write for."
         : _chosen.Count == 0 && _pick == Choice.WithoutCaption ? "Every picture has a caption. To write new ones, choose “All pictures” at the top."
         : _chosen.Count == 0 ? "No picture is chosen. Choose some at the top."
         : !HasInstruction ? "The engine is told nothing: write an instruction, or choose one."
         : null;
+
+    // Left out of what is written (CaptionChoice.Writable), so neither "every picture has one" nor "there is no picture" would be true.
+    private int Unsaved => Items.Count(i => !i.Media.IsVideo && i.HasUnsavedCaption);
 
     protected override void OnInitialized()
     {

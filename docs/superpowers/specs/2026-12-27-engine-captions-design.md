@@ -67,7 +67,7 @@ The side panel begins with one block, and only one of these at a time:
 | A run is going on | The button is off and says "Writing…" |
 | The card cannot do it | "Not possible on this PC", the reason, and that typing works as before |
 
-Each picture's caption box gets "Write" (or "Write again" when there is a text). It writes this one caption with the settings the dialog was left at.
+Each picture's caption box gets "Write" (or "Recaption" when there is a text). It writes this one caption with the settings the dialog was left at.
 The viewer uses the same box and does not get the button.
 
 ### Set up the engine (dialog)

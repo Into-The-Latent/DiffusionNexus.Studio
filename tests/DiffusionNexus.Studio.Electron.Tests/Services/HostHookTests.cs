@@ -1,9 +1,7 @@
-using System.ComponentModel;
-using System.Diagnostics;
-using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
+using DiffusionNexus.Studio.Electron.Tests.Support;
 using FluentAssertions;
 using Xunit;
 
@@ -71,7 +69,7 @@ public class HostHookTests
             File.WriteAllText(second, "b");
             Directory.CreateDirectory(inside);
 
-            var run = await RunInNodeAsync(folder, HookFolder, first, second, inside, Path.Combine(folder, "missing.png"));
+            var run = await NodeScript.RunAsync<HookRun>(Path.Combine("HostHook", "run-hook.js"), folder, HookFolder, first, second, inside, Path.Combine(folder, "missing.png"));
 
             run.Events.Should().Equal("dnx-start-drag");
             run.Existing.Should().BeEquivalentTo([new Drag(first, [first, second], Icon)], o => o.WithStrictOrdering());
@@ -91,48 +89,6 @@ public class HostHookTests
         finally
         {
             Directory.Delete(folder, recursive: true);
-        }
-    }
-
-    /// <summary>Electron.NET's build runs npm, so whoever builds Studio has Node.</summary>
-    /// <param name="workingFolder">Where the files are: a relative path finds one there, and only the hook's own rule can refuse it.</param>
-    private static async Task<HookRun> RunInNodeAsync(string workingFolder, params string[] arguments)
-    {
-        var start = new ProcessStartInfo("node")
-        {
-            RedirectStandardOutput = true, RedirectStandardError = true, StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8,
-            UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = workingFolder
-        };
-        start.Environment.Remove("NODE_OPTIONS");
-        start.ArgumentList.Add(Path.Combine(AppContext.BaseDirectory, "TestData", "HostHook", "run-hook.js"));
-        foreach (var argument in arguments) start.ArgumentList.Add(argument);
-
-        using var node = new Process { StartInfo = start };
-        try
-        {
-            node.Start();
-        }
-        catch (Win32Exception ex)
-        {
-            throw new InvalidOperationException($"This test needs Node.js: \"node\" could not be started ({ex.Message}). Building Studio needs it too.", ex);
-        }
-
-        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(60));
-        try
-        {
-            var (output, error) = (node.StandardOutput.ReadToEndAsync(limit.Token), node.StandardError.ReadToEndAsync(limit.Token));
-            await node.WaitForExitAsync(limit.Token);
-            node.ExitCode.Should().Be(0, "node said: {0}", await error);
-            return JsonSerializer.Deserialize<HookRun>(await output, JsonSerializerOptions.Web)!;
-        }
-        catch (OperationCanceledException)
-        {
-            throw new TimeoutException("Node did not finish the hook's script within 60 seconds.");
-        }
-        finally
-        {
-            // This very process, by its handle.
-            if (!node.HasExited) node.Kill();
         }
     }
 }
