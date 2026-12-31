@@ -177,3 +177,14 @@ Built with the recommended answers to the questions below, as far as they can be
 1. **Is the template the right way?** It needs one job per kind of model that was made in AI-Toolkit once. Recommended: yes.
 2. **May Studio start AI-Toolkit when it is not running?** Its start script also asks Git for updates, and opens a window. Recommended: yes, on a click, and Studio never stops it.
 3. **Which finished file goes into the library:** always asked, or the last one by itself? Recommended: ask, with the last one chosen.
+
+## As built: the trainings beside each other (issue 159)
+
+"Compare" stands beside "Trainings" as soon as a version has two of them. It shows a column for each training: its newest test picture for each prompt with the step below it, and under the pictures the settings that differ. Everything is read from the trainings' own folders, so it also works while AI-Toolkit is off and for jobs that were deleted there.
+
+Known and left as it is:
+
+- The newest pictures of two trainings may be of different steps. The step stands below each.
+- What one test picture was made with besides its prompt (its own size or seed) is not compared.
+- Trainings of two versions cannot be compared.
+- How the pictures and captions of the version were at the time of each training is not known: only the settings are.

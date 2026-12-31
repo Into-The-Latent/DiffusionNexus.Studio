@@ -4369,13 +4369,17 @@ html, body {
     max-width: 190px;
 }
 
+.tc .tp-table td {
+    min-width: 128px; /* a column without a picture is as wide as the others */
+}
+
 .tc .tp-step {
     overflow: hidden;
     text-overflow: ellipsis;
 }
 
-.tc-sets th,
-.tc-sets td {
+.tp-table .tc-sets th,
+.tp-table .tc-sets td {
     padding: 5px 12px 5px 0;
     border-top: 1px solid var(--border);
     vertical-align: top;

@@ -741,6 +741,10 @@ It copies one of his jobs there with the pictures, the name, the trigger word, t
 - **The test pictures** (#153, plan `docs/superpowers/plans/2026-12-31-test-pictures.md`): "Test pictures" on a training opens `TestPictures`, a table in the page (steps across, the newest first; prompts down), read from the folder alone (`TrainingOutput.Tests`), so
   also of steps whose file AI-Toolkit has deleted. It looks again whenever `TrainingList` draws itself. **A `TestPictureItem` stays the same instance while its file is the same,** or an open viewer would lose its picture at every look; a picture that was not whole yet is another one then.
   - It is no dialog, because the viewer lies below dialogs, and it rates and deletes nothing; the one mark is the picture that was looked at last.
+- **Which settings gave which LoRA** (#159, plan `docs/superpowers/plans/2026-12-31-compare-trainings.md`): "Compare" beside the heading, from two trainings on, opens `CompareTrainings`: a column for each, first the newest test picture of each prompt, then the settings that differ.
+  - The settings are those a training **ran with** (`TrainingSettings.Read`: `.job_config.json` in its folder, which AI-Toolkit writes at each start), because a job may have been changed or deleted since. Only without that file AI-Toolkit's word counts. Studio stores none of it.
+  - `TrainingSettings.Compare` leaves out only what always differs (`Silent`). A setting without a name of ours is shown under AI-Toolkit's own, never dropped. A path is its last part, and in SFW mode "A file on this PC": it may name what that mode hides.
+  - A prompt is the same whatever the trigger word is: each training may have another one.
 - Tests use `FakeAiToolkit` and `MadeLora`; a page's tests have `FakeTrainingWatch`. A real training is a hand test and needs the owner's word.
 
 ## Gallery
