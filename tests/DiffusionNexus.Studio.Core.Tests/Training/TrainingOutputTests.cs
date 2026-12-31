@@ -171,6 +171,29 @@ public sealed class TrainingOutputTests : IDisposable
         Read().Steps.Select(s => s.Pictures.Count).Should().Equal(1, 0, 0);
     }
 
+    // AI-Toolkit deletes older files and keeps the pictures.
+    [Fact]
+    public void EveryStepWithPictures_IsThere_WithItsFileWhenThereIsOne()
+    {
+        Saved("bot_V1_000000500.safetensors", "bot_V1.safetensors", @"samples\1__000000500_1.jpg", @"samples\1__000000500_0.jpg", @"samples\1__000000000_0.jpg", @"samples\1__000000250_0.jpg", @"samples\1__000000750_0.jpg");
+
+        var output = Read();
+
+        output.Tests.Select(t => (t.Step, t.Pictures.Count, t.Saved?.Step, HasFile: t.Saved is not null)).Should().Equal((0, 1, null, false), (250, 1, null, false), (500, 2, 500, true), (750, 1, null, true));
+        output.Tests[3].Saved.Should().BeSameAs(output.Steps[1], "the last file is of the newest pictures");
+    }
+
+    // While the second file is written there is no step yet, and the pictures of it are.
+    [Fact]
+    public void Pictures_AreThere_WhateverTheFilesSay()
+    {
+        Saved("bot_V1_000000250_high_noise.safetensors", @"samples\1__000000250_0.jpg");
+
+        var output = Read(isPair: true);
+
+        (output.Steps.Count, output.Problem is null, output.Tests.Single().Step, output.Tests.Single().Saved).Should().Be((0, false, 250, null));
+    }
+
     [Fact]
     public void AFolderThatIsNotThere_HasNothingSaved_AndOneThatCannotBeRead_SaysSo()
     {

@@ -163,6 +163,14 @@ Built with the recommended answers to the questions below, as far as they can be
 - The time left is not shown: AI-Toolkit tells the speed only as a text, and test pictures and saving take time of their own.
 - There is no Windows notification. It would be the first one of Studio.
 
+## As built: the test pictures (issue 153)
+
+- "Test pictures" on a training opens a table below it: a column for each step, the newest first, a row for each prompt with its text. Step 0 is "Before". The Train step takes the whole width while it is open.
+- It fills by itself while the training runs, and it is there afterwards, also when AI-Toolkit is off or has forgotten the job. Then the rows are only numbered.
+- A click opens the viewer; its arrow keys go through the table row by row.
+- A step whose file is there has "Add…", which opens "Add to my LoRAs…" with that step. The others say "not saved": AI-Toolkit keeps only the newest files.
+- Videos as test pictures are not shown.
+
 ## Questions for the owner
 
 1. **Is the template the right way?** It needs one job per kind of model that was made in AI-Toolkit once. Recommended: yes.

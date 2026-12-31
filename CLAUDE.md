@@ -731,6 +731,9 @@ It copies one of his jobs there with the pictures, the name, the trigger word, t
   - An end (finished, failed) stays in the footer until it is clicked or its Train step shows it. One that was stopped goes without a word: the user did that.
   - A silent AI-Toolkit changes nothing but `WatchState.IsSilent`. One that was never told of (`Job` is null) is not in the footer: nobody knows how it is.
   - Whatever starts the engine for captions shows `TrainingRunsNote` first (`TrainWords.Runs`): both want the graphics card. It forbids nothing.
+- **The test pictures** (#153, plan `docs/superpowers/plans/2026-12-31-test-pictures.md`): "Test pictures" on a training opens `TestPictures`, a table in the page (steps across, the newest first; prompts down), read from the folder alone (`TrainingOutput.Tests`), so
+  also of steps whose file AI-Toolkit has deleted. It looks again whenever `TrainingList` draws itself. **A `TestPictureItem` stays the same instance while its file is the same,** or an open viewer would lose its picture at every look; a picture that was not whole yet is another one then.
+  - It is no dialog, because the viewer lies below dialogs, and it marks, rates and deletes nothing.
 - Tests use `FakeAiToolkit` and `MadeLora`; a page's tests have `FakeTrainingWatch`. A real training is a hand test and needs the owner's word.
 
 ## Gallery

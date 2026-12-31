@@ -1,0 +1,185 @@
+@implements IDisposable
+@using DiffusionNexus.Studio.Core.Datasets
+@using DiffusionNexus.Studio.Core.Logging
+@using DiffusionNexus.Studio.Core.Selection
+@using DiffusionNexus.Studio.Core.Training
+@using DiffusionNexus.Studio.Electron.Services.Datasets
+@using DiffusionNexus.Studio.Electron.Services.Training
+@using DiffusionNexus.Studio.Electron.Services.Viewer
+@inject DatasetMediaKeys Keys
+@inject DatasetPreviews Previews
+@inject ViewerSessions ViewerSessions
+@inject DockedViewerHost DockedViewer
+@inject IViewerWindowHost ViewerWindows
+@inject ILogger<TestPictures> Logger
+
+@* The test pictures of one training (#153): a column for each step, a row for each prompt. It looks into the folder again whenever the list around it draws itself, which it does after each look at AI-Toolkit. *@
+<div class="tp">
+    @if (_steps is null)
+    {
+        <p class="tp-none" role="status">Looking for the test pictures…</p>
+    }
+    else if (_steps.Count == 0)
+    {
+        <p class="tp-none">@(_problem ?? (Facts is { Prompts.Count: 0 } ? "This training makes no test pictures: its settings have no test prompt." : IsOpen ? "There are no test pictures yet. AI-Toolkit makes them while it trains." : "There are no test pictures of it, or its folder was deleted."))</p>
+    }
+    else
+    {
+        @if (_problem is not null)
+        {
+            <p class="tp-none" role="status">@_problem</p>
+        }
+        <div class="tp-scroll">
+            <table class="tp-table">
+                <thead>
+                    <tr>
+                        <td></td>
+                        @foreach (var step in _steps)
+                        {
+                            <th scope="col" @key="step.Step">
+                                <span class="tp-step">@TestPictureItem.StepName(step.Step)</span>
+                                @if (step.Saved is not { } saved)
+                                {
+                                    <span class="tp-file">@(step.Step == 0 ? "it learned" : "not saved")</span>
+                                }
+                                else if (Training.Added.Any(a => a.Step == saved.Step))
+                                {
+                                    <span class="tp-file in">In your LoRAs</span>
+                                }
+                                else
+                                {
+                                    <button type="button" class="text-button tp-add" aria-label="@($"Add {TestPictureItem.StepName(step.Step)} to my LoRAs")" @onclick="() => OnAdd.InvokeAsync(saved)">Add…</button>
+                                }
+                            </th>
+                        }
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var prompt in _prompts)
+                    {
+                        var text = PromptOf(prompt);
+                        <tr @key="prompt">
+                            <th scope="row" title="@text"><span>@(text.Length == 0 ? $"Prompt {prompt + 1}" : text)</span></th>
+                            @foreach (var step in _steps)
+                            {
+                                <td @key="step.Step">
+                                    @if (step.Items.TryGetValue(prompt, out var item))
+                                    {
+                                        <button type="button" class="tp-pic" @key="item" title="@item.Title" aria-label="@item.Title" @onclick="() => _viewer.Open(item)"><DatasetThumb Media="item.Media" /></button>
+                                    }
+                                </td>
+                            }
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+</div>
+
+@code {
+    /// <summary>A step with its pictures by their prompt.</summary>
+    private sealed record Shown(int Step, SavedStep? Saved, IReadOnlyDictionary<int, TestPictureItem> Items);
+
+    [Parameter, EditorRequired] public StartedTraining Training { get; set; } = default!;
+
+    /// <summary>As AI-Toolkit told it last; null: it did not.</summary>
+    [Parameter, EditorRequired] public ToolkitJob? Job { get; set; }
+
+    /// <summary>The user wants this step in his LoRAs.</summary>
+    [Parameter, EditorRequired] public EventCallback<SavedStep> OnAdd { get; set; }
+
+    private readonly SelectionModel<TestPictureItem> _selection = new();
+    private ViewerLink<TestPictureItem> _viewer = default!;
+
+    // The newest first, as in "Add to my LoRAs…". Null: not looked yet.
+    private IReadOnlyList<Shown>? _steps;
+    private IReadOnlyList<int> _prompts = [];
+    private string? _problem;
+    private bool _looking;
+    private bool _lookAgain;
+    private bool _isGone;
+
+    // A job Studio cannot read says nothing.
+    private TemplateFacts? Facts => TrainingTemplate.WhyNot(Job?.Config) is null ? TrainingTemplate.FactsOf(Job!.Config!) : null;
+
+    private bool IsOpen => Job?.Status is ToolkitStatus.Queued or ToolkitStatus.Running or ToolkitStatus.Stopping;
+
+    protected override void OnInitialized() =>
+        _viewer = new ViewerLink<TestPictureItem>(_selection, ViewerSessions, DockedViewer, ViewerWindows, [], work => InvokeAsync(work), ex => DispatchExceptionAsync(ex));
+
+    protected override Task OnParametersSetAsync() => LookAsync();
+
+    public void Dispose()
+    {
+        _isGone = true;
+        _viewer.Dispose();
+    }
+
+    private string PromptOf(int prompt) => Facts?.Prompts.ElementAtOrDefault(prompt)?.Trim() ?? "";
+
+    // One at a time, and one more when it was asked for meanwhile.
+    private async Task LookAsync()
+    {
+        _lookAgain = true;
+        if (_looking) return;
+
+        _looking = true;
+        try
+        {
+            while (_lookAgain && !_isGone)
+            {
+                _lookAgain = false;
+                var (training, isPair, known) = (Training, TrainedModels.IsPair(Job?.Config), _selection.Items.ToDictionary(i => i.Media.Path));
+                var prompts = Facts?.Prompts ?? [];
+                var (output, steps) = await Task.Run(() =>
+                {
+                    var read = TrainingOutput.Read(training.Folder, training.Name, isPair);
+                    return (read, (IReadOnlyList<Shown>)[.. read.Tests.Reverse().Select(t => new Shown(t.Step, t.Saved, ItemsOf(t, prompts, known))).Where(s => s.Items.Count > 0)]);
+                });
+                if (_isGone) return;
+
+                Take(output, steps);
+            }
+        }
+        finally
+        {
+            _looking = false;
+        }
+    }
+
+    private void Take(TrainingOutput output, IReadOnlyList<Shown> steps)
+    {
+        // What was there is still the best that is known.
+        if (output.IsUnread)
+        {
+            if (_problem is null) Logger.Warning("The test pictures of a training cannot be read", $"{Training.Name}, {Training.Folder}: {output.Problem}");
+            (_problem, _steps) = (output.Problem, _steps ?? []);
+            StateHasChanged();
+            return;
+        }
+
+        var prompts = steps.SelectMany(s => s.Items.Keys).Distinct().Order().ToList();
+        List<TestPictureItem> items = [.. prompts.SelectMany(p => steps.Select(s => s.Items.GetValueOrDefault(p)).OfType<TestPictureItem>())];
+        var isSame = _steps is not null && _problem is null && items.SequenceEqual(_selection.Items) && steps.Select(s => (s.Step, s.Saved?.Files[0])).SequenceEqual(_steps.Select(s => (s.Step, s.Saved?.Files[0])));
+        if (isSame) return;
+
+        (_steps, _prompts, _problem) = (steps, prompts, null);
+        _selection.SetItems(items);
+        StateHasChanged();
+    }
+
+    private Dictionary<int, TestPictureItem> ItemsOf(TestStep step, IReadOnlyList<string> prompts, Dictionary<string, TestPictureItem> known)
+    {
+        var items = new Dictionary<int, TestPictureItem>();
+        foreach (var picture in step.Pictures)
+        {
+            if (TestPictureItem.MediaOf(picture.Path) is not { } media) continue;
+
+            var prompt = prompts.ElementAtOrDefault(picture.Prompt)?.Trim() ?? "";
+            items[picture.Prompt] = known.TryGetValue(media.Path, out var old) && old.Media == media && old.Prompt == prompt ? old : new TestPictureItem(media, step.Step, prompt, Keys, Previews);
+        }
+
+        return items;
+    }
+}

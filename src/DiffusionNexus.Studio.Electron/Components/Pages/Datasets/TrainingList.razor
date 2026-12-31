@@ -41,11 +41,16 @@
                     }
                     @if (job is not { Step: 0, Status: not ToolkitStatus.Completed })
                     {
-                        <button type="button" @onclick="() => _adding = training">Add to my LoRAs…</button>
+                        <button type="button" @onclick="() => (_adding, _addingStep) = (training, null)">Add to my LoRAs…</button>
                     }
+                    <button type="button" aria-expanded="@(_shown == training.Id ? "true" : "false")" @onclick="() => _shown = _shown == training.Id ? null : training.Id">Test pictures</button>
                     <button type="button" @onclick="() => OpenAsync(training)">Open folder</button>
                 </span>
             </div>
+            @if (_shown == training.Id)
+            {
+                <TestPictures @key="@($"pictures of {training.Id}")" Training="training" Job="job" OnAdd="step => (_adding, _addingStep) = (training, step)" />
+            }
         }
     </section>
 }
@@ -55,7 +60,7 @@
 }
 @if (_adding is { } trained)
 {
-    <TrainedDialog Folder="@Folder" IsNsfw="IsNsfw" Training="trained" Job="_known.GetValueOrDefault(trained.Id)" Trigger="@Trigger" OnAdded="AddedAsync" OnCancel="() => _adding = null" />
+    <TrainedDialog Folder="@Folder" IsNsfw="IsNsfw" Training="trained" Step="_addingStep" Job="_known.GetValueOrDefault(trained.Id)" Trigger="@Trigger" OnAdded="AddedAsync" OnCancel="() => _adding = null" />
 }
 @if (_stopping is { } asked)
 {
@@ -91,6 +96,10 @@
     private Dictionary<string, ToolkitJob?> _known = [];
     private ToolkitJob? _stopping;
     private StartedTraining? _adding;
+    private SavedStep? _addingStep;
+
+    // Whose test pictures are open.
+    private string? _shown;
     private bool _looking;
     private bool _lookAgain;
     private bool _lookAtAll;
@@ -110,7 +119,7 @@
     {
         if (_read == (Folder, Started)) return;
 
-        if (_read?.Folder != Folder) (_all, _known, _stopping, _adding, _lookProblem, _problem) = ([], [], null, null, null, null);
+        if (_read?.Folder != Folder) (_all, _known, _stopping, _adding, _shown, _lookProblem, _problem) = ([], [], null, null, null, null, null);
         _read = (Folder, Started);
         if (!await ReadAsync()) return;
 

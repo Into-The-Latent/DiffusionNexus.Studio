@@ -124,6 +124,9 @@
     /// <summary>As AI-Toolkit told it last; null: it did not.</summary>
     [Parameter, EditorRequired] public ToolkitJob? Job { get; set; }
 
+    /// <summary>The step to begin with; null: the newest.</summary>
+    [Parameter] public SavedStep? Step { get; set; }
+
     /// <summary>What the check knows, for a job that cannot be asked.</summary>
     [Parameter, EditorRequired] public string Trigger { get; set; } = "";
 
@@ -187,11 +190,11 @@
         var (output, steps) = await Task.Run(() =>
         {
             var read = TrainingOutput.Read(Training.Folder, Training.Name, TrainedModels.IsPair(Job?.Config));
-            return (read, (IReadOnlyList<Shown>)[.. read.Steps.Reverse().Select(s => new Shown(s, [.. s.Pictures.Select(p => MediaOf(p.Path)).OfType<DatasetMedia>()]))]);
+            return (read, (IReadOnlyList<Shown>)[.. read.Steps.Reverse().Select(s => new Shown(s, [.. s.Pictures.Select(p => TestPictureItem.MediaOf(p.Path)).OfType<DatasetMedia>()]))]);
         });
         (_steps, _problem) = (steps, output.Problem);
         if (output.IsUnread) Logger.Warning("What a training has saved cannot be read", $"{Training.Name}, {Training.Folder}: {output.Problem}");
-        if (steps.Count > 0) Choose(steps[0], null);
+        if (steps.Count > 0) Choose(steps.FirstOrDefault(s => s.Saved.Files[0] == Step?.Files[0]) ?? steps[0], null);
     }
 
     // The list may have to come over the net. Nothing waits for it.
@@ -251,18 +254,5 @@
 
         _adding?.Cancel();
         return Task.CompletedTask;
-    }
-
-    private static DatasetMedia? MediaOf(string path)
-    {
-        try
-        {
-            var file = new FileInfo(path);
-            return file.Exists ? new DatasetMedia(file.Name, file.FullName, IsVideo: false, file.Length, file.LastWriteTimeUtc, null) : null;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            return null;
-        }
     }
 }
