@@ -51,6 +51,13 @@ public abstract class DatasetPagesContext : BunitContext
     /// <summary>Set before the first page: the real one, where the two have to be seen together.</summary>
     internal Func<IServiceProvider, DiffusionNexus.Studio.Electron.Services.Training.ITrainingWatch>? WatchInstead { get; set; }
 
+    /// <summary>The user's AI programs (#166): the real list, over programs that run because a test says so.</summary>
+    internal FakeStartedPrograms Programs { get; } = new();
+
+    internal FakeLocalPages LocalPages { get; } = new();
+
+    internal DiffusionNexus.Studio.Electron.Services.Installs.Installations Installations { get; }
+
     /// <summary>Where a trained LoRA goes.</summary>
     internal FakeLoraLibrary Loras { get; } = new();
 
@@ -85,6 +92,8 @@ public abstract class DatasetPagesContext : BunitContext
         Services.AddSingleton<Microsoft.Extensions.Logging.ILogger<DiffusionNexus.Studio.Electron.Components.Pages.Datasets.CompareTrainings>>(CompareLog.For<DiffusionNexus.Studio.Electron.Components.Pages.Datasets.CompareTrainings>());
 
         Services.AddSingleton<IStudioSettingsStore>(Settings);
+        Installations = new(Settings, Programs, LocalPages, Toolkit, new(), Clock, new(), Path.Combine(Fixture.Other, "programs"), _ => true);
+        Services.AddSingleton<DiffusionNexus.Studio.Electron.Services.Installs.IInstallations>(Installations);
         Services.AddSingleton<IContentModeService>(Mode);
         Services.AddSingleton<IDesktopShell>(Shell);
         Services.AddSingleton<IRecycleBin>(Fixture.Bin);
@@ -137,6 +146,9 @@ public abstract class DatasetPagesContext : BunitContext
     protected override void Dispose(bool disposing)
     {
         base.Dispose(disposing);
-        if (disposing) Fixture.Dispose();
+        if (!disposing) return;
+
+        Installations.Dispose();
+        Fixture.Dispose();
     }
 }

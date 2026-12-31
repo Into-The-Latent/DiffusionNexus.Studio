@@ -9894,3 +9894,20 @@ button.rp-title:hover {
     margin: 0;
     overflow: visible;
 }
+
+/* AI-Toolkit started from the training window. */
+.dlg-body p.ts-big {
+    margin: 4px 0;
+    font-size: 15px;
+}
+
+.dlg-body p.ts-quiet {
+    color: var(--muted);
+}
+
+.ts-acts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 8px 0 12px;
+}

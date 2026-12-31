@@ -176,15 +176,11 @@ public class TrainStepTests : DatasetPagesContext
     [Fact]
     public void AnAiToolkitThatIsNotRunning_IsSaid_AndTriedAgain()
     {
-        Settings.Settings = Settings.Settings with { AiToolkitFolder = Fixture.Other };
         Toolkit.Before = _ => throw Gone;
         var cut = OpenDialog();
         Error(cut).Should().Be("AI-Toolkit is not running.");
-        Text(cut.Find(".tr-start")).Should().StartWith("Start it, then come back here.");
+        cut.WaitForAssertion(() => Text(cut.Find(".ts")).Should().StartWith("Studio can start it for you when it knows where it is."), PatientWaits.Guard);
         Go(cut).HasAttribute("disabled").Should().BeTrue();
-
-        Press(cut, "Open its folder");
-        cut.WaitForAssertion(() => Shell.OpenedFolders.Should().Equal(Fixture.Other), PatientWaits.Guard);
 
         Toolkit.Before = null;
         Press(cut, "Try again");
