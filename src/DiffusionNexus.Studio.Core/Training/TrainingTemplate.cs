@@ -41,6 +41,9 @@ public static class TrainingTemplate
         return new TemplateFacts(Text((process["model"] as JsonObject)?["arch"]) ?? "", StepsOf(process)!.Value, Text(process["trigger_word"])?.Trim() ?? "", [.. prompts.OfType<string>()]);
     }
 
+    /// <summary>The folders it learns from. Only for one that can be a template.</summary>
+    public static IReadOnlyList<string> PicturesOf(JsonObject config) => [.. Own(Process(config))!.Select(d => Text(d[FolderPath])).OfType<string>()];
+
     /// <summary>The new word where the old one stands. Nothing happens when there is no old or no new one.</summary>
     public static IReadOnlyList<string> WithTrigger(IReadOnlyList<string> texts, string old, string now)
     {

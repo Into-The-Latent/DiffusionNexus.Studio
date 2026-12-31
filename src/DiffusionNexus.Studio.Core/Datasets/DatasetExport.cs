@@ -184,6 +184,35 @@ public sealed class DatasetExport(IRecycleBin bin, IPngMaker pngs)
             return folder;
         }, ct);
 
+    /// <summary>The same into a folder that is not there yet, for a training: AI-Toolkit learns from everything in it, so it is never mixed with something else.</summary>
+    public Task<string> ToNewToolkitFolderAsync(
+        IReadOnlyList<DatasetItem> items, string datasetsFolder, string name, IProgress<FileProgress>? progress, CancellationToken ct = default) =>
+        RunAsync(() =>
+        {
+            if (WhyNotTo(items, datasetsFolder, name) is { } reason) throw new DatasetFileException(reason);
+
+            var pictures = Handover(items);
+            var folder = Path.Combine(datasetsFolder, name);
+            var temp = TempIn(datasetsFolder);
+            try
+            {
+                Directory.CreateDirectory(temp);
+                Copy(pictures, temp, progress, ct);
+
+                // Windows gives a folder no name that is taken: so whatever came meanwhile stays, and stays alone.
+                AtomicFile.Patiently(() =>
+                {
+                    if (Directory.Exists(folder) || File.Exists(folder)) throw new DatasetFileException($"{folder} is there already. Choose another name.");
+                    Directory.Move(temp, folder);
+                });
+                return folder;
+            }
+            finally
+            {
+                DatasetImport.TryDeleteFolder(temp);
+            }
+        }, ct);
+
     private static string TempIn(string folder) => Path.Combine(folder, ".export-" + Guid.NewGuid().ToString("N"));
 
     /// <summary>

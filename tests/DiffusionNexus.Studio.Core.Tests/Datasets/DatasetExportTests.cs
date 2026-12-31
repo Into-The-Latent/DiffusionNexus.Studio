@@ -276,6 +276,38 @@ public sealed class DatasetExportTests : IDisposable
         }
     }
 
+    // For a training (#147): AI-Toolkit would learn from whatever else lies in that folder.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ToANewToolkitFolder_TakesNoFolderThatIsThere(bool comesMeanwhile)
+    {
+        void Somebody() => _target.Write(@"datasets\set\mine.png", "mine");
+        if (!comesMeanwhile) Somebody();
+
+        var export = () => _export.ToNewToolkitFolderAsync(_items, _target.PathOf("datasets"), "set", new Seen(p => { if (comesMeanwhile && p.Done == 1) Somebody(); }));
+
+        (await export.Should().ThrowAsync<DatasetFileException>()).Which.Message.Should().Contain("set").And.EndWith(".");
+        _target.Names("datasets").Should().Equal("set");
+        _target.Names("datasets", "set").Should().Equal("mine.png");
+    }
+
+    [Fact]
+    public async Task ToANewToolkitFolder_GoesAsAnyOther()
+    {
+        var folder = await _export.ToNewToolkitFolderAsync(_items, _target.PathOf("datasets"), "new", null);
+        await _export.ToToolkitAsync(_items, _target.PathOf("datasets"), "set", emptyFirst: false, null);
+
+        folder.Should().Be(_target.PathOf("datasets", "new"));
+        _target.Names("datasets").Should().Equal("new", "set");
+        _target.Names("datasets", "new").Should().Equal(_target.Names("datasets", "set")).And.NotBeEmpty();
+    }
+
+    private sealed class Seen(Action<FileProgress> seen) : IProgress<FileProgress>
+    {
+        public void Report(FileProgress value) => seen(value);
+    }
+
     [Fact]
     public void ToolkitDatasets_KnowsBothLayouts()
     {
