@@ -8555,8 +8555,10 @@ button.rp-title:hover {
     visibility: hidden;
 }
 
+/* No higher than the line it stands in: the rows below must not move when it goes. */
 .ck-left .eng-btn {
-    margin-left: 8px;
+    margin: -8px 0 -8px 8px;
+    padding-block: 2px;
 }
 
 .ck-problem {
