@@ -38,7 +38,8 @@ public class DropToDatasetTests : DatasetPagesContext
 
     private IRenderedComponent<IComponent> Overview()
     {
-        var cut = RenderWithHeader<DatasetsPage>();
+        Services.GetRequiredService<NavigationManager>().NavigateTo("datasets");
+        var cut = RenderWithHeader<PageForAddress>();
         cut.WaitForAssertion(() => cut.FindAll(".ds-loading").Should().BeEmpty(), PatientWaits.Guard);
         return cut;
     }
@@ -55,7 +56,7 @@ public class DropToDatasetTests : DatasetPagesContext
         before?.Invoke(cut);
         Press(cut, "Create");
         await Wait.Until(() => Address.StartsWith("datasets/", StringComparison.Ordinal), "the new dataset to be opened");
-        return RenderWithHeader<PageForAddress>();
+        return cut;
     }
 
     private static CaptionRun Ended(CaptionOrder order, CaptionRunEnd end) => EngineStates.Run(order, end) with { Id = 1 };
@@ -66,7 +67,7 @@ public class DropToDatasetTests : DatasetPagesContext
         var cut = await CreateAsync(c =>
         {
             c.Find(".dlg input[type=text]").GetAttribute("value").Should().Be("Robot");
-            c.Find(".nd-dropped").TextContent.Trim().Should().Be("The pictures of the folder Robot go into it. The originals stay where they are.");
+            c.Find(".nd-dropped").TextContent.Trim().Should().Be("The pictures of Robot go into it. The originals stay where they are.");
             Do(c, () => c.Find(".nd-trigger").Change(" sks "));
         });
 
@@ -89,7 +90,7 @@ public class DropToDatasetTests : DatasetPagesContext
         // A later run is the user's own.
         Checks.End(null);
         Writer.Current = Ended(order, CaptionRunEnd.Done) with { Id = 2 };
-        cut.InvokeAsync(() => { }).GetAwaiter().GetResult();
+        await cut.InvokeAsync(() => { });
         Checks.Started.Should().ContainSingle();
     }
 
@@ -113,7 +114,7 @@ public class DropToDatasetTests : DatasetPagesContext
 
         Writer.Current = Ended(Writer.Orders[0], CaptionRunEnd.Stopped);
 
-        cut.InvokeAsync(() => { }).GetAwaiter().GetResult();
+        await cut.InvokeAsync(() => { });
         Checks.Started.Should().BeEmpty();
     }
 
@@ -143,7 +144,7 @@ public class DropToDatasetTests : DatasetPagesContext
 
         if (orders > 0) Writer.Current = Ended(Writer.Orders[0], CaptionRunEnd.Done);
 
-        cut.InvokeAsync(() => { }).GetAwaiter().GetResult();
+        await cut.InvokeAsync(() => { });
         Checks.Started.Should().HaveCount(checks);
         Address.Should().EndWith("step=" + step);
     }
@@ -167,7 +168,7 @@ public class DropToDatasetTests : DatasetPagesContext
     public async Task WhenNothingCanBeWritten_TheDialogSaysWhy_AndTheCaptionsStepLeadsOn(EngineStage stage, string why)
     {
         if (stage == EngineStage.None) TheEngine.Current = EngineStates.None;
-        else Writer.Current = EngineStates.Run(new CaptionOrder("Cat", Fixture.Version("Cat", 1), [], new CaptionWish("x", "", null, "")), CaptionRunEnd.None);
+        else Writer.Current = EngineStates.Run(new CaptionOrder("Cat", Fixture.Read("Cat").Versions[0], [], new CaptionWish("x", "", null, "")), CaptionRunEnd.None);
 
         var cut = await CreateAsync(c =>
         {
@@ -179,6 +180,21 @@ public class DropToDatasetTests : DatasetPagesContext
         cut.WaitForAssertion(() => cut.Find(".toast").TextContent.Should().Contain("2 added"), PatientWaits.Guard);
         Writer.Orders.Should().BeEmpty();
         Checks.Started.Should().BeEmpty();
+    }
+
+    // Turned off, or busy with something else, while the files were on their way.
+    [Fact]
+    public async Task WhenTheEngineIsGoneByThen_ThatIsSaid()
+    {
+        Mode.Mode = ContentMode.Sfw;
+        var cut = await CreateAsync(c => Do(c, () => c.Find(".dlg input[data-opt=nsfw]").Change(true)));
+        cut.WaitForAssertion(() => cut.FindAll(".ds-surface-title").Should().NotBeEmpty(), PatientWaits.Guard);
+        TheEngine.Current = EngineStates.None;
+
+        Do(cut, () => Mode.SetModeAsync(ContentMode.Nsfw).GetAwaiter().GetResult());
+
+        cut.WaitForAssertion(() => cut.Find(".toast").TextContent.Trim().Should().Be("2 added · no captions: the engine cannot write right now"), PatientWaits.Guard);
+        (Writer.Orders.Count, Checks.Started.Count).Should().Be((0, 0));
     }
 
     [Fact]
@@ -252,7 +268,7 @@ public class DropToDatasetTests : DatasetPagesContext
     [Fact]
     public void WithoutAFolderForDatasets_ADropSaysWhatIsMissing()
     {
-        Settings.Settings = Settings.Settings with { Imported = Settings.Settings.Imported with { DatasetFolder = null } };
+        Settings.Settings = Settings.Settings with { Imported = Settings.Settings.Imported with { DatasetStoragePath = null } };
         var cut = Overview();
 
         Drop(cut, _pictures);

@@ -6,7 +6,7 @@ using Microsoft.AspNetCore.Components.Routing;
 namespace DiffusionNexus.Studio.Electron.Tests.Components.Datasets;
 
 /// <summary>
-/// What the router does for the dataset page: gives it the name out of the address, and renders it again when the address
+/// What the router does for the overview and for the dataset page: gives it the name out of the address, and renders it again when the address
 /// changes. The query reaches the page by itself (SupplyParameterFromQuery).
 /// </summary>
 internal sealed class PageForAddress : ComponentBase, IDisposable
@@ -22,6 +22,13 @@ internal sealed class PageForAddress : ComponentBase, IDisposable
     protected override void BuildRenderTree(RenderTreeBuilder builder)
     {
         var path = Navigation.ToBaseRelativePath(Navigation.Uri).Split('?')[0];
+        if (path == "datasets")
+        {
+            builder.OpenComponent<DatasetsPage>(2);
+            builder.CloseComponent();
+            return;
+        }
+
         if (!path.StartsWith("datasets/", StringComparison.Ordinal)) return;
 
         builder.OpenComponent<DatasetPage>(0);

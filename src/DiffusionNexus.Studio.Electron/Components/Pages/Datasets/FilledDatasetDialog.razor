@@ -1,0 +1,130 @@
+@implements IDisposable
+@using DiffusionNexus.Studio.Core.Datasets
+@using DiffusionNexus.Studio.Core.Settings
+@using DiffusionNexus.Studio.Electron.Services.Datasets
+@using DiffusionNexus.Studio.Engine
+@using DiffusionNexus.Studio.Engine.Captions
+@inject IEngine Engine
+@inject ICaptionWriter Writer
+@inject IStudioSettingsStore Settings
+@inject NewSetErrand Errand
+
+@* A dataset of what was dropped on the Datasets page (#157): one question, and then everything it says. The making is NewDatasetDialog's, the adding AddPicturesDialog's; the captions and the check are begun by
+   the page of the new version, where they can be seen and stopped. *@
+@if (_made is null)
+{
+    <NewDatasetDialog Root="@Root" Taken="Taken" Categories="Categories" ProposedName="@_proposed" OnCreated="Made" OnCancel="OnCancel">
+        <Before>
+            <p class="nd-dropped">@What The originals stay where they are.</p>
+        </Before>
+        <ChildContent>
+            @if (WhyNoCaptions is { } why)
+            {
+                <p class="nd-no-captions">@why</p>
+            }
+            else
+            {
+                <label class="dlg-check"><input type="checkbox" data-opt="captions" checked="@_isToWrite" @onchange="e => _isToWrite = e.Value is true" /> Write a caption for every picture without one</label>
+                @if (_isToWrite)
+                {
+                    <div class="nd-more">
+                        <label class="dlg-field">Trigger word
+                            <input type="text" class="nd-trigger" value="@_trigger" placeholder="None" @onchange="@(e => _trigger = e.Value?.ToString() ?? "")" />
+                        </label>
+                        <p class="nd-quiet">Written as last time: @CaptionStyles.NameOf(_setting.Instruction). "Write captions…" on the page changes that.</p>
+                        <label class="dlg-check"><input type="checkbox" data-opt="check" checked="@_isToCheck" @onchange="e => _isToCheck = e.Value is true" /> Then check the set</label>
+                        <TrainingRunsNote />
+                    </div>
+                }
+            }
+        </ChildContent>
+    </NewDatasetDialog>
+}
+else
+{
+    <AddPicturesDialog Dataset="_made" Version="_made.Versions[0]" Paths="Paths" OnResult="r => _result = r" OnDone="AddedAsync" OnCancel="@(() => AddedAsync(("Nothing added", null)))" />
+}
+
+@code {
+    [Parameter, EditorRequired] public string Root { get; set; } = "";
+
+    [Parameter, EditorRequired] public IReadOnlyCollection<string> Taken { get; set; } = [];
+
+    [Parameter, EditorRequired] public IReadOnlyList<string> Categories { get; set; } = [];
+
+    /// <summary>What was dropped.</summary>
+    [Parameter, EditorRequired] public IReadOnlyList<string> Paths { get; set; } = [];
+
+    /// <summary>It is there, with what could be added. The step is the one to open.</summary>
+    [Parameter, EditorRequired] public EventCallback<(Dataset Dataset, string Step)> OnDone { get; set; }
+
+    [Parameter, EditorRequired] public EventCallback OnCancel { get; set; }
+
+    private string _proposed = "";
+    private CaptionDialogSetting _setting = CaptionDialogSetting.Default;
+    private bool _isToWrite = true;
+    private bool _isToCheck = true;
+    private string _trigger = "";
+    private Dataset? _made;
+    private ImportResult? _result;
+
+    // As it was when the user clicked "Create": what he was told then holds.
+    private bool _couldWrite;
+    private bool _isGone;
+
+    private string What
+    {
+        get
+        {
+            if (Paths.Count != 1) return $"The {Paths.Count} files you dropped go into it.";
+
+            var name = Path.GetFileName(Path.TrimEndingDirectorySeparator(Paths[0]));
+            return DatasetFiles.IsImage(name) || DatasetFiles.IsVideo(name) ? $"{name} goes into it." : $"The pictures of {name} go into it.";
+        }
+    }
+
+    private string? WhyNoCaptions =>
+        CaptionChoice.CanWrite(Engine.Current, Writer) ? null
+        : Writer.IsRunning ? "Studio is writing captions for another dataset, so none are written here now."
+        : Engine.Current.Stage == EngineStage.Ready ? "The engine cannot write captions right now, so none are written. The Captions step says why."
+        : "The engine is not set up, so no captions are written. The Captions step leads on from there.";
+
+    protected override async Task OnInitializedAsync()
+    {
+        _proposed = DatasetNames.Proposed(Paths, Taken);
+        Engine.Changed += Redraw;
+        Writer.Changed += Redraw;
+        _setting = await CaptionChoice.SettingAsync(Settings);
+    }
+
+    public void Dispose()
+    {
+        _isGone = true;
+        Engine.Changed -= Redraw;
+        Writer.Changed -= Redraw;
+    }
+
+    // Many times a second while a run or a download goes on, but only the answer to this question matters.
+    private string? _saidWhy;
+
+    private void Redraw() => _ = InvokeAsync(() =>
+    {
+        if (_isGone || _saidWhy == WhyNoCaptions) return;
+
+        _saidWhy = WhyNoCaptions;
+        StateHasChanged();
+    });
+
+    private void Made(Dataset dataset) => (_couldWrite, _made) = (WhyNoCaptions is null, dataset);
+
+    private async Task AddedAsync((string Message, string? Problem) done)
+    {
+        // The page was left while the files were on their way: what has arrived is there, and nobody asked to be taken to it.
+        if (_isGone) return;
+
+        var isFilled = _result is { Cancelled: false, Arrived.Count: > 0 };
+        var isToWrite = isFilled && _couldWrite && _isToWrite;
+        Errand.Leave(_made!.Versions[0].Folder, new NewSetTask(done.Message, done.Problem, isToWrite ? CaptionChoice.WishOf(_setting, _trigger.Trim()) : null, isToWrite && _isToCheck));
+        await OnDone.InvokeAsync((_made, isFilled && (isToWrite || !_couldWrite) ? "captions" : "images"));
+    }
+}

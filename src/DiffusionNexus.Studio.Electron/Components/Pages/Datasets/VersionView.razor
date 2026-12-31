@@ -30,6 +30,7 @@
 @inject ITrainingWatch Watch
 @inject IStudioSettingsStore Settings
 @inject IDatasetChecks Checks
+@inject NewSetErrand Errand
 @inject TaggerScores TheScores
 @inject TimeProvider Clock
 
@@ -238,6 +239,50 @@ else
 
         _folder = Version.Folder;
         await LookAsync();
+        await RunErrandAsync();
+    }
+
+    // ---------- it was just made of dropped pictures (#157) ----------
+
+    // The run of captions after which the set is checked.
+    private int? _checkAfter;
+
+    // What the user asked for on the Datasets page, by the ways he would go here himself. Once: a reload brings nothing back.
+    private async Task RunErrandAsync()
+    {
+        if (_disposed || _items is null || Errand.Take(Version.Folder) is not { } task) return;
+
+        _problem = task.Problem;
+        List<string> said = [task.Said];
+        if (task.Wish is { } wish)
+        {
+            List<DatasetPictureItem> without = [.. CaptionChoice.Writable(_items).Where(i => !i.HasCaption)];
+            if (without.Count > 0 && !CanWrite) said.Add("no captions: the engine cannot write right now");
+            Say(string.Join(" · ", said.Where(s => s.Length > 0)));
+            if (without.Count == 0 && task.ThenCheck) await CheckAfterAsync();
+            else if (without.Count > 0 && CanWrite) await WriteCaptionsAsync(new CaptionChoice(without, wish, task.ThenCheck));
+        }
+        else if (task.Said.Length > 0)
+        {
+            Say(task.Said);
+        }
+
+        StateHasChanged();
+    }
+
+    // Without the question about the tagger's download: the user is at the captions, and may be typing.
+    private async Task CheckAfterAsync()
+    {
+        var isTaggerThere = await Task.Run(Checks.BytesToFetch) == 0;
+        if (!_disposed) await StartCheckAsync(isTaggerThere);
+    }
+
+    private void CheckWhenWritten()
+    {
+        if (_checkAfter is not { } id || Writer.Current is { End: CaptionRunEnd.None } now && now.Id == id) return;
+
+        _checkAfter = null;
+        if (Writer.Current is { End: CaptionRunEnd.Done } run && run.Id == id) _ = CheckAfterAsync();
     }
 
     public void Dispose()
@@ -487,7 +532,7 @@ else
 
     // ---------- the engine writes captions (#117) ----------
 
-    private bool CanWrite => Engine.Current is { Stage: EngineStage.Ready, Installed.ModelIsThere: true, IsRemoving: false, IsChangingModel: false } && !Writer.IsRunning;
+    private bool CanWrite => CaptionChoice.CanWrite(Engine.Current, Writer);
 
     private CaptionRun? Mine(CaptionRun? run) =>
         run is not null && string.Equals(run.Order.Version.Folder, Version.Folder, StringComparison.OrdinalIgnoreCase) ? run : null;
@@ -497,6 +542,7 @@ else
         if (_disposed) return;
 
         TakeRun();
+        CheckWhenWritten();
         StateHasChanged();
         _viewer.Session?.Refresh();
     });
@@ -553,24 +599,12 @@ else
     private async Task AskWhatToWriteAsync()
     {
         await TypedCaptionsAsync();
-        _captionSetting = await SettingAsync();
+        _captionSetting = await CaptionChoice.SettingAsync(Settings);
     }
 
     // The box that was left by this very click is on its way to the disk. Whether that works is told at the box.
     private async Task TypedCaptionsAsync() =>
         await Task.WhenAll(_captionSaves.Values).ConfigureAwait(ConfigureAwaitOptions.ContinueOnCapturedContext | ConfigureAwaitOptions.SuppressThrowing);
-
-    private async Task<CaptionDialogSetting> SettingAsync()
-    {
-        try
-        {
-            return (await Settings.LoadAsync()).Settings.CaptionDialog;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
-        {
-            return CaptionDialogSetting.Default;
-        }
-    }
 
     // One box's "Write": as the dialog was left, with the trigger word the version's captions show.
     private async Task WriteOneAsync(DatasetPictureItem item)
@@ -583,14 +617,12 @@ else
     private async Task WriteOneNowAsync(DatasetPictureItem item)
     {
         _beside = null;
-        var setting = await SettingAsync();
-        await WriteCaptionsAsync(new CaptionChoice([item], WishOf(setting, CaptionChoice.TriggerOf(_items ?? []))));
+        var setting = await CaptionChoice.SettingAsync(Settings);
+        await WriteCaptionsAsync(new CaptionChoice([item], CaptionChoice.WishOf(setting, CaptionChoice.TriggerOf(_items ?? []))));
     }
 
     // The engine and a training both want the graphics card (#151).
     private (string Runs, DatasetPictureItem Item)? _beside;
-
-    private static CaptionWish WishOf(CaptionDialogSetting setting, string trigger) => new(setting.Instruction, trigger, setting.MostWords, setting.LeaveOut);
 
     private async Task WriteCaptionsAsync(CaptionChoice choice)
     {
@@ -628,7 +660,11 @@ else
 
         // What the run before wrote last must be taken over before it is forgotten.
         TakeRun();
-        if (Writer.Start(new CaptionOrder(Dataset.Name, Version, targets, choice.Wish))) return;
+        if (Writer.Start(new CaptionOrder(Dataset.Name, Version, targets, choice.Wish)))
+        {
+            _checkAfter = choice.ThenCheck ? Writer.Current?.Id : null;
+            return;
+        }
 
         Writer.DoneTrying();
         Say(targets.Length == 0 ? "Nothing was written: your own text is not saved yet, or the picture is gone." : "Studio is writing captions already.");
@@ -795,7 +831,7 @@ else
     }
 
     // As the dialog of "Write captions…" was left, with the word the user named, or else the one the captions show.
-    private async Task<CaptionWish> WishAsync() => WishOf(await SettingAsync(), _check.Settings.Trigger ?? CaptionChoice.TriggerOf(_items ?? []));
+    private async Task<CaptionWish> WishAsync() => CaptionChoice.WishOf(await CaptionChoice.SettingAsync(Settings), _check.Settings.Trigger ?? CaptionChoice.TriggerOf(_items ?? []));
 
     // ---------- adding, replacing, exporting ----------
 

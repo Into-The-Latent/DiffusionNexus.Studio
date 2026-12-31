@@ -2,6 +2,7 @@
 @inject DatasetEditor Editor
 
 <Dialog @ref="_dialog" Title="New dataset" ConfirmLabel="Create" ConfirmDisabled="@(Reason is not null)" OnConfirm="CreateAsync" OnCancel="OnCancel">
+    @Before
     <label class="dlg-field">Name
         <input type="text" maxlength="120" value="@_name" @oninput="OnName" @onkeydown="OnNameKeyAsync" />
     </label>
@@ -25,7 +26,8 @@
             </select>
         </label>
     </div>
-    <label class="dlg-check"><input type="checkbox" checked="@IsNsfw" disabled="@MustBeNsfw" @onchange="e => _nsfw = e.Value is true" /> Contains NSFW content</label>
+    <label class="dlg-check"><input type="checkbox" data-opt="nsfw" checked="@IsNsfw" disabled="@MustBeNsfw" @onchange="e => _nsfw = e.Value is true" /> Contains NSFW content</label>
+    @ChildContent
 </Dialog>
 
 @code {
@@ -43,6 +45,15 @@
     /// <summary>What goes into it is NSFW (#80): the tick is set and cannot be taken away.</summary>
     [Parameter] public bool MustBeNsfw { get; set; }
 
+    /// <summary>The name that stands there when it opens (#157).</summary>
+    [Parameter] public string ProposedName { get; set; } = "";
+
+    /// <summary>What stands above the name.</summary>
+    [Parameter] public RenderFragment? Before { get; set; }
+
+    /// <summary>What stands below everything else.</summary>
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+
     private Dialog? _dialog;
     private string _name = "";
     private bool _touched;
@@ -54,6 +65,8 @@
     private bool IsNsfw => MustBeNsfw || _nsfw;
 
     private string? Reason => DatasetNames.WhyNot(_name.Trim(), Taken);
+
+    protected override void OnInitialized() => _name = ProposedName;
 
     private void OnName(ChangeEventArgs e)
     {
