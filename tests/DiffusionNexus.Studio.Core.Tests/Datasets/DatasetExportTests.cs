@@ -23,6 +23,7 @@ public sealed class DatasetExportTests : IDisposable
         _folder.Write(@"set\V2\b.png", "b");
         _folder.Write(@"set\V2\b.txt", "");
         _folder.Write(@"set\V2\.ratings.json", """{ "version": 1, "ratings": {} }""");
+        _folder.Write(@"set\V2\.studio-check.json", "{}");
         var reader = new DatasetReader();
         _items = reader.ReadContent(reader.Read(_folder.Root, "set")!.Versions.Single()).Items;
     }

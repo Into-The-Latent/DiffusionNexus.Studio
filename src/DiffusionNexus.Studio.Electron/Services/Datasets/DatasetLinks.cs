@@ -7,7 +7,7 @@ public static class DatasetLinks
 {
     public static string Page(string name) => "datasets/" + Uri.EscapeDataString(name);
 
-    /// <param name="step">images, captions or train.</param>
+    /// <param name="step">images, captions, check or train.</param>
     public static string Page(string name, int version, string step) =>
         string.Create(CultureInfo.InvariantCulture, $"{Page(name)}?v={version}&step={step}");
 }

@@ -60,7 +60,7 @@ public static partial class CaptionText
         var count = 0;
         foreach (var caption in captions.Where(c => !string.IsNullOrWhiteSpace(c)))
         {
-            var first = FirstWord().Match(caption).Groups[1].Value;
+            var first = FirstWordOf(caption);
             if (first.Length == 0 || (word is not null && first != word)) return "";
             word = first;
             count++;
@@ -68,6 +68,9 @@ public static partial class CaptionText
 
         return count > 1 ? word! : "";
     }
+
+    /// <summary>The word a caption begins with, when a comma follows; else empty.</summary>
+    private static string FirstWordOf(string caption) => FirstWord().Match(caption).Groups[1].Value;
 
     public static int Words(string text)
     {

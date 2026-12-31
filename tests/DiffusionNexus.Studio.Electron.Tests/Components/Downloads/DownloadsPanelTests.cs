@@ -842,7 +842,7 @@ public sealed class DownloadsPanelTests : BunitContext
         var row = OpenPanel().Find(".job");
 
         row.TextContent.Should().Contain("Picture tagger");
-        row.QuerySelector(".m")!.TextContent.Should().Be("model · from Gallery");
+        row.QuerySelector(".m")!.TextContent.Should().Be("model · from Studio", "the Gallery and the check of a dataset both use it");
     }
 
     // #53: "· checked" is the hash Studio compared with the file, not the one Civitai named.

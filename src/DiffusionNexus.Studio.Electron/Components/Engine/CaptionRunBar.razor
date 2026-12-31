@@ -37,6 +37,10 @@
             <span class="kept">@(kept == 1 ? "1 left as it is" : $"{LibraryText.Number(kept)} left as they are")</span>
         }
         <span class="push"></span>
+        @if (NextLink is not null && CaptionWords.CanTakeBack(Run))
+        {
+            <a class="eng-btn" href="@NextLink" title="Look at the pictures and captions before a training">Check them</a>
+        }
         @if (CaptionWords.CanTakeBack(Run))
         {
             <button type="button" class="eng-btn" @onclick="OnTakeBack">@(CaptionWords.Count(Run, CaptionStep.Written) == 1 ? "Take it back" : "Take them all back")</button>
@@ -56,6 +60,9 @@
     [Parameter] public EventCallback OnTakeBack { get; set; }
 
     [Parameter] public EventCallback OnClose { get; set; }
+
+    /// <summary>The check of the version (#139): the step after the captions.</summary>
+    [Parameter] public string? NextLink { get; set; }
 
     private RedrawLimit? _redraw;
 

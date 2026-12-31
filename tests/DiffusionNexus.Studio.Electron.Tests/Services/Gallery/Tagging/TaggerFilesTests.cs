@@ -5,6 +5,7 @@ using DiffusionNexus.Studio.Electron.Services.Gallery.Tagging;
 using DiffusionNexus.Studio.Electron.Tests.Support;
 using DiffusionNexus.Studio.Tests.Support;
 using FluentAssertions;
+using Microsoft.Extensions.Logging;
 using Xunit;
 
 namespace DiffusionNexus.Studio.Electron.Tests.Services.Gallery.Tagging;
@@ -77,8 +78,8 @@ public sealed class TaggerFilesTests : IDisposable
 
         var asked = _downloads.Added.Single();
         asked.Select(r => (r.Title, r.Detail, r.AskedBy, r.Kind, r.Auth, r.TargetDirectory)).Should().Equal(
-            ("Picture tagger", "model", "Gallery", DownloadKind.StudioTool, DownloadAuth.None, Folder),
-            ("Picture tagger", "tag list", "Gallery", DownloadKind.StudioTool, DownloadAuth.None, Folder));
+            ("Picture tagger", "model", "Studio", DownloadKind.StudioTool, DownloadAuth.None, Folder),
+            ("Picture tagger", "tag list", "Studio", DownloadKind.StudioTool, DownloadAuth.None, Folder));
         asked.Select(r => (r.Sha256, r.SizeBytes)).Should().Equal((_model.Sha256, 9), (_words.Sha256, 5));
 
         Set(_model, j => j with { State = DownloadState.Running, BytesDone = 4 });
@@ -200,6 +201,61 @@ public sealed class TaggerFilesTests : IDisposable
         await ((Func<Task>)(() => get.WaitAsync(PatientWaits.Guard))).Should().ThrowAsync<OperationCanceledException>();
         _downloads.Calls.Where(c => c.Call == "Pause").Should().BeEquivalentTo(_downloads.Current.Jobs.Select(j => ("Pause", j.Id))).And.HaveCount(2);
         _log.Line("Fetching the tagger: stopped after *");
+    }
+
+    // The Gallery and a dataset's check want them at the same time (#141).
+    [Fact]
+    public async Task OneOfTwoWhoGivesUp_PausesNothing_AndTheLastOneDoes()
+    {
+        _downloads.Answer = asked => [.. asked.Select(r => _downloads.Current.Jobs.FirstOrDefault(j => j.Request.Key == r.Key) ?? FakeDownloads.Job(r, DownloadState.Running))];
+        _downloads.Current = _downloads.Current with { Jobs = [FakeDownloads.Job(_model.Request(Folder), DownloadState.Running), FakeDownloads.Job(_words.Request(Folder), DownloadState.Running)] };
+        using CancellationTokenSource first = new(), second = new();
+        var (began, alsoBegan) = (0, 0);
+        var one = _files.GetAsync((_, _) => began++, first.Token);
+        var other = _files.GetAsync((_, _) => alsoBegan++, second.Token);
+        await Wait.Until(() => began > 0 && alsoBegan > 0, "both to wait");
+
+        await first.CancelAsync();
+        await ((Func<Task>)(() => one.WaitAsync(PatientWaits.Guard))).Should().ThrowAsync<OperationCanceledException>();
+        _downloads.Calls.Should().NotContain(c => c.Call == "Pause");
+
+        await second.CancelAsync();
+        await ((Func<Task>)(() => other.WaitAsync(PatientWaits.Guard))).Should().ThrowAsync<OperationCanceledException>();
+        _downloads.Calls.Count(c => c.Call == "Pause").Should().Be(2);
+    }
+
+    /// <summary>Holds each one that is about to say that it stopped until both are there.</summary>
+    private sealed class BothAtOnce : ILogger<TaggerFiles>
+    {
+        private readonly Barrier _both = new(2);
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            if (formatter(state, exception).Contains("stopped after")) _both.SignalAndWait(PatientWaits.Guard);
+        }
+    }
+
+    // The small file fails: both learn it in the same moment, and the large one would go on for nobody.
+    [Fact]
+    public async Task TwoWhoGiveUpInTheSameMoment_PauseTheRest()
+    {
+        var files = new TaggerFiles(_downloads, Folder, _model, _words, new BothAtOnce());
+        var (model, words) = (FakeDownloads.Job(_model.Request(Folder), DownloadState.Running), FakeDownloads.Job(_words.Request(Folder), DownloadState.Running));
+        _downloads.Answer = asked => [.. asked.Select(r => r.Key == _model.Key ? model : words)];
+        _downloads.Current = _downloads.Current with { Jobs = [model, words] };
+        var (began, alsoBegan) = (0, 0);
+        var one = files.GetAsync((_, _) => began++, CancellationToken.None);
+        var other = files.GetAsync((_, _) => alsoBegan++, CancellationToken.None);
+        await Wait.Until(() => began > 0 && alsoBegan > 0, "both to wait");
+
+        Set(_words, j => j with { State = DownloadState.Failed });
+
+        foreach (var get in new[] { one, other }) await ((Func<Task>)(() => get.WaitAsync(PatientWaits.Guard))).Should().ThrowAsync<TaggerNotThereException>();
+        _downloads.Calls.Should().Contain(("Pause", model.Id));
     }
 
     // Review round 3: whatever goes wrong while it waits, nobody waits for the downloads any more. And why it went wrong is what is told,

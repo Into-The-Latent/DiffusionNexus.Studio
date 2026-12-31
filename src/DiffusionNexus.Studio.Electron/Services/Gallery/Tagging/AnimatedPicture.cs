@@ -39,6 +39,12 @@ internal static class AnimatedPicture
     public static PictureKind Of(string path)
     {
         using var stream = DatasetPreviews.Open(path);
+        return Of(stream);
+    }
+
+    /// <summary><see cref="Of(string)"/> for a file that is open, or in memory, at its beginning.</summary>
+    public static PictureKind Of(Stream stream)
+    {
         Span<byte> head = stackalloc byte[8];
         var start = head[..stream.ReadAtLeast(head, head.Length, throwOnEndOfStream: false)];
         if (start.StartsWith(JpegStart) || start.StartsWith("BM"u8)) return PictureKind.Still;
