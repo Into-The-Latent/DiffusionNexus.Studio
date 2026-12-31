@@ -2,32 +2,17 @@
 @inject DatasetEditor Editor
 
 <Dialog @ref="_dialog" Title="New dataset" Summary="@(_name.Trim().Length == 0 ? "It needs a name." : null)" ConfirmLabel="Create" ConfirmDisabled="@(Reason is not null || IsBlocked)" OnConfirm="CreateAsync" OnCancel="OnCancel">
-    @Before
-    <label class="dlg-field">Name
-        <input type="text" maxlength="120" value="@_name" data-select="@(ProposedName.Length > 0)" @oninput="OnName" @onkeydown="OnNameKeyAsync" />
-    </label>
-    <p class="dlg-error" role="alert">@(_error ?? (_touched || _name.Length > 0 ? Reason : null))</p>
-    <div class="dlg-cols">
-        <label class="dlg-field">Category
-            <select class="nd-category" @onchange="OnCategory">
-                <option value="">None</option>
-                @for (var i = 0; i < Categories.Count; i++)
-                {
-                    <option value="@i">@Categories[i]</option>
-                }
-            </select>
-        </label>
-        <label class="dlg-field">Type
-            <select class="nd-type" value="@Type" @onchange="OnType">
-                @foreach (var type in Enum.GetValues<DatasetType>())
-                {
-                    <option value="@type">@type</option>
-                }
-            </select>
-        </label>
-    </div>
-    <label class="dlg-check"><input type="checkbox" data-opt="nsfw" checked="@IsNsfw" disabled="@MustBeNsfw" @onchange="e => _nsfw = e.Value is true" /> Contains NSFW content</label>
-    @ChildContent
+    @if (Beside is null)
+    {
+        @Form
+    }
+    else
+    {
+        <div class="nd-cols">
+            <div class="nd-form">@Form</div>
+            @Beside(IsNsfw)
+        </div>
+    }
 </Dialog>
 
 @code {
@@ -63,6 +48,9 @@
     /// <summary>What stands below everything else.</summary>
     [Parameter] public RenderFragment? ChildContent { get; set; }
 
+    /// <summary>What stands beside all that, and whether the dataset is going to be marked NSFW. The window has a fixed size then.</summary>
+    [Parameter] public RenderFragment<bool>? Beside { get; set; }
+
     private Dialog? _dialog;
     private string _name = "";
     private bool _touched;
@@ -70,6 +58,35 @@
     private DatasetType? _type;
     private bool _nsfw;
     private string? _error;
+
+    private RenderFragment Form => @<text>
+    @Before
+    <label class="dlg-field" title="The dataset's name, and the name of its folder.">Name
+        <input type="text" maxlength="120" value="@_name" data-select="@(ProposedName.Length > 0)" @oninput="OnName" @onkeydown="OnNameKeyAsync" />
+    </label>
+    <p class="dlg-error" role="alert">@(_error ?? (_touched || _name.Length > 0 ? Reason : null))</p>
+    <div class="dlg-cols">
+        <label class="dlg-field" title="Datasets are grouped by it. Character, Style and Concept also say what the captions are for.">Category
+            <select class="nd-category" @onchange="OnCategory">
+                <option value="">None</option>
+                @for (var i = 0; i < Categories.Count; i++)
+                {
+                    <option value="@i">@Categories[i]</option>
+                }
+            </select>
+        </label>
+        <label class="dlg-field" title="What the dataset holds: pictures or videos.">Type
+            <select class="nd-type" value="@Type" @onchange="OnType">
+                @foreach (var type in Enum.GetValues<DatasetType>())
+                {
+                    <option value="@type">@type</option>
+                }
+            </select>
+        </label>
+    </div>
+    <label class="dlg-check" title="SFW mode hides a dataset that is marked like that."><input type="checkbox" data-opt="nsfw" checked="@IsNsfw" disabled="@MustBeNsfw" @onchange="e => _nsfw = e.Value is true" /> Contains NSFW content</label>
+    @ChildContent
+    </text>;
 
     private bool IsNsfw => MustBeNsfw || _nsfw;
 

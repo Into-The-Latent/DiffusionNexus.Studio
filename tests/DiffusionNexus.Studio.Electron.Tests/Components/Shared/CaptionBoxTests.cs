@@ -43,7 +43,7 @@ public class CaptionBoxTests : BunitContext
 
     [Theory]
     [InlineData("", "Write")]
-    [InlineData("a robot", "Write again")]
+    [InlineData("a robot", "Recaption")]
     public void Write_IsThere_OnlyWhereSomebodyCanWrite(string text, string label)
     {
         RenderBox(new Captioned(text)).FindAll(".cap-write").Should().BeEmpty();

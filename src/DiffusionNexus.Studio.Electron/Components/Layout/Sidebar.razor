@@ -1,7 +1,9 @@
 @implements IDisposable
+@using Microsoft.AspNetCore.Components.Routing
 @using DiffusionNexus.Studio.Electron.Services
 @using DiffusionNexus.Studio.Electron.Updates
 @inject UpdaterLog Log
+@inject NavigationManager Navigation
 
 <nav class="pane @(Collapsed ? "collapsed" : null)">
     @foreach (var group in new[] { NavGroup.Train, NavGroup.Models, NavGroup.Images, NavGroup.Create })
@@ -39,9 +41,41 @@
     /// <summary>Icons only; each entry keeps its name as a tooltip.</summary>
     [Parameter] public bool Collapsed { get; set; }
 
-    protected override void OnInitialized() => Log.Changed += OnLogChanged;
+    // The page of the Datasets module that was open last in this window. From another page "Datasets" leads back there (#164): somebody looks at the
+    // engine while captions are written, and goes on where they were.
+    private string _lastOfDatasets = DatasetsHome;
+    private bool _isInDatasets;
 
-    public void Dispose() => Log.Changed -= OnLogChanged;
+    private const string DatasetsHome = "datasets";
+
+    protected override void OnInitialized()
+    {
+        Log.Changed += OnLogChanged;
+        Navigation.LocationChanged += OnLocationChanged;
+        Remember(Navigation.Uri);
+    }
+
+    public void Dispose()
+    {
+        Log.Changed -= OnLogChanged;
+        Navigation.LocationChanged -= OnLocationChanged;
+    }
+
+    private void OnLocationChanged(object? sender, LocationChangedEventArgs e) => _ = InvokeAsync(() =>
+    {
+        Remember(e.Location);
+        StateHasChanged();
+    });
+
+    private void Remember(string address)
+    {
+        var path = Navigation.ToBaseRelativePath(address);
+        _isInDatasets = path == DatasetsHome || path.StartsWith(DatasetsHome + "/", StringComparison.Ordinal) || path.StartsWith(DatasetsHome + "?", StringComparison.Ordinal);
+        if (_isInDatasets) _lastOfDatasets = path;
+    }
+
+    // Inside the module it leads to the list, as ever.
+    private string HrefOf(NavItem item) => item.Href == DatasetsHome && !_isInDatasets ? _lastOfDatasets : item.Href;
 
     // UpdaterLog is raised from Electron's updater events, off the render thread.
     private void OnLogChanged() => _ = InvokeAsync(StateHasChanged);
@@ -53,7 +87,7 @@
                   <span class="lbl">@item.Title</span>
                   <span class="tag">planned</span>
               </div>
-            : @<NavLink class="mod" href="@item.Href" ActiveClass="on" title="@item.Title" Match="NavLinkMatch.Prefix">
+            : @<NavLink class="mod" href="@HrefOf(item)" ActiveClass="on" title="@item.Title" Match="NavLinkMatch.Prefix">
                   <NavIcon Svg="@item.IconSvg" />
                   <span class="lbl">@item.Title</span>
                   @if (item.Href == "updates" && Log.UpdateAvailable)

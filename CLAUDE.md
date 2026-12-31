@@ -115,6 +115,7 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
     `DatasetThumb`, `CivitaiCard`, and the download dialog's `ModelHead`, #63), which shows "No preview" when it fails to load. A Blazor handler would
     cost one event handler per tile and a round trip per failed picture. No other inline script. A video has the Blazor handler
     all the same (#93): it is how the page hears that the preview has to be made.
+- **"Datasets" in the sidebar leads back** to the dataset, version and step that were open last in this window, when it is clicked on another page (#164); from inside the module it leads to the list. `Sidebar` keeps the address, nothing is saved.
 - **The sidebar's collapsed state** is in the settings file. The store saves one field at a time
   (`SaveChannelAsync`, `SaveSidebarCollapsedAsync`), each writing only its own key under one lock, so
   the channel and the sidebar state never overwrite each other, not even a channel value this build
@@ -660,7 +661,10 @@ same format**: both apps work on them side by side. There is no database and no 
 - **Pictures dropped on the Datasets page** (#157, plan `docs/superpowers/plans/2026-12-31-drop-to-dataset.md`): `FilledDatasetDialog` makes a dataset of them with `NewDatasetDialog` and `AddPicturesDialog`.
   - **It looks before anything is made** (`DatasetImport.PlanAsync` without a version) and says what is there and what is left out. Without a picture or a video nothing can be created. The very same plan is then added, so the import's dialog covers the page from "Create" on.
   - What comes out of the folder of a version that is marked NSFW is NSFW (`NsfwFolders`), and the tick cannot be taken away.
-  - Everything that decides how the captions are written is asked or said in the dialog (#161): nobody sees the caption dialog here. What was chosen is kept as that dialog's, so "Write again" does the same.
+  - Everything that decides how the captions are written is asked or said in the dialog (#161): nobody sees the caption dialog here. What was chosen is kept as that dialog's, so "Recaption" does the same.
+  - **It and "Write captions…" have one size whatever is in them** (#164, plan `docs/superpowers/plans/2026-12-31-drop-window.md`): they stand in the middle, so a window that grows moves everything under the
+    mouse. What grows scrolls inside. Every field and choice there has a `title` that says what it is; a new one needs it too (`EveryChoice_SaysWhatItIs`).
+  - Beside the settings stand the pictures (`DroppedPictures`), whole. In SFW mode they are shown as the dataset will show them: not at all when it is going to be marked NSFW. They are not drawn again when a key is pressed.
   - What the user ticked there (captions for the pictures without one, then the check) goes to the new version's page in `NewSetErrand`, **never in the address: a reload would write the captions again.** `VersionView.RunErrandAsync` takes it once and uses its own ways, so a full card asks as ever.
   - The check begins only when that very run of captions ended by itself (`_checkAfter`), or at once when no picture needs one, and never asks for the tagger's download: nobody would see the question.
   - A version that SFW mode hides keeps its errand until it is shown. A page that is left while the files arrive stops them, and the set says so when it is opened.

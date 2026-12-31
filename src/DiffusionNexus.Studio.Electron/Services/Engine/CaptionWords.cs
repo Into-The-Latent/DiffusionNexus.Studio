@@ -9,6 +9,11 @@ namespace DiffusionNexus.Studio.Electron.Services.Engine;
 /// <summary>What the pages say about a run that writes captions (#117).</summary>
 internal static class CaptionWords
 {
+    /// <summary>What the two fields are, wherever somebody says how captions are to be written.</summary>
+    public const string TriggerTip = "A made-up word that stands for what the LoRA learns. Studio puts it before every caption; in a prompt it calls the LoRA up.";
+
+    public const string MostTip = "How long a caption may be. The caption model is asked to keep to it and may go a little over. Empty: no limit.";
+
     /// <summary>"Writing 3 of 14 · about 44 s left".</summary>
     /// <param name="isStarting">The engine was off and is not ready yet.</param>
     public static string Progress(CaptionRun run, bool isStarting)

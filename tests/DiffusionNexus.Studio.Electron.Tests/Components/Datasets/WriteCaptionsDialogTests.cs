@@ -132,7 +132,7 @@ public class WriteCaptionsDialogTests : DatasetPagesContext
         var cut = Open(Items(("a.png", "a robot")));
 
         Go(cut).HasAttribute("disabled").Should().BeTrue();
-        cut.Find(".dlg-sum").TextContent.Should().Be("Every picture has a caption");
+        cut.Find(".dlg-sum").TextContent.Should().StartWith("Every picture has a caption.");
         cut.FindAll(".dlg-check input")[1].HasAttribute("disabled").Should().BeTrue("none is selected");
     }
 
@@ -231,6 +231,51 @@ public class WriteCaptionsDialogTests : DatasetPagesContext
         Do(cut, () => cut.Find(".cw-style").Change("made"));
         cut.Find(".cw-most").GetAttribute("value").Should().Be("200");
         Instruction(cut).Should().Be(CaptionAsk.Default.Instruction);
+    }
+
+    // The button is off then, and nobody could see why (#164).
+    [Fact]
+    public void WhenThereIsNothingToWrite_TheDialogWarnsAndSaysWhatToDo()
+    {
+        var cut = Open(Items(("a.png", "a cat")));
+        cut.Find(".dlg-go").HasAttribute("disabled").Should().BeTrue();
+        cut.Find(".dlg-sum.warn").TextContent.Should().Be("Every picture has a caption. To write new ones, choose “All pictures” at the top.");
+
+        Do(cut, () => cut.FindAll(".dlg-check input[type=radio]")[2].Change(true));
+
+        cut.FindAll(".dlg-sum.warn").Should().BeEmpty();
+        cut.Find(".dlg-go").HasAttribute("disabled").Should().BeFalse();
+    }
+
+    [Fact]
+    public void WithoutAnInstruction_TheDialogWarnsToo()
+    {
+        var cut = Open(Items(("a.png", null)));
+
+        Do(cut, () => cut.Find(".cw-instruction").Input(" "));
+
+        cut.Find(".dlg-sum.warn").TextContent.Should().Be("The engine is told nothing: write an instruction, or choose one.");
+    }
+
+    // The box holds what can be changed; the rest of the prompt stands below it (#164).
+    [Fact]
+    public void WhatStudioAddsToTheInstruction_IsSaid()
+    {
+        var cut = Open(Items(("a.png", null)));
+        cut.Find(".cw-added").TextContent.Should().Be("Studio adds: “Use at most 200 words.”");
+
+        Do(cut, () => cut.Find(".cw-most").Change(""));
+
+        cut.FindAll(".cw-added").Should().BeEmpty();
+    }
+
+    [Fact]
+    public void EveryChoice_SaysWhatItIs()
+    {
+        var cut = Open(Items(("a.png", null)));
+        Do(cut, () => cut.Find(".ca-subject").Change("Character"));
+
+        cut.FindAll(".dlg-field, .dlg-check, .ca-trait").Should().HaveCountGreaterThan(18).And.OnlyContain(l => !string.IsNullOrWhiteSpace(l.GetAttribute("title")));
     }
 
     // Review round 1: a number nobody has typed went from one text to the next.

@@ -12,7 +12,7 @@
         <button type="button" class="cap-redo" title="Redo" disabled="@(IsLocked || !Item.Caption.CanRedo)" @onclick="RedoAsync">↷ Redo</button>
         @if (OnWrite.HasDelegate)
         {
-            <button type="button" class="cap-write" title="The engine writes this one caption, as &quot;Write captions…&quot; was left" @onclick="OnWrite">@WriteLabel</button>
+            <button type="button" class="cap-write" title="The engine looks at this picture and writes its caption, with the settings &quot;Write captions…&quot; was used with last. It takes the place of the one that is there, and Undo brings that back." @onclick="OnWrite">@WriteLabel</button>
         }
         @if (Item.CaptionNote is { } note)
         {
@@ -54,7 +54,7 @@
     private bool IsLocked => Item.CaptionMark is { Kind: CaptionMarkKind.Writing };
 
     private string WriteLabel =>
-        Item.CaptionMark is { Kind: CaptionMarkKind.Failed } ? "Try again" : Item.Caption.Text.Length > 0 ? "Write again" : "Write";
+        Item.CaptionMark is { Kind: CaptionMarkKind.Failed } ? "Try again" : Item.Caption.Text.Length > 0 ? "Recaption" : "Write";
 
     private static string MarkClass(CaptionMarkKind kind) => kind switch
     {

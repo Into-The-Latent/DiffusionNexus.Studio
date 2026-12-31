@@ -66,6 +66,29 @@ public class ShellTests : BunitContext
     private IRenderedComponent<MainLayout> RenderLayout() =>
         Render<MainLayout>(p => p.Add(l => l.Body, (RenderFragment)(_ => { })));
 
+    // Somebody looks at the engine while captions are written, and wants to go on where they were (#164).
+    [Fact]
+    public void Sidebar_Datasets_LeadsBackToTheSetThatWasOpen()
+    {
+        var navigation = Services.GetRequiredService<NavigationManager>();
+        navigation.NavigateTo("datasets/My%20robot?v=2&step=captions");
+        var cut = Render<Sidebar>();
+        string Href() => cut.FindAll("a.mod").Single(a => a.GetAttribute("title")!.StartsWith("Datasets")).GetAttribute("href")!;
+        Href().Should().Be("datasets", "from inside a dataset it leads to the list");
+
+        navigation.NavigateTo("engine");
+        Href().Should().Be("datasets/My%20robot?v=2&step=captions");
+        cut.FindAll("a.mod.on").Should().ContainSingle().Which.GetAttribute("href").Should().Be("engine");
+
+        navigation.NavigateTo("datasets/My%20robot?v=2&step=captions");
+        Href().Should().Be("datasets");
+        cut.FindAll("a.mod.on").Should().ContainSingle().Which.GetAttribute("href").Should().Be("datasets");
+
+        navigation.NavigateTo("datasets");
+        navigation.NavigateTo("settings");
+        Href().Should().Be("datasets", "the list was open last");
+    }
+
     [Fact]
     public void Sidebar_ShowsTheGroups_InOrder()
     {
