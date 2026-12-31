@@ -1,0 +1,33 @@
+using System.Text.Json.Nodes;
+
+namespace DiffusionNexus.Studio.Core.Training;
+
+/// <summary>What AI-Toolkit says of a job.</summary>
+public enum ToolkitStatus
+{
+    /// <summary>A word this Studio does not know.</summary>
+    Unknown,
+
+    /// <summary>Also one that was never started.</summary>
+    Stopped,
+    Queued,
+    Running,
+    Stopping,
+    Completed,
+    Error
+}
+
+/// <summary>A job of AI-Toolkit (#147).</summary>
+/// <param name="Card">The graphics card it runs on ("0"), which is also the name of its queue.</param>
+/// <param name="Info">What AI-Toolkit writes about it: "Training", or an error's text.</param>
+/// <param name="Speed">"1.23 s/it"; empty before the first steps.</param>
+/// <param name="Config">Its settings; null: they cannot be read.</param>
+public sealed record ToolkitJob(string Id, string Name, string Card, ToolkitStatus Status, int Step, string Info, string Speed, DateTimeOffset? Created, JsonObject? Config)
+{
+    /// <summary>It holds the card, or is about to give it back.</summary>
+    public bool IsOnCard => Status is ToolkitStatus.Running or ToolkitStatus.Stopping;
+}
+
+/// <summary>Where AI-Toolkit keeps things today. The user may have moved both.</summary>
+/// <param name="Output">A folder for each job, with what it saved.</param>
+public sealed record ToolkitFolders(string Output, string Datasets);
