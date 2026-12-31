@@ -177,3 +177,19 @@ Built with the recommended answers to the questions below, as far as they can be
 1. **Is the template the right way?** It needs one job per kind of model that was made in AI-Toolkit once. Recommended: yes.
 2. **May Studio start AI-Toolkit when it is not running?** Its start script also asks Git for updates, and opens a window. Recommended: yes, on a click, and Studio never stops it.
 3. **Which finished file goes into the library:** always asked, or the last one by itself? Recommended: ask, with the last one chosen.
+
+## As built: the trainings beside each other (issue 159)
+
+"Compare" stands beside "Trainings" as soon as a version has two of them. It shows a column for each training: how far it got when that was not to its end, how many pictures it learned from when the numbers differ, the settings that differ, and below them its newest test picture for each prompt with the step below it. Everything is read from the trainings' own folders, so it also works while AI-Toolkit is off and for jobs that were deleted there.
+
+Known and left as it is:
+
+- The newest pictures of two trainings may be of different steps. The step stands below each.
+- What one test picture was made with besides its prompt (its own size or seed) is not compared.
+- Trainings of two versions cannot be compared.
+- Of the pictures and captions each training learned from only the number of pictures is compared, as long as AI-Toolkit's copy of them is there. When the settings are the same, a sentence says that the set may not be. One whose settings nobody knows is named there.
+- The settings are those of a training's last start: AI-Toolkit writes them anew when it goes on, so one that went on with another learning rate shows only the new one.
+- The prompts are those of the last start too. When they were changed there, an older picture stands beside a prompt it was not made from, and with the test pictures switched off the old ones are only called "Prompt 1", "Prompt 2".
+- "Not given" means that AI-Toolkit takes its own value, which may be the one another training names. For a LoKr of full rank the rank means nothing.
+- A stopped training is said to have got as far as its last saved file while AI-Toolkit does not answer, which may be a little less than it did.
+- In SFW mode the negative prompt and the caption for pictures without one are only "Text 1" and "Text 2": they may come from the job of an NSFW set.

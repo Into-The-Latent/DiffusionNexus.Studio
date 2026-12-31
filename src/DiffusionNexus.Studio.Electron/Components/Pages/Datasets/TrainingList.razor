@@ -17,7 +17,17 @@
 @if (_all.Count > 0)
 {
     <section class="tr-list">
-        <h2>Trainings</h2>
+        <div class="tr-head">
+            <h2>Trainings</h2>
+            @if (_all.Count > 1)
+            {
+                <button type="button" class="tr-compare" aria-expanded="@(_isComparing ? "true" : "false")" @onclick="() => _isComparing = !_isComparing">Compare</button>
+            }
+        </div>
+        @if (_isComparing && _all.Count > 1)
+        {
+            <CompareTrainings Trainings="_all" Jobs="_known" />
+        }
         @foreach (var training in _all)
         {
             var isKnown = _known.TryGetValue(training.Id, out var job);
@@ -100,6 +110,7 @@
 
     // Whose test pictures are open.
     private string? _shown;
+    private bool _isComparing;
     private bool _looking;
     private bool _lookAgain;
     private bool _lookAtAll;
@@ -120,7 +131,7 @@
     {
         if (_read == (Folder, Started)) return;
 
-        if (_read?.Folder != Folder) (_all, _known, _stopping, _adding, _shown, _lookProblem, _problem) = ([], [], null, null, null, null, null);
+        if (_read?.Folder != Folder) (_all, _known, _stopping, _adding, _shown, _isComparing, _lookProblem, _problem) = ([], [], null, null, null, false, null, null);
 
         // A finished one may go on by now, and what the footer knows of it is older.
         _lookAtAll |= _read?.Folder != Folder;
@@ -145,6 +156,9 @@
 
         (_fileProblem, _isUnread) = (kept.Problem, kept.IsUnread);
         if (!kept.IsUnread) _all = [.. kept.Trainings.Reverse()];
+
+        // Else it would open by itself with the next training.
+        if (_all.Count < 2) _isComparing = false;
         return true;
     }
 
@@ -246,6 +260,7 @@
         var folder = Folder;
         var kept = await Task.Run(() => TrainingFile.Read(folder));
         if (folder == Folder && !kept.IsUnread) _all = [.. kept.Trainings.Reverse()];
+        if (_all.Count < 2) _isComparing = false;
         if (added.Problem is null) await OnSay.InvokeAsync(added.Said);
     }
 
@@ -265,6 +280,7 @@
             _reads++;
             if (folder == Folder) (_all, _problem) = ([.. left.Reverse()], null);
             if (_all.Count == 0) _lookProblem = null;
+            if (_all.Count < 2) _isComparing = false;
         }
         catch (DatasetFileException ex)
         {
