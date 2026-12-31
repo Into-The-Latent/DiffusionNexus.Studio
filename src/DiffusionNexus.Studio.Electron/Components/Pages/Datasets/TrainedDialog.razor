@@ -48,6 +48,11 @@
                         {
                             <span class="td-has">In your LoRAs</span>
                         }
+                        else if (Training.Added.Count > 0)
+                        {
+                            @* As high: the same prompt stays in one row. *@
+                            <span class="td-gap" aria-hidden="true"></span>
+                        }
                         @foreach (var picture in step.Pictures)
                         {
                             <button type="button" class="td-pic" @key="picture.Path" aria-pressed="@(picture == _picture ? "true" : "false")" aria-label="@($"A test picture of {TrainedLoras.VersionName(step.Saved.Step)}")"

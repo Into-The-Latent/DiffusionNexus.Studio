@@ -13,6 +13,7 @@ training was started.
 | Faults 1 and 2 of the export | Built (#142) |
 | Fault 4, the folder AI-Toolkit really uses, and fault 5, the trigger word | Built for "Train with AI-Toolkit…" (#147). The plain export still guesses the folder and does not hand the word over |
 | Train from Studio, its state and "Stop…", the engine stopped first | Built (#147), **never tried on a real AI-Toolkit** |
+| Bring the LoRA home | Built (#149), on made-up files only |
 | Another vision model | Built (#144), tried on a made-up engine only |
 | Second opinion | Only its trial is prepared |
 | Everything else | Open |
@@ -30,7 +31,7 @@ training was started.
 5. **Four steps by hand between the pictures and the training.** Each works on its own; nobody leads through them. The owner asked for "throw in, get out".
 6. **After the start Studio forgets the card.** It stops its engine before a training, but a run of captions that is started later would start it again. Only the dialog about a full card may catch that.
 7. **Each start copies the pictures** into AI-Toolkit's folder, and nobody takes the copies away. That is right for repeating a run, and it adds up: ten starts of a set of 200 MB are 2 GB.
-8. **The work is a stack of five open pull requests.** Each builds on the one before, so a fault in the first has to be carried through all of them.
+8. **The work is a stack of six open pull requests.** Each builds on the one before, so a fault in the first has to be carried through all of them.
 
 ## The features that are missing, by what they give
 
@@ -45,7 +46,9 @@ training was started.
 | 7 | **One drop for everything** | The sentence this began with | All its steps |
 | 8 | **Civitai** | For whoever has no strong card | Nothing. Its open questions need the owner's account |
 
-**What I would build next: 1, then 3 and 2.** With 1 the way is complete for the first time.
+| 9 | **LoRAs copied into a folder by hand** | They never show: Studio does not look into the LoRA folders, it only knows what was imported or downloaded. It is about every LoRA, not only trained ones | The hash of a file and Civitai's answer to it |
+
+**What I would build next: 1, then 3 and 2.** With 1 the way is complete for the first time. (1 is built since, 9 was found on the way.)
 
 ---
 

@@ -703,7 +703,6 @@ It copies one of his jobs there with the pictures, the name, the trigger word, t
 - **What is copied unseen can hurt** (review round 1): the job's own `name` in its process made the new training write into the old one's folder, `push_to_hub` would have put a private LoRA on Hugging Face, `dataset_path` trained the old
   pictures. `TrainingTemplate.Fill` takes out what AI-Toolkit prefers to what Studio sets, and what belongs to the old training alone. A key that is found later goes there, and what the user would not guess goes into
   `TemplateFacts` and `TrainWords.OfTemplate`. All else stays as it is, also what Studio does not know.
-
 - **One door:** `IAiToolkit` (Core, `Training/`) is the only class that asks AI-Toolkit, and only on this PC. `ITrainings` is the pages' door to it. Neither starts AI-Toolkit nor a training by itself.
 - **Never** a POST with an `id` (it would change a job of the user's) and never `/delete` (it removes the folder with the checkpoints). The answer of its settings call holds a Hugging Face token: only the two folders are read out of it, and it
   never reaches a log or an error.
@@ -712,7 +711,13 @@ It copies one of his jobs there with the pictures, the name, the trigger word, t
 - What Studio remembers is in the version's `.studio-trainings.json` (`TrainingFile` alone reads and writes it), never in the old app's `config.json`. The state is AI-Toolkit's and is not stored.
 - **"Not reachable" is never "failed":** the list keeps what was last known and says so once.
 - **SFW mode:** `TrainingJobs.OfNsfwVersions` says which of the user's jobs belong to an NSFW version. Whoever lists AI-Toolkit's jobs filters through it, and no sentence names another job. The job a training was made from (`StartedTraining.Template`) is left out in SFW mode always.
-- Tests use `FakeAiToolkit`. A real training is a hand test and needs the owner's word.
+- **Bringing it home** (#149, plan `docs/superpowers/plans/2026-12-31-lora-home.md`): "Add to my LoRAs…" on a training. `TrainingOutput` (Core) reads what was saved, `LoraCopy` (Core) makes the copy, `TrainedLoras` (Electron, one at a time in the
+  whole app) does all of it in this order: is the library open, copy, library, note. What fails before the library has it takes the copies away; what fails after it is only said.
+  - **`LoraCopy` is the only way a file gets from AI-Toolkit into a LoRA folder.** AI-Toolkit writes in place and deletes old steps while it trains: a file has to be whole by its own header, older than 10 seconds and the same after the copy. It is
+    never moved, and never replaces another file.
+  - `ILoraLibrary.AddOwnAsync` is the second way into the library, for LoRAs without a Civitai page: `DataSource.Manual`, one card for each name, a version for each step.
+  - `TrainedModels` proposes a base model only where the job leaves no doubt. A wrong one puts the file into the wrong folder.
+- Tests use `FakeAiToolkit` and `MadeLora`. A real training is a hand test and needs the owner's word.
 
 ## Gallery
 

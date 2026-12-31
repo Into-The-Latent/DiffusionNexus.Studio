@@ -4391,14 +4391,17 @@ html, body {
     cursor: pointer;
 }
 
-.td-has {
+.td-has,
+.td-gap {
     display: block;
+    height: 16px;
+    line-height: 16px;
     margin-top: 3px;
     color: #8fd8a8;
     font-size: 11px;
 }
 
-.td-pic {
+.td-step .td-pic { /* stronger than the Train step's own buttons */
     display: block;
     width: 104px;
     height: 104px;
@@ -4411,7 +4414,7 @@ html, body {
     cursor: pointer;
 }
 
-.td-pic[aria-pressed=true] {
+.td-steps .td-step .td-pic[aria-pressed=true] {
     border-color: var(--accent);
 }
 
