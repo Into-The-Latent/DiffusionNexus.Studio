@@ -830,9 +830,9 @@ public class TrainStepTests : DatasetPagesContext
         cut.InvokeAsync(() => _clock.Advance(TimeSpan.FromSeconds(5)));
 
         cut.WaitForAssertion(() => Rows(cut).Should().Equal(state), PatientWaits.Guard);
-        cut.WaitForAssertion(() => Watch.Calls.Count(c => c == "seen " + Folder).Should().Be(1), PatientWaits.Guard);
-        Watch.Set(ended);
-        cut.WaitForAssertion(() => Watch.Calls.Count(c => c == "seen " + Folder).Should().Be(2), PatientWaits.Guard);
+        Do(cut, () => Watch.Calls.Count(c => c == "seen " + Folder).Should().Be(1));
+        Do(cut, () => Watch.Set(ended));
+        Do(cut, () => Watch.Calls.Count(c => c == "seen " + Folder).Should().Be(2));
         Watch.Calls.Should().NotContain(@"seen X:\other");
     }
 

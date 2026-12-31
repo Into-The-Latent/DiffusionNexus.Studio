@@ -5192,6 +5192,28 @@ html, body {
     cursor: pointer;
 }
 
+/* The footer is one line, whatever is in it: when it gets too full, what downloads is cut short. */
+.footer > * {
+    flex: none;
+    white-space: nowrap;
+}
+
+.footer > .dlcell {
+    flex: 0 1 auto;
+    min-width: 0;
+}
+
+.footer .dlcell > * {
+    flex: none;
+}
+
+.footer .dlcell > span:not(.mini, .dl-failed) {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
 .footer .dlcell:hover {
     background: #262626;
     color: #fff;

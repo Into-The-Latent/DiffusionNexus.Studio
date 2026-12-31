@@ -194,8 +194,8 @@
                 if (look.Problem is not null) _lookAtAll |= all;
                 foreach (var (id, job) in look.Jobs) _known[id] = job;
                 _lookProblem = look.Problem is null || _known.Count == 0 ? look.Problem : $"{look.Problem} This is how it was when Studio last asked.";
-                StateHasChanged();
                 TellTheFooter();
+                StateHasChanged();
             }
         }
         catch (OperationCanceledException)
