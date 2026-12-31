@@ -18,6 +18,7 @@ internal sealed class ModelChanger(
 {
     internal const string StoppedText = "Stopped. The engine keeps the model it had.";
     internal const string NoCaptionText = "The engine could not write a test caption with this model. Nothing was changed; the Console says why.";
+    internal const string TooNewText = "The engine is too old for this kind of model. A newer Studio may bring an engine that knows it. Nothing was changed; the Console says why.";
     internal const string NotFetchedText = "The model could not be fetched. Nothing was changed; the Console says why.";
     internal const string NotWrittenText = "The model works, but Studio could not write into the engine's folder. Nothing was changed; the Console says why.";
     internal const string NotAskedText = "Studio could not find out about its own model. The Console says why.";
@@ -119,7 +120,7 @@ internal sealed class ModelChanger(
             return (note, now with
             {
                 IsOver = true,
-                Problem = full is not null ? EngineInstaller.SentenceOf(full) : problem?.Message ?? (isTried ? NotWrittenText : isTrying ? NoCaptionText : NotFetchedText)
+                Problem = IsTooNew(why) ? TooNewText : full is not null ? EngineInstaller.SentenceOf(full) : problem?.Message ?? (isTried ? NotWrittenText : isTrying ? NoCaptionText : NotFetchedText)
             });
         }
 
@@ -138,6 +139,10 @@ internal sealed class ModelChanger(
             return await model.FetchAsync(answer, (done, all) => Report(now with { BytesDone = done, BytesOfAll = all }), ct).ConfigureAwait(false);
         }
     }
+
+    // llama.cpp's own words, for a model and for the part that sees. The node pack only says that it could not be loaded.
+    private static bool IsTooNew(string why) =>
+        why.Contains("unknown model architecture", StringComparison.OrdinalIgnoreCase) || why.Contains("unknown projector type", StringComparison.OrdinalIgnoreCase);
 
     // By name, of the files Studio has put into the engine's folder. Which of them are in use is asked when it matters.
     private static IReadOnlyList<string>? FetchedBefore(string folder, EngineNote note)

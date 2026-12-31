@@ -143,7 +143,7 @@ public sealed class ChangeModelTests : IDisposable
         var (note, installed, own) = (_bench.Note, _bench.Host.Current.Installed, Own());
         _bench.Process.Comfy.Answer = (_, _) => fault switch
         {
-            Fault.NodeError => new ComfyAnswer("❌ Inference failed: unknown model architecture", null),
+            Fault.NodeError => new ComfyAnswer("❌ Inference failed: Failed to load model from file", null),
             Fault.NoWords => new ComfyAnswer("…", null),
             Fault.Broken => throw new HttpRequestException("The engine is gone."),
             Fault.Refused => throw new ComfyException("no"),
@@ -175,6 +175,20 @@ public sealed class ChangeModelTests : IDisposable
         _bench.Process.Fails = null;
         _bench.Process.Comfy.Answer = (_, _) => new ComfyAnswer("A house.", null);
         (await ChangedAsync(Own())).Problem.Should().BeNull("another try is possible");
+    }
+
+    // What llama.cpp says of a model, and of the part that sees, that came out after it.
+    [Theory]
+    [InlineData("llama_model_load: error loading model: error loading model architecture: unknown model architecture: 'qwen5'")]
+    [InlineData("clip_init: failed to load model: load_hparams: unknown projector type: qwen5vl_merger")]
+    public async Task A_model_that_is_newer_than_the_engine_is_called_that(string line)
+    {
+        await _bench.InstalledAsync();
+        _bench.Memory.Answer = new CardMemory(1L << 30, []);
+        _bench.Process.LastLines = $"something\n{line}\nsomething else";
+        _bench.Process.Comfy.Answer = (_, _) => new ComfyAnswer("❌ Inference failed: Failed to load model from file", null);
+
+        (await ChangedAsync(Own())).Problem.Should().Be("The engine is too old for this kind of model. A newer Studio may bring an engine that knows it." + Kept);
     }
 
     [Fact]
