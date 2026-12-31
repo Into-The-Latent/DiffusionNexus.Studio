@@ -31,7 +31,14 @@ internal sealed class FakeAiToolkit(ToolkitFolders folders) : IAiToolkit
     /// <summary>After each call has done its work: the answer is lost when it throws.</summary>
     public Action<string>? After { get; set; }
 
-    public Task<IReadOnlyList<ToolkitJob>> JobsAsync(CancellationToken ct = default) => Called<IReadOnlyList<ToolkitJob>>("jobs", () => [.. Jobs], ct);
+    /// <summary>It says what jobs it has when this is over.</summary>
+    public Task Until { get; set; } = Task.CompletedTask;
+
+    public async Task<IReadOnlyList<ToolkitJob>> JobsAsync(CancellationToken ct = default)
+    {
+        await Until;
+        return await Called<IReadOnlyList<ToolkitJob>>("jobs", () => [.. Jobs], ct);
+    }
 
     public Task<ToolkitJob?> JobAsync(string id, CancellationToken ct = default) => Called("job " + id, () => Jobs.Find(j => j.Id == id), ct);
 

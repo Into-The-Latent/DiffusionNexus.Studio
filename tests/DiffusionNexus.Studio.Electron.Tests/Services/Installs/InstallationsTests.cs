@@ -99,7 +99,7 @@ public sealed class InstallationsTests : IDisposable
         await Refused(there with { Folder = Path.Combine(_root, "gone") }, "This folder is not there.");
         await Refused(there with { Folder = "relative" }, "This folder is not there.");
         await Refused(there with { Folder = Folder("n"), Name = "  " }, "Give it a name.");
-        await Refused(there with { Folder = Folder("n"), Script = null }, "Choose what it is started with.");
+        (await _sut.Invoking(s => s.ChangeAsync(id, "n", InstallationKind.ComfyUi, null)).Should().ThrowAsync<InstallationException>()).WithMessage("Choose what it is started with.");
         _store.SaveError = new IOException("disk");
         await Refused(there with { Folder = Folder("n") }, "The settings could not be saved: disk");
         _sut.Current.Rows.Should().ContainSingle();
@@ -325,6 +325,52 @@ public sealed class InstallationsTests : IDisposable
         _programs.CannotEnd = true;
         await _sut.StopAsync(id);
         (Row(id).State, Row(id).Said).Should().Be((ProgramState.Starting, "It could not be ended. Try again in a moment."));
+    }
+
+    // "In a moment" is over some time.
+    [Fact]
+    public async Task ThatItCouldNotBeEnded_IsSaidForAMoment()
+    {
+        var id = await AddComfy();
+        await _sut.StartAsync(id);
+        _programs.CannotEnd = true;
+        await _sut.StopAsync(id);
+        await Later(5);
+        Row(id).Said.Should().Be("It could not be ended. Try again in a moment.");
+        await Later(6);
+        Row(id).Said.Should().BeNull();
+    }
+
+    // It listens for the network alone. Studio opens nothing but this PC's own address, and does not wait for ever.
+    [Fact]
+    public async Task OneWhosePageIsAtAnotherAddress_Runs_AndCannotBeOpened()
+    {
+        var id = await AddComfy();
+        _programs.Writes = "To see the GUI go to: http://192.168.1.5:8188\n";
+        await _sut.StartAsync(id);
+        (Row(id).State, Row(id).Address, Row(id).Said).Should().Be((ProgramState.Running, null, "Its page is not at this PC's own address. What it writes says where it is."));
+        _pages.Asked.Should().BeEmpty();
+    }
+
+    // Taken over from the old app when nobody could tell.
+    [Fact]
+    public async Task OneWithoutAScript_CannotBeStarted_AndSaysWhatToDo()
+    {
+        var id = await _sut.AddAsync(new Installation("", "Comfy", Folder("Comfy", "a.bat"), InstallationKind.ComfyUi, null));
+        (Row(id).CanStart, Row(id).WhyNoStart).Should().Be((false, "Say first what it is started with: “⋯”, then “Edit…”."));
+        await _sut.ChangeAsync(id, "Comfy", InstallationKind.ComfyUi, "a.bat");
+        Row(id).CanStart.Should().BeTrue();
+    }
+
+    // Its Python lies beside the folder.
+    [Fact]
+    public async Task ComfyUisOwnPackage_IsSeen_AlsoByItsInnerFolder()
+    {
+        Folder("P", "run_cpu.bat", @"python_embeded\x", @"ComfyUI\comfy\x");
+        var id = await _sut.AddAsync(new Installation("", "Comfy", Path.Combine(_root, "P", "ComfyUI"), InstallationKind.ComfyUi, @"..\run_cpu.bat"));
+        _programs.Elsewhere.Add(Path.Combine(_root, "P", "python_embeded"));
+        await _sut.LookAsync();
+        Row(id).State.Should().Be(ProgramState.Elsewhere);
     }
 
     [Fact]

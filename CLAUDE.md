@@ -326,7 +326,7 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
   - The footer's counts of warnings and errors are filled badges (#107; as coloured text the owner had not noticed them). CSS alone draws them,
     the sign too (`::before`, with an empty spoken text): the button's text stays "1 warning".
 - **Shared parts** (`Components/Shared/`, #36): `Dialog` (the one modal frame: every question that blocks the page uses it; one
-  that goes busy keeps the keyboard focus inside itself, `dnShell.keepDialogFocus`, so Esc and Tab go on working; Tab never leaves it, or the next key would change the page behind it: `stopsOf` in `shell.js` counts a group of radios as the
+  that goes busy keeps the keyboard focus inside itself, `dnShell.keepDialogFocus`, so Esc and Tab go on working, and one whose button goes with its own click gets the focus itself, #166; Tab never leaves it, or the next key would change the page behind it: `stopsOf` in `shell.js` counts a group of radios as the
   one stop it is for the browser, and `DialogKeysTests` runs it in Node),
   `PopMenu` (the "⋯" menu, one per page), `Toast` (what was just done; one per page, or two lie on top of each other),
   `DropArea` (files from Explorer; with `OnRightPaths` it takes them in two halves, #113), `CaptionBox` (as high as its text, by CSS alone), `WorkProgress` ("12 of 160"). A page that shows the disk looks again on
@@ -1254,15 +1254,18 @@ installs, starts, stops and removes a ComfyUI of its own; its first job is capti
     Windows knows (`BrowserFolders`), and what came of it, is left alone and does not count as the program. So never `TerminateJobObject` without asking `OwnIn` first.
   - **An AI-Toolkit "is there" when somebody listens at its port** (`ILocalPages.IsTaken`), not when it answers: one that trains may be too busy, and a second one would work on the same jobs.
   - Whether a stop asks is `TrainsAsync(id)`: only one that this very Studio has started and whose page was never there trains nothing for certain.
+  - A busy AI-Toolkit takes up to 10 s for that answer: the row says that it is asked, and a question comes only when it still runs by then.
+  - A program whose page is at another address than this PC's own counts as running, without "Open": Studio asks and opens no other address.
   - Known limit: Python's `subprocess` does not hand the job's handle on. When everything that has it is gone, a program that was left behind is not found any more.
 - **One AI-Toolkit at a time:** all use the same address. "For training" is the marked one, else the first; the training window starts that one (`ToolkitStarter`) and goes on by itself when its page answers, with the boxes as they were.
 - `InstallationFolder` (Core) says what a folder is and what starts it. **A script that ends other programs, updates or installs is never offered** (`IsNoStart`: "F-This-Noise.bat" ends every Node program of the PC). An AI-Toolkit is started without a script (`LaunchPlan`).
-  - Proposed is `FolderLook.Best` alone: a usual name, or the only script there is. Else the user chooses; a script nobody knows may do anything.
+  - Proposed is `FolderLook.Best` alone: a usual name, or the only script there is. Else the user chooses; a script nobody knows may do anything. One taken over from the old app comes without a script then, and cannot be started until the user has said it.
 - **The entries' ids are file and job names,** so one that is no GUID (or twice) is left out when the settings are read.
 - **A program's page is asked only when somebody listens at its port** (`LocalPages`): Windows tries a closed port for two seconds. A page shows what is known and looks meanwhile; it waits only when nothing is known yet.
 - `OpenLocalPageAsync` opens a page of this PC alone (`DesktopShellRules.IsLocalPage`): the address is read out of what a program wrote.
 - **What a program writes** is `logs\programs\{id}.txt`, anew at each start, and never in Studio's log. It is shown without the keys Studio knows (`LogSecrets`), and in SFW mode only after "Show it": it may name anything. The file itself has everything.
 - The old app's installations are offered once (`OldInstallations`, by the rule of `OldAppFolder`); its database is only read. "No, thanks" is for good.
+- The training window opens the file with what AI-Toolkit writes in Windows' editor, whole and in both modes: outside Studio, as "Open folder" does, because another page would take the window away.
 - Taking one off the list deletes nothing but Studio's file of what it wrote.
 - Tests use `FakeStartedPrograms` and `FakeLocalPages`; `WindowsStartedProgramsTests` starts `cmd.exe` with harmless scripts. **No test and no check starts a real AI program.**
 

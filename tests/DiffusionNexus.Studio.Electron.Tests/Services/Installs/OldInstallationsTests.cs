@@ -62,6 +62,14 @@ public sealed class OldInstallationsTests : IDisposable
             new OldInstallation(new("", "Trainer", toolkit, InstallationKind.AiToolkit, null, true)));
     }
 
+    // A script nobody knows may do anything. The user says which one it is.
+    [Fact]
+    public async Task WhenNobodyCanTellWhatStartsIt_NothingIsChosen()
+    {
+        _old.AddRange([new("None", Folder("n", "alpha.bat", "beta.bat"), InstallationKind.ComfyUi, null, false), new("Gone", Folder("g", "alpha.bat", "beta.bat"), InstallationKind.ComfyUi, "own.bat", false)]);
+        (await Sut().FindAsync()).Select(o => (o.Installation.Script, o.IsWithoutScript)).Should().Equal((null, true), (null, true));
+    }
+
     // As the old app has them: a whole path for one that was picked, a bare name for one beside ComfyUI's own folder.
     [Fact]
     public async Task ItsScript_IsFoundHoweverTheOldAppWroteIt()

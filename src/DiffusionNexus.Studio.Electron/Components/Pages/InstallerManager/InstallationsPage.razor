@@ -43,6 +43,9 @@
                 <span><b>The old DiffusionNexus knows @(_old.Count == 1 ? "1 installation" : $"{_old.Count} installations").</b> Studio can take @(_old.Count == 1 ? "it" : "them") over. Nothing changes there.@if (_old.Where(o => o.IsOtherScript).Select(o => $"{o.Installation.Name} ({o.Installation.Script})").ToList() is { Count: > 0 } others)
                     {
                         <span class="in-others"> Started with another script than there, which Studio did not find: @string.Join(", ", others).</span>
+                    }@if (_old.Where(o => o.IsWithoutScript).Select(o => o.Installation.Name).ToList() is { Count: > 0 } unsure)
+                    {
+                        <span class="in-unsure"> Studio cannot tell what starts @string.Join(", ", unsure): you say so afterwards.</span>
                     }</span>
                 <button type="button" class="eng-btn go" disabled="@_isTaking" @onclick="TakeOverAsync">Take @(_old.Count == 1 ? "it" : "them") over</button>
                 <button type="button" class="eng-btn" disabled="@_isTaking" @onclick="DismissAsync">No, thanks</button>
@@ -68,7 +71,7 @@
                     <div class="li-path">@installation.Folder</div>
                     <div class="im-outcome" role="status">
                         <span class="im-badge @Look(row.State)">@Word(row.State)</span>
-                        <span class="im-message">@Message(row)</span>
+                        <span class="im-message">@(_asked.Contains(id) ? "Asking it whether a training is running…" : Message(row))</span>
                     </div>
                 </div>
                 <div class="im-acts">
@@ -89,7 +92,7 @@
                         @if (row.State != ProgramState.Elsewhere)
                         {
                             <button type="button" class="eng-btn" @onclick="() => Meant(() => ShowOutput(id))">Show what it writes</button>
-                            <button type="button" class="eng-btn" disabled="@(row.State == ProgramState.Stopping)" @onclick="() => MeantAsync(() => StopAsync(row))">Stop</button>
+                            <button type="button" class="eng-btn" disabled="@(row.State == ProgramState.Stopping || _asked.Contains(id))" @onclick="() => MeantAsync(() => StopAsync(row))">Stop</button>
                         }
                     }
                     <button type="button" class="eng-btn" aria-label="More about @installation.Name" @onclick="e => OpenMenu(e, row)">⋯</button>
@@ -120,6 +123,8 @@
 }
 
 @code {
+    private static readonly TimeSpan Brief = TimeSpan.FromMilliseconds(300);
+
     private InstallationsState _state = InstallationsState.Empty;
     private IReadOnlyList<OldInstallation> _old = [];
     private PopMenu _menu = default!;
@@ -127,6 +132,9 @@
     private string? _problem;
     private Installation? _edited, _removed;
     private (InstallationRow Row, bool IsTraining)? _stopped;
+
+    // Those that are being asked whether they train: a busy one takes up to ten seconds for it.
+    private readonly HashSet<string> _asked = [];
     private long _lastClick;
 
     protected override async Task OnInitializedAsync()
@@ -139,8 +147,17 @@
         // What is known is there at once; what the look finds comes through Changed.
         var look = Programs.LookAsync();
         if (!Programs.Current.IsKnown) await look;
-        _old = await Old.FindAsync();
+
+        // The old app's folders may be on a drive that sleeps, or is away. The list does not wait for that.
+        var old = Old.FindAsync();
+        if (!old.IsCompleted) await Task.WhenAny(old, Task.Delay(Brief, Clock));
+        var isLate = !old.IsCompleted;
         (_state, _isRead) = (Programs.Current, true);
+        if (isLate) StateHasChanged();
+        _old = await old;
+
+        // It pushes the rows down: a click that is on its way was meant for what stood there.
+        if (isLate && _old.Count > 0) _lastClick = Clock.GetTimestamp();
     }
 
     private static string Icon(InstallationKind kind) => kind switch
@@ -170,9 +187,8 @@
         _ => state.ToString()
     };
 
-    private static string? Message(InstallationRow row) => row.Said ?? row.State switch
+    private static string? Message(InstallationRow row) => row.State == ProgramState.Off ? string.Join(" ", new[] { row.Said, row.WhyNoStart }.OfType<string>()) : row.Said ?? row.State switch
     {
-        ProgramState.Off => row.WhyNoStart,
         ProgramState.Starting => row.Installation.Kind == InstallationKind.AiToolkit ? "AI-Toolkit builds its page first, which can take a few minutes." : "It can be opened when its page answers.",
         ProgramState.Running => row.Address,
         ProgramState.Elsewhere => "It was started outside Studio, so it is stopped there too.",
@@ -239,13 +255,30 @@
 
     private async Task StopAsync(InstallationRow row)
     {
-        if (row.Installation.Kind == InstallationKind.AiToolkit && await Programs.TrainsAsync(row.Installation.Id) is not false and var trains)
+        var id = row.Installation.Id;
+        if (row.Installation.Kind == InstallationKind.AiToolkit)
         {
-            _stopped = (row, trains == true);
-            return;
+            if (!_asked.Add(id)) return;
+
+            bool? trains;
+            try
+            {
+                trains = await Programs.TrainsAsync(id);
+            }
+            finally
+            {
+                _asked.Remove(id);
+            }
+
+            if (trains is not false)
+            {
+                // It may have ended while it was asked.
+                if (Programs.Current.Rows.Any(r => r.Installation.Id == id && r.State is ProgramState.Starting or ProgramState.Running)) _stopped = (row, trains == true);
+                return;
+            }
         }
 
-        await Programs.StopAsync(row.Installation.Id);
+        await Programs.StopAsync(id);
     }
 
     private Task StopNowAsync(InstallationRow row)
@@ -282,7 +315,9 @@
         {
             await TryAsync(async () =>
             {
-                foreach (var old in _old) await Programs.AddAsync(old.Installation);
+                // The one the user has here stays the one for training.
+                var hasTraining = Programs.ForTraining is not null;
+                foreach (var old in _old) await Programs.AddAsync(hasTraining ? old.Installation with { IsForTraining = false } : old.Installation);
                 await Old.SettleAsync();
                 _old = [];
             });

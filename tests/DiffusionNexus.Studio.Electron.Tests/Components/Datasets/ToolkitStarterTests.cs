@@ -57,9 +57,10 @@ public sealed class ToolkitStarterTests : DatasetPagesContext
     }
 
     // What a program does is told from other threads: a button may come a moment later.
-    private static void Press(IRenderedComponent<IComponent> cut, string text)
+    private void Press(IRenderedComponent<IComponent> cut, string text)
     {
         cut.WaitForAssertion(() => cut.FindAll("button").Should().ContainSingle(b => b.TextContent.Trim() == text), PatientWaits.Guard);
+        _clock.Advance(TimeSpan.FromMilliseconds(500)); // one at once is taken for a double-click
         Do(cut, () => cut.FindAll("button").Single(b => b.TextContent.Trim() == text).Click());
     }
 
@@ -183,6 +184,53 @@ public sealed class ToolkitStarterTests : DatasetPagesContext
         Says(cut, "Starting AI-Toolkit…");
         LocalPages.Answering.Add(ToolkitPage);
         await GoesOn(cut);
+    }
+
+    // It is there and has not found itself yet.
+    [Fact]
+    public async Task ARefusalRightAfterTheStart_DoesNotEndTheWaiting()
+    {
+        await Add();
+        var refused = 0;
+        Toolkit.Before = _ =>
+        {
+            if (!LocalPages.Answering.Contains(ToolkitPage)) throw new ToolkitException(ToolkitProblem.NotThere, "AI-Toolkit is not running.");
+            if (refused++ < 2) throw new ToolkitException(ToolkitProblem.Refused, "AI-Toolkit refused: it answered with the error 500.");
+        };
+        var cut = OpenDialog();
+        Press(cut, "Start AI-Toolkit");
+        Says(cut, "Starting AI-Toolkit…");
+        LocalPages.Answering.Add(ToolkitPage);
+        await GoesOn(cut);
+    }
+
+    [Fact]
+    public async Task OneThatGoesOnRefusing_SaysWhy()
+    {
+        await Add();
+        Toolkit.Before = _ => throw (LocalPages.Answering.Contains(ToolkitPage)
+            ? new ToolkitException(ToolkitProblem.Refused, "AI-Toolkit refused: it answered with the error 500.") : new ToolkitException(ToolkitProblem.NotThere, "AI-Toolkit is not running."));
+        var cut = OpenDialog();
+        Press(cut, "Start AI-Toolkit");
+        Says(cut, "Starting AI-Toolkit…");
+        LocalPages.Answering.Add(ToolkitPage);
+        await Wait.Until(() =>
+        {
+            _clock.Advance(TimeSpan.FromSeconds(1));
+            return cut.Find(".ts").TextContent.Contains("it answered with the error 500");
+        }, "the reason");
+    }
+
+    // "Show what it writes" is where "Start" was, and opens an editor.
+    [Fact]
+    public async Task ADoubleClickOnStart_OpensNothing()
+    {
+        await Add();
+        var cut = OpenDialog();
+        Press(cut, "Start AI-Toolkit");
+        cut.WaitForAssertion(() => cut.FindAll("button").Should().Contain(b => b.TextContent.Trim() == "Show what it writes"), PatientWaits.Guard);
+        Do(cut, () => cut.FindAll("button").Single(b => b.TextContent.Trim() == "Show what it writes").Click());
+        Shell.OpenedTexts.Should().BeEmpty();
     }
 
     // It got ready between the window's question and the look at the list.

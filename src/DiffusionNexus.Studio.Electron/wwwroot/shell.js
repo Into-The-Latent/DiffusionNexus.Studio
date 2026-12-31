@@ -769,6 +769,14 @@ window.dnShell = (() => {
                 }
             });
             dialogs.set(dialog, before);
+
+            // The browser drops the focus of an element that goes, and then neither Esc nor Tab reaches the dialog (#166). Not into a field: nobody asked for one.
+            const watch = new MutationObserver(() => {
+                const focused = document.activeElement;
+                if (!dialogs.has(dialog)) watch.disconnect();
+                else if ((!focused || focused === document.body) && [...dialogs.keys()].pop() === dialog) dialog.focus({ preventScroll: true });
+            });
+            watch.observe(dialog, { childList: true, subtree: true });
             const first = stopsOf(dialog)[0] || dialog;
             first.focus();
 

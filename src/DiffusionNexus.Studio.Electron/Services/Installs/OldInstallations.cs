@@ -70,11 +70,11 @@ public sealed class OldInstallations(
         // The old app opened a window for AI-Toolkit's script. Studio needs neither.
         var isDirect = kind == InstallationKind.AiToolkit && look.CanStartDirectly;
         var same = isDirect || old.Script is null ? null : look.Scripts.FirstOrDefault(s => IsSame(folder, s, old.Script));
-        var script = isDirect ? null : same ?? look.Best ?? look.Scripts.FirstOrDefault();
-        if (script is null && !isDirect) return null;
+        var script = isDirect ? null : same ?? look.Best;
+        if (look.Scripts.Count == 0 && !isDirect) return null;
 
         var name = string.IsNullOrWhiteSpace(old.Name) ? Path.GetFileName(folder) : old.Name.Trim();
-        return new OldInstallation(new Installation("", name, folder, kind, script, old.IsDefault && kind == InstallationKind.AiToolkit), script is not null && same is null && old.Script is not null);
+        return new OldInstallation(new Installation("", name, folder, kind, script, old.IsDefault && kind == InstallationKind.AiToolkit), script is not null && same is null && old.Script is not null, script is null && !isDirect);
     }
 
     // The old app has a whole path for one that was picked, and the bare name also for one that lies one folder up.

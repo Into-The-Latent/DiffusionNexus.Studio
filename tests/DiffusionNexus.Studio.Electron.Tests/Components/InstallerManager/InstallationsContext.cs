@@ -90,7 +90,14 @@ public abstract class InstallationsContext : InstallerManagerContext
 
         public int Settled { get; private set; }
 
-        public Task<IReadOnlyList<OldInstallation>> FindAsync() => Task.FromResult<IReadOnlyList<OldInstallation>>(Settled > 0 ? [] : [.. Found]);
+        /// <summary>They are found when this is over.</summary>
+        public Task Until { get; set; } = Task.CompletedTask;
+
+        public async Task<IReadOnlyList<OldInstallation>> FindAsync()
+        {
+            await Until;
+            return Settled > 0 ? [] : [.. Found];
+        }
 
         public Task SettleAsync()
         {

@@ -95,7 +95,7 @@
     // Null: nobody has said it yet.
     private string? _script;
     private InstallationKind _kind;
-    private bool _isForTraining, _showsPictures, _isLooking, _isGone, _hasNodeKiller;
+    private bool _isForTraining, _showsPictures, _isLooking, _isGone, _isOwnThere, _hasNodeKiller;
     private FolderLook? _look;
     private IReadOnlyList<(string Script, string Text)> _scripts = [];
     private string? _error;
@@ -131,11 +131,12 @@
         var path = _folder;
 
         // It may be on a drive that sleeps.
-        var (isThere, found, hasNodeKiller) = await Task.Run(() => (Path.IsPathFullyQualified(path) && Directory.Exists(path), InstallationFolder.Look(path),
+        var (isThere, found, isOwnThere, hasNodeKiller) = await Task.Run(() => (Path.IsPathFullyQualified(path) && Directory.Exists(path), InstallationFolder.Look(path),
+            Edited?.Script is { } own && path.Length > 0 && File.Exists(Path.Combine(path, own)),
             File.Exists(Path.Combine(path, "F-This-Noise.bat"))));
         if (look != _looks) return;
 
-        (_isLooking, _isGone, _hasNodeKiller) = (false, !isThere && path.Length > 0 && Edited is null, hasNodeKiller);
+        (_isLooking, _isGone, _isOwnThere, _hasNodeKiller) = (false, !isThere && path.Length > 0 && Edited is null, isOwnThere, hasNodeKiller);
         if (!isThere && Edited is null) return;
 
         _look = found;
@@ -160,7 +161,7 @@
     {
         List<(string, string)> starts = [];
         if (_kind == InstallationKind.AiToolkit && (_look!.CanStartDirectly || Edited is { Kind: InstallationKind.AiToolkit, Script: null })) starts.Add((Directly, "Studio starts it directly (no extra windows)"));
-        if (Edited?.Script is { } own && !_look!.Scripts.Contains(own, StringComparer.OrdinalIgnoreCase)) starts.Add((own, $"{own} (not there any more)"));
+        if (Edited?.Script is { } own && !_look!.Scripts.Contains(own, StringComparer.OrdinalIgnoreCase)) starts.Add((own, _isOwnThere ? own : $"{own} (not there any more)"));
         starts.AddRange(_look!.Scripts.Select(s => (s, s)));
         _scripts = starts;
         if (!starts.Exists(s => s.Item1 == _script)) _script = starts.Count > 0 && starts[0].Item1 == Directly ? Directly : _look.Best;

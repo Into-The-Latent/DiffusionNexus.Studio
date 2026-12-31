@@ -97,6 +97,8 @@ public sealed class InstallationFolderTests : IDisposable
     [InlineData("KillPython.cmd", true)]
     [InlineData(@"tools\setup.bat", true)]
     [InlineData("updateall.bat", true)]
+    [InlineData("clean_outputs.bat", true)]
+    [InlineData("delete_models.bat", true)]
     [InlineData("webui-user.bat", false)]
     [InlineData("launch-windows.bat", false)]
     [InlineData("skill_server.bat", false)]
@@ -112,6 +114,14 @@ public sealed class InstallationFolderTests : IDisposable
         (Look().Best, Look().CanStart).Should().Be((null, false));
         File_("start.bat");
         (Look().Best, Look().CanStart).Should().Be(("start.bat", true));
+    }
+
+    [Fact]
+    public void ItsProgramsRunFrom_ItsFolder_AndFromThePythonOfThePackageItsScriptIsIn()
+    {
+        InstallationFolder.ProgramFolders(new Installation("", "", @"X:\p\ComfyUI", InstallationKind.ComfyUi, @"..\run_cpu.bat")).Should().Equal(@"X:\p\ComfyUI", @"X:\p\python_embeded", @"X:\p\python_embedded");
+        InstallationFolder.ProgramFolders(new Installation("", "", @"X:\p", InstallationKind.ComfyUi, "run_cpu.bat")).Should().Equal(@"X:\p");
+        InstallationFolder.ProgramFolders(new Installation("", "", @"X:\p", InstallationKind.AiToolkit, null)).Should().Equal(@"X:\p");
     }
 
     // The folder in ComfyUI's own package: its scripts lie one up.

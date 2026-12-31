@@ -15,7 +15,7 @@ public sealed class Installations : IInstallations, IDisposable
     // AddressIn needs the start of the output, the page its end.
     private const int MostRead = 900_000;
 
-    private static readonly TimeSpan WhileStarting = TimeSpan.FromSeconds(1), WhileRunning = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan WhileStarting = TimeSpan.FromSeconds(1), WhileRunning = TimeSpan.FromSeconds(5), SaidFor = TimeSpan.FromSeconds(10);
 
     private readonly IStudioSettingsStore _store;
     private readonly IStartedPrograms _programs;
@@ -26,6 +26,7 @@ public sealed class Installations : IInstallations, IDisposable
     private readonly string _outputs;
     private readonly Func<string, bool> _isInPath;
     private readonly ILogger _log;
+    private readonly TimeProvider _clock;
     private readonly ITimer _timer;
 
     // Looks, starts, stops and saves, one after the other: a look that began before a stop must not say afterwards that it runs.
@@ -36,7 +37,10 @@ public sealed class Installations : IInstallations, IDisposable
     private readonly Dictionary<string, ProgramState> _asked = [];
     private readonly Dictionary<string, string> _said = [];
 
-    // Those that run because of Studio; the value is their page once it has answered. A program that is busy may not answer later on, and runs all the same.
+    // Since when it is said that they could not be ended.
+    private readonly Dictionary<string, long> _notEnded = [];
+
+    // Those that run because of Studio; the value is their page once it has answered, "" when that is at an address Studio does not open. A program that is busy may not answer later on, and runs all the same.
     private readonly Dictionary<string, string?> _mine = [];
 
     // Started by this very Studio, and not there yet: nobody can have begun anything in them.
@@ -57,6 +61,7 @@ public sealed class Installations : IInstallations, IDisposable
     {
         (_store, _programs, _pages, _toolkit, _gallery, _secrets, _outputs) = (store, programs, pages, toolkit, gallery, secrets, outputs);
         (_isInPath, _log) = (isInPath ?? IsInPath, logger ?? NullLogger<Installations>.Instance);
+        _clock = clock;
         _timer = clock.CreateTimer(_ => { lock (_gate) _work = LookAsync(isWhole: false); }, null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
     }
 
@@ -83,7 +88,7 @@ public sealed class Installations : IInstallations, IDisposable
         if (!Path.IsPathFullyQualified(folder) || !await Task.Run(() => Directory.Exists(folder)).ConfigureAwait(false)) throw new InstallationException("This folder is not there.");
 
         folder = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder));
-        Check(draft.Name, draft.Kind, draft.Script);
+        Check(draft.Name);
         await SaveAsync(list =>
         {
             if (list.Any(i => FolderPaths.Same(i.Folder, folder))) throw new InstallationException("This folder is already in the list.");
@@ -98,7 +103,9 @@ public sealed class Installations : IInstallations, IDisposable
 
     public Task ChangeAsync(string id, string name, InstallationKind kind, string? script)
     {
-        Check(name, kind, script);
+        Check(name);
+        if (script is null && kind != InstallationKind.AiToolkit) throw new InstallationException("Choose what it is started with.");
+
         return SaveAsync(list => [.. list.Select(i => i.Id != id ? i : i with
         {
             Name = name.Trim(), Script = script,
@@ -195,7 +202,7 @@ public sealed class Installations : IInstallations, IDisposable
                     _mine.Remove(id);
                     _new.Remove(id);
                 }
-                else _said[id] = "It could not be ended. Try again in a moment.";
+                else (_said[id], _notEnded[id]) = ("It could not be ended. Try again in a moment.", _clock.GetTimestamp());
             }
 
             if (hasEnded) _log.Info("A program was stopped.");
@@ -251,10 +258,9 @@ public sealed class Installations : IInstallations, IDisposable
 
     private static InstallationKind KindOf(string kind) => Enum.TryParse<InstallationKind>(kind, out var known) && Enum.IsDefined(known) ? known : InstallationKind.Other;
 
-    private static void Check(string name, InstallationKind kind, string? script)
+    private static void Check(string name)
     {
         if (string.IsNullOrWhiteSpace(name)) throw new InstallationException("Give it a name.");
-        if (script is null && kind != InstallationKind.AiToolkit) throw new InstallationException("Choose what it is started with.");
     }
 
     private static bool IsInPath(string program) =>
@@ -368,6 +374,7 @@ public sealed class Installations : IInstallations, IDisposable
             if (!isRunning)
             {
                 _new.Remove(id);
+                _notEnded.Remove(id);
                 if (!_mine.Remove(id, out var was) || _asked.ContainsKey(id)) return;
 
                 _said[id] = was is null && installation.Kind != InstallationKind.Other ? "It ended before its page was there." : "It has ended.";
@@ -375,12 +382,24 @@ public sealed class Installations : IInstallations, IDisposable
                 return;
             }
 
+            // The moment is over.
+            if (_notEnded.TryGetValue(id, out var since) && _clock.GetElapsedTime(since) >= SaidFor && _notEnded.Remove(id)) _said.Remove(id);
             _mine.TryAdd(id, null);
             page = _mine[id];
         }
 
-        if (page is not null || ProgramOutput.AddressIn(installation.Kind == InstallationKind.AiToolkit || !hasOutput ? "" : Read(FileOf(id), fromEnd: false).Text, installation.Kind) is not { } address) return;
-        if (!await _pages.AnswersAsync(address).ConfigureAwait(false)) return;
+        if (page is not null) return;
+
+        var output = installation.Kind == InstallationKind.AiToolkit || !hasOutput ? "" : Read(FileOf(id), fromEnd: false).Text;
+        var address = ProgramOutput.AddressIn(output, installation.Kind);
+        if (address is null)
+        {
+            // It listens for the network only, and Studio opens and asks no address but this PC's own.
+            if (!ProgramOutput.SaysItIsThere(output)) return;
+
+            address = "";
+        }
+        else if (!await _pages.AnswersAsync(address).ConfigureAwait(false)) return;
 
         lock (_gate)
         {
@@ -394,14 +413,14 @@ public sealed class Installations : IInstallations, IDisposable
         List<Installation> others;
         lock (_gate) others = [.. list.Where(i => !_mine.ContainsKey(i.Id))];
         var toolkits = others.Where(i => i.Kind == InstallationKind.AiToolkit).Select(i => i.Id).ToList();
-        var folders = _programs.RunningFrom([.. others.Where(i => i.Kind != InstallationKind.AiToolkit).Select(i => i.Folder)]);
+        var folders = _programs.RunningFrom([.. others.Where(i => i.Kind != InstallationKind.AiToolkit).SelectMany(InstallationFolder.ProgramFolders).Distinct(StringComparer.OrdinalIgnoreCase)]);
 
         // One of Studio's own has the address: then nobody else does.
         var isToolkitThere = toolkits.Count > 0 && toolkits.Count == list.Count(i => i.Kind == InstallationKind.AiToolkit) && _pages.IsTaken(AiToolkitClient.Address);
         lock (_gate)
         {
             _elsewhere.Clear();
-            _elsewhere.UnionWith(others.Where(i => i.Kind != InstallationKind.AiToolkit && folders.Contains(i.Folder)).Select(i => i.Id));
+            _elsewhere.UnionWith(others.Where(i => i.Kind != InstallationKind.AiToolkit && InstallationFolder.ProgramFolders(i).Any(f => folders.Contains(f, StringComparer.OrdinalIgnoreCase))).Select(i => i.Id));
             if (isToolkitThere) _elsewhere.UnionWith(toolkits);
         }
     }
@@ -452,9 +471,10 @@ public sealed class Installations : IInstallations, IDisposable
             : ProgramState.Off;
         var isToolkit = installation.Kind == InstallationKind.AiToolkit;
         return new InstallationRow(
-            installation, state, state == ProgramState.Running ? page : state == ProgramState.Elsewhere && isToolkit ? AiToolkitClient.Address : null,
-            state != ProgramState.Elsewhere ? _said.GetValueOrDefault(id)
+            installation, state, state == ProgramState.Running ? page is "" ? null : page : state == ProgramState.Elsewhere && isToolkit ? AiToolkitClient.Address : null,
+            state != ProgramState.Elsewhere ? _said.GetValueOrDefault(id) ?? (state == ProgramState.Running && page is "" ? "Its page is not at this PC's own address. What it writes says where it is." : null)
                 : isToolkit && _list.Count(i => i.Kind == InstallationKind.AiToolkit) > 1 ? "An AI-Toolkit is running that was started outside Studio. Studio cannot tell which one it is." : null,
-            isToolkit && toolkitThatRuns is not null && toolkitThatRuns != id ? "Another AI-Toolkit is running, and both use the same address." : null, _written.Contains(id));
+            !isToolkit && installation.Script is null ? "Say first what it is started with: “⋯”, then “Edit…”."
+                : isToolkit && toolkitThatRuns is not null && toolkitThatRuns != id ? "Another AI-Toolkit is running, and both use the same address." : null, _written.Contains(id));
     }
 }

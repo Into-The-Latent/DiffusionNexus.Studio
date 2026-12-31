@@ -275,7 +275,7 @@
         _cancel.Cancel();
     }
 
-    private RenderFragment Starter(string? problem) => @<ToolkitStarter Problem="@problem" Known="@_folder" OnReady="AskAsync" />;
+    private RenderFragment Starter(string? problem) => @<ToolkitStarter Problem="@problem" Refusal="@(_problem is { Problem: ToolkitProblem.Refused } refused ? refused.Message : null)" Known="@_folder" OnReady="AskAsync" />;
 
     private static string Of(ChangeEventArgs e) => e.Value?.ToString() ?? "";
 
@@ -302,7 +302,8 @@
         }
         catch (ToolkitException ex)
         {
-            (_problem, _isSilent, _silence) = (ex, ex.Problem == ToolkitProblem.NotThere, ex.Message);
+            // One that has just been started may refuse at first. The part that waits for it stays, and asks again.
+            (_problem, _isSilent, _silence) = (ex, _isSilent || ex.Problem == ToolkitProblem.NotThere, ex.Message);
         }
         catch (OperationCanceledException)
         {

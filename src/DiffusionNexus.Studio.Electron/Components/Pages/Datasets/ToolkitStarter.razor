@@ -3,6 +3,7 @@
 @using DiffusionNexus.Studio.Core.Library
 @using DiffusionNexus.Studio.Electron.Services
 @using DiffusionNexus.Studio.Electron.Services.Installs
+@using DiffusionNexus.Studio.Electron.Services.Viewer
 @inject IInstallations Programs
 @inject IDesktopShell Desktop
 @inject TimeProvider Clock
@@ -24,7 +25,7 @@
     }
     else if (_row is { State: not ProgramState.Off } there)
     {
-        <p class="ts-quiet" role="status">@(there.State == ProgramState.Stopping ? "It is being stopped." : _isAsking ? "It is running. Asking it…" : "It is running, but it does not answer right now.")</p>
+        <p class="ts-quiet" role="status">@(there.State == ProgramState.Stopping ? "It is being stopped." : _isAsking ? "It is running. Asking it…" : Refusal ?? "It is running, but it does not answer right now.")</p>
     }
     else
     {
@@ -50,17 +51,17 @@
         {
             @if (Folder is not null)
             {
-                <button type="button" class="eng-btn go" disabled="@(_row is { CanStart: false })" @onclick="StartAsync">Start AI-Toolkit</button>
+                <button type="button" class="eng-btn go" disabled="@(_row is { CanStart: false })" @onclick="() => MeantAsync(StartAsync)">Start AI-Toolkit</button>
             }
             @if (_row is null or { Said: not null })
             {
-                <button type="button" class="eng-btn @(Folder is null ? "go" : null)" @onclick="ChooseAsync">@(Folder is null ? "Choose its folder…" : "Choose another folder…")</button>
+                <button type="button" class="eng-btn @(Folder is null ? "go" : null)" @onclick="() => MeantAsync(ChooseAsync)">@(Folder is null ? "Choose its folder…" : "Choose another folder…")</button>
             }
         }
         @if (_row is { HasOutput: true } row && (row.State != ProgramState.Off || row.Said is not null))
         {
             @* In Windows' own editor: another page of Studio's would take this window away, and what is written in it. *@
-            <button type="button" class="eng-btn" @onclick="ShowOutputAsync">@(row.State == ProgramState.Off ? "Show what it wrote" : "Show what it writes")</button>
+            <button type="button" class="eng-btn" @onclick="() => MeantAsync(ShowOutputAsync)">@(row.State == ProgramState.Off ? "Show what it wrote" : "Show what it writes")</button>
         }
     </div>
 </div>
@@ -74,12 +75,16 @@
     /// <summary>What the window has to say of it; not while it starts, or when it runs after all.</summary>
     [Parameter] public string? Problem { get; set; }
 
+    /// <summary>What it answered, when it did and wanted nothing to do with Studio.</summary>
+    [Parameter] public string? Refusal { get; set; }
+
     /// <summary>It answers now.</summary>
     [Parameter, EditorRequired] public EventCallback OnReady { get; set; }
 
     private InstallationRow? _row;
     private string? _proposed, _error;
     private bool _isKnown, _isWorking, _isAsking, _isDisposed;
+    private long _lastClick;
     private readonly CancellationTokenSource _cancel = new();
 
     private string? Folder => _row?.Installation.Folder ?? _proposed;
@@ -144,6 +149,15 @@
             });
         }
         catch (ObjectDisposedException) { }
+    }
+
+    // The buttons take each other's place: the second click of a double-click on "Start" would be one on what comes there.
+    private Task MeantAsync(Func<Task> action)
+    {
+        if (_lastClick != 0 && Clock.GetElapsedTime(_lastClick) < ViewerSession.MeantForTheOneBefore) return Task.CompletedTask;
+
+        _lastClick = Clock.GetTimestamp();
+        return action();
     }
 
     private async Task StartAsync()

@@ -154,6 +154,83 @@ public sealed class InstallationsPageTests : InstallationsContext
         Programs.Running.Should().ContainSingle();
     }
 
+    // One that trains is too busy to answer at once.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task WhileItIsAskedWhetherItTrains_TheRowSaysSo_AndAQuestionComesOnlyWhileItRuns(bool stillRuns)
+    {
+        var id = await AddToolkit();
+        Programs.Running.Add(id);
+        var answer = new TaskCompletionSource();
+        Toolkit.Until = answer.Task;
+        Toolkit.Before = _ => throw new ToolkitException(ToolkitProblem.NotThere, "no");
+        var cut = Page();
+        var stop = Click(cut, "Stop");
+        cut.WaitForAssertion(() => Row(cut, id).QuerySelector(".im-message")!.TextContent.Should().Be("Asking it whether a training is running…"), PatientWaits.Guard);
+        Button(cut, "Stop").HasAttribute("disabled").Should().BeTrue();
+
+        if (!stillRuns)
+        {
+            Programs.Running.Clear();
+            await Sut.LookAsync();
+        }
+
+        answer.SetResult();
+        await stop;
+        cut.FindAll(".dlg").Should().HaveCount(stillRuns ? 1 : 0);
+        Row(cut, id).QuerySelector(".im-message")!.TextContent.Should().NotContain("Asking");
+    }
+
+    [Fact]
+    public async Task WhyItCannotBeStarted_IsSaid_AlsoWhenItHasEndedBefore()
+    {
+        var (first, second) = (await AddToolkit("A"), await AddToolkit("B"));
+        await Sut.StartAsync(first);
+        Programs.Running.Clear();
+        await Sut.LookAsync();
+        await Sut.StartAsync(second);
+        var cut = Page();
+        cut.Find($"[data-id='{first}'] .im-message").TextContent.Should().Be("It ended before its page was there. Another AI-Toolkit is running, and both use the same address.");
+    }
+
+    // The old app's folders may lie on a drive that is away.
+    [Fact]
+    public async Task TheList_DoesNotWaitForTheOldAppsFolders()
+    {
+        await AddComfy();
+        var found = new TaskCompletionSource();
+        Old.Until = found.Task;
+        Old.Found.Add(new OldInstallation(new("", "Old Comfy", Folder("OC", "run.bat"), InstallationKind.ComfyUi, "run.bat")));
+        var cut = Render<InstallationsPage>();
+        cut.FindAll(".in-row").Should().BeEmpty();
+        Clock.Advance(TimeSpan.FromSeconds(1));
+        cut.WaitForAssertion(() => cut.FindAll(".in-row").Should().ContainSingle(), PatientWaits.Guard);
+
+        found.SetResult();
+        cut.WaitForAssertion(() => cut.FindAll(".in-old").Should().ContainSingle(), PatientWaits.Guard);
+
+        // It has pushed the row down under the mouse.
+        await cut.InvokeAsync(() => Button(cut, "Start").ClickAsync(new()));
+        Programs.Starts.Should().BeEmpty();
+        await Click(cut, "Start");
+        Programs.Starts.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task TakingOver_KeepsTheOneForTraining_AndSaysWhatIsLeftToDo()
+    {
+        var mine = await AddToolkit();
+        Old.Found.Add(new OldInstallation(new("", "Old Trainer", ToolkitFolder("OT"), InstallationKind.AiToolkit, null, true)));
+        Old.Found.Add(new OldInstallation(new("", "Old Comfy", Folder("OC", "alpha.bat", "beta.bat"), InstallationKind.ComfyUi, null), IsWithoutScript: true));
+        var cut = Page();
+        cut.Find(".in-unsure").TextContent.Should().Contain("Studio cannot tell what starts Old Comfy: you say so afterwards.");
+        await Click(cut, "Take them over");
+        cut.WaitForAssertion(() => cut.FindAll(".in-old").Should().BeEmpty(), PatientWaits.Guard);
+        Sut.ForTraining!.Installation.Id.Should().Be(mine);
+        Sut.Current.Rows.Should().HaveCount(3);
+    }
+
     // Nobody knows what "alpha" does.
     [Fact]
     public async Task WhenNobodyCanTell_TheUserSaysWhatItIsStartedWith()
@@ -329,6 +406,16 @@ public sealed class InstallationsPageTests : InstallationsContext
         await Click(cut, "Save", ".dlg");
         cut.WaitForAssertion(() => Row(cut, id).TextContent.Should().Contain("Renamed"), PatientWaits.Guard);
         Sut.Current.Rows.Single().Installation.Script.Should().Be("new.bat");
+    }
+
+    // One the user has named himself in the settings, or that Studio would not offer.
+    [Fact]
+    public async Task AnEdit_DoesNotCallAScriptGone_ThatIsThere()
+    {
+        var id = await Sut.AddAsync(new Installation("", "Mine", Folder("Mine", "update_and_run.bat", "run.bat"), InstallationKind.Other, "update_and_run.bat"));
+        var cut = Page();
+        await Menu(cut, id, "Edit…");
+        cut.WaitForAssertion(() => cut.FindAll(".in-script option").Select(o => o.TextContent).Should().Equal("update_and_run.bat", "run.bat"), PatientWaits.Guard);
     }
 
     // ---------- the old app's ----------

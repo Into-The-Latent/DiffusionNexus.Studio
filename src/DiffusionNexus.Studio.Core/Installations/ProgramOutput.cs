@@ -30,6 +30,9 @@ public static partial class ProgramOutput
         return kind is InstallationKind.Other or InstallationKind.SwarmUi or InstallationKind.InvokeAi ? any : null;
     }
 
+    /// <summary>It has said where its page is, at whatever address.</summary>
+    public static bool SaysItIsThere(string output) => Clean(output).Split('\n').Any(l => AnyAddress().Match(l) is { Success: true } found && Marks.Any(m => l[..found.Index].Contains(m, StringComparison.OrdinalIgnoreCase)));
+
     /// <summary>Without a terminal's codes, and of a line that was written over again and again its last state. Lines end with \n.</summary>
     public static string Clean(string output)
     {
@@ -51,6 +54,9 @@ public static partial class ProgramOutput
 
     [GeneratedRegex(@"(?<scheme>https?)://(?<host>localhost|127\.0\.0\.1|0\.0\.0\.0):(?<port>\d{1,5})(?![\w.@:-])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Address();
+
+    [GeneratedRegex(@"https?://[^\s/]", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex AnyAddress();
 
     // Colours and the like; a window's title; the rest of two letters.
     [GeneratedRegex(@"\x1B(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1B]*(?:\x07|\x1B\\)?|[@-Z\\^_])", RegexOptions.CultureInvariant)]

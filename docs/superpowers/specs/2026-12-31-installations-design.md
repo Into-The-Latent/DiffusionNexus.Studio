@@ -57,3 +57,5 @@ Updating, new installations, workloads, deleting from the disk, arguments of its
 - An AI-Toolkit counts as running when somebody listens at its port, also when it is too busy to answer. The training window asks one that is there up to five times, a second apart.
 - Known limit: Python's `subprocess` does not hand the job's handle on. When everything that has it is gone, a program that was left behind is not found any more.
 - Known limit: a browser from the Microsoft Store does not say where it is, so it is not recognised.
+- Review round 2: what is taken over from the old app gets no script when nobody can tell which one starts it, and keeps the user's choice of the AI-Toolkit for training. While a busy AI-Toolkit is asked whether it trains, its row says so. A dialog whose button goes with its own click keeps the keyboard.
+- The list does not wait longer than 0.3 s for the old app's folders, which may be on a drive that is away.

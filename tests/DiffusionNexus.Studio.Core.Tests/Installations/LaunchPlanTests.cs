@@ -99,6 +99,14 @@ public sealed class LaunchPlanTests : IDisposable
     public void ItsPage_IsWhereItSaysItself_AndOnThisPcOnly(InstallationKind kind, string output, string? address) =>
         ProgramOutput.AddressIn(output, kind).Should().Be(address);
 
+    [Theory]
+    [InlineData("To see the GUI go to: http://192.168.1.5:8188", true)]
+    [InlineData("To see the GUI go to: http://[::1]:8188", true)]
+    [InlineData("Running on public URL: https://abc.gradio.live", true)]
+    [InlineData("http://192.168.1.5:8188 is not where it is running on", false)]
+    [InlineData("", false)]
+    public void ThatItIsThere_IsSaidAlsoWithAnotherAddress(string output, bool expected) => ProgramOutput.SaysItIsThere(output).Should().Be(expected);
+
     [Fact]
     public void AnAiToolkitsPage_IsAlwaysAtTheSamePlace() => ProgramOutput.AddressIn("", InstallationKind.AiToolkit).Should().Be("http://127.0.0.1:8675");
 

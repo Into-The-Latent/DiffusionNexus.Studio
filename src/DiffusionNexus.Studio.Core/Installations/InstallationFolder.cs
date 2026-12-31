@@ -24,14 +24,24 @@ public static partial class InstallationFolder
     // F-This-Noise.bat ends every Node program on the PC. The installer puts it beside an AI-Toolkit.
     private static readonly string[] NoStart = ["F-This-Noise", "update", "install", "uninstall"];
 
+    private static readonly string[] EmbeddedPythons = ["python_embeded", "python_embedded"];
+
     // Anywhere in the name, as a word of its own: "git_update", "comfy-install-windows", "KillPython".
-    private static readonly string[] NoStartWords = ["update", "updater", "upgrade", "install", "installer", "reinstall", "uninstall", "uninstaller", "setup", "kill"];
+    private static readonly string[] NoStartWords = ["update", "updater", "upgrade", "install", "installer", "reinstall", "uninstall", "uninstaller", "setup", "kill", "clean", "cleanup", "clear", "reset", "delete", "remove"];
 
     /// <summary>Whether a script does something else than start the program.</summary>
     public static bool IsNoStart(string script)
     {
         var name = Path.GetFileNameWithoutExtension(script);
         return NoStart.Any(n => name.StartsWith(n, StringComparison.OrdinalIgnoreCase)) || Words().Split(name).Any(w => NoStartWords.Contains(w, StringComparer.OrdinalIgnoreCase));
+    }
+
+    /// <summary>Where its programs run from. A script one folder up is that of ComfyUI's own package, whose Python lies there too.</summary>
+    public static IReadOnlyList<string> ProgramFolders(Installation installation)
+    {
+        ArgumentNullException.ThrowIfNull(installation);
+        var above = installation.Script?.StartsWith(@"..\", StringComparison.Ordinal) == true ? Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(installation.Folder)) : null;
+        return above is null ? [installation.Folder] : [installation.Folder, .. EmbeddedPythons.Select(p => Path.Combine(above, p))];
     }
 
     public static FolderLook Look(string folder)
