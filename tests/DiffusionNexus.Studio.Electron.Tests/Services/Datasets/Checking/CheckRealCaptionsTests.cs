@@ -75,6 +75,8 @@ public sealed class CheckRealCaptionsTests(ITestOutputHelper output) : IDisposab
         var further = Swapped(sets, asIs, by: s => Math.Max(2, s.Pictures.Count / 2));
         output.WriteLine($"  the neighbour's caption: {neighbours}");
         output.WriteLine($"  one from further away:   {further}");
+        var foreign = Foreign(sets);
+        output.WriteLine($"  one of another set:      {foreign}");
         output.WriteLine($"  another colour:          {Recoloured(sets)}");
         var writing = await WritingAsync(sets, tagger);
         output.WriteLine($"  written into a picture:  {writing}");
@@ -89,6 +91,7 @@ public sealed class CheckRealCaptionsTests(ITestOutputHelper output) : IDisposab
         foreach (var kind in new[] { CheckKind.WrongCaption, CheckKind.WrongColour }) Of(kind, CheckWeight.Note).Should().BeLessThanOrEqualTo(all / 25, $"{kind} is a Note");
         neighbours.Share.Should().BeGreaterThan(.6);
         further.Share.Should().BeGreaterThan(.75);
+        foreign.Share.Should().BeGreaterThan(.6);
     }
 
     private static CheckJudgement Judge(Set set, IReadOnlyList<CheckedPicture> pictures) =>
@@ -118,6 +121,30 @@ public sealed class CheckRealCaptionsTests(ITestOutputHelper output) : IDisposab
                 with[i] = with[i] with { Caption = other.Caption };
                 var weight = Judge(set, with).Findings.FirstOrDefault(f => f.Kind == CheckKind.WrongCaption && f.Pictures.Contains(with[i].Name))?.Weight;
                 found = new Found(found.All + 1, found.Surely + (weight == CheckWeight.Look ? 1 : 0), found.Maybe + (weight == CheckWeight.Note ? 1 : 0));
+            }
+        }
+
+        return found;
+    }
+
+    // Files that were put into the wrong folder. Of all captions, also of those that cannot be told where they belong.
+    private static Found Foreign(List<Set> sets)
+    {
+        var found = new Found(0, 0, 0);
+        for (var s = 0; s < sets.Count; s++)
+        {
+            for (var i = 0; i < sets[s].Pictures.Count; i++)
+            {
+                foreach (var step in new[] { 1, sets.Count / 2 }.Distinct())
+                {
+                    var other = sets[(s + step) % sets.Count].Pictures;
+                    if (sets.Count < 2 || string.IsNullOrWhiteSpace(other[i % other.Count].Caption)) continue;
+
+                    List<CheckedPicture> with = [.. sets[s].Pictures];
+                    with[i] = with[i] with { Caption = other[i % other.Count].Caption };
+                    var weight = Judge(sets[s], with).Findings.FirstOrDefault(f => f.Kind == CheckKind.WrongCaption && f.Pictures.Contains(with[i].Name))?.Weight;
+                    found = new Found(found.All + 1, found.Surely + (weight == CheckWeight.Look ? 1 : 0), found.Maybe + (weight == CheckWeight.Note ? 1 : 0));
+                }
             }
         }
 

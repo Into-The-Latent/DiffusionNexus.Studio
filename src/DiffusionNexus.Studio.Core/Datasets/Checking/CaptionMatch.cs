@@ -10,7 +10,7 @@ public enum CaptionFit
     Fits,
     Doubtful,
 
-    /// <summary>It fits many of the other pictures better, and speaks against its own.</summary>
+    /// <summary>It fits many of the other pictures better, and speaks against its own. Or nothing of what it says is in it.</summary>
     Wrong
 }
 
@@ -31,6 +31,10 @@ public static class CaptionMatch
 
     /// <summary>The share of the other pictures its own one has to be better than.</summary>
     public const double LeastShare = 0.75;
+
+    /// <summary>A caption with so many words the tagger knows, and on average so little of them in the picture, is not about it.</summary>
+    private const int LeastUnseen = 4;
+    private const double Unseen = 0.005;
 
     private const double LeastSpread = 0.1;
     private const double NotSeen = 0.35, IsSeen = 0.5;
@@ -127,8 +131,16 @@ public static class CaptionMatch
         private CaptionJudgement Of(int own, string caption)
         {
             var said = WordsOf(caption);
-            int[] named = [.. said.SelectMany(s => _parts.StartingWith[s]).Where(w => _against[w] is not null && _parts.Of[w].All(said.Contains)).Order()];
-            if (named.Count(w => _spread[w] > LeastSpread) < LeastWords) return new CaptionJudgement(_names[own], CaptionFit.CannotSay, [], []);
+            int[] known = [.. said.SelectMany(s => _parts.StartingWith[s]).Where(w => _parts.Of[w].All(said.Contains)).Order()];
+            int[] named = [.. known.Where(w => _against[w] is not null)];
+            var seen = _scores.Of(_names[own])!;
+            if (named.Count(w => _spread[w] > LeastSpread) < LeastWords)
+            {
+                // One of quite another dataset has nothing to be compared by: none of these pictures has any of it. The tagger's words begin with the most common ones.
+                return known.Length >= LeastUnseen && known.Average(w => (double)seen[w]) < Unseen
+                    ? new CaptionJudgement(_names[own], CaptionFit.Wrong, Named(known), Seen())
+                    : new CaptionJudgement(_names[own], CaptionFit.CannotSay, [], []);
+            }
 
             // Not divided by the number of words: it is the same for all that are compared here.
             var fits = new float[_names.Length];
@@ -146,11 +158,13 @@ public static class CaptionMatch
 
             if (others == 0 || worse >= LeastShare * others) return new CaptionJudgement(_names[own], CaptionFit.Fits, [], []);
 
-            var seen = _scores.Of(_names[own])!;
             return new CaptionJudgement(
                 _names[own], fits[own] < 0 ? CaptionFit.Wrong : CaptionFit.Doubtful,
                 Named(named.Where(w => (double)seen[w] < NotSeen).OrderBy(w => seen[w])),
-                Named(Enumerable.Range(0, seen.Length).Where(w => _against[w] is not null && (double)seen[w] >= IsSeen && Array.BinarySearch(named, w) < 0).OrderByDescending(w => _against[w]![own])));
+                Seen());
+
+            List<string> Seen() =>
+                Named(Enumerable.Range(0, seen.Length).Where(w => _against[w] is not null && (double)seen[w] >= IsSeen && Array.BinarySearch(named, w) < 0).OrderByDescending(w => _against[w]![own]));
         }
 
         // "shirt" and "white shirt" are one thing to say.

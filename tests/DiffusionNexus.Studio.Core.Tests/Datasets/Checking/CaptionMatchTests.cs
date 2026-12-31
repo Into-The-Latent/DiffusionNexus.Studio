@@ -71,6 +71,36 @@ public class CaptionMatchTests
         judged.Skip(3).Should().OnlyContain(j => j.Fit == CaptionFit.Fits);
     }
 
+    // The caption of quite another dataset: no picture here has any of its words, so there is nothing to compare, and it is wrong all the same.
+    [Theory]
+    [InlineData(4, 0.002, CaptionFit.Wrong)]
+    [InlineData(4, 0.05, CaptionFit.CannotSay)]
+    [InlineData(3, 0.002, CaptionFit.CannotSay)]
+    public void OneWhoseWordsAreInNoPicture_IsWrong_WhenThereAreEnoughOfThem(int words, double score, CaptionFit fit)
+    {
+        var known = Scores(12);
+        string[] others = ["long_hair", "smile", "bed", "dress"];
+        var scores = new WordScores([.. known.Words, .. others], Enumerable.Range(0, 12).ToDictionary(Name, i => (Half[])[.. known.Of(Name(i))!, .. others.Select(_ => (Half)score)]));
+
+        var judged = Judge(Pictures(12, i => i != 3 ? CaptionOf(i) : words == 4 ? "a smile, long hair, on a bed, dress" : "a smile, long hair, on a bed"), scores);
+
+        judged[3].Fit.Should().Be(fit);
+        judged[3].Says.Should().Equal(fit == CaptionFit.Wrong ? ["long hair", "smile", "bed"] : []);
+        judged[3].Sees.Should().HaveCount(fit == CaptionFit.Wrong ? 3 : 0);
+        judged.Where((_, i) => i != 3).Should().OnlyContain(j => j.Fit == CaptionFit.Fits);
+    }
+
+    // One of them is in the picture: it may well be about it.
+    [Fact]
+    public void OneWithAWordThatIsInItsPicture_IsNotCalledWrongForTheOthers()
+    {
+        var known = Scores(12);
+        string[] others = ["smile", "bed", "dress", "hat"];
+        var scores = new WordScores([.. known.Words, .. others], Enumerable.Range(0, 12).ToDictionary(Name, i => (Half[])[.. known.Of(Name(i))!, .. others.Select(_ => (Half)0.002)]));
+
+        Judge(Pictures(12, i => i == 3 ? $"{Word(3, 0)}, smile, bed, dress, hat" : CaptionOf(i)), scores)[3].Fit.Should().Be(CaptionFit.CannotSay);
+    }
+
     [Fact]
     public void WhatIsNoCaption_OrHasNoScores_IsLeftOut()
     {
