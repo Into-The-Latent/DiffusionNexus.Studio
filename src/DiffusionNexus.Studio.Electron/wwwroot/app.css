@@ -3507,6 +3507,51 @@ html, body {
     margin: 6px 0 0 24px;
 }
 
+.nd-more input[type=number] {
+    display: block;
+    width: 100%;
+    box-sizing: border-box;
+    margin-top: 4px;
+    padding: 6px 8px;
+    border: 1px solid #444;
+    border-radius: 6px;
+    background: #1a1a1b;
+    color: var(--text);
+    font: inherit;
+    font-size: 13px;
+}
+
+/* What the captions of a character name (#161) */
+.ca-traits {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 5px 12px;
+    margin: 10px 0 0;
+    padding: 0;
+    border: 0;
+    font-size: 12.5px;
+}
+
+.ca-traits legend {
+    margin-bottom: 6px;
+    padding: 0;
+    color: var(--muted);
+    font-size: 12px;
+}
+
+.ca-trait {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    cursor: pointer;
+}
+
+.dlg-body p.ca-hint {
+    margin: 6px 0 2px;
+    color: var(--muted);
+    font-size: 12px;
+}
+
 .dlg-body p.nd-quiet {
     margin: 4px 0 8px;
     color: var(--muted);
@@ -4125,6 +4170,17 @@ html, body {
     font: inherit;
     font-size: 12.5px;
     line-height: 1.4;
+}
+
+/* As high as its text (#161), so a whole caption can be read. "rows" counts for nothing then: the least height stands here. */
+.cap-box textarea {
+    field-sizing: content;
+    min-height: calc(3lh + 14px);
+    max-height: 70vh;
+}
+
+.cap-box textarea.viewer-caption {
+    min-height: calc(9lh + 14px);
 }
 
 .cap-box textarea:focus,

@@ -1,4 +1,6 @@
+using System.Globalization;
 using DiffusionNexus.Studio.Core.Datasets;
+using DiffusionNexus.Studio.Core.Logging;
 using DiffusionNexus.Studio.Core.Settings;
 using DiffusionNexus.Studio.Engine;
 using DiffusionNexus.Studio.Engine.Captions;
@@ -27,6 +29,22 @@ public sealed record CaptionChoice(IReadOnlyList<DatasetPictureItem> Items, Capt
             return CaptionDialogSetting.Default;
         }
     }
+
+    /// <summary>For the next time. Not being able to keep it is no reason to write nothing.</summary>
+    public static async Task KeepAsync(IStudioSettingsStore settings, CaptionDialogSetting setting, ILogger logger)
+    {
+        try
+        {
+            await settings.SaveCaptionDialogAsync(setting);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            logger.Warning("The settings of the caption dialog could not be saved", exception: ex);
+        }
+    }
+
+    /// <summary>What was typed into a box for the most words; null: no limit.</summary>
+    public static int? WordsOf(string? typed) => int.TryParse(typed, NumberStyles.None, CultureInfo.InvariantCulture, out var most) && most > 0 ? most : null;
 
     /// <summary>
     /// What the engine can write of these: pictures, one for each caption file, and none with a text of the user's that is not on the disk yet.

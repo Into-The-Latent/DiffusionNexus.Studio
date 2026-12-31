@@ -92,6 +92,107 @@ public class DropToDatasetTests : DatasetPagesContext
 
     private static CaptionRun Ended(CaptionOrder order, CaptionRunEnd end) => EngineStates.Run(order, end) with { Id = 1 };
 
+    // ---------- how the captions are to be (#161) ----------
+
+    [Fact]
+    public async Task TheCategory_SaysWhatItIs_AndTheCaptionsFollow()
+    {
+        Settings.Settings = Settings.Settings with { CaptionDialog = CaptionDialogSetting.Default };
+        var ask = new CaptionAsk(CaptionSubject.Character, CaptionForm.Tags, CaptionAsk.UsuallyNamed | CharacterTraits.Eyes);
+
+        var cut = await CreateAsync(c =>
+        {
+            c.Find(".ca-subject").GetAttribute("value").Should().Be("Everything");
+            c.Find(".nd-most").GetAttribute("value").Should().Be("200");
+            c.FindAll(".nd-source").Should().BeEmpty("there is nothing else to choose from");
+
+            Do(c, () => c.Find(".nd-category").Change("0"));
+            c.Find(".ca-subject").GetAttribute("value").Should().Be("Character");
+            Do(c, () => c.Find(".ca-form").Change("Tags"));
+            c.Find(".nd-most").GetAttribute("value").Should().Be("50");
+            Do(c, () => c.FindAll(".ca-trait").Single(l => l.TextContent.Trim() == "Eyes").QuerySelector("input")!.Change(true));
+            Do(c, () => c.Find(".nd-most").Change("30"));
+        });
+
+        cut.WaitForAssertion(() => Writer.Orders.Should().ContainSingle().Which.Wish.Should().Be(new CaptionWish(ask.Instruction, "", 30, "")), PatientWaits.Guard);
+        Settings.SavedCaptionDialogs.Should().Equal(new CaptionDialogSetting(ask.Instruction, 30, ""));
+    }
+
+    [Fact]
+    public void WhatTheUserSaidHimself_IsNotChangedByTheCategory()
+    {
+        Settings.Settings = Settings.Settings with { CaptionDialog = CaptionDialogSetting.Default };
+        var cut = Overview();
+        Drop(cut, _pictures);
+
+        Do(cut, () => cut.Find(".ca-subject").Change("Style"));
+        Do(cut, () => cut.Find(".nd-category").Change("0"));
+
+        cut.Find(".ca-subject").GetAttribute("value").Should().Be("Style");
+    }
+
+    // The old text stays until something is chosen: a category counts as that.
+    [Fact]
+    public async Task AnInstructionFromLastTime_IsOffered_AndACategoryTakesItsPlace()
+    {
+        var cut = await CreateAsync(c =>
+        {
+            c.Find(".nd-source option[selected]").TextContent.Should().Be("As last time: your own instruction");
+            c.FindAll(".ca-subject").Should().BeEmpty();
+
+            Do(c, () => c.Find(".nd-category").Change("1"));
+            c.Find(".ca-subject").GetAttribute("value").Should().Be("Style");
+            c.Find(".nd-most").GetAttribute("value").Should().Be("200");
+            c.Find(".nd-how").TextContent.Should().Contain("without: blurry");
+        });
+
+        var instruction = new CaptionAsk(CaptionSubject.Style, CaptionForm.Sentences, CaptionAsk.UsuallyNamed).Instruction;
+        cut.WaitForAssertion(() => Writer.Orders.Should().ContainSingle().Which.Wish.Should().Be(new CaptionWish(instruction, "", 200, "blurry")), PatientWaits.Guard);
+    }
+
+    [Fact]
+    public async Task AsLastTime_PickedByTheUser_StaysWhateverTheCategoryIs()
+    {
+        var cut = await CreateAsync(c =>
+        {
+            Do(c, () => c.Find(".nd-source").Change("choices"));
+            c.FindAll(".ca-subject").Should().ContainSingle();
+            Do(c, () => c.Find(".nd-source").Change("last"));
+            Do(c, () => c.Find(".nd-category").Change("0"));
+        });
+
+        cut.WaitForAssertion(() => Writer.Orders.Should().ContainSingle().Which.Wish.Should().Be(new CaptionWish("Say it.", "", 40, "blurry")), PatientWaits.Guard);
+        Settings.SavedCaptionDialogs.Should().BeEmpty("nothing has changed");
+    }
+
+    // The category is still true when the user comes back from the old text to the choices.
+    [Fact]
+    public void TheChoices_KnowTheCategory_AlsoWhenItWasPickedBefore()
+    {
+        var cut = Overview();
+        Drop(cut, _pictures);
+        Do(cut, () => cut.Find(".nd-source").Change("last"));
+        Do(cut, () => cut.Find(".nd-category").Change("0"));
+        cut.FindAll(".ca-subject").Should().BeEmpty();
+
+        Do(cut, () => cut.Find(".nd-source").Change("choices"));
+
+        cut.Find(".ca-subject").GetAttribute("value").Should().Be("Character");
+    }
+
+    // Not being able to keep it is no reason to write nothing.
+    [Fact]
+    public async Task AChoiceThatCannotBeKept_IsUsedAllTheSame()
+    {
+        var cut = await CreateAsync(c =>
+        {
+            Do(c, () => c.Find(".nd-category").Change("2"));
+            Settings.SaveError = new IOException("read-only");
+        });
+
+        cut.WaitForAssertion(() => Writer.Orders.Should().ContainSingle().Which.Wish.Instruction.Should().StartWith("This picture is one of a set that teaches an image model one concept."), PatientWaits.Guard);
+    }
+
     [Fact]
     public async Task ADroppedFolder_BecomesADataset_WithCaptions_ThatIsChecked()
     {

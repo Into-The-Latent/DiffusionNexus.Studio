@@ -150,8 +150,8 @@ public class WriteCaptionsDialogTests : DatasetPagesContext
     public void AStyle_BringsItsText_AndAChangedTextIsAnOwnInstruction()
     {
         var cut = Open(Items(("a.png", null)));
-        Style(cut).Should().Be(CaptionStyles.All[0].Name);
-        cut.FindAll(".cw-style option").Should().HaveCount(7);
+        Style(cut).Should().Be("Made from these choices");
+        cut.FindAll(".cw-style option").Should().HaveCount(8);
 
         Do(cut, () => cut.Find(".cw-style").Change("1"));
         Instruction(cut).Should().Be(CaptionStyles.All[1].Instruction);
@@ -165,6 +165,74 @@ public class WriteCaptionsDialogTests : DatasetPagesContext
         Do(cut, () => cut.Find(".cw-style").Change("own"));
         Instruction(cut).Should().Be("Say what you see.");
     }
+
+    // ---------- the choices (#161) ----------
+
+    [Fact]
+    public void TheChoices_MakeTheInstruction_AndBringTheirWords()
+    {
+        var cut = Open(Items(("a.png", null)));
+        cut.Find(".cw-most").GetAttribute("value").Should().Be("200");
+        cut.FindAll(".ca-trait").Should().BeEmpty("only a character has traits");
+
+        Do(cut, () => cut.Find(".ca-subject").Change("Character"));
+        Do(cut, () => cut.Find(".ca-form").Change("Tags"));
+        Trait(cut, "Hair").HasAttribute("checked").Should().BeFalse();
+        Do(cut, () => Trait(cut, "Hair").Change(true));
+        Do(cut, () => Trait(cut, "Clothing").Change(false));
+
+        var ask = new CaptionAsk(CaptionSubject.Character, CaptionForm.Tags, (CaptionAsk.UsuallyNamed | CharacterTraits.Hair) & ~CharacterTraits.Clothing);
+        Instruction(cut).Should().Be(ask.Instruction);
+        Press(cut, "Write 1 caption");
+        _written.Single().Wish.Should().Be(new CaptionWish(ask.Instruction, "", 50, ""));
+        Settings.SavedCaptionDialogs.Should().Equal(new CaptionDialogSetting(ask.Instruction, 50, ""));
+    }
+
+    [Fact]
+    public void TheChoices_AreAsTheyWereLeft()
+    {
+        var ask = new CaptionAsk(CaptionSubject.Character, CaptionForm.Tags, CharacterTraits.Eyes);
+
+        var cut = Open(Items(("a.png", null)), setting: new CaptionDialogSetting(ask.Instruction, null, ""));
+
+        cut.Find(".ca-subject").GetAttribute("value").Should().Be("Character");
+        cut.Find(".ca-form").GetAttribute("value").Should().Be("Tags");
+        cut.FindAll(".ca-trait input").Count(i => i.HasAttribute("checked")).Should().Be(1);
+        (cut.Find(".cw-most").GetAttribute("value") ?? "").Should().BeEmpty("no limit was what the user wanted");
+    }
+
+    [Fact]
+    public void AChoice_TakesTheInstructionOver_AndTheOwnTextStaysToBePicked()
+    {
+        var cut = Open(Items(("a.png", null)), setting: new CaptionDialogSetting("Say it.", 40, ""));
+        Style(cut).Should().Be("Own instruction");
+
+        Do(cut, () => cut.Find(".ca-subject").Change("Style"));
+        Style(cut).Should().Be("Made from these choices");
+        Instruction(cut).Should().Be(new CaptionAsk(CaptionSubject.Style, CaptionForm.Sentences, CaptionAsk.UsuallyNamed).Instruction);
+        cut.Find(".cw-most").GetAttribute("value").Should().Be("40", "the user typed it");
+
+        Do(cut, () => cut.Find(".cw-style").Change("own"));
+        Instruction(cut).Should().Be("Say it.");
+        cut.Find(".cw-most").GetAttribute("value").Should().Be("40");
+    }
+
+    // "Use 300 words" and "at most 200" do not go together.
+    [Fact]
+    public void AStyle_DoesNotKeepTheWordsNobodyTyped()
+    {
+        var cut = Open(Items(("a.png", null)));
+
+        Do(cut, () => cut.Find(".cw-style").Change("4"));
+        (cut.Find(".cw-most").GetAttribute("value") ?? "").Should().BeEmpty();
+
+        Do(cut, () => cut.Find(".cw-style").Change("made"));
+        cut.Find(".cw-most").GetAttribute("value").Should().Be("200");
+        Instruction(cut).Should().Be(CaptionAsk.Default.Instruction);
+    }
+
+    private static IElement Trait(IRenderedComponent<WriteCaptionsDialog> cut, string name) =>
+        cut.FindAll(".ca-trait").Single(l => l.TextContent.Trim() == name).QuerySelector("input")!;
 
     [Fact]
     public void WithoutAnInstruction_NothingIsWritten()

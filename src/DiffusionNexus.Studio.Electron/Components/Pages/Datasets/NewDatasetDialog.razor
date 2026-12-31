@@ -54,6 +54,9 @@
     /// <summary>It cannot be made, and whoever shows this dialog says why.</summary>
     [Parameter] public bool IsBlocked { get; set; }
 
+    /// <summary>The name of the category the user has picked; null: none.</summary>
+    [Parameter] public EventCallback<string?> OnCategoryPicked { get; set; }
+
     /// <summary>What stands above the name.</summary>
     [Parameter] public RenderFragment? Before { get; set; }
 
@@ -95,7 +98,11 @@
         _error = null;
     }
 
-    private void OnCategory(ChangeEventArgs e) => _category = int.TryParse(e.Value?.ToString(), out var index) ? index : null;
+    private Task OnCategory(ChangeEventArgs e)
+    {
+        _category = int.TryParse(e.Value?.ToString(), out var index) ? index : null;
+        return OnCategoryPicked.InvokeAsync(_category is { } i && i < Categories.Count ? Categories[i] : null);
+    }
 
     private Task OnNameKeyAsync(KeyboardEventArgs e) => e.Key == "Enter" ? _dialog!.ConfirmAsync() : Task.CompletedTask;
 

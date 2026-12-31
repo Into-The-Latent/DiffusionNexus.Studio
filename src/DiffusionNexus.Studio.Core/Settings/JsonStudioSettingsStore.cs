@@ -581,11 +581,12 @@ public sealed class JsonStudioSettingsStore(string path, ILogger<JsonStudioSetti
 
         try
         {
+            var instruction = ReadText(dialog, CaptionInstructionKey);
             return new CaptionDialogSetting(
-                ReadText(dialog, CaptionInstructionKey) ?? defaults.Instruction,
+                instruction ?? defaults.Instruction,
                 dialog[CaptionMostWordsKey] is JsonValue most && most.GetValueKind() == JsonValueKind.Number && most.TryGetValue<int>(out var words) && words > 0
                     ? words
-                    : defaults.MostWords,
+                    : instruction is null ? defaults.MostWords : null, // Saved without a limit.
                 ReadText(dialog, CaptionLeaveOutKey) ?? defaults.LeaveOut);
         }
         catch (ArgumentException)

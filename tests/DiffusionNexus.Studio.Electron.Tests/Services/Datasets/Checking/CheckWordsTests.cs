@@ -42,6 +42,12 @@ public class CheckWordsTests
 
     private static DateTime At(string text) => DateTime.Parse(text, System.Globalization.CultureInfo.InvariantCulture);
 
+    // 75 is no limit of the model (#161): the text names the program that cuts, and its unit.
+    [Fact]
+    public void ALongCaption_SaysWhoCutsIt() =>
+        CheckWords.Why(new CheckFinding(CheckKind.LongCaptions, CheckWeight.Note, [], true, "", new CheckFacts())).Should()
+            .Be("AI-Toolkit takes only the first 75 tokens of a caption for this model, about 60 words, and leaves out the rest.");
+
     public static TheoryData<CheckKind> Kinds => [.. Enum.GetValues<CheckKind>()];
 
     [Theory]

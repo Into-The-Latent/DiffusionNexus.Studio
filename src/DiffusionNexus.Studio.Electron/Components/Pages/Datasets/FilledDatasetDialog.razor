@@ -13,13 +13,14 @@
 @inject NewSetErrand Errand
 @inject DatasetImport Import
 @inject IDatasetList List
+@inject ILogger<FilledDatasetDialog> Logger
 
 @* A dataset of what was dropped on the Datasets page (#157): one question, and then everything it says. The making is NewDatasetDialog's, the adding AddPicturesDialog's; the captions and the check are begun by
    the page of the new version, where they can be seen and stopped. *@
 @if (_made is null)
 {
     <NewDatasetDialog @ref="_dialog" Root="@Root" Taken="Taken" Categories="Categories" ProposedName="@DatasetNames.Proposed(Paths, Taken)" ProposedType="@(_plan is not null && Pictures == 0 && Videos > 0 ? DatasetType.Video : DatasetType.Image)"
-                      IsBlocked="@(_plan is not { New.Count: > 0 })" MustBeNsfw="IsOfAnNsfwVersion" OnCreated="Made" OnCancel="OnCancel">
+                      IsBlocked="@(_plan is not { New.Count: > 0 })" MustBeNsfw="IsOfAnNsfwVersion" OnCategoryPicked="Categorized" OnCreated="Made" OnCancel="OnCancel">
         <Before>
             @if (_lookProblem is not null)
             {
@@ -49,11 +50,32 @@
                         @if (_isToWrite)
                         {
                             <div class="nd-more">
-                                <label class="dlg-field">Trigger word
-                                    <input type="text" class="nd-trigger" value="@_trigger" placeholder="None" @oninput="@(e => _trigger = e.Value?.ToString() ?? "")" @onkeydown="OnTriggerKeyAsync" />
-                                </label>
-                                <p class="nd-quiet nd-how">@How To write them in another way, untick this and use "Write captions…" in the Captions step.</p>
-                                @if (CaptionStyles.NameOf(_setting.Instruction) == CaptionStyles.Own)
+                                @if (!IsLastMade)
+                                {
+                                    <label class="dlg-field">How
+                                        <select class="nd-source" @onchange="PickSource">
+                                            <option value="last" selected="@_isAsLast">As last time: @(LastStyle == CaptionStyles.Own ? "your own instruction" : LastStyle)</option>
+                                            <option value="choices" selected="@(!_isAsLast)">Choose it here</option>
+                                        </select>
+                                    </label>
+                                }
+                                @if (!_isAsLast)
+                                {
+                                    <CaptionAskFields Value="_ask" ValueChanged="Choose" />
+                                }
+                                <div class="dlg-cols">
+                                    <label class="dlg-field">Trigger word, comes first
+                                        <input type="text" class="nd-trigger" value="@_trigger" placeholder="None" @oninput="@(e => _trigger = e.Value?.ToString() ?? "")" @onkeydown="OnTriggerKeyAsync" />
+                                    </label>
+                                    @if (!_isAsLast)
+                                    {
+                                        <label class="dlg-field">At most … words
+                                            <input type="number" class="nd-most" min="1" step="10" placeholder="no limit" value="@_mostWords" @onchange="e => _mostWords = CaptionChoice.WordsOf(e.Value?.ToString())" />
+                                        </label>
+                                    }
+                                </div>
+                                <p class="nd-quiet nd-how">@How To try it on one picture first, untick this and use "Write captions…" in the Captions step.</p>
+                                @if (_isAsLast && LastStyle == CaptionStyles.Own)
                                 {
                                     <p class="nd-quiet nd-own" title="@_setting.Instruction">“@_setting.Instruction”</p>
                                 }
@@ -95,7 +117,17 @@ else
 
     private readonly CancellationTokenSource _over = new();
     private NewDatasetDialog? _dialog;
+
+    // How the captions were written last time, and how they are to be written now.
     private CaptionDialogSetting _setting = CaptionDialogSetting.Default;
+    private CaptionAsk _ask = CaptionAsk.Default;
+    private int? _mostWords;
+    private bool _isAsLast;
+
+    // What the category says counts only until the user has said it himself.
+    private bool _hasChosenSubject;
+    private bool _hasChosenSource;
+    private string? _category;
     private bool _isToWrite = true;
     private bool _isToCheck = true;
     private string _trigger = "";
@@ -142,16 +174,44 @@ else
         : Engine.Current.Stage == EngineStage.None ? "The engine is not set up, so no captions are written. The Captions step leads on from there."
         : "The engine cannot write captions right now, so none are written. The Captions step says why.";
 
-    // Everything that decides what is written: nobody sees the caption dialog here.
+    private string LastStyle => CaptionStyles.NameOf(_setting.Instruction);
+
+    private bool IsLastMade => CaptionAsk.Of(_setting.Instruction) is not null;
+
+    private CaptionDialogSetting Chosen => _isAsLast ? _setting : new CaptionDialogSetting(_ask.Instruction, _mostWords, _setting.LeaveOut);
+
+    private void PickSource(ChangeEventArgs e) => (_isAsLast, _hasChosenSource) = (e.Value?.ToString() == "last", true);
+
+    private void Choose(CaptionAsk ask)
+    {
+        if (ask.Subject != _ask.Subject) _hasChosenSubject = true;
+        Take(ask);
+    }
+
+    private void Take(CaptionAsk ask) => (_mostWords, _ask) = (CaptionAsk.WordsAfter(_ask, ask, _mostWords), ask);
+
+    private void Categorized(string? category)
+    {
+        _category = category;
+        if (_hasChosenSubject || CaptionAsk.SubjectOf(category) is not { } subject) return;
+
+        if (!_hasChosenSource) _isAsLast = false;
+        Take(_ask with { Subject = subject });
+    }
+
+    // Everything that decides what is written and is not in front of the user: nobody sees the caption dialog here.
     private string How
     {
         get
         {
-            var name = CaptionStyles.NameOf(_setting.Instruction);
+            var leftOut = _setting.LeaveOut.Trim();
+            if (!_isAsLast) return leftOut.Length > 0 ? $"Written like last time without: {leftOut}." : "";
+
+            var name = LastStyle;
             List<string> parts = [name == CaptionStyles.Own ? "with your own instruction" : $"as “{name}”"];
             if (_setting.MostWords is { } most) parts.Add($"at most {most} words");
-            if (_setting.LeaveOut.Trim().Length > 0) parts.Add($"without: {_setting.LeaveOut.Trim()}");
-            return $"{(_setting == CaptionDialogSetting.Default ? "Written" : "Written like last time,")} {string.Join(", ", parts)}.";
+            if (leftOut.Length > 0) parts.Add($"without: {leftOut}");
+            return $"Written like last time, {string.Join(", ", parts)}.";
         }
     }
 
@@ -183,6 +243,10 @@ else
         Engine.Changed += Redraw;
         Writer.Changed += Redraw;
         _setting = await CaptionChoice.SettingAsync(Settings);
+        _isAsLast = !IsLastMade;
+        _ask = CaptionAsk.Of(_setting.Instruction) ?? CaptionAsk.Default;
+        _mostWords = _isAsLast ? _ask.UsualWords : _setting.MostWords;
+        Categorized(_category); // Picked while the settings were read.
         try
         {
             var plan = await Import.PlanAsync(null, Paths, _over.Token);
@@ -240,9 +304,12 @@ else
         var isToWrite = isFilled && _couldWrite && _isToWrite && WithoutCaption > 0;
         var isToCheck = isFilled && _isToCheck && Pictures > 0 && (isToWrite || WithoutCaption == 0);
 
+        // Also for "Write again" on one picture of it.
+        if (isToWrite && Chosen != _setting) await CaptionChoice.KeepAsync(Settings, Chosen, Logger);
+
         // The page was left while the files were on their way. Nobody asked to be taken there, but when not all of them came, that has to be said.
         var problem = _isGone && _result is not { Cancelled: false } ? $"The page was left while the files were being added, so not all of them are here. {done.Message}. {done.Problem}".TrimEnd() : done.Problem;
-        Errand.Leave(folder, new NewSetTask(done.Message, problem, isToWrite ? CaptionChoice.WishOf(_setting, _trigger.Trim()) : null, isToCheck));
+        Errand.Leave(folder, new NewSetTask(done.Message, problem, isToWrite ? CaptionChoice.WishOf(Chosen, _trigger.Trim()) : null, isToCheck));
         if (_isGone) _ = List.RefreshAsync();
         else await OnDone.InvokeAsync((_made, isToWrite || isFilled && !_couldWrite && WithoutCaption > 0 ? "captions" : isToCheck ? "check" : "images"));
     }

@@ -9,7 +9,6 @@ public static class CaptionStyles
     /// <summary>What the dialog says when the text is none of these.</summary>
     public const string Own = "Own instruction";
 
-    /// <summary>The first one is the preset.</summary>
     public static IReadOnlyList<CaptionStyle> All { get; } =
     [
         new("Uncensored captioning",
@@ -39,10 +38,10 @@ public static class CaptionStyles
             "intent behind the scene, and explain how the different elements interact to create the final image."),
     ];
 
-    /// <summary>The style whose text it is, word for word; else <see cref="Own"/>.</summary>
+    /// <summary>The style whose text it is, word for word, or the choices it was made from (#161); else <see cref="Own"/>.</summary>
     public static string NameOf(string instruction)
     {
         ArgumentNullException.ThrowIfNull(instruction);
-        return All.FirstOrDefault(s => s.Instruction == instruction.Trim())?.Name ?? Own;
+        return All.FirstOrDefault(s => s.Instruction == instruction.Trim())?.Name ?? CaptionAsk.Of(instruction)?.Name ?? Own;
     }
 }

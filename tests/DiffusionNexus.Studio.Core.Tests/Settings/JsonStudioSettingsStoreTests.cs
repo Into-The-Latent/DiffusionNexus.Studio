@@ -1428,7 +1428,7 @@ public class JsonStudioSettingsStoreTests : IDisposable
 
         (load.Settings.EngineFolder, load.Settings.CaptionDialog, load.WasReset).Should().Be((null, CaptionDialogSetting.Default, false));
         load.Settings.Channel.Should().Be(UpdateChannel.Preview);
-        CaptionDialogSetting.Default.Should().Be(new CaptionDialogSetting(CaptionStyles.All[0].Instruction, null, ""));
+        CaptionDialogSetting.Default.Should().Be(new CaptionDialogSetting(CaptionAsk.Default.Instruction, 200, ""));
     }
 
     // One value nobody can read does not cost the others.
