@@ -1,0 +1,245 @@
+using DiffusionNexus.Studio.Core.Datasets;
+using DiffusionNexus.Studio.Core.Library;
+using DiffusionNexus.Studio.Core.Logging;
+using DiffusionNexus.Studio.Core.Training;
+using DiffusionNexus.Studio.Electron.Services.Datasets;
+using Microsoft.Extensions.Logging.Abstractions;
+
+namespace DiffusionNexus.Studio.Electron.Services.Training;
+
+/// <param name="VersionFolder">Where it is noted.</param>
+/// <param name="Job">As AI-Toolkit told it last; null: it was not asked yet, or never answered.</param>
+public sealed record Watched(string VersionFolder, StartedTraining Training, ToolkitJob? Job);
+
+/// <summary>Never changed, only replaced.</summary>
+/// <param name="Open">Not over, as far as anybody knows; the longest known first.</param>
+/// <param name="Ended">Finished or failed, and nobody has looked at it yet.</param>
+/// <param name="IsSilent">AI-Toolkit did not answer the last time, so this is how it was before.</param>
+public sealed record WatchState(IReadOnlyList<Watched> Open, IReadOnlyList<Watched> Ended, bool IsSilent)
+{
+    public static WatchState Empty { get; } = new([], [], false);
+}
+
+/// <summary>Knows on every page how the trainings are that Studio has started (#151). It only asks: nothing is started or stopped because of it.</summary>
+public interface ITrainingWatch
+{
+    WatchState Current { get; }
+
+    /// <summary>Raised on any thread.</summary>
+    event Action? Changed;
+
+    /// <summary>This one is not over. Nothing happens when that is known.</summary>
+    void Follow(string versionFolder, StartedTraining training);
+
+    /// <summary>The user has seen how the trainings of this version ended. That is noted, so it is not said again after a restart.</summary>
+    void Seen(string versionFolder);
+
+    /// <summary>The version of a folder, as the list of datasets has it now; null: it is not in there.</summary>
+    (Dataset Dataset, DatasetVersion Version)? Find(string versionFolder);
+}
+
+/// <inheritdoc cref="ITrainingWatch"/>
+/// <remarks>It hears of trainings in three ways: Studio starts one, the list of datasets was read by whoever needed it, or a Train step sees one that is not over. It never reads that list itself.</remarks>
+public sealed class TrainingWatch : ITrainingWatch, IDisposable
+{
+    private static readonly TimeSpan Every = TimeSpan.FromSeconds(15);
+    private static readonly TimeSpan EveryWhileSilent = TimeSpan.FromMinutes(1);
+
+    // Older ones are asked for by nobody but their own page.
+    private static readonly TimeSpan Forgotten = TimeSpan.FromDays(14);
+
+    private readonly ITrainings _trainings;
+    private readonly IDatasetList _list;
+    private readonly TimeProvider _clock;
+    private readonly ILogger _log;
+    private readonly ITimer _timer;
+    private readonly CancellationTokenSource _over = new();
+
+    // For the two below. What raises the event or asks somebody comes after it.
+    private readonly Lock _gate = new();
+    private WatchState _current = WatchState.Empty;
+    private Task _work = Task.CompletedTask;
+
+    // The versions whose notes are known. Only touched by the work, which is one after the other.
+    private readonly HashSet<string> _read = new(StringComparer.OrdinalIgnoreCase);
+
+    public TrainingWatch(ITrainings trainings, IDatasetList list, TimeProvider clock, ILogger<TrainingWatch>? logger = null)
+    {
+        ArgumentNullException.ThrowIfNull(trainings);
+        ArgumentNullException.ThrowIfNull(list);
+        ArgumentNullException.ThrowIfNull(clock);
+        (_trainings, _list, _clock, _log) = (trainings, list, clock, logger ?? NullLogger<TrainingWatch>.Instance);
+        _timer = clock.CreateTimer(_ => Then(LookAsync), null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+        trainings.Started += Follow;
+        list.Changed += OnList;
+        OnList();
+    }
+
+    public WatchState Current => Volatile.Read(ref _current);
+
+    public event Action? Changed;
+
+    /// <summary>For tests: what was asked of it until now is done.</summary>
+    internal Task Settled
+    {
+        get { lock (_gate) return _work; }
+    }
+
+    public void Dispose()
+    {
+        _trainings.Started -= Follow;
+        _list.Changed -= OnList;
+        _timer.Dispose();
+        _over.Cancel();
+    }
+
+    public void Follow(string versionFolder, StartedTraining training)
+    {
+        ArgumentNullException.ThrowIfNull(training);
+        if (Take([new Watched(versionFolder, training, null)])) Then(LookAsync);
+    }
+
+    public void Seen(string versionFolder)
+    {
+        List<Watched> seen;
+        lock (_gate)
+        {
+            seen = [.. _current.Ended.Where(e => FolderPaths.Same(e.VersionFolder, versionFolder))];
+            if (seen.Count == 0) return;
+            _current = _current with { Ended = [.. _current.Ended.Except(seen)] };
+        }
+
+        Raise();
+        Then(() =>
+        {
+            foreach (var one in seen) Note(one);
+            return Task.CompletedTask;
+        });
+    }
+
+    public (Dataset Dataset, DatasetVersion Version)? Find(string versionFolder)
+    {
+        foreach (var dataset in _list.Current.Datasets ?? [])
+        {
+            if (dataset.Versions.FirstOrDefault(v => FolderPaths.Same(v.Folder, versionFolder)) is { } version) return (dataset, version);
+        }
+
+        return null;
+    }
+
+    private void OnList()
+    {
+        if (_list.Current.Datasets is { Count: > 0 }) Then(ReadAsync);
+    }
+
+    // The notes of the versions that are new here. A file that is in use is read the next time.
+    private Task ReadAsync()
+    {
+        var since = _clock.GetUtcNow().UtcDateTime - Forgotten;
+        var found = new List<Watched>();
+        foreach (var folder in (_list.Current.Datasets ?? []).SelectMany(d => d.Versions).Select(v => v.Folder).Where(f => !_read.Contains(f)).ToList())
+        {
+            var kept = TrainingFile.Read(folder);
+            if (kept.IsUnread) continue;
+
+            _read.Add(folder);
+            found.AddRange(kept.Trainings.Where(t => !t.EndWasSeen && t.StartedUtc >= since).Select(t => new Watched(folder, t, null)));
+        }
+
+        return Take(found) ? LookAsync() : Task.CompletedTask;
+    }
+
+    // False: all of them are followed already.
+    private bool Take(IReadOnlyList<Watched> those)
+    {
+        lock (_gate)
+        {
+            var added = those.Where(t => !_current.Open.Any(o => o.Training.Id == t.Training.Id)).ToList();
+            if (added.Count == 0) return false;
+
+            var ids = added.Select(a => a.Training.Id).ToHashSet(StringComparer.Ordinal);
+            _current = _current with { Open = [.. _current.Open, .. added], Ended = [.. _current.Ended.Where(e => !ids.Contains(e.Training.Id))] };
+            return true;
+        }
+    }
+
+    private async Task LookAsync()
+    {
+        var asked = Current.Open;
+        if (asked.Count == 0) return;
+
+        var look = await _trainings.LookAsync([.. asked.Select(o => o.Training)], _over.Token);
+        List<Watched> ended = [];
+        bool isOver;
+        lock (_gate)
+        {
+            var open = new List<Watched>();
+            foreach (var one in _current.Open)
+            {
+                if (!look.Jobs.TryGetValue(one.Training.Id, out var job)) open.Add(one);
+                else if (job?.Status is ToolkitStatus.Completed or ToolkitStatus.Error) ended.Add(one with { Job = job });
+
+                // Stopped, or taken away there: the user did that himself.
+                else if (job is not (null or { Status: ToolkitStatus.Stopped })) open.Add(one with { Job = job });
+            }
+
+            _current = new WatchState(open, [.. _current.Ended, .. ended], look.Problem is not null && open.Count > 0);
+            isOver = open.Count == 0;
+        }
+
+        foreach (var one in ended) _log.Info(one.Job!.Status == ToolkitStatus.Error ? "A training has failed" : "A training has finished", $"{one.Training.Name}: {one.Job.Info}");
+        Raise();
+        if (!isOver && !_over.IsCancellationRequested) _timer.Change(look.Problem is null ? Every : EveryWhileSilent, Timeout.InfiniteTimeSpan);
+    }
+
+    private void Note(Watched seen)
+    {
+        try
+        {
+            TrainingFile.NoteSeen(seen.VersionFolder, seen.Training.Id);
+        }
+        catch (DatasetFileException ex)
+        {
+            _log.Warning("That the end of a training was seen could not be noted", $"{seen.Training.Name}: {ex.Message}", ex.InnerException);
+        }
+    }
+
+    // One after the other, off the caller's thread. Nothing that goes wrong ends it.
+    private void Then(Func<Task> what)
+    {
+        lock (_gate) _work = AfterAsync(_work);
+
+        async Task AfterAsync(Task before)
+        {
+            await before.ConfigureAwait(false);
+            try
+            {
+                if (!_over.IsCancellationRequested) await Task.Run(what).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (_over.IsCancellationRequested)
+            {
+                // Studio ends.
+            }
+            catch (Exception ex)
+            {
+                _log.Warning("The trainings could not be followed", exception: ex);
+            }
+        }
+    }
+
+    private void Raise()
+    {
+        foreach (var handler in Changed?.GetInvocationList() ?? [])
+        {
+            try
+            {
+                ((Action)handler)();
+            }
+            catch (Exception ex)
+            {
+                // The others still hear of it.
+                _log.Warning("A page could not show how a training is", exception: ex);
+            }
+        }
+    }
+}

@@ -18,6 +18,8 @@ public sealed class Trainings(IAiToolkit toolkit, DatasetExport export, IEngine 
     private readonly FirstOfARow _silent = new();
     private int _starting;
 
+    public event Action<string, StartedTraining>? Started;
+
     public string? WhyNotNow =>
         writer.IsRunning ? "Studio's engine is writing captions right now, and a training needs the graphics card for itself. Wait for it, or stop it."
         : engine.Current.Stage == EngineStage.Installing ? "Studio's engine is being installed right now, and that needs the graphics card at its end. Wait for it, or stop it."
@@ -69,6 +71,7 @@ public sealed class Trainings(IAiToolkit toolkit, DatasetExport export, IEngine 
         {
             var made = await MakeAsync(order, progress, ct);
             var problem = await BeginAsync(order, made);
+            Started?.Invoke(order.VersionFolder, made.Training);
             if (problem is null) step.Done(DatasetText.Pictures(order.Pictures.Count), order.Name);
             else step.Failed(detail: $"{order.Name}: {problem}", result: "the job is in AI-Toolkit");
             return new TrainingOutcome(made.Training, problem);

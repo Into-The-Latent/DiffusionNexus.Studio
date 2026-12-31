@@ -15,6 +15,9 @@ public sealed record StartedTraining(string Id, string Name, DateTime StartedUtc
 {
     /// <summary>What of it is in a LoRA folder by now, the oldest first.</summary>
     public IReadOnlyList<AddedLora> Added { get; init; } = [];
+
+    /// <summary>The user knows how it ended, so nobody has to say it again.</summary>
+    public bool EndWasSeen { get; init; }
 }
 
 /// <param name="Step">Null: the last one.</param>
@@ -81,6 +84,11 @@ public static class TrainingFile
         bool IsNew(StartedTraining t) => t.Id == id && !t.Added.Any(a => string.Equals(a.File, lora.File, StringComparison.OrdinalIgnoreCase));
     }
 
+    /// <summary>Remembers that the user has seen how it ended.</summary>
+    /// <inheritdoc cref="Add"/>
+    public static IReadOnlyList<StartedTraining> NoteSeen(string versionFolder, string id) =>
+        Change(versionFolder, all => all.Any(t => t.Id == id && !t.EndWasSeen) ? [.. all.Select(t => t.Id == id ? t with { EndWasSeen = true } : t)] : all);
+
     // The file is read again first, one change after the other, so nothing another change wrote is lost.
     private static IReadOnlyList<StartedTraining> Change(string versionFolder, Func<IReadOnlyList<StartedTraining>, IReadOnlyList<StartedTraining>> change)
     {
@@ -111,7 +119,7 @@ public static class TrainingFile
         ["version"] = Format,
         ["trainings"] = new JsonArray([.. trainings.Select(t => new JsonObject
         {
-            ["id"] = t.Id, ["name"] = t.Name, ["started"] = t.StartedUtc, ["template"] = t.Template, ["folder"] = t.Folder,
+            ["id"] = t.Id, ["name"] = t.Name, ["started"] = t.StartedUtc, ["template"] = t.Template, ["folder"] = t.Folder, ["seen"] = t.EndWasSeen,
             ["added"] = new JsonArray([.. t.Added.Select(a => new JsonObject { ["step"] = a.Step, ["file"] = a.File })])
         })])
     };
@@ -155,7 +163,7 @@ public static class TrainingFile
     private static StartedTraining? TrainingOf(JsonNode? node) =>
         node is JsonObject json && Text(json["id"]) is { Length: > 0 } id && Text(json["name"]) is { Length: > 0 } name
         && DateTime.TryParse(Text(json["started"]), CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var started)
-            ? new StartedTraining(id, name, started, Text(json["template"]) ?? "", Text(json["folder"]) ?? "") { Added = AddedOf(json["added"]) }
+            ? new StartedTraining(id, name, started, Text(json["template"]) ?? "", Text(json["folder"]) ?? "") { Added = AddedOf(json["added"]), EndWasSeen = json["seen"] is JsonValue seen && seen.TryGetValue<bool>(out var was) && was }
             : null;
 
     private static IReadOnlyList<AddedLora> AddedOf(JsonNode? node) =>

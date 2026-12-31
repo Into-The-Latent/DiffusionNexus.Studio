@@ -1,0 +1,269 @@
+using DiffusionNexus.Studio.Core.Datasets;
+using DiffusionNexus.Studio.Core.Training;
+using DiffusionNexus.Studio.Electron.Services.Datasets;
+using DiffusionNexus.Studio.Electron.Services.Training;
+using DiffusionNexus.Studio.Electron.Tests.Support;
+using DiffusionNexus.Studio.Tests.Support;
+using FluentAssertions;
+using Xunit;
+
+namespace DiffusionNexus.Studio.Electron.Tests.Services.Training;
+
+/// <summary>How the trainings are that Studio has started (#151), known on every page.</summary>
+public sealed class TrainingWatchTests : IDisposable
+{
+    private readonly DatasetFixture _fixture = new();
+    private readonly FakeTrainings _trainings = new();
+    private readonly ManualClock _clock = new(new DateTimeOffset(2026, 12, 31, 12, 0, 0, TimeSpan.Zero));
+    private readonly TestLog _log = new();
+    private readonly DatasetList _list;
+    private readonly List<TrainingWatch> _watches = [];
+    private readonly string _version;
+
+    public TrainingWatchTests()
+    {
+        _fixture.Picture(@"Robot\V1\a.png");
+        _version = _fixture.PathOf("Robot", "V1");
+        _list = new DatasetList(new DatasetReader(), new FakeStudioSettingsStore { Settings = _fixture.StudioSettings() });
+    }
+
+    public void Dispose()
+    {
+        _watches.ForEach(w => w.Dispose());
+        _fixture.Dispose();
+    }
+
+    private TrainingWatch Watch()
+    {
+        var watch = new TrainingWatch(_trainings, _list, _clock, _log.For<TrainingWatch>());
+        _watches.Add(watch);
+        return watch;
+    }
+
+    private StartedTraining Made(string id = "1", int daysAgo = 0) => new(id, "secret " + id, _clock.GetUtcNow().UtcDateTime.AddDays(-daysAgo), "old", @"X:\out\" + id);
+
+    private async Task<TrainingWatch> FollowingAsync(ToolkitStatus status = ToolkitStatus.Running, int step = 100)
+    {
+        _trainings.Job("1", status, step);
+        var watch = Watch();
+        TrainingFile.Add(_version, Made());
+        _trainings.Start(_version, Made());
+        await watch.Settled;
+        return watch;
+    }
+
+    private async Task PassAsync(TrainingWatch watch, int seconds)
+    {
+        _clock.Advance(TimeSpan.FromSeconds(seconds));
+        await watch.Settled;
+    }
+
+    [Fact]
+    public async Task WithoutATraining_NobodyIsAsked()
+    {
+        var watch = Watch();
+
+        await _list.RefreshAsync();
+        await watch.Settled;
+        await PassAsync(watch, 600);
+
+        watch.Current.Should().Be(WatchState.Empty);
+        _trainings.Looks.Should().BeEmpty();
+        _clock.Timers.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task OneThatWasStarted_IsFollowed_EveryFifteenSeconds()
+    {
+        var watch = await FollowingAsync();
+        var raised = 0;
+        watch.Changed += () => raised++;
+        watch.Current.Open.Single().Job!.Step.Should().Be(100);
+
+        _trainings.Job("1", ToolkitStatus.Running, 120);
+        await PassAsync(watch, 14);
+        _trainings.Looks.Should().ContainSingle();
+        await PassAsync(watch, 1);
+
+        _trainings.Looks.Should().HaveCount(2);
+        watch.Current.Open.Single().Job!.Step.Should().Be(120);
+        raised.Should().Be(1);
+        await PassAsync(watch, 15);
+        _trainings.Looks.Should().HaveCount(3);
+    }
+
+    [Theory]
+    [InlineData(ToolkitStatus.Completed, "A training has finished")]
+    [InlineData(ToolkitStatus.Error, "A training has failed")]
+    public async Task TheEnd_StaysUntilItWasSeen_AndIsNotAskedForAgain(ToolkitStatus status, string says)
+    {
+        var watch = await FollowingAsync();
+        _trainings.Job("1", status, 3000);
+
+        await PassAsync(watch, 15);
+        await PassAsync(watch, 600);
+
+        (watch.Current.Open.Count, watch.Current.Ended.Single().Job!.Status).Should().Be((0, status));
+        _trainings.Looks.Should().HaveCount(2);
+        _clock.Timers.Should().Be(0);
+        _log.Line(says).Detail.Should().Contain("secret 1");
+        _log.NoMessageHolds("secret");
+
+        watch.Seen(_version);
+        await watch.Settled;
+
+        watch.Current.Should().BeEquivalentTo(WatchState.Empty);
+        TrainingFile.Read(_version).Trainings.Single().EndWasSeen.Should().BeTrue();
+    }
+
+    // The user did that himself.
+    [Theory]
+    [InlineData(ToolkitStatus.Stopped)]
+    [InlineData(null)]
+    public async Task OneThatWasStopped_OrTakenAway_GoesWithoutAWord(ToolkitStatus? status)
+    {
+        var watch = await FollowingAsync();
+        if (status is { } now) _trainings.Job("1", now, 200);
+        else _trainings.Jobs.Clear();
+
+        await PassAsync(watch, 15);
+
+        watch.Current.Should().BeEquivalentTo(WatchState.Empty);
+        _clock.Timers.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task WhileAiToolkitIsSilent_TheLastKnownStays_AndItIsAskedLessOften()
+    {
+        var watch = await FollowingAsync();
+        _trainings.IsSilent = true;
+        await PassAsync(watch, 15);
+        (watch.Current.IsSilent, watch.Current.Open.Single().Job!.Step).Should().Be((true, 100));
+
+        await PassAsync(watch, 59);
+        _trainings.Looks.Should().HaveCount(2);
+        _trainings.IsSilent = false;
+        _trainings.Job("1", ToolkitStatus.Running, 900);
+        await PassAsync(watch, 1);
+
+        (watch.Current.IsSilent, watch.Current.Open.Single().Job!.Step).Should().Be((false, 900));
+        await PassAsync(watch, 15);
+        _trainings.Looks.Should().HaveCount(4);
+    }
+
+    // It ran overnight, and the PC was started again, or only Studio.
+    [Fact]
+    public async Task AfterARestart_WhatIsNoted_IsAskedFor_OnceTheDatasetsAreRead()
+    {
+        TrainingFile.Add(_version, Made("old", daysAgo: 15));
+        TrainingFile.Add(_version, Made("seen"));
+        TrainingFile.NoteSeen(_version, "seen");
+        TrainingFile.Add(_version, Made("done", daysAgo: 13));
+        TrainingFile.Add(_version, Made("runs"));
+        foreach (var id in new[] { "old", "seen", "done" }) _trainings.Job(id, ToolkitStatus.Completed, 3000);
+        _trainings.Job("runs", ToolkitStatus.Running, 5);
+        var watch = Watch();
+        await watch.Settled;
+        _trainings.Looks.Should().BeEmpty("nobody has read the datasets yet, and this is no reason to");
+
+        await _list.RefreshAsync();
+        await watch.Settled;
+
+        _trainings.Looks.Single().Should().Equal("done", "runs");
+        (watch.Current.Ended.Single().Training.Id, watch.Current.Open.Single().Training.Id).Should().Be(("done", "runs"));
+    }
+
+    // The cell is there from the first page on, but a window may be opened later.
+    [Fact]
+    public async Task AListThatWasReadBefore_CountsToo()
+    {
+        TrainingFile.Add(_version, Made());
+        _trainings.Job("1", ToolkitStatus.Queued);
+        await _list.RefreshAsync();
+
+        var watch = Watch();
+        await watch.Settled;
+
+        watch.Current.Open.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task AFileThatIsInUse_IsReadWithTheNextLookAtTheDatasets()
+    {
+        TrainingFile.Add(_version, Made());
+        _trainings.Job("1", ToolkitStatus.Running);
+        var watch = Watch();
+        using (File.Open(Path.Combine(_version, TrainingFile.FileName), FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            await _list.RefreshAsync();
+            await watch.Settled;
+            watch.Current.Open.Should().BeEmpty();
+        }
+
+        _fixture.Picture(@"Other\V1\a.png");
+        await _list.RefreshAsync();
+        await watch.Settled;
+
+        watch.Current.Open.Should().ContainSingle();
+        _fixture.Picture(@"Third\V1\a.png");
+        await _list.RefreshAsync();
+        await watch.Settled;
+        _trainings.Looks.Should().ContainSingle("it is followed already");
+    }
+
+    // More steps were given to it in AI-Toolkit: the Train step finds that.
+    [Fact]
+    public async Task OneThatGoesOn_IsFollowedAgain()
+    {
+        var watch = await FollowingAsync(ToolkitStatus.Completed);
+        watch.Current.Ended.Should().ContainSingle();
+        _trainings.Job("1", ToolkitStatus.Running, 3100);
+
+        watch.Follow(_version, Made());
+        watch.Follow(_version, Made());
+        await watch.Settled;
+
+        (watch.Current.Ended.Count, watch.Current.Open.Single().Job!.Step).Should().Be((0, 3100));
+        _trainings.Looks.Should().HaveCount(2);
+    }
+
+    // The version was deleted, or its drive is away.
+    [Fact]
+    public async Task ThatItWasSeen_NeedsNoFile()
+    {
+        var watch = await FollowingAsync(ToolkitStatus.Completed);
+        Directory.Delete(_version, recursive: true);
+
+        watch.Seen(_version);
+        await watch.Settled;
+
+        watch.Current.Ended.Should().BeEmpty();
+        Directory.Exists(_version).Should().BeFalse();
+        await PassAsync(watch, 60);
+    }
+
+    [Fact]
+    public async Task TheVersion_IsFoundByItsFolder()
+    {
+        var watch = Watch();
+        watch.Find(_version).Should().BeNull("the datasets are not known yet");
+        await _list.RefreshAsync();
+
+        var found = watch.Find(_version.ToUpperInvariant() + "\\")!.Value;
+
+        (found.Dataset.Name, found.Version.Number).Should().Be(("Robot", 1));
+        watch.Find(_fixture.PathOf("Robot", "V2")).Should().BeNull();
+    }
+
+    [Fact]
+    public async Task ATheirsThatThrows_DoesNotEndTheWatch()
+    {
+        var watch = await FollowingAsync();
+        watch.Changed += () => throw new InvalidOperationException("a page that is gone");
+        await PassAsync(watch, 15);
+
+        await PassAsync(watch, 15);
+
+        _trainings.Looks.Should().HaveCount(3);
+    }
+}
