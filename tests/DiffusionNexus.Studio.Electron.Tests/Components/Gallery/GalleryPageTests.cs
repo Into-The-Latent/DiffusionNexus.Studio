@@ -89,6 +89,8 @@ public partial class GalleryPageTests : BunitContext
         Services.AddSingleton<IViewerWindowHost>(new NullViewerWindowHost());
         Services.AddSingleton<IClipboard>(_clipboard);
         Services.AddSingleton<IFileDrag>(_drag);
+        Services.AddSingleton<Microsoft.Extensions.Logging.ILogger<DiffusionNexus.Studio.Electron.Components.Pages.Gallery.GalleryPage>>(
+            _pageLog.For<DiffusionNexus.Studio.Electron.Components.Pages.Gallery.GalleryPage>());
         Services.AddSingleton(sp => new DragPicture(m => _dragPreview?.Task ?? sp.GetRequiredService<DatasetPreviews>().GetAsync(m), _clock));
         Services.AddSingleton<IDesktopShell>(_shell);
         Services.AddSingleton<Electron.Services.Gallery.Tagging.IPictureChecks>(_checks);
