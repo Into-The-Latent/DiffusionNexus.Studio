@@ -42,7 +42,7 @@ training was started.
 | 3 | **A sign outside the page** (the footer: issue 151; a Windows notice is open) | A run takes hours. One line in the footer, and a notice when it is done or failed | The footer has cells for downloads and the engine |
 | 4 | **Steps that fit the set** (built: issue 155) | A copied "3,000 steps" is right for the template's 40 pictures and wrong for 12. The dialog can say "75 steps for each picture, the template had 75" | Both numbers are known when the template's folder is still there |
 | 5 | **Crop and scale** | The check finds small and very long pictures, and there is nothing to act on it | The measured sizes |
-| 6 | **Which settings gave which LoRA** | Two runs of one version side by side: steps, model, test pictures. That is how one learns what works | The version's list of trainings, and each job's settings |
+| 6 | **Which settings gave which LoRA** (built: issue 159) | Two runs of one version side by side: steps, model, test pictures. That is how one learns what works | The version's list of trainings, and each job's settings |
 | 7 | **One drop for everything** (built: issue 157) | The sentence this began with | All its steps |
 | 8 | **Civitai** | For whoever has no strong card | Nothing. Its open questions need the owner's account |
 
