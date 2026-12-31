@@ -153,6 +153,16 @@ Built with the recommended answers to the questions below, as far as they can be
 - A LoRA from an NSFW version is NSFW, and the dialog says so.
 - It was looked at in a browser with made-up files, at 1,400 and 1,000 px, up to the card in the LoRA Viewer. **No file of a real training was ever added.**
 
+## As built: seen from every page (issue 151)
+
+- The footer says "Training: step 1,200 of 3,000", "Training waits", "Training stops…", and at the end "Training finished" or "Training failed". With several it is the one that is furthest: "2 trainings: step …". A click opens the Train step.
+- **An end stays there until it was seen,** by a click or on its Train step, also over a restart. After a restart it is there as soon as the datasets were read: Studio does not read them only for this.
+- It names no training. In SFW mode the click on one of an NSFW version leads to the Datasets page, which hides that version and counts it.
+- When AI-Toolkit does not answer, the last known state stays, with a grey dot and the reason as its tooltip.
+- "Write captions…" says that a training runs, and "Write a better caption" asks before it starts the engine.
+- The time left is not shown: AI-Toolkit tells the speed only as a text, and test pictures and saving take time of their own.
+- There is no Windows notification. It would be the first one of Studio.
+
 ## Questions for the owner
 
 1. **Is the template the right way?** It needs one job per kind of model that was made in AI-Toolkit once. Recommended: yes.

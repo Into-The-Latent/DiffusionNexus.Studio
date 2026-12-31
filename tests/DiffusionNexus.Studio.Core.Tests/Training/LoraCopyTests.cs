@@ -167,6 +167,20 @@ public sealed class LoraCopyTests : IDisposable
         There().Should().HaveCount(2).And.NotContain(gone);
     }
 
+    // Another picture beside it is no reason for a second pair.
+    [Fact]
+    public async Task HalfAPair_IsPutBack_AlsoWithAnotherPicture()
+    {
+        var step = Step(Source("j_high_noise.safetensors", Safetensors(1)), Source("j_low_noise.safetensors", Safetensors(2)));
+        var first = await CopyAsync(step, picture: Source("a.png", [1]));
+        File.Delete(first.Files[1].Path);
+
+        var again = await CopyAsync(step, picture: Source("b.png", [2]));
+
+        again.Files.Select(f => f.Path).Should().Equal(first.Files.Select(f => f.Path));
+        There().Should().Equal("robot.preview.png", "robot.preview_2.png", "robot_high_noise.safetensors", "robot_low_noise.safetensors");
+    }
+
     // The preview is this LoRA's own: the same picture lies beside AI-Toolkit's file.
     [Fact]
     public async Task ALoraWhoseFileAloneWasDeleted_GetsItsNameBack()

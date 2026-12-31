@@ -27,6 +27,7 @@
 @inject IViewerWindowHost ViewerWindows
 @inject IEngine Engine
 @inject ICaptionWriter Writer
+@inject ITrainingWatch Watch
 @inject IStudioSettingsStore Settings
 @inject IDatasetChecks Checks
 @inject TaggerScores TheScores
@@ -113,6 +114,12 @@ else
 @if (_question is { } question)
 {
     <GetTaggerDialog Bytes="question.Bytes" OnDownload="() => AnswerAsync(question, isWanted: true)" OnNotNow="() => AnswerAsync(question, isWanted: false)" />
+}
+@if (_beside is { } beside)
+{
+    <Dialog Title="A training runs" ConfirmLabel="Write anyway" OnConfirm="() => WriteOneNowAsync(beside.Item)" OnCancel="() => _beside = null">
+        <p>@beside.Runs</p>
+    </Dialog>
 }
 @if (_full is { } full)
 {
@@ -568,9 +575,20 @@ else
     // One box's "Write": as the dialog was left, with the trigger word the version's captions show.
     private async Task WriteOneAsync(DatasetPictureItem item)
     {
+        // The click itself starts the engine, so it is a question. "Write captions…" says it in its dialog.
+        if (TrainWords.Runs(Watch.Current) is { } runs) _beside = (runs, item);
+        else await WriteOneNowAsync(item);
+    }
+
+    private async Task WriteOneNowAsync(DatasetPictureItem item)
+    {
+        _beside = null;
         var setting = await SettingAsync();
         await WriteCaptionsAsync(new CaptionChoice([item], WishOf(setting, CaptionChoice.TriggerOf(_items ?? []))));
     }
+
+    // The engine and a training both want the graphics card (#151).
+    private (string Runs, DatasetPictureItem Item)? _beside;
 
     private static CaptionWish WishOf(CaptionDialogSetting setting, string trigger) => new(setting.Instruction, trigger, setting.MostWords, setting.LeaveOut);
 

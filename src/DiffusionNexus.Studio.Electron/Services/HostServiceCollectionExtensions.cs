@@ -65,6 +65,7 @@ public static class HostServiceCollectionExtensions
         // A training in the user's own AI-Toolkit (#147). Resolving it asks nobody.
         services.AddSingleton<Core.Training.IAiToolkit>(_ => new Core.Training.AiToolkitClient(Core.Training.AiToolkitClient.NewHttp()));
         services.AddSingleton<Training.ITrainings, Training.Trainings>();
+        services.AddSingleton<Training.ITrainingWatch, Training.TrainingWatch>();
         services.AddSingleton<Training.TrainedLoras>();
 
         // The engine asks for small copies of the pictures it describes (#117); the library that can make them is here.

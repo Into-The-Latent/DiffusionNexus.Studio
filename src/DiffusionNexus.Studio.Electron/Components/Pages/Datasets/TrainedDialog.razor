@@ -241,7 +241,7 @@
     private static string Said(HomeOrder order, string file)
     {
         var said = $"{order.Name}, {TrainedLoras.VersionName(order.Step.Step)} is in your LoRAs";
-        return file == order.FileName + LoraCopy.EndOf(order.Step.Files[0]) + ".safetensors" ? said + "." : $"{said}, as {file}: another file has its name.";
+        return file == order.FileName + LoraCopy.EndOf(order.Step.Files[0]) + ".safetensors" ? said + "." : $"{said}, as {file}: its name was taken.";
     }
 
     // While it copies, the copy is stopped first; that takes it away and then closes the dialog itself.

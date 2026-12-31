@@ -1,12 +1,22 @@
 @implements IDisposable
 @using DiffusionNexus.Studio.Core
 @using DiffusionNexus.Studio.Electron.Services.Datasets
+@using DiffusionNexus.Studio.Electron.Services.Training
 @using DiffusionNexus.Studio.Engine.Captions
 @inject ICaptionWriter Writer
+@inject ITrainingWatch Watch
 
 @* What the engine would write for one picture, beside what is there (#139). Nothing is saved before the user has read it and says so. *@
 <div class="ck-better">
-    @if (_full is { } full)
+    @if (_runs is not null)
+    {
+        <p class="tr-runs" role="status">@_runs</p>
+        <div class="ck-acts">
+            <button type="button" class="eng-btn" @onclick="DespiteAsync">Try it anyway</button>
+            <button type="button" class="eng-btn" @onclick="OnClose">Leave it</button>
+        </div>
+    }
+    else if (_full is { } full)
     {
         <p role="alert">The graphics card is nearly full: @SizeText.Of(full.Memory.FreeBytes) are free, about @SizeText.Of(full.NeededBytes) are needed. It would work, but take minutes.</p>
         <div class="ck-acts">
@@ -59,7 +69,20 @@
     private string? _problem;
     private string? _text;
 
-    protected override Task OnInitializedAsync() => TryAsync(anyway: false);
+    // A training runs, and the click on "Write a better caption" would start the engine beside it. As it was said: the question stays when the training ends.
+    private string? _runs;
+
+    protected override Task OnInitializedAsync()
+    {
+        _runs = TrainWords.Runs(Watch.Current);
+        return _runs is not null ? Task.CompletedTask : TryAsync(anyway: false);
+    }
+
+    private Task DespiteAsync()
+    {
+        _runs = null;
+        return TryAsync(anyway: false);
+    }
 
     private async Task TryAsync(bool anyway)
     {

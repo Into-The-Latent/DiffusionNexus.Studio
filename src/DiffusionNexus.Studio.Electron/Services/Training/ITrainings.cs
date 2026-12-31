@@ -46,6 +46,9 @@ public interface ITrainings
     /// <summary>Why no training can be started right now, as a sentence. Null: one can.</summary>
     string? WhyNotNow { get; }
 
+    /// <summary>One is in AI-Toolkit now, with the version's folder. Raised on any thread.</summary>
+    event Action<string, StartedTraining>? Started;
+
     /// <summary>Asks AI-Toolkit. Throws <see cref="ToolkitException"/>.</summary>
     Task<TrainingOffer> OfferAsync(CancellationToken ct = default);
 

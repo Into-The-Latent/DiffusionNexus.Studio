@@ -1,6 +1,8 @@
 using Bunit;
 using DiffusionNexus.Studio.Core.Datasets.Checking;
 using DiffusionNexus.Studio.Core.Settings;
+using DiffusionNexus.Studio.Core.Training;
+using DiffusionNexus.Studio.Electron.Services.Training;
 using DiffusionNexus.Studio.Electron.Tests.Support;
 using DiffusionNexus.Studio.Engine;
 using DiffusionNexus.Studio.Engine.Captions;
@@ -105,6 +107,28 @@ public class BetterCaptionTests : DatasetPagesContext
         Press(cut, "Try it anyway");
         cut.WaitForAssertion(() => cut.Find(".ck-new").TextContent.Should().Contain("better"), PatientWaits.Guard);
         Writer.Calls.Should().Equal("too full", "anyway", "try");
+    }
+
+    // Here the click itself starts the engine, so it is a question (#151).
+    [Fact]
+    public void WhileATrainingRuns_TheEngineIsNotStartedUnasked()
+    {
+        Watch.Set(new WatchState([new Watched(@"X:\other",
+            new StartedTraining("1", "secret", DateTime.UtcNow, "", ""), FakeAiToolkit.Job("1", "secret", ToolkitStatus.Running))], [], false));
+        var cut = Page();
+        Press(cut, "Write a better caption");
+        cut.WaitForAssertion(() => cut.Find(".ck-better .tr-runs").TextContent.Trim().Should()
+            .Be("A training runs on this PC. Captions need the graphics card too, and may end it."), PatientWaits.Guard);
+        _tries.Should().BeEmpty();
+        Do(cut, () => Watch.Set(WatchState.Empty));
+        Do(cut, () => cut.Find(".ck-better .tr-runs").TextContent.Trim().Should().NotBeEmpty("two buttons without a question"));
+
+        Press(cut, "Try it anyway");
+
+        cut.WaitForAssertion(() => cut.Find(".ck-new").TextContent.Should().Contain("sks, a better text"), PatientWaits.Guard);
+        _tries.Should().ContainSingle();
+        Press(cut, "Another one");
+        cut.WaitForAssertion(() => _tries.Should().HaveCount(2, "it was asked once"), PatientWaits.Guard);
     }
 
     [Fact]

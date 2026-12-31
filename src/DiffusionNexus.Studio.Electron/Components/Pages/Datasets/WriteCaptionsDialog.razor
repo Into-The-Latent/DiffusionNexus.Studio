@@ -15,6 +15,7 @@
    dataset; only the trigger word comes from the captions of this version. *@
 <Dialog Title="Write captions" ConfirmLabel="@(_chosen.Count == 0 ? "Write captions" : $"Write {LibraryText.Count(_chosen.Count, "caption", "captions")}")"
         ConfirmDisabled="@(_chosen.Count == 0 || !HasInstruction)" Summary="@Sum" OnConfirm="WriteAsync" OnCancel="OnClose">
+    <TrainingRunsNote />
     <div class="cw-cols">
         <div class="cw-form">
             <h4>Which pictures</h4>

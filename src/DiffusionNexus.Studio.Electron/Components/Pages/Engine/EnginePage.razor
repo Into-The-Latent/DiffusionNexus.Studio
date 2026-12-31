@@ -3,6 +3,7 @@
 @using DiffusionNexus.Studio.Core
 @using DiffusionNexus.Studio.Core.Logging
 @using DiffusionNexus.Studio.Electron.Components.Engine
+@using DiffusionNexus.Studio.Electron.Components.Pages.Datasets
 @using DiffusionNexus.Studio.Electron.Components.Pages.LoraViewer
 @using DiffusionNexus.Studio.Electron.Services
 @using DiffusionNexus.Studio.Electron.Services.Console
@@ -42,6 +43,10 @@
             @if ((state.RemovalProblem ?? state.Problem) is { } problem)
             {
                 <p class="eng-problem" role="alert">@problem</p>
+            }
+            @if (state.Stage is EngineStage.Ready or EngineStage.Stopped)
+            {
+                <TrainingRunsNote />
             }
             @switch (state.Stage)
             {

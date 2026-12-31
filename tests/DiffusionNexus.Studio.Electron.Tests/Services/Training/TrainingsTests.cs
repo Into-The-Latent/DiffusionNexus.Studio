@@ -78,6 +78,22 @@ public sealed class TrainingsTests : IDisposable
         _log.NoMessageHolds("set_V1", "old", "mychar", _fixture.Other);
     }
 
+    // The watch follows it from here on, also when AI-Toolkit could not begin it.
+    [Theory]
+    [InlineData(null)]
+    [InlineData("enqueue")]
+    [InlineData("create")]
+    public async Task AStart_IsTold_OnceTheJobIsThere(string? fails)
+    {
+        var told = new List<(string, string)>();
+        _trainings.Started += (folder, training) => told.Add((folder, training.Id));
+        _toolkit.Before = call => { if (fails is not null && call.StartsWith(fails)) throw Gone; };
+
+        await _trainings.StartAsync(Order(), null);
+
+        told.Should().Equal(fails == "create" ? [] : [(Version, "new")]);
+    }
+
     [Fact]
     public async Task AnEngineThatIsOff_IsLeftAlone()
     {

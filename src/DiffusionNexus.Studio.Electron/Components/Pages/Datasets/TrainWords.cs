@@ -1,7 +1,13 @@
 using DiffusionNexus.Studio.Core.Training;
 using DiffusionNexus.Studio.Electron.Components.Pages.LoraViewer;
+using DiffusionNexus.Studio.Electron.Services.Training;
 
 namespace DiffusionNexus.Studio.Electron.Components.Pages.Datasets;
+
+/// <summary>The footer's cell for the trainings (#151).</summary>
+/// <param name="Of">The one it is about.</param>
+/// <param name="IsOver">It says how that one ended.</param>
+internal sealed record TrainCell(string Lamp, string Text, string Title, Watched Of, bool IsOver);
 
 /// <summary>What the Train step says about a training and the job it is made from (#147).</summary>
 internal static class TrainWords
@@ -20,6 +26,47 @@ internal static class TrainWords
         ToolkitStatus.Error => job.Info.Length > 0 ? $"Failed: {job.Info}" : "Failed",
         _ => "In a state this Studio does not know"
     };
+
+    /// <summary>What the footer says; it names none. Null: nothing. An end comes first, because it waits for the user; of several the failed one.</summary>
+    public static TrainCell? Cell(WatchState state)
+    {
+        if ((state.Ended.FirstOrDefault(e => e.Job?.Status == ToolkitStatus.Error) ?? state.Ended.FirstOrDefault()) is { } over)
+            return over.Job?.Status == ToolkitStatus.Error ? new("bad", "Training failed", ShowIt, over, true) : new("on", "Training finished", ShowIt, over, true);
+
+        // One that AI-Toolkit was never asked for successfully: nobody knows how it is.
+        List<Watched> open = [.. state.Open.Where(o => o.Job is not null)];
+        if (open.Count == 0) return null;
+
+        var first = open.OrderByDescending(o => Order(o.Job!)).ThenByDescending(o => Share(o.Job!)).First();
+        var (lamp, text) = Now(first.Job!, open.Count);
+        return state.IsSilent
+            ? new("off", text, "AI-Toolkit does not answer. This is how it was when Studio last asked.", first, false)
+            : new(lamp, text, ShowIt, first, false);
+    }
+
+    /// <summary>What to know before the engine takes the graphics card. Null: nothing.</summary>
+    public static string? Runs(WatchState state) => !state.Open.Any(o => o.Job is { IsOnCard: true }) ? null
+        : (state.IsSilent ? "A training ran on this PC when AI-Toolkit last answered." : "A training runs on this PC.") + " Captions need the graphics card too, and may end it.";
+
+    private const string ShowIt = "Show the training";
+
+    private static (string Lamp, string Text) Now(ToolkitJob job, int count)
+    {
+        var several = count > 1 ? $"{count} trainings" : null;
+        return job.Status switch
+        {
+            ToolkitStatus.Queued => ("wait", several is null ? "Training waits" : $"{several} wait"),
+            ToolkitStatus.Running => ("on", $"{several ?? "Training"}: {(job.Step > 0 ? $"step {Steps(job)}" : "getting ready")}"),
+            ToolkitStatus.Stopping => ("wait", several is null ? "Training stops…" : $"{several}: one stops…"),
+            _ => ("off", several ?? "Training")
+        };
+    }
+
+    private static int Order(ToolkitJob job) => job.Status switch { ToolkitStatus.Running => 3, ToolkitStatus.Stopping => 2, ToolkitStatus.Queued => 1, _ => 0 };
+
+    // How far it is, of 1.
+    private static double Share(ToolkitJob job) =>
+        TrainingTemplate.WhyNot(job.Config) is null && TrainingTemplate.FactsOf(job.Config!).Steps is > 0 and var steps ? (double)job.Step / steps : 0;
 
     /// <summary>"flux_v2 · flux · 3,000 steps · 2026-11-12".</summary>
     public static string Template(ToolkitJob job, string? whyNot)

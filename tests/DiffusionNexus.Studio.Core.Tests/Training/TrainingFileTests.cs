@@ -74,6 +74,19 @@ public sealed class TrainingFileTests : IDisposable
     }
 
     [Fact]
+    public void ThatTheEndWasSeen_IsKeptWithItsTraining()
+    {
+        TrainingFile.Add(_version, Made("1"));
+        TrainingFile.Add(_version, Made("2"));
+
+        TrainingFile.NoteSeen(_version, "2").Should().Equal(TrainingFile.Read(_version).Trainings);
+        TrainingFile.NoteSeen(_version, "none");
+        TrainingFile.NoteAdded(_version, "2", new AddedLora(250, @"D:\loras\r.safetensors"));
+
+        TrainingFile.Read(_version).Trainings.Select(t => t.EndWasSeen).Should().Equal(false, true);
+    }
+
+    [Fact]
     public void Reading_MakesNoFile()
     {
         TrainingFile.Read(_version).Trainings.Should().BeEmpty();

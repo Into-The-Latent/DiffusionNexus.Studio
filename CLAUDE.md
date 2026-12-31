@@ -318,6 +318,7 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
   itself on the queue's events; it counts every job and every waitlist entry, #65) opens `DownloadsPanel`, a column right of `<main>` in `.body` (390 px, 340 px under
   1,100 px), per window through `DownloadsPanelState`. `MainLayout` renders the one `DownloadDialog` while `DownloadPrompt`
   has one, and the toast "N downloads added" with "Show". The docked viewer covers the panel as it covers the page.
+- **The footer is one line, whatever is in it** (#151): every cell keeps its width, and what downloads is cut short when it gets too full. A new cell needs a look at 1,000 px with all others filled.
 - **The console in the shell** (#99, "The log" below): "Console" in the footer opens `ConsoleDrawer`, 250 px between `.body` and the footer, per
   window through `ConsolePanelState`. The page gets lower, nothing is covered. **Whatever is fixed to the window's lower edge adds
   `var(--console, 0px)` to its `bottom`** (the docked viewer, the toasts), and in a low window the sidebar scrolls.
@@ -725,7 +726,19 @@ It copies one of his jobs there with the pictures, the name, the trigger word, t
   - `TrainingOutput.Read` needs `TrainedModels.IsPair`: of Wan 2.2 14B one half can be trained alone, and half a pair is otherwise no step. The step of the last file, whose name has none, stands in its header.
   - Copying, hashing and the library call run off the page's thread, and the write goes through `UserWrites`.
   - `TrainedModels` proposes a base model only where the job leaves no doubt. A wrong one puts the file into the wrong folder.
-- Tests use `FakeAiToolkit` and `MadeLora`. A real training is a hand test and needs the owner's word.
+- **Seen on every page** (#151, plan `docs/superpowers/plans/2026-12-31-training-in-the-footer.md`): `ITrainingWatch` (one for the app) knows the trainings that are not over and asks through `ITrainings.LookAsync`, every 15 seconds, every minute while AI-Toolkit does not
+  answer, and by itself not at all when none is open. It starts and stops nothing. The footer's `TrainingFooterCell` says what it knows and **never names a training, in either content mode**.
+  - It hears of trainings when Studio starts one, when the Train step tells what it has just learned of one (`Tell`), and when the list of datasets was read by whoever needed it: it never reads that list itself, so the start of Studio costs nothing. After a restart it asks for those
+    of the last 14 days whose end nobody has seen (`StartedTraining.EndWasSeen`, in the version's file).
+  - An end (finished, failed) stays in the footer until its Train step shows it; a click leads there. One that was stopped goes without a word: the user did that. When the user comes back to the window the ends are asked for as well (`LookAgain`): a failed one may go on by now.
+  - **AI-Toolkit can go on with every training that is over, and tells nobody** (review round 2). So the watch keeps what the footer has no word for any more (stopped, or its end was seen) in `_aside`: shown nowhere, asked for by `LookAgain` alone. The Train step asks for its finished ones when it opens.
+  - An answer that was under way when the step told something newer of a training counts for nothing (`_told`).
+  - **The step tells the watch only what AI-Toolkit has just answered, never what it heard from the watch** (review round 1): the two told each other what each knew, and asked AI-Toolkit again each time, some 60 times a second. `TrainStepTests.WithTheRealWatch` runs both together; every other page test has a stand-in and cannot see it.
+  - A training belongs to its version's folder. When that has another name or place (renamed, or moved into `V1`) it goes along; a copy of the folder, notes and all, takes nothing. After a restart the same training found twice is one, and seen when any of its notes says so.
+  - Known limits: one whose program was killed counts as running for as long as AI-Toolkit says so, and one that begins is known up to 15 seconds later.
+  - A silent AI-Toolkit changes nothing but `WatchState.IsSilent`. One that was never told of (`Job` is null) is not in the footer: nobody knows how it is.
+  - Whatever starts the engine shows `TrainingRunsNote` first (`TrainWords.Runs`): both want the graphics card. Where the click itself starts it ("Write", "Write a better caption") it is a question. It forbids nothing.
+- Tests use `FakeAiToolkit` and `MadeLora`; a page's tests have `FakeTrainingWatch`. A real training is a hand test and needs the owner's word.
 
 ## Gallery
 

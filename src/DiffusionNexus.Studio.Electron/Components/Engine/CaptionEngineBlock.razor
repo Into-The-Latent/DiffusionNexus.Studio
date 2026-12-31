@@ -1,4 +1,5 @@
 @implements IDisposable
+@using DiffusionNexus.Studio.Electron.Components.Pages.Datasets
 @using DiffusionNexus.Studio.Electron.Services.Console
 @using DiffusionNexus.Studio.Electron.Services.Engine
 @using DiffusionNexus.Studio.Engine
@@ -26,6 +27,7 @@
         case EngineStage.Stopped:
             <p class="cw-title">The installation stopped</p>
             <p>@state.Problem</p>
+            <TrainingRunsNote />
             <button type="button" class="eng-btn go wide" @onclick="Engine.TryAgain">Try again</button>
             <a href="engine">Show the steps</a>
             break;

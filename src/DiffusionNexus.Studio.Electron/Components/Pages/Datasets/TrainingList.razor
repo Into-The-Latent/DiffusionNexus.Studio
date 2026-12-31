@@ -1,6 +1,7 @@
 @implements IDisposable
 @using DiffusionNexus.Studio.Core.Content
 @using DiffusionNexus.Studio.Core.Datasets
+@using DiffusionNexus.Studio.Core.Library
 @using DiffusionNexus.Studio.Core.Training
 @using DiffusionNexus.Studio.Electron.Components.Pages.LoraViewer
 @using DiffusionNexus.Studio.Electron.Services
@@ -10,6 +11,7 @@
 @inject TimeProvider Clock
 @inject IContentModeService Mode
 @inject WindowFocus Focus
+@inject ITrainingWatch Watch
 
 @* The trainings Studio has started from this version (#147), as AI-Toolkit tells of them. *@
 @if (_all.Count > 0)
@@ -94,11 +96,13 @@
     private bool _lookAtAll;
     private int _reads;
     private string? _fileProblem;
+    private bool _isUnread;
     private string? _lookProblem;
     private string? _problem;
 
     protected override void OnInitialized()
     {
+        Watch.Changed += OnWatch;
         Mode.Changed += OnMode;
         Focus.Returned += OnReturned;
     }
@@ -108,8 +112,13 @@
         if (_read == (Folder, Started)) return;
 
         if (_read?.Folder != Folder) (_all, _known, _stopping, _adding, _lookProblem, _problem) = ([], [], null, null, null, null);
+
+        // A finished one may go on by now, and what the footer knows of it is older.
+        _lookAtAll |= _read?.Folder != Folder;
         _read = (Folder, Started);
         if (!await ReadAsync()) return;
+
+        TakeOver(isFresh: !_isUnread);
 
         _timer ??= Clock.CreateTimer(_ => _ = InvokeAsync(LookAsync), null, Every, Every);
         await LookAsync();
@@ -125,13 +134,14 @@
         // One that was removed since then would come back.
         if (number != _reads) return true;
 
-        _fileProblem = kept.Problem;
+        (_fileProblem, _isUnread) = (kept.Problem, kept.IsUnread);
         if (!kept.IsUnread) _all = [.. kept.Trainings.Reverse()];
         return true;
     }
 
     public void Dispose()
     {
+        Watch.Changed -= OnWatch;
         Mode.Changed -= OnMode;
         Focus.Returned -= OnReturned;
         _timer?.Dispose();
@@ -139,6 +149,34 @@
     }
 
     private void OnMode() => _ = InvokeAsync(StateHasChanged);
+
+    private void OnWatch() => _ = InvokeAsync(() =>
+    {
+        if (TakeOver()) StateHasChanged();
+    });
+
+    // What the footer knows and this list does not yet: how one ended, or how it was before AI-Toolkit was turned off. An end that stands here needs no word of the footer any more. True: something is new here.
+    // This asks nobody and tells the footer of nothing but that: only an answer of AI-Toolkit is told (LookAsync), or the two would go on telling each other what they were just told.
+    private bool TakeOver(bool isFresh = false)
+    {
+        if (_cancel.IsCancellationRequested) return false;
+
+        var now = Watch.Current;
+        var isNew = false;
+        foreach (var one in now.Open.Concat(now.Ended).Where(o => o.Job is not null && FolderPaths.Same(o.VersionFolder, Folder)))
+        {
+            if (_known.TryGetValue(one.Training.Id, out var known) && !(IsEnd(one.Job) && known is not null && !IsEnd(known))) continue;
+
+            _known[one.Training.Id] = one.Job;
+            isNew = true;
+        }
+
+        // One that is not on the list any more is shown nowhere.
+        if (now.Ended.Any(e => FolderPaths.Same(e.VersionFolder, Folder) && (_all.Any(t => t.Id == e.Training.Id) ? IsEnd(_known.GetValueOrDefault(e.Training.Id)) : isFresh))) Watch.Seen(Folder);
+        return isNew;
+    }
+
+    private static bool IsEnd(ToolkitJob? job) => job?.Status is ToolkitStatus.Completed or ToolkitStatus.Error;
 
     // AI-Toolkit goes on with a finished one when it is given more steps, and another window may have started one.
     private void OnReturned() => _ = InvokeAsync(async () =>
@@ -175,6 +213,8 @@
                 if (look.Problem is not null) _lookAtAll |= all;
                 foreach (var (id, job) in look.Jobs) _known[id] = job;
                 _lookProblem = look.Problem is null || _known.Count == 0 ? look.Problem : $"{look.Problem} This is how it was when Studio last asked.";
+                foreach (var training in open.Where(t => look.Jobs.ContainsKey(t.Id))) Watch.Tell(folder, training, look.Jobs[training.Id]);
+                TakeOver();
                 StateHasChanged();
             }
         }

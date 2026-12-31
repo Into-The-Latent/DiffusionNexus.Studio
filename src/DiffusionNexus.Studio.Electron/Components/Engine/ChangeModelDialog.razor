@@ -1,6 +1,7 @@
 @implements IDisposable
 @using DiffusionNexus.Studio.Core
 @using DiffusionNexus.Studio.Core.Logging
+@using DiffusionNexus.Studio.Electron.Components.Pages.Datasets
 @using DiffusionNexus.Studio.Electron.Services
 @using DiffusionNexus.Studio.Engine
 @using DiffusionNexus.Studio.Engine.Catalog
@@ -11,6 +12,7 @@
 @* Another vision model for the engine (#144): two files of the user's own, or the one Studio brings along. What is chosen is only tried here; the engine
    takes it by itself when it has written a caption. *@
 <Dialog Title="Change the vision model" ConfirmLabel="Try it" ConfirmDisabled="@(!CanTry)" Summary="@Total" OnConfirm="TryAsync" OnCancel="OnClose">
+    <TrainingRunsNote />
     <p>The engine writes a test caption with the new model first. It keeps the one it has until that has worked.</p>
 
     <label class="dlg-check"><input type="radio" name="@_group" data-opt="own" checked="@(!_isStudios)" @onchange="() => _isStudios = false" /> A model of your own</label>
