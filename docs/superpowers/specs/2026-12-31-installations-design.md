@@ -59,3 +59,4 @@ Updating, new installations, workloads, deleting from the disk, arguments of its
 - Known limit: a browser from the Microsoft Store does not say where it is, so it is not recognised.
 - Review round 2: what is taken over from the old app gets no script when nobody can tell which one starts it, and keeps the user's choice of the AI-Toolkit for training. While a busy AI-Toolkit is asked whether it trains, its row says so. A dialog whose button goes with its own click keeps the keyboard.
 - The list does not wait longer than 0.3 s for the old app's folders, which may be on a drive that is away.
+- Review round 3: the training window says that AI-Toolkit asks for a password, and looks again when the user comes back to Studio. An AI-Toolkit without its page and with unknown scripts only says at the start what is missing.

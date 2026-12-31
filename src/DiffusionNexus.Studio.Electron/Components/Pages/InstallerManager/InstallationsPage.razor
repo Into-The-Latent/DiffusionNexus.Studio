@@ -47,8 +47,8 @@
                     {
                         <span class="in-unsure"> Studio cannot tell what starts @string.Join(", ", unsure): you say so afterwards.</span>
                     }</span>
-                <button type="button" class="eng-btn go" disabled="@_isTaking" @onclick="TakeOverAsync">Take @(_old.Count == 1 ? "it" : "them") over</button>
-                <button type="button" class="eng-btn" disabled="@_isTaking" @onclick="DismissAsync">No, thanks</button>
+                <button type="button" class="eng-btn go" disabled="@_isTaking" @onclick="() => MeantAsync(TakeOverAsync)">Take @(_old.Count == 1 ? "it" : "them") over</button>
+                <button type="button" class="eng-btn" disabled="@_isTaking" @onclick="() => MeantAsync(DismissAsync)">No, thanks</button>
             </div>
         }
         @if (_state.Rows.Count == 0 && _state.IsKnown)

@@ -212,7 +212,8 @@ public sealed class InstallationsPageTests : InstallationsContext
 
         // It has pushed the row down under the mouse.
         await cut.InvokeAsync(() => Button(cut, "Start").ClickAsync(new()));
-        Programs.Starts.Should().BeEmpty();
+        await cut.InvokeAsync(() => Button(cut, "No, thanks").ClickAsync(new()));
+        (Programs.Starts.Count, Old.Settled).Should().Be((0, 0));
         await Click(cut, "Start");
         Programs.Starts.Should().ContainSingle();
     }

@@ -275,7 +275,7 @@
         _cancel.Cancel();
     }
 
-    private RenderFragment Starter(string? problem) => @<ToolkitStarter Problem="@problem" Refusal="@(_problem is { Problem: ToolkitProblem.Refused } refused ? refused.Message : null)" Known="@_folder" OnReady="AskAsync" />;
+    private RenderFragment Starter(string? problem) => @<ToolkitStarter Problem="@problem" Refusal="@(_problem is { Problem: not ToolkitProblem.NotThere } refused ? refused.Message : null)" Known="@_folder" OnReady="AskAsync" />;
 
     private static string Of(ChangeEventArgs e) => e.Value?.ToString() ?? "";
 

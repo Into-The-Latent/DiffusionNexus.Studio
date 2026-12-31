@@ -785,7 +785,7 @@ window.dnShell = (() => {
         },
 
         // An open dialog went busy, and the button that had the focus went with it: its first field gets the focus, or the
-        // dialog itself. Nothing happens while the focus is inside.
+        // dialog itself. (Mostly openDialog's watch was faster, and the dialog has it.) Nothing happens while the focus is inside.
         keepDialogFocus(dialog) {
             if (!dialog || dialog.contains(document.activeElement)) return;
             (stopsOf(dialog)[0] || dialog).focus();

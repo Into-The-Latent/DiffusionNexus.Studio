@@ -350,6 +350,12 @@ public sealed class InstallationsTests : IDisposable
         await _sut.StartAsync(id);
         (Row(id).State, Row(id).Address, Row(id).Said).Should().Be((ProgramState.Running, null, "Its page is not at this PC's own address. What it writes says where it is."));
         _pages.Asked.Should().BeEmpty();
+
+        // The first line was of something else in it.
+        File.AppendAllText(_sut.OutputFileOf(id)!, "To see the GUI go to: http://127.0.0.1:8188\n");
+        _pages.Answering.Add("http://127.0.0.1:8188");
+        await Later(5);
+        (Row(id).Address, Row(id).Said).Should().Be(("http://127.0.0.1:8188", null));
     }
 
     // Taken over from the old app when nobody could tell.

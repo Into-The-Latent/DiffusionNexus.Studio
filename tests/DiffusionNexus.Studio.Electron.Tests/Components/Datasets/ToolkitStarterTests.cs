@@ -1,6 +1,7 @@
 using Bunit;
 using DiffusionNexus.Studio.Core.Installations;
 using DiffusionNexus.Studio.Core.Training;
+using DiffusionNexus.Studio.Electron.Services;
 using DiffusionNexus.Studio.Electron.Tests.Support;
 using FluentAssertions;
 using Microsoft.AspNetCore.Components;
@@ -204,12 +205,14 @@ public sealed class ToolkitStarterTests : DatasetPagesContext
         await GoesOn(cut);
     }
 
-    [Fact]
-    public async Task OneThatGoesOnRefusing_SaysWhy()
+    [Theory]
+    [InlineData(ToolkitProblem.Refused, "AI-Toolkit refused: it answered with the error 500.")]
+    [InlineData(ToolkitProblem.Locked, "AI-Toolkit asks for a password, and Studio cannot give it one yet.")]
+    public async Task OneThatGoesOnRefusing_SaysWhy(ToolkitProblem problem, string sentence)
     {
         await Add();
         Toolkit.Before = _ => throw (LocalPages.Answering.Contains(ToolkitPage)
-            ? new ToolkitException(ToolkitProblem.Refused, "AI-Toolkit refused: it answered with the error 500.") : new ToolkitException(ToolkitProblem.NotThere, "AI-Toolkit is not running."));
+            ? new ToolkitException(problem, sentence) : new ToolkitException(ToolkitProblem.NotThere, "AI-Toolkit is not running."));
         var cut = OpenDialog();
         Press(cut, "Start AI-Toolkit");
         Says(cut, "Starting AI-Toolkit…");
@@ -217,8 +220,21 @@ public sealed class ToolkitStarterTests : DatasetPagesContext
         await Wait.Until(() =>
         {
             _clock.Advance(TimeSpan.FromSeconds(1));
-            return cut.Find(".ts").TextContent.Contains("it answered with the error 500");
+            return cut.Find(".ts").TextContent.Contains(sentence);
         }, "the reason");
+    }
+
+    // Closed where it was started, while it was too busy to answer.
+    [Fact]
+    public async Task WhenTheUserComesBack_ItIsLookedForAgain()
+    {
+        await Add();
+        LocalPages.Silent.Add(ToolkitPage);
+        var cut = OpenDialog();
+        Says(cut, "It is running.");
+        LocalPages.Silent.Clear();
+        await cut.InvokeAsync(Services.GetRequiredService<WindowFocus>().RaiseReturned);
+        cut.WaitForAssertion(() => cut.FindAll("button").Should().Contain(b => b.TextContent.Trim() == "Start AI-Toolkit"), PatientWaits.Guard);
     }
 
     // "Show what it writes" is where "Start" was, and opens an editor.

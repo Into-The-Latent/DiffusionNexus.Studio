@@ -388,7 +388,8 @@ public sealed class Installations : IInstallations, IDisposable
             page = _mine[id];
         }
 
-        if (page is not null) return;
+        // "" is looked at again: the line may have been of something else in it.
+        if (page is not (null or "")) return;
 
         var output = installation.Kind == InstallationKind.AiToolkit || !hasOutput ? "" : Read(FileOf(id), fromEnd: false).Text;
         var address = ProgramOutput.AddressIn(output, installation.Kind);

@@ -7,6 +7,7 @@
 @inject IInstallations Programs
 @inject IDesktopShell Desktop
 @inject TimeProvider Clock
+@inject WindowFocus Focus
 
 @* AI-Toolkit does not answer (#166): starts the one that is for training, or the one the user shows, and says when it is there. *@
 <div class="ts">
@@ -92,6 +93,7 @@
     protected override async Task OnInitializedAsync()
     {
         Programs.Changed += OnChanged;
+        Focus.Returned += LookAgain;
         await Programs.LookAsync();
         if (Known is { } known && await Task.Run(() => IsStartable(InstallationFolder.Look(known)))) _proposed = known;
         (_row, _isKnown) = (Row(), true);
@@ -99,6 +101,9 @@
         // It got there while the window was opening.
         if (IsThere) _ = AskAsync();
     }
+
+    // It may have been closed or started elsewhere. What is new comes through Changed.
+    private void LookAgain() => _ = Programs.LookAsync();
 
     private static bool IsStartable(FolderLook look) => look is { Kind: InstallationKind.AiToolkit, CanStart: true };
 
@@ -212,5 +217,6 @@
         _isDisposed = true;
         _cancel.Cancel();
         Programs.Changed -= OnChanged;
+        Focus.Returned -= LookAgain;
     }
 }
