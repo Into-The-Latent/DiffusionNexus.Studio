@@ -1,0 +1,118 @@
+# Train with AI-Toolkit, from Studio
+
+**Status: a proposal, written on 2026-12-31. Not approved, nothing is built.** It takes up issues
+[697](https://github.com/Little-God1983/DiffusionNexus/issues/697), [698](https://github.com/Little-God1983/DiffusionNexus/issues/698) and
+[699](https://github.com/Little-God1983/DiffusionNexus/issues/699) of the old app for Studio.
+
+## Intent
+
+The owner's words: throw images in, get captions out, hand it over to AI-Toolkit or to Civitai. Today the hand-over ends in a folder. After it the user opens AI-Toolkit, fills in a
+form with what Studio knows already, comes back to its page for hours, and copies the finished file by hand. This design closes that gap on the user's own PC, where a training costs nothing.
+
+## Goals
+
+- From a checked version to a running training in one dialog.
+- The state of the training in Studio, on every page.
+- The finished LoRA in the LoRA Viewer, with its trigger word and the dataset it came from.
+
+## Non-goals
+
+A form for all settings of a training. Installing or updating AI-Toolkit. Several datasets or variants at once (700). Test pictures with ComfyUI (701). Civitai's trainer: a design of its own.
+
+## Anti-goals (a failure even if it technically works)
+
+- A new training that silently goes on from an old one of the same name, or writes over it.
+- Studio losing or stopping a training because Studio was closed.
+- Anything of AI-Toolkit's deleted by Studio. Its "delete" call removes the job **and its whole output folder**: Studio never calls it.
+- The user's Hugging Face token, which AI-Toolkit's settings hold, in Studio's memory for longer than the answer is read, or in its log.
+
+## Approaches
+
+| | What it is | For | Against |
+|---|---|---|---|
+| **1. An existing job as the template** (recommended, as in 697) | the user picks one of their jobs in AI-Toolkit; Studio copies it and changes a few fields | works with every model AI-Toolkit knows, also later ones; the user's own proven settings | the first job for a model has to be made in AI-Toolkit once |
+| 2. Studio's own presets | Studio brings a set of settings per model | works without a first job | Studio has to know what every model needs, and to keep up with AI-Toolkit |
+| 3. Without AI-Toolkit's server | Studio writes a config and starts `run.py` itself | no server needed | it is not in AI-Toolkit's list, its queue does not know of it, and two trainings could meet on one card |
+
+Presets can be added to 1 later, for a user without a single job. They are not needed for the owner.
+
+## What the user sees
+
+The Train step gets a second button beside "Export for training…":
+
+```
+  Check: 97 · Ready                                             Open the check
+  [ Train with AI-Toolkit… ]   [ Export for training… ]
+
+  ┌ Train My character, V3 ────────────────────────────────────────────────┐
+  │ Like this job   [ redhead_flux_v2 · flux · 3,000 steps · 12 Nov  ▾ ]    │
+  │ Name            [ My character_V3          ]                            │
+  │ Trigger word    [ mychar                   ]   from the check           │
+  │ Steps           [ 3000 ]                                                │
+  │ Pictures        ☑ Ready (31)  ☑ Not rated (6)  ☐ Trash (2)              │
+  │ Test prompts    mychar sitting in a café …                     Change…  │
+  │                                                                         │
+  │ ! Studio's engine holds 9 GB of the graphics card. It is stopped first. │
+  │                                            [ Cancel ]  [ Start ]        │
+  └─────────────────────────────────────────────────────────────────────────┘
+```
+
+(The numbers are examples.) After "Start" the Train step shows the run, and so does the footer in one line ("Training · 1,250 of 3,000 · 48 min left"):
+
+```
+  My character_V3      Training · 1,250 of 3,000 · 48 min left      [ Stop… ]
+  Step 0        Step 250      Step 500      Step 750      Step 1000
+  [picture]     [picture]     [picture]     [picture]     [picture]
+```
+
+When it is done: "Which one is the best?" The columns are the saved steps, the rows the test prompts. A click on a column chooses it, "Add to my LoRAs" copies that file.
+
+## Three issues, three PRs
+
+Each is of use on its own.
+
+1. **Start a training:** the dialog, and one line with its state in the Train step (waiting, training 1,250 of 3,000, finished, failed) with "Stop…". Studio finds the training again after a restart.
+2. **Watch it:** test pictures as they come, time left, the footer's line, the last lines of the log when it failed.
+3. **Bring it home:** the comparison by steps, the copy into the LoRA folder, trigger word and dataset in the LoRA Viewer.
+
+## How it works
+
+Read on 2026-12-31 from the code of the owner's AI-Toolkit (`35b1cde`, 2026-03-10) and the newer one the old issues describe (`e811eda`, 2026-12-01). **None of it was tried on a running
+AI-Toolkit.**
+
+- **The door:** AI-Toolkit's own server on this PC, port 8675 unless the user says otherwise. Only an address of this PC is accepted. One class talks to it (`IAiToolkit`); pages never do.
+- **The calls,** in both versions: `GET /api/jobs`, `GET /api/jobs?id=`, `POST /api/jobs`, `GET /api/jobs/{id}/start`, `GET /api/queue/{gpu_ids}/start`, `GET /api/jobs/{id}/stop`, `/samples`, `/files`, `/log`. "Start" alone
+  only puts the job into the queue; without the queue's own start it waits for ever.
+- **When the server is not running:** Studio says so and shows the folder with its start script. It looks again when its window gets the focus. (Whether Studio may start it: question 2.)
+- **What is changed in the copy of the template:** the name, the folder of the pictures, the trigger word, the steps and the test prompts. In these prompts the template's trigger word becomes the new one. Everything else stays.
+  - Datasets for regularization stay. Of the others one is left, with the settings of the first.
+  - **A template whose dataset has control pictures or masks is not offered:** they belong to other pictures.
+- **A name is used once.** AI-Toolkit goes on from the newest file it finds in the folder of that name, also when the job itself was deleted. So: the server refuses a name it has (409), and
+  after creating the job and **before starting it** Studio asks for its files. When there are any, it takes the next name (`_2`, `_3`) instead of starting.
+- **The pictures** go through the export that is there (`DatasetExport.ToToolkitAsync`), into a folder with the name of the job, so that a second training of the same version never changes the pictures of the first.
+- **The trigger word** is not written into the captions. AI-Toolkit puts it in front of each caption that does not contain it. It compares upper and lower case, Studio's check does not: the dialog names the captions that have it in
+  another case, because these would get it twice.
+- **The settings call** is the only way to the folders the user may have moved, and its answer holds the Hugging Face token. Studio reads the two folders out of the stream, keeps nothing else, and never logs the answer.
+- **What Studio remembers:** the job's id, its name, the time and the template's name, in the version's folder in a file of its own, as the check does. Never a key in the old app's `config.json`.
+- **While it trains** Studio asks every 5 seconds when the Train step is open, else every 30. An AI-Toolkit that does not answer is "not reachable", never "failed".
+- **The graphics card:** Studio's engine is stopped before the start, and captions wait with a sentence while a training Studio knows of is running.
+- **SFW mode:** outside its page a run has no name. The test pictures of an NSFW version are only in that version, which SFW mode hides as a whole.
+- **The log:** a step for the start with what was changed, one line when it ends. Names and paths in the detail.
+
+## Tests
+
+On a made-up server that behaves as the code above says: a name that is taken, a folder with old files, the queue that has to be started, a server that goes away and comes back, a job deleted in AI-Toolkit, a sign-in that is asked for,
+settings with a token (which must be in no line of the log). On screen on the BenQ. **The last check is a real, short training of a copy of a small set,** and needs the owner's word.
+
+## My calls (the owner may overrule any of them)
+
+- The first PR has no progress pictures: starting is the part that saves the most work.
+- "Stop…" asks first, and says that what was saved until then stays.
+- Studio never starts a training by itself, also not after the check says "Ready".
+- An AI-Toolkit with a password (`AI_TOOLKIT_AUTH`) is recognized and named; Studio does not take the password in the first version.
+
+## Questions for the owner
+
+1. **Is the template the right way?** It needs one job per kind of model that was made in AI-Toolkit once. Recommended: yes.
+2. **May Studio start AI-Toolkit when it is not running?** Its start script also asks Git for updates, and opens a window. Recommended: yes, on a click, and Studio never stops it.
+3. **Which finished file goes into the library:** always asked, or the last one by itself? Recommended: ask, with the last one chosen.
