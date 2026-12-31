@@ -20,7 +20,7 @@ internal sealed record TaggerFile(string Remote, string Name, string Detail, lon
         TargetDirectory = folder,
         SizeBytes = Size,
         Sha256 = Sha256,
-        AskedBy = "Gallery",
+        AskedBy = "Picture tagger",
     };
 }
 

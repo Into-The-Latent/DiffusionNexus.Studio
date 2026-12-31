@@ -18,10 +18,19 @@ internal sealed class FakePictureTagger : IPictureTagger
 
     public Exception? LoadError { get; set; }
 
-    /// <summary>The files and the threads of each load.</summary>
+    /// <summary>The words <see cref="ITaggerUse.ScoreAsync"/> answers for.</summary>
+    public IReadOnlyList<string> Words { get; set; } = ["outdoor"];
+
+    /// <summary>The numbers for a picture; null: 0.8 for each word.</summary>
+    public Func<string, Half[]>? Score { get; set; }
+
+    /// <summary>The files and the threads of each time somebody asked to use it, also when that failed.</summary>
     public List<(string Model, string Words, int Threads)> Loads { get; } = [];
 
-    public int Unloads { get; private set; }
+    private int _givenBack;
+
+    /// <summary>How many of the uses were given back.</summary>
+    public int Unloads => Volatile.Read(ref _givenBack);
 
     /// <summary>The paths, in the order they were asked for.</summary>
     public string[] Asked
@@ -29,23 +38,41 @@ internal sealed class FakePictureTagger : IPictureTagger
         get { lock (_gate) return [.. _asked]; }
     }
 
-    public Task LoadAsync(string modelFile, string wordsFile, int threads, CancellationToken ct)
+    public Task<ITaggerUse> UseAsync(string modelFile, string wordsFile, int threads, CancellationToken ct)
     {
         Loads.Add((modelFile, wordsFile, threads));
-        return LoadError is { } error ? Task.FromException(error) : Task.CompletedTask;
+        return LoadError is { } error ? Task.FromException<ITaggerUse>(error) : Task.FromResult<ITaggerUse>(new Use(this));
     }
 
-    public async Task<PictureTags> TagAsync(string path, CancellationToken ct)
+    private async Task AskAsync(string path, CancellationToken ct)
     {
         lock (_gate) _asked.Add(path);
         if (Hold is { } hold) await hold.WaitAsync(ct);
-        return Say?.Invoke(path) ?? new PictureTags("general", 0.9, [new GalleryTag("outdoor", 0.8)]);
     }
 
-    public Task UnloadAsync()
+    private sealed class Use(FakePictureTagger tagger) : ITaggerUse
     {
-        Unloads++;
-        return Task.CompletedTask;
+        private int _isOver;
+
+        public IReadOnlyList<string> Words => tagger.Words;
+
+        public async Task<PictureTags> TagAsync(string path, CancellationToken ct)
+        {
+            await tagger.AskAsync(path, ct);
+            return tagger.Say?.Invoke(path) ?? new PictureTags("general", 0.9, [new GalleryTag("outdoor", 0.8)]);
+        }
+
+        public async Task<Half[]> ScoreAsync(string path, CancellationToken ct)
+        {
+            await tagger.AskAsync(path, ct);
+            return tagger.Score?.Invoke(path) ?? [.. tagger.Words.Select(_ => (Half)0.8)];
+        }
+
+        public ValueTask DisposeAsync()
+        {
+            if (Interlocked.Exchange(ref _isOver, 1) == 0) Interlocked.Increment(ref tagger._givenBack);
+            return ValueTask.CompletedTask;
+        }
     }
 }
 

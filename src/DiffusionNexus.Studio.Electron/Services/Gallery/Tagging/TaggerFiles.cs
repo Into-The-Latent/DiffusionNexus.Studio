@@ -23,7 +23,7 @@ public interface ITaggerFiles
 
     /// <summary>
     /// Looks at the files and hands what is missing or damaged to the download queue, then waits for it. Throws <see cref="TaggerNotThereException"/>
-    /// when the queue does not bring them. When <paramref name="ct"/> ends the wait, what is still being fetched is paused.
+    /// when the queue does not bring them. When <paramref name="ct"/> ends the wait, what is still being fetched is paused, unless somebody else waits for it.
     /// </summary>
     /// <param name="progress">Bytes that are there, and all of them, while something is fetched.</param>
     Task<TaggerPaths> GetAsync(Action<long, long> progress, CancellationToken ct);
@@ -43,6 +43,10 @@ internal sealed class TaggerFiles : ITaggerFiles
     private readonly string _folder;
     private readonly IReadOnlyList<TaggerFile> _files;
     private readonly ILogger _log;
+
+    // How many wait for the downloads: the Gallery and the check of a dataset may at the same time (#141).
+    private readonly Lock _gate = new();
+    private int _waiting;
 
     public TaggerFiles(IDownloads downloads, ILogger<TaggerFiles>? logger = null)
         : this(downloads, Path.Combine(StudioPaths.ToolModelsFolder, "tagger"), TaggerModel.Model, TaggerModel.Words, logger)
@@ -209,9 +213,12 @@ internal sealed class TaggerFiles : ITaggerFiles
         _downloads.Progressed += Wake;
         Guid[] ids = [];
 
-        // Nobody waits for them any more, however this ended. The next start continues them. The queue leaves alone what is done, failed or gone.
+        // However this ended: when nobody waits for them any more they are paused, and the next start continues them. The queue leaves alone what is done,
+        // failed or gone. In the lock, so that one who begins to wait right now asks for them after they were paused.
         void PauseTheRest()
         {
+            using var _ = _gate.EnterScope();
+            if (_waiting > 1) return;
             foreach (var id in ids)
             {
                 try
@@ -226,6 +233,7 @@ internal sealed class TaggerFiles : ITaggerFiles
             }
         }
 
+        lock (_gate) _waiting++;
         try
         {
             var jobs = await _downloads.AddAsync([.. missing.Select(f => f.Request(_folder))], ct);
@@ -261,6 +269,7 @@ internal sealed class TaggerFiles : ITaggerFiles
         }
         finally
         {
+            lock (_gate) _waiting--;
             _downloads.Changed -= Wake;
             _downloads.Progressed -= Wake;
         }
