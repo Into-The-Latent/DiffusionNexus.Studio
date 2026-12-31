@@ -252,20 +252,20 @@ else
     {
         if (_disposed || _items is null || Errand.Take(Version.Folder) is not { } task) return;
 
+        if (task.AfterRun is { } run)
+        {
+            _checkAfter = run;
+            CheckWhenWritten();
+            return;
+        }
+
         _problem = task.Problem;
-        List<string> said = [task.Said];
-        if (task.Wish is { } wish)
-        {
-            List<DatasetPictureItem> without = [.. CaptionChoice.Writable(_items).Where(i => !i.HasCaption)];
-            if (without.Count > 0 && !CanWrite) said.Add("no captions: the engine cannot write right now");
-            Say(string.Join(" · ", said.Where(s => s.Length > 0)));
-            if (without.Count == 0 && task.ThenCheck) await CheckAfterAsync();
-            else if (without.Count > 0 && CanWrite) await WriteCaptionsAsync(new CaptionChoice(without, wish, task.ThenCheck));
-        }
-        else if (task.Said.Length > 0)
-        {
-            Say(task.Said);
-        }
+        List<DatasetPictureItem> without = task.Wish is null ? [] : [.. CaptionChoice.Writable(_items).Where(i => !i.HasCaption)];
+        var isTooLate = without.Count > 0 && !CanWrite;
+        string[] said = [task.Said, isTooLate ? $"no captions{(task.ThenCheck ? " and no check" : "")}: the engine cannot write right now" : ""];
+        if (said.Any(s => s.Length > 0)) Say(string.Join(" · ", said.Where(s => s.Length > 0)));
+        if (without.Count > 0 && !isTooLate) await WriteCaptionsAsync(new CaptionChoice(without, task.Wish!, task.ThenCheck));
+        else if (without.Count == 0 && task.ThenCheck) await CheckAfterAsync();
 
         StateHasChanged();
     }
@@ -288,6 +288,9 @@ else
     public void Dispose()
     {
         _disposed = true;
+
+        // Captions take minutes, and SFW mode or another page comes in between: the check is still wanted when the user is here again.
+        if (_checkAfter is { } after) Errand.Leave(Version.Folder, new NewSetTask("", null, null, true) { AfterRun = after });
         Focus.Returned -= OnReturned;
         Writer.Changed -= OnWriter;
         Engine.Changed -= OnEngine;

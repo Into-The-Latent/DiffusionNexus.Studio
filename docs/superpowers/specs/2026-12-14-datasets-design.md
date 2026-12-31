@@ -321,11 +321,15 @@ first previews take another 0.7 s.
 
 ## As built: pictures dropped on the overview (issue 157)
 
-The whole Datasets page takes files, folders and ZIP files. "New dataset" opens with the name of the one folder or ZIP file, and offers to write the missing captions as last time and to check the set after that. Both are ticked; without an engine that can write, one
+The whole Datasets page takes files, folders and ZIP files. "New dataset" opens with the name of the one folder or ZIP file, says how many pictures, videos and captions are there and what is left out, and offers to write the missing captions like last time (with everything that decides how) and to check the set after that. Both are ticked; without an engine that can write, one
 sentence stands there instead and the page opens at the Captions step. "Create" makes the dataset, adds the files and opens it; the captions and the check are begun there, by the same ways as their buttons.
+
+Without a picture or a video nothing can be created, and it says why; sub-folders are counted and not looked into. A folder of a version that is marked NSFW makes an NSFW set. When every picture has a caption, only the check is offered, and the page opens there.
 
 Known and left as it is:
 
-- When the user leaves the new dataset while the captions are written, they go on and the check does not begin. The Check step then says that nothing was checked yet.
-- When the page is left while the files are being added, what has arrived stays, and nothing more is begun.
+- When the user leaves the new dataset while the captions are written, they go on, and the check begins when he is back.
+- When the page is left while the files are being added, that stops. What has arrived stays, nothing more is begun, and the set says so when it is opened.
+- A second set that is dropped while the captions of the first are written gets none: there is one run at a time, and the dialog says so.
+- A ZIP file is unpacked as soon as it is dropped, to say what is in it.
 - A name that is proposed is only free among the datasets the list knows. "Create" looks once more and says so.

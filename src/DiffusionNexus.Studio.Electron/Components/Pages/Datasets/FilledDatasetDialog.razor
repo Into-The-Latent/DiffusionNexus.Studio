@@ -1,6 +1,8 @@
 @implements IDisposable
 @using DiffusionNexus.Studio.Core.Datasets
+@using DiffusionNexus.Studio.Core.Library
 @using DiffusionNexus.Studio.Core.Settings
+@using DiffusionNexus.Studio.Electron.Components.Pages.LoraViewer
 @using DiffusionNexus.Studio.Electron.Services.Datasets
 @using DiffusionNexus.Studio.Engine
 @using DiffusionNexus.Studio.Engine.Captions
@@ -8,33 +10,59 @@
 @inject ICaptionWriter Writer
 @inject IStudioSettingsStore Settings
 @inject NewSetErrand Errand
+@inject DatasetImport Import
 
 @* A dataset of what was dropped on the Datasets page (#157): one question, and then everything it says. The making is NewDatasetDialog's, the adding AddPicturesDialog's; the captions and the check are begun by
    the page of the new version, where they can be seen and stopped. *@
 @if (_made is null)
 {
-    <NewDatasetDialog Root="@Root" Taken="Taken" Categories="Categories" ProposedName="@_proposed" OnCreated="Made" OnCancel="OnCancel">
+    <NewDatasetDialog @ref="_dialog" Root="@Root" Taken="Taken" Categories="Categories" ProposedName="@DatasetNames.Proposed(Paths, Taken)" ProposedType="@(_plan is not null && Pictures == 0 && Videos > 0 ? DatasetType.Video : DatasetType.Image)"
+                      IsBlocked="@(_plan is not { New.Count: > 0 })" MustBeNsfw="IsOfAnNsfwVersion" OnCreated="Made" OnCancel="OnCancel">
         <Before>
-            <p class="nd-dropped">@What The originals stay where they are.</p>
-        </Before>
-        <ChildContent>
-            @if (WhyNoCaptions is { } why)
+            @if (_lookProblem is not null)
             {
-                <p class="nd-no-captions">@why</p>
+                <p class="nd-dropped" role="alert">@_lookProblem</p>
+            }
+            else if (_plan is null)
+            {
+                <p class="nd-dropped" role="status">Looking at what you dropped…</p>
             }
             else
             {
-                <label class="dlg-check"><input type="checkbox" data-opt="captions" checked="@_isToWrite" @onchange="e => _isToWrite = e.Value is true" /> Write a caption for every picture without one</label>
-                @if (_isToWrite)
+                <p class="nd-dropped" role="status">@What(_plan)</p>
+            }
+        </Before>
+        <ChildContent>
+            @if (_plan is { New.Count: > 0 })
+            {
+                @if (WithoutCaption > 0)
                 {
-                    <div class="nd-more">
-                        <label class="dlg-field">Trigger word
-                            <input type="text" class="nd-trigger" value="@_trigger" placeholder="None" @onchange="@(e => _trigger = e.Value?.ToString() ?? "")" />
-                        </label>
-                        <p class="nd-quiet">Written as last time: @CaptionStyles.NameOf(_setting.Instruction). "Write captions…" on the page changes that.</p>
-                        <label class="dlg-check"><input type="checkbox" data-opt="check" checked="@_isToCheck" @onchange="e => _isToCheck = e.Value is true" /> Then check the set</label>
-                        <TrainingRunsNote />
-                    </div>
+                    @if (WhyNoCaptions is { } why)
+                    {
+                        <p class="nd-no-captions">@why</p>
+                    }
+                    else
+                    {
+                        <label class="dlg-check"><input type="checkbox" data-opt="captions" checked="@_isToWrite" @onchange="e => _isToWrite = e.Value is true" /> Write a caption for @(WithoutCaption == Pictures ? "every picture" : $"the {LibraryText.Number(WithoutCaption)} without one")</label>
+                        @if (_isToWrite)
+                        {
+                            <div class="nd-more">
+                                <label class="dlg-field">Trigger word
+                                    <input type="text" class="nd-trigger" value="@_trigger" placeholder="None" @oninput="@(e => _trigger = e.Value?.ToString() ?? "")" @onkeydown="OnTriggerKeyAsync" />
+                                </label>
+                                <p class="nd-quiet nd-how">@How To write them in another way, untick this and use "Write captions…" on the page.</p>
+                                @if (CaptionStyles.NameOf(_setting.Instruction) == CaptionStyles.Own)
+                                {
+                                    <p class="nd-quiet nd-own" title="@_setting.Instruction">“@_setting.Instruction”</p>
+                                }
+                                <TrainingRunsNote />
+                            </div>
+                        }
+                    }
+                }
+                @if (MayCheck)
+                {
+                    <label class="dlg-check"><input type="checkbox" data-opt="check" checked="@_isToCheck" @onchange="e => _isToCheck = e.Value is true" /> @(IsToWrite ? "Then check the set" : "Check the set")</label>
                 }
             }
         </ChildContent>
@@ -42,7 +70,7 @@
 }
 else
 {
-    <AddPicturesDialog Dataset="_made" Version="_made.Versions[0]" Paths="Paths" OnResult="r => _result = r" OnDone="AddedAsync" OnCancel="@(() => AddedAsync(("Nothing added", null)))" />
+    <AddPicturesDialog Dataset="_made" Version="_made.Versions[0]" Plan="_plan" OnResult="r => _result = r" OnDone="AddedAsync" OnCancel="@(() => AddedAsync(("Nothing added", null)))" />
 }
 
 @code {
@@ -55,12 +83,16 @@ else
     /// <summary>What was dropped.</summary>
     [Parameter, EditorRequired] public IReadOnlyList<string> Paths { get; set; } = [];
 
+    /// <summary>The folders of the versions that are marked NSFW, also of those SFW mode hides: what comes out of one is NSFW too.</summary>
+    [Parameter, EditorRequired] public IReadOnlyCollection<string> NsfwFolders { get; set; } = [];
+
     /// <summary>It is there, with what could be added. The step is the one to open.</summary>
     [Parameter, EditorRequired] public EventCallback<(Dataset Dataset, string Step)> OnDone { get; set; }
 
     [Parameter, EditorRequired] public EventCallback OnCancel { get; set; }
 
-    private string _proposed = "";
+    private readonly CancellationTokenSource _over = new();
+    private NewDatasetDialog? _dialog;
     private CaptionDialogSetting _setting = CaptionDialogSetting.Default;
     private bool _isToWrite = true;
     private bool _isToCheck = true;
@@ -68,33 +100,90 @@ else
     private Dataset? _made;
     private ImportResult? _result;
 
+    // What was found in what was dropped; null: not looked yet, or it cannot be told.
+    private ImportPlan? _plan;
+    private string? _lookProblem;
+
     // As it was when the user clicked "Create": what he was told then holds.
     private bool _couldWrite;
     private bool _isGone;
 
-    private string What
-    {
-        get
-        {
-            if (Paths.Count != 1) return $"The {Paths.Count} files you dropped go into it.";
+    // Many times a second while a run or a download goes on, but only the answer to this question matters.
+    private string? _saidWhy;
 
-            var name = Path.GetFileName(Path.TrimEndingDirectorySeparator(Paths[0]));
-            return DatasetFiles.IsImage(name) || DatasetFiles.IsVideo(name) ? $"{name} goes into it." : $"The pictures of {name} go into it.";
-        }
-    }
+    private int Videos => _plan?.New.Count(f => DatasetFiles.IsVideo(f.MediaPath!)) ?? 0;
+
+    private int Pictures => (_plan?.New.Count ?? 0) - Videos;
+
+    // The engine writes for pictures only.
+    private int WithoutCaption => _plan?.New.Count(f => !f.HasCaption && !DatasetFiles.IsVideo(f.MediaPath!)) ?? 0;
+
+    private bool IsToWrite => WithoutCaption > 0 && _isToWrite && WhyNoCaptions is null;
+
+    // Pictures the user wants no caption for would only be a list of missing captions.
+    private bool MayCheck => IsToWrite || WithoutCaption == 0;
+
+    private bool IsOfAnNsfwVersion => Paths.Any(p => NsfwFolders.Any(f => FolderPaths.Same(p, f) || FolderPaths.IsInside(p, f)));
 
     private string? WhyNoCaptions =>
         CaptionChoice.CanWrite(Engine.Current, Writer) ? null
         : Writer.IsRunning ? "Studio is writing captions for another dataset, so none are written here now."
-        : Engine.Current.Stage == EngineStage.Ready ? "The engine cannot write captions right now, so none are written. The Captions step says why."
-        : "The engine is not set up, so no captions are written. The Captions step leads on from there.";
+        : Engine.Current.Stage == EngineStage.None ? "The engine is not set up, so no captions are written. The Captions step leads on from there."
+        : "The engine cannot write captions right now, so none are written. The Captions step says why.";
+
+    // Everything that decides what is written: nobody sees the caption dialog here.
+    private string How
+    {
+        get
+        {
+            var name = CaptionStyles.NameOf(_setting.Instruction);
+            List<string> parts = [name == CaptionStyles.Own ? "with your own instruction" : $"as “{name}”"];
+            if (_setting.MostWords is { } most) parts.Add($"at most {most} words");
+            if (_setting.LeaveOut.Trim().Length > 0) parts.Add($"without: {_setting.LeaveOut.Trim()}");
+            return $"{(_setting == CaptionDialogSetting.Default ? "Written" : "Written like last time,")} {string.Join(", ", parts)}.";
+        }
+    }
+
+    private string What(ImportPlan plan)
+    {
+        List<string> left = [];
+        if (plan.SubFolders > 0) left.Add(Count(plan.SubFolders, "sub-folder"));
+        if (plan.OrphanCaptions > 0) left.Add(Count(plan.OrphanCaptions, "caption file") + " without a picture");
+        if (plan.OtherFiles > 0) left.Add(Count(plan.OtherFiles, "other file"));
+        var unreadable = plan.Unreadable > 0 ? $" {plan.Unreadable} could not be read." : "";
+        if (plan.New.Count == 0)
+            return $"There is no picture and no video in what you dropped.{(plan.SubFolders > 0 ? $" Studio does not look into the {Count(plan.SubFolders, "sub-folder")} in it: drop the one you want." : "")}{unreadable}";
+
+        List<string> found = [];
+        if (Pictures > 0) found.Add(Count(Pictures, "picture"));
+        if (Videos > 0) found.Add(Count(Videos, "video"));
+        var captions = plan.New.Count(f => f.HasCaption);
+        return $"{string.Join(" and ", found)}{(captions > 0 ? $", {LibraryText.Number(captions)} with a caption," : "")} {(plan.New.Count == 1 ? "goes" : "go")} into it. The originals stay where they are."
+            + (left.Count > 0 ? $" Left out: {string.Join(", ", left)}." : "") + unreadable;
+    }
+
+    private static string Count(int number, string what) => $"{LibraryText.Number(number)} {what}{(number == 1 ? "" : "s")}";
 
     protected override async Task OnInitializedAsync()
     {
-        _proposed = DatasetNames.Proposed(Paths, Taken);
+        _saidWhy = WhyNoCaptions;
         Engine.Changed += Redraw;
         Writer.Changed += Redraw;
         _setting = await CaptionChoice.SettingAsync(Settings);
+        try
+        {
+            var plan = await Import.PlanAsync(null, Paths, _over.Token);
+            if (_isGone) plan.Dispose();
+            else _plan = plan;
+        }
+        catch (OperationCanceledException)
+        {
+            // Nobody waits for it any more.
+        }
+        catch (DatasetFileException ex)
+        {
+            _lookProblem = ex.Message;
+        }
     }
 
     public void Dispose()
@@ -102,10 +191,11 @@ else
         _isGone = true;
         Engine.Changed -= Redraw;
         Writer.Changed -= Redraw;
-    }
+        _over.Cancel();
 
-    // Many times a second while a run or a download goes on, but only the answer to this question matters.
-    private string? _saidWhy;
+        // Else it is the other dialog's.
+        if (_made is null) _plan?.Dispose();
+    }
 
     private void Redraw() => _ = InvokeAsync(() =>
     {
@@ -115,16 +205,29 @@ else
         StateHasChanged();
     });
 
-    private void Made(Dataset dataset) => (_couldWrite, _made) = (WhyNoCaptions is null, dataset);
+    private Task OnTriggerKeyAsync(KeyboardEventArgs e) => e.Key == "Enter" ? _dialog!.ConfirmAsync() : Task.CompletedTask;
+
+    private void Made(Dataset dataset)
+    {
+        (_couldWrite, _made) = (WhyNoCaptions is null, dataset);
+        if (_isGone) Errand.Leave(dataset.Versions[0].Folder, new NewSetTask("", "Nothing was added: the page was left before that.", null, false));
+    }
 
     private async Task AddedAsync((string Message, string? Problem) done)
     {
-        // The page was left while the files were on their way: what has arrived is there, and nobody asked to be taken to it.
-        if (_isGone) return;
+        var folder = _made!.Versions[0].Folder;
+
+        // The page was left while the files were on their way. Nobody asked to be taken there, but the set is not what its folder was, and that has to be said.
+        if (_isGone)
+        {
+            Errand.Leave(folder, new NewSetTask("", _result is { Cancelled: false } ? done.Problem : $"The page was left while the files were being added, so not all of them are here. {done.Message}. {done.Problem}".TrimEnd(), null, false));
+            return;
+        }
 
         var isFilled = _result is { Cancelled: false, Arrived.Count: > 0 };
-        var isToWrite = isFilled && _couldWrite && _isToWrite;
-        Errand.Leave(_made!.Versions[0].Folder, new NewSetTask(done.Message, done.Problem, isToWrite ? CaptionChoice.WishOf(_setting, _trigger.Trim()) : null, isToWrite && _isToCheck));
-        await OnDone.InvokeAsync((_made, isFilled && (isToWrite || !_couldWrite) ? "captions" : "images"));
+        var isToWrite = isFilled && _couldWrite && _isToWrite && WithoutCaption > 0;
+        var isToCheck = isFilled && _isToCheck && (isToWrite || WithoutCaption == 0);
+        Errand.Leave(folder, new NewSetTask(done.Message, done.Problem, isToWrite ? CaptionChoice.WishOf(_setting, _trigger.Trim()) : null, isToCheck));
+        await OnDone.InvokeAsync((_made, isToWrite || isFilled && !_couldWrite && WithoutCaption > 0 ? "captions" : isToCheck ? "check" : "images"));
     }
 }

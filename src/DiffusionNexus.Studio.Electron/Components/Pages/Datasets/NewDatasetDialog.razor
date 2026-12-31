@@ -1,12 +1,12 @@
 @using DiffusionNexus.Studio.Core.Datasets
 @inject DatasetEditor Editor
 
-<Dialog @ref="_dialog" Title="New dataset" ConfirmLabel="Create" ConfirmDisabled="@(Reason is not null)" OnConfirm="CreateAsync" OnCancel="OnCancel">
+<Dialog @ref="_dialog" Title="New dataset" ConfirmLabel="Create" ConfirmDisabled="@(Reason is not null || IsBlocked)" OnConfirm="CreateAsync" OnCancel="OnCancel">
     @Before
     <label class="dlg-field">Name
-        <input type="text" maxlength="120" value="@_name" @oninput="OnName" @onkeydown="OnNameKeyAsync" />
+        <input type="text" maxlength="120" value="@_name" data-select="@(ProposedName.Length > 0)" @oninput="OnName" @onkeydown="OnNameKeyAsync" />
     </label>
-    <p class="dlg-error" role="alert">@(_error ?? (_touched ? Reason : null))</p>
+    <p class="dlg-error" role="alert">@(_error ?? (_touched || _name.Length > 0 ? Reason : null))</p>
     <div class="dlg-cols">
         <label class="dlg-field">Category
             <select class="nd-category" @onchange="OnCategory">
@@ -18,7 +18,7 @@
             </select>
         </label>
         <label class="dlg-field">Type
-            <select class="nd-type" @bind="_type">
+            <select class="nd-type" value="@Type" @onchange="OnType">
                 @foreach (var type in Enum.GetValues<DatasetType>())
                 {
                     <option value="@type">@type</option>
@@ -45,8 +45,14 @@
     /// <summary>What goes into it is NSFW (#80): the tick is set and cannot be taken away.</summary>
     [Parameter] public bool MustBeNsfw { get; set; }
 
-    /// <summary>The name that stands there when it opens (#157).</summary>
+    /// <summary>The name that stands there until the user writes another one (#157).</summary>
     [Parameter] public string ProposedName { get; set; } = "";
+
+    /// <summary>The same for the type.</summary>
+    [Parameter] public DatasetType ProposedType { get; set; } = DatasetType.Image;
+
+    /// <summary>It cannot be made, and whoever shows this dialog says why.</summary>
+    [Parameter] public bool IsBlocked { get; set; }
 
     /// <summary>What stands above the name.</summary>
     [Parameter] public RenderFragment? Before { get; set; }
@@ -58,7 +64,7 @@
     private string _name = "";
     private bool _touched;
     private int? _category;
-    private DatasetType _type = DatasetType.Image;
+    private DatasetType? _type;
     private bool _nsfw;
     private string? _error;
 
@@ -66,7 +72,21 @@
 
     private string? Reason => DatasetNames.WhyNot(_name.Trim(), Taken);
 
-    protected override void OnInitialized() => _name = ProposedName;
+    private DatasetType Type => _type ?? ProposedType;
+
+    // Another one may be proposed: the one from before was taken meanwhile.
+    protected override void OnParametersSet()
+    {
+        if (!_touched) _name = ProposedName;
+    }
+
+    /// <summary>What the confirm button does; for a text box of <see cref="ChildContent"/> that takes Enter for it.</summary>
+    public Task ConfirmAsync() => _dialog!.ConfirmAsync();
+
+    private void OnType(ChangeEventArgs e)
+    {
+        if (Enum.TryParse<DatasetType>(e.Value?.ToString(), out var type)) _type = type;
+    }
 
     private void OnName(ChangeEventArgs e)
     {
@@ -83,7 +103,7 @@
     {
         try
         {
-            await OnCreated.InvokeAsync(await Editor.CreateAsync(Root, _name.Trim(), _category, _type, IsNsfw));
+            await OnCreated.InvokeAsync(await Editor.CreateAsync(Root, _name.Trim(), _category, Type, IsNsfw));
         }
         catch (DatasetFileException ex)
         {

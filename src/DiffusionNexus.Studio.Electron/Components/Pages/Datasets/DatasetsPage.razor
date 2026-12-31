@@ -119,6 +119,7 @@
     @if (_dropped is { } dropped && List.Current is { Root: { } into } here)
     {
         <FilledDatasetDialog Root="@into" Taken="[.. (here.Datasets ?? []).Select(d => d.Name)]" Categories="here.Categories" Paths="dropped"
+                             NsfwFolders="[.. (here.Datasets ?? []).SelectMany(d => d.Versions).Where(v => v.IsNsfw).Select(v => v.Folder)]"
                              OnDone="@(made => OpenNew(made.Dataset, made.Step))" OnCancel="() => _dropped = null" />
     }
 </div>

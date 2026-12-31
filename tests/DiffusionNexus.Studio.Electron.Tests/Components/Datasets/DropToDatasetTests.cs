@@ -1,3 +1,4 @@
+using AngleSharp.Dom;
 using Bunit;
 using DiffusionNexus.Studio.Core.Content;
 using DiffusionNexus.Studio.Core.Datasets;
@@ -5,6 +6,7 @@ using DiffusionNexus.Studio.Core.Settings;
 using DiffusionNexus.Studio.Core.Training;
 using DiffusionNexus.Studio.Electron.Components.Pages.Datasets;
 using DiffusionNexus.Studio.Electron.Components.Shared;
+using DiffusionNexus.Studio.Electron.Services.Datasets;
 using DiffusionNexus.Studio.Electron.Services.Training;
 using DiffusionNexus.Studio.Electron.Tests.Support;
 using DiffusionNexus.Studio.Engine;
@@ -44,8 +46,35 @@ public class DropToDatasetTests : DatasetPagesContext
         return cut;
     }
 
-    private static void Drop(IRenderedComponent<IComponent> cut, params string[] paths) =>
+    // Until it has looked at the files: before, nothing can be created.
+    private static void Drop(IRenderedComponent<IComponent> cut, params string[] paths)
+    {
         cut.InvokeAsync(() => cut.FindComponents<DropArea>()[0].Instance.Dropped(paths, last: true)).GetAwaiter().GetResult();
+        cut.WaitForAssertion(() => cut.FindAll(".dlg .nd-dropped").Select(e => e.TextContent).Should().NotContain(t => t.Contains("Looking at")), PatientWaits.Guard);
+    }
+
+    private static string Said(IRenderedComponent<IComponent> cut) => cut.Find(".nd-dropped").TextContent.Trim();
+
+    private static IElement Button(IRenderedComponent<IComponent> cut, string text) => cut.FindAll(".dlg button").Single(b => b.TextContent.Trim() == text);
+
+    // Whatever was begun in the background has had its turn on the page, many times over.
+    private static async Task SettledAsync(IRenderedComponent<IComponent> cut)
+    {
+        for (var i = 0; i < 50; i++)
+        {
+            await Task.Run(() => { });
+            await cut.InvokeAsync(() => { });
+        }
+    }
+
+    // The files wait until this is let go: the new dataset is in use.
+    private async Task<TaskCompletionSource> HoldAsync()
+    {
+        var (held, letGo) = (new TaskCompletionSource(), new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously));
+        _ = Services.GetRequiredService<DatasetEditor>().LockedAsync(Fixture.PathOf("Robot"), async () => { held.SetResult(); await letGo.Task; return 0; }, "", CancellationToken.None);
+        await held.Task;
+        return letGo;
+    }
 
     private static void Press(IRenderedComponent<IComponent> cut, string text) => Do(cut, () => cut.FindAll(".dlg button").Single(b => b.TextContent.Trim() == text).Click());
 
@@ -67,8 +96,10 @@ public class DropToDatasetTests : DatasetPagesContext
         var cut = await CreateAsync(c =>
         {
             c.Find(".dlg input[type=text]").GetAttribute("value").Should().Be("Robot");
-            c.Find(".nd-dropped").TextContent.Trim().Should().Be("The pictures of Robot go into it. The originals stay where they are.");
-            Do(c, () => c.Find(".nd-trigger").Change(" sks "));
+            Said(c).Should().Be("2 pictures, 1 with a caption, go into it. The originals stay where they are.");
+            c.Find(".nd-how").TextContent.Should().StartWith("Written like last time, with your own instruction, at most 40 words, without: blurry.");
+            c.Find(".nd-own").TextContent.Should().Be("“Say it.”");
+            Do(c, () => c.Find(".nd-trigger").Input(" sks "));
         });
 
         Address.Should().Be("datasets/Robot?v=1&step=captions");
@@ -78,6 +109,7 @@ public class DropToDatasetTests : DatasetPagesContext
         order.Wish.Should().Be(new CaptionWish("Say it.", "sks", 40, "blurry"));
         File.ReadAllText(Path.Combine(Folder, "a.txt")).Should().Be("sks, by hand");
         Directory.GetFiles(_pictures).Should().HaveCount(3);
+        await SettledAsync(cut);
         Checks.Started.Should().BeEmpty("the captions are not written yet");
         cut.WaitForAssertion(() => cut.Find(".toast").TextContent.Should().Contain("2 added"), PatientWaits.Guard);
 
@@ -90,7 +122,7 @@ public class DropToDatasetTests : DatasetPagesContext
         // A later run is the user's own.
         Checks.End(null);
         Writer.Current = Ended(order, CaptionRunEnd.Done) with { Id = 2 };
-        await cut.InvokeAsync(() => { });
+        await SettledAsync(cut);
         Checks.Started.Should().ContainSingle();
     }
 
@@ -114,7 +146,7 @@ public class DropToDatasetTests : DatasetPagesContext
 
         Writer.Current = Ended(Writer.Orders[0], CaptionRunEnd.Stopped);
 
-        await cut.InvokeAsync(() => { });
+        await SettledAsync(cut);
         Checks.Started.Should().BeEmpty();
     }
 
@@ -122,11 +154,18 @@ public class DropToDatasetTests : DatasetPagesContext
     public async Task WithACaptionForEachPicture_ItIsCheckedAtOnce()
     {
         File.WriteAllText(Path.Combine(_pictures, "b.txt"), "sks, too");
+        TheEngine.Current = EngineStates.None;
 
-        var cut = await CreateAsync();
+        var cut = await CreateAsync(c =>
+        {
+            Said(c).Should().StartWith("2 pictures, 2 with a caption, go into it.");
+            c.FindAll(".dlg input[data-opt=captions]").Should().BeEmpty("there is nothing to write");
+            c.FindAll(".nd-no-captions").Should().BeEmpty();
+        });
 
         cut.WaitForAssertion(() => Checks.Started.Should().ContainSingle(), PatientWaits.Guard);
         Writer.Calls.Should().BeEmpty();
+        Address.Should().EndWith("step=check");
     }
 
     [Theory]
@@ -144,7 +183,7 @@ public class DropToDatasetTests : DatasetPagesContext
 
         if (orders > 0) Writer.Current = Ended(Writer.Orders[0], CaptionRunEnd.Done);
 
-        await cut.InvokeAsync(() => { });
+        await SettledAsync(cut);
         Checks.Started.Should().HaveCount(checks);
         Address.Should().EndWith("step=" + step);
     }
@@ -159,7 +198,13 @@ public class DropToDatasetTests : DatasetPagesContext
 
         cut.WaitForAssertion(() => cut.FindComponents<Electron.Components.Engine.CardIsFullDialog>().Should().ContainSingle(), PatientWaits.Guard);
         Writer.Orders.Should().BeEmpty();
+        await SettledAsync(cut);
         Checks.Started.Should().BeEmpty();
+
+        Press(cut, "Write anyway");
+        cut.WaitForAssertion(() => Writer.Orders.Should().ContainSingle(), PatientWaits.Guard);
+        Writer.Current = Ended(Writer.Orders[0], CaptionRunEnd.Done);
+        cut.WaitForAssertion(() => Checks.Started.Should().ContainSingle(), PatientWaits.Guard);
     }
 
     [Theory]
@@ -193,7 +238,7 @@ public class DropToDatasetTests : DatasetPagesContext
 
         Do(cut, () => Mode.SetModeAsync(ContentMode.Nsfw).GetAwaiter().GetResult());
 
-        cut.WaitForAssertion(() => cut.Find(".toast").TextContent.Trim().Should().Be("2 added · no captions: the engine cannot write right now"), PatientWaits.Guard);
+        cut.WaitForAssertion(() => cut.Find(".toast").TextContent.Trim().Should().Be("2 added · no captions and no check: the engine cannot write right now"), PatientWaits.Guard);
         (Writer.Orders.Count, Checks.Started.Count).Should().Be((0, 0));
     }
 
@@ -222,19 +267,200 @@ public class DropToDatasetTests : DatasetPagesContext
         Directory.Exists(Fixture.PathOf("Robot")).Should().BeFalse();
     }
 
-    // It is there and empty, and the page says why.
+    // An empty dataset is what nobody has asked for.
     [Fact]
-    public async Task WhenThereIsNothingToAdd_NothingIsWritten()
+    public void WhenThereIsNothingToAdd_NothingCanBeCreated()
     {
         foreach (var file in Directory.GetFiles(_pictures)) File.Delete(file);
         File.WriteAllText(Path.Combine(_pictures, "notes.md"), "x");
+        Directory.CreateDirectory(Path.Combine(_pictures, "V1"));
+        Directory.CreateDirectory(Path.Combine(_pictures, ".thumbnails"));
+        var cut = Overview();
 
-        var cut = await CreateAsync();
+        Drop(cut, _pictures);
 
-        Address.Should().Be("datasets/Robot?v=1&step=images");
-        cut.WaitForAssertion(() => cut.Find(".toast").TextContent.Should().Contain("Nothing to add"), PatientWaits.Guard);
+        Said(cut).Should().Be("There is no picture and no video in what you dropped. Studio does not look into the 1 sub-folder in it: drop the one you want.");
+        Button(cut, "Create").HasAttribute("disabled").Should().BeTrue();
+        cut.FindAll(".dlg input[type=checkbox]").Should().ContainSingle("there is nothing to write or to check");
+    }
+
+    [Fact]
+    public void WhatIsLeftOut_IsSaid()
+    {
+        File.WriteAllText(Path.Combine(_pictures, "notes.md"), "x");
+        File.WriteAllText(Path.Combine(_pictures, "alone.txt"), "x");
+        File.WriteAllText(Path.Combine(_pictures, "b.txt"), " ");
+        Directory.CreateDirectory(Path.Combine(_pictures, "more"));
+        var cut = Overview();
+
+        Drop(cut, _pictures, Path.Combine(_pictures, "gone.png"));
+
+        Said(cut).Should().Be("2 pictures, 1 with a caption, go into it. The originals stay where they are. Left out: 1 sub-folder, 1 caption file without a picture, 1 other file. 1 could not be read.");
+    }
+
+    // The engine writes for pictures only.
+    [Fact]
+    public async Task AFolderOfVideos_IsAVideoDataset_WithoutCaptions()
+    {
+        foreach (var file in Directory.GetFiles(_pictures)) File.Delete(file);
+        File.WriteAllText(Path.Combine(_pictures, "a.mp4"), "x");
+
+        var cut = await CreateAsync(c =>
+        {
+            Said(c).Should().StartWith("1 video goes into it.");
+            c.Find(".nd-type").GetAttribute("value").Should().Be("Video");
+            c.FindAll(".dlg input[data-opt=captions]").Should().BeEmpty();
+        });
+
+        Fixture.Read("Robot").Type.Should().Be(DatasetType.Video);
+        cut.WaitForAssertion(() => cut.Find(".toast").TextContent.Should().Contain("1 added"), PatientWaits.Guard);
+    }
+
+    // The list is read again on every focus of the window.
+    [Fact]
+    public async Task ANameThatIsTakenMeanwhile_IsProposedAnew_AndTheUsersOwnIsExplained()
+    {
+        var cut = Overview();
+        Drop(cut, _pictures);
+        Fixture.Picture(@"Robot\V1\1.png");
+
+        await cut.InvokeAsync(() => Services.GetRequiredService<IDatasetList>().RefreshAsync());
+
+        cut.WaitForAssertion(() => cut.Find(".dlg input[type=text]").GetAttribute("value").Should().Be("Robot 2"), PatientWaits.Guard);
+        Do(cut, () => cut.Find(".dlg input[type=text]").Input("Cat"));
+        cut.Find(".dlg-error").TextContent.Should().Be("There is already one with this name.");
+    }
+
+    // Marked by the user himself: a set made of it is no safer.
+    [Theory]
+    [InlineData("V1", true)]
+    [InlineData("V2", false)]
+    public void WhatComesOutOfAnNsfwVersion_IsNsfw(string version, bool isNsfw)
+    {
+        Fixture.Picture(@"Hero\V1\1.png");
+        Fixture.Picture(@"Hero\V2\1.png");
+        Fixture.Settings("Hero", """{ "VersionNsfwFlags": { "1": true, "2": false } }""");
+        var cut = Overview();
+
+        Drop(cut, Fixture.PathOf("Hero", version));
+
+        var box = cut.Find(".dlg input[data-opt=nsfw]");
+        (box.HasAttribute("checked"), box.HasAttribute("disabled")).Should().Be((isNsfw, isNsfw));
+        cut.Find(".dlg input[type=text]").GetAttribute("value").Should().Be("Hero 2");
+    }
+
+    // A card lies under "Create": without a dialog the second click of a double-click opened another dataset.
+    [Fact]
+    public async Task WhileTheFilesArrive_ADialogIsThere_AndACancelWritesNothing()
+    {
+        var letGo = await HoldAsync();
+        var cut = Overview();
+        Drop(cut, _pictures);
+
+        Press(cut, "Create");
+
+        cut.WaitForAssertion(() => cut.Find(".dlg h3").TextContent.Should().Be("Add to Robot, V1"), PatientWaits.Guard);
+        Press(cut, "Cancel");
+        letGo.SetResult();
+        await Wait.Until(() => Address.StartsWith("datasets/", StringComparison.Ordinal), "the new dataset to be opened");
+
+        cut.WaitForAssertion(() => cut.Find(".toast").TextContent.Should().Contain("Nothing added · stopped"), PatientWaits.Guard);
+        Address.Should().EndWith("step=images");
+        await SettledAsync(cut);
+        (Writer.Calls.Count, Checks.Started.Count).Should().Be((0, 0));
+    }
+
+    // The dialog said that none are written.
+    [Fact]
+    public async Task WhatWasSaidAtCreate_Holds_WhenTheEngineComesMeanwhile()
+    {
+        TheEngine.Current = EngineStates.None;
+        var letGo = await HoldAsync();
+        var cut = Overview();
+        Drop(cut, _pictures);
+        Press(cut, "Create");
+        cut.WaitForAssertion(() => cut.Find(".dlg h3").TextContent.Should().Be("Add to Robot, V1"), PatientWaits.Guard);
+
+        TheEngine.Current = EngineStates.Ready();
+        letGo.SetResult();
+        await Wait.Until(() => Address.StartsWith("datasets/", StringComparison.Ordinal), "the new dataset to be opened");
+
+        Address.Should().EndWith("step=captions");
+        await SettledAsync(cut);
         Writer.Calls.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task WhenThePageIsLeftMeanwhile_TheSetSaysSo()
+    {
+        var letGo = await HoldAsync();
+        var cut = Overview();
+        Drop(cut, _pictures);
+        Press(cut, "Create");
+        cut.WaitForAssertion(() => cut.Find(".dlg h3").TextContent.Should().Be("Add to Robot, V1"), PatientWaits.Guard);
+
+        Do(cut, () => Services.GetRequiredService<NavigationManager>().NavigateTo("datasets/Cat"));
+        letGo.SetResult();
+        await SettledAsync(cut);
+        Address.Should().Be("datasets/Cat", "nobody asked to be taken anywhere");
+        Do(cut, () => Services.GetRequiredService<NavigationManager>().NavigateTo("datasets/Robot"));
+
+        cut.WaitForAssertion(() => cut.Markup.Should().Contain("The page was left while the files were being added, so not all of them are here."), PatientWaits.Guard);
+        Writer.Calls.Should().BeEmpty();
+    }
+
+    // Captions take minutes, and the user looks at something else meanwhile.
+    [Fact]
+    public async Task TheCheckIsStillWanted_WhenTheUserComesBack()
+    {
+        var cut = await CreateAsync();
+        cut.WaitForAssertion(() => Writer.Orders.Should().ContainSingle(), PatientWaits.Guard);
+        var there = Address;
+
+        Do(cut, () => Services.GetRequiredService<NavigationManager>().NavigateTo("datasets/Cat"));
+        Writer.Current = Ended(Writer.Orders[0], CaptionRunEnd.Done);
+        await SettledAsync(cut);
         Checks.Started.Should().BeEmpty();
+        Do(cut, () => Services.GetRequiredService<NavigationManager>().NavigateTo(there));
+
+        cut.WaitForAssertion(() => Checks.Started.Should().ContainSingle().Which.Folder.Should().Be(Folder), PatientWaits.Guard);
+        Writer.Orders.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task WhatCouldNotBeAdded_IsSaidOnTheNewPage()
+    {
+        var cut = await CreateAsync(_ => File.Delete(Path.Combine(_pictures, "b.png")));
+
+        cut.WaitForAssertion(() => cut.Markup.Should().Contain("1 file could not be added: b.png"), PatientWaits.Guard);
+    }
+
+    // It becomes free, or goes, while the user reads.
+    [Fact]
+    public void TheDialogFollowsTheEngine()
+    {
+        TheEngine.Current = EngineStates.None;
+        var cut = Overview();
+        Drop(cut, _pictures);
+        cut.FindAll(".nd-no-captions").Should().ContainSingle();
+
+        TheEngine.Current = EngineStates.Ready();
+        cut.WaitForAssertion(() => cut.FindAll(".dlg input[data-opt=captions]").Should().ContainSingle(), PatientWaits.Guard);
+
+        TheEngine.Current = EngineStates.None;
+        cut.WaitForAssertion(() => cut.FindAll(".nd-no-captions").Should().ContainSingle(), PatientWaits.Guard);
+    }
+
+    [Fact]
+    public async Task EnterInTheTriggerBox_Creates()
+    {
+        var cut = Overview();
+        Drop(cut, _pictures);
+
+        Do(cut, () => { cut.Find(".nd-trigger").Input("sks"); cut.Find(".nd-trigger").KeyDown("Enter"); });
+
+        cut.WaitForAssertion(() => Writer.Orders.Should().ContainSingle().Which.Wish.Trigger.Should().Be("sks"), PatientWaits.Guard);
+        await SettledAsync(cut);
     }
 
     // SFW mode hides what the user has just marked. What was asked for is done when he looks at it.
@@ -260,9 +486,10 @@ public class DropToDatasetTests : DatasetPagesContext
         Drop(cut, Path.Combine(_pictures, "a.png"), Path.Combine(_pictures, "b.png"));
 
         cut.Find(".dlg input[type=text]").GetAttribute("value").Should().BeEmpty();
-        cut.Find(".nd-dropped").TextContent.Trim().Should().Be("The 2 files you dropped go into it. The originals stay where they are.");
-        Drop(cut, _pictures);
-        cut.Find(".nd-dropped").TextContent.Should().Contain("2 files");
+        Said(cut).Should().Be("2 pictures go into it. The originals stay where they are.");
+        Button(cut, "Create").HasAttribute("disabled").Should().BeTrue("it has no name yet");
+        Drop(cut, Path.Combine(_pictures, "a.png"));
+        Said(cut).Should().StartWith("2 pictures go");
     }
 
     [Fact]

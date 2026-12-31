@@ -49,6 +49,9 @@ public static class DatasetNames
         if (DatasetFiles.IsImage(name) || DatasetFiles.IsVideo(name) || DatasetFiles.IsCaption(name)) return "";
         if (name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)) name = name[..^4];
 
+        // The folder of a version says nothing: its dataset does.
+        else if (name.Length > 1 && name[0] is 'V' or 'v' && name.AsSpan(1).IndexOfAnyExceptInRange('0', '9') < 0 && Path.GetFileName(Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(paths[0]))) is { Length: > 0 } above) name = above;
+
         name = Cut(name, MaxLength);
         if (WhyNot(name, []) is not null) return "";
 

@@ -657,10 +657,13 @@ same format**: both apps work on them side by side. There is no database and no 
   copied or offered.
 - `VersionView` owns the open version's pictures for all steps, so a selection, the undo steps and an unsaved text survive a
   change of the step. Its reads are thrown away when they overlap with a write.
-- **Pictures dropped on the Datasets page** (#157, plan `docs/superpowers/plans/2026-12-31-drop-to-dataset.md`): `FilledDatasetDialog` makes a dataset of them with `NewDatasetDialog` and `AddPicturesDialog`; it adds nothing of its own to either.
+- **Pictures dropped on the Datasets page** (#157, plan `docs/superpowers/plans/2026-12-31-drop-to-dataset.md`): `FilledDatasetDialog` makes a dataset of them with `NewDatasetDialog` and `AddPicturesDialog`.
+  - **It looks before anything is made** (`DatasetImport.PlanAsync` without a version) and says what is there and what is left out. Without a picture or a video nothing can be created. The very same plan is then added, so the import's dialog covers the page from "Create" on.
+  - What comes out of the folder of a version that is marked NSFW is NSFW (`NsfwFolders`), and the tick cannot be taken away.
+  - Everything that decides how the captions are written stands in the dialog (`How`): nobody sees the caption dialog here.
   - What the user ticked there (captions for the pictures without one, then the check) goes to the new version's page in `NewSetErrand`, **never in the address: a reload would write the captions again.** `VersionView.RunErrandAsync` takes it once and uses its own ways, so a full card asks as ever.
-  - The check begins only when that very run of captions ended by itself (`_checkAfter`), and never asks for the tagger's download: nobody would see the question.
-  - A version that SFW mode hides keeps its errand until it is shown.
+  - The check begins only when that very run of captions ended by itself (`_checkAfter`; it goes back into the errand when the page is left meanwhile), or at once when no picture needs one, and never asks for the tagger's download: nobody would see the question.
+  - A version that SFW mode hides keeps its errand until it is shown. A page that is left while the files arrive stops them, and the set says so when it is opened.
 
 ### The check before a training
 

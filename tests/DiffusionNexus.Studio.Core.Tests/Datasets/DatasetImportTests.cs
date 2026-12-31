@@ -33,6 +33,21 @@ public sealed class DatasetImportTests : IDisposable
         _bin.Dispose();
     }
 
+    // ---------- before there is a version (#157) ----------
+
+    [Fact]
+    public async Task ALookForAVersionThatIsStillToBeMade()
+    {
+        _source.Folder(@"in\sub");
+        _source.Folder(@"in\.hidden");
+        foreach (var (name, text) in new[] { ("a.png", "a"), ("a.txt", "words"), ("b.png", "b"), ("b.txt", " \n"), ("c.png", "c") }) File.WriteAllText(_source.PathOf("in", name), text);
+
+        using var plan = await _import.PlanAsync(null, [_source.PathOf("in")]);
+
+        plan.New.Select(f => (Path.GetFileName(f.MediaPath), f.HasCaption)).Should().Equal(("a.png", true), ("b.png", false), ("c.png", false));
+        plan.SubFolders.Should().Be(1);
+    }
+
     // ---------- the log (#99) ----------
 
     [Fact]
