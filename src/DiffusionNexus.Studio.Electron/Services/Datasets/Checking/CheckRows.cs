@@ -74,19 +74,29 @@ public static class CheckRows
         var taken = new CheckRow?[before.Count];
         for (var i = 0; i < before.Count; i++) taken[i] = Take(r => string.Equals(r.Key, before[i].Key, StringComparison.OrdinalIgnoreCase));
 
-        // The same picture three times is the same finding when one of the three is in the Trash.
-        for (var i = 0; i < before.Count; i++)
-        {
-            var row = before[i];
-            if (!row.IsOfOnePicture) taken[i] ??= Take(r => !r.IsOfOnePicture && r.Findings[0].Finding.Kind == row.Findings[0].Finding.Kind && r.Pictures.Intersect(row.Pictures, StringComparer.OrdinalIgnoreCase).Any());
-        }
+        // The same picture three times is the same finding when one of the three is in the Trash. A picture can also have changed to another group: each row
+        // goes on as the one it has the most pictures in common with.
+        var likely =
+            from i in Enumerable.Range(0, before.Count).Where(i => taken[i] is null && !before[i].IsOfOnePicture)
+            from row in fresh
+            where !row.IsOfOnePicture && row.Findings[0].Finding.Kind == before[i].Findings[0].Finding.Kind
+            let common = row.Pictures.Intersect(before[i].Pictures, StringComparer.OrdinalIgnoreCase).Count()
+            where common > 0
+            orderby common descending, i
+            select (i, row);
+        foreach (var (i, row) in likely.ToList()) taken[i] ??= Take(r => ReferenceEquals(r, row));
+
+        var findings = new Dictionary<string, CheckFinding>(StringComparer.OrdinalIgnoreCase);
+        foreach (var finding in view.Findings) findings.TryAdd(finding.Id, finding);
+        var there = items.ToDictionary(i => i.Media.Name, StringComparer.OrdinalIgnoreCase);
+        var notMeasured = view.Pictures.Where(p => p.Measure is null).Select(p => p.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
         return
         [
             .. before.Select((row, i) => row with
             {
                 Pictures = [.. row.Pictures.Union(taken[i]?.Pictures ?? [], StringComparer.OrdinalIgnoreCase)],
-                Findings = FindingsOf(row, taken[i]?.Findings ?? [], view, items),
+                Findings = FindingsOf(row, taken[i]?.Findings ?? []),
                 HasCaptionBox = row.HasCaptionBox || taken[i] is { HasCaptionBox: true }
             }),
             .. fresh
@@ -101,34 +111,36 @@ public static class CheckRows
             fresh.RemoveAt(at);
             return row;
         }
-    }
 
-    private static IReadOnlyList<CheckRowFinding> FindingsOf(CheckRow row, IReadOnlyList<CheckRowFinding> now, CheckView view, IReadOnlyList<DatasetPictureItem> items)
-    {
-        // The one about several pictures is the same also when it names fewer of them.
-        if (!row.IsOfOnePicture && now.Count > 0) return now;
-
-        return
-        [
-            .. row.Findings.Select(f => now.FirstOrDefault(n => IsTheSame(n, f)) ?? f with { State = StateOf(f.Finding, row, view, items) }),
-            .. now.Where(n => !row.Findings.Any(f => IsTheSame(n, f)))
-        ];
-
-        static bool IsTheSame(CheckRowFinding a, CheckRowFinding b) => string.Equals(a.Finding.Id, b.Finding.Id, StringComparison.OrdinalIgnoreCase);
-    }
-
-    private static CheckRowState StateOf(CheckFinding finding, CheckRow row, CheckView view, IReadOnlyList<DatasetPictureItem> items)
-    {
-        if (view.Findings.Any(f => f.Fingerprint == finding.Fingerprint)) return view.IsFine(finding) ? CheckRowState.Ignored : CheckRowState.CountsAgain;
-
-        if (row.IsOfOnePicture)
+        IReadOnlyList<CheckRowFinding> FindingsOf(CheckRow row, IReadOnlyList<CheckRowFinding> now)
         {
-            var item = items.FirstOrDefault(i => string.Equals(i.Media.Name, row.Pictures[0], StringComparison.OrdinalIgnoreCase));
-            if (item is null) return CheckRowState.Gone;
-            if (item.Rating == ImageRating.Trash) return CheckRowState.Trash;
+            // The one about several pictures is the same also when it names fewer of them.
+            if (!row.IsOfOnePicture && now.Count > 0) return now;
+
+            return
+            [
+                .. row.Findings.Select(f => now.FirstOrDefault(n => IsTheSame(n, f)) ?? NotListed(f.Finding, row)),
+                .. now.Where(n => !row.Findings.Any(f => IsTheSame(n, f)))
+            ];
         }
 
-        return view.Pictures.Any(p => p.Measure is null && row.Pictures.Contains(p.Name, StringComparer.OrdinalIgnoreCase)) ? CheckRowState.Changed : CheckRowState.InOrder;
+        // One that this filter does not list any more.
+        CheckRowFinding NotListed(CheckFinding finding, CheckRow row)
+        {
+            // It may hold all the same, also for another text than the one it was called fine for.
+            if (findings.TryGetValue(finding.Id, out var now))
+                return new CheckRowFinding(now, view.IsFine(now) ? CheckRowState.Ignored : filter == CheckFilter.Ignored ? CheckRowState.CountsAgain : CheckRowState.Open);
+
+            if (row.IsOfOnePicture)
+            {
+                if (!there.TryGetValue(row.Pictures[0], out var item)) return new CheckRowFinding(finding, CheckRowState.Gone);
+                if (item.Rating == ImageRating.Trash) return new CheckRowFinding(finding, CheckRowState.Trash);
+            }
+
+            return new CheckRowFinding(finding, row.Pictures.Any(notMeasured.Contains) ? CheckRowState.Changed : CheckRowState.InOrder);
+        }
+
+        static bool IsTheSame(CheckRowFinding a, CheckRowFinding b) => string.Equals(a.Finding.Id, b.Finding.Id, StringComparison.OrdinalIgnoreCase);
     }
 
     private static bool IsOfOne(CheckFinding finding) => !finding.IsAboutSet && finding.Pictures.Count == 1;

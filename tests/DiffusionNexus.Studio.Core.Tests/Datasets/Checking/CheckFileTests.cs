@@ -116,6 +116,43 @@ public sealed class CheckFileTests : IDisposable
     }
 
     [Fact]
+    public async Task AFileInUseForAMoment_IsWaitedFor()
+    {
+        CheckFile.Change(_version, _ => Full);
+        var held = new FileStream(FilePath, FileMode.Open, FileAccess.Read, FileShare.None);
+        var change = Task.Run(() => CheckFile.Change(_version, r => r with { IsComplete = false }));
+        await Task.Delay(20);
+        held.Dispose();
+
+        await change;
+
+        CheckFile.Read(_version).Record.Should().BeEquivalentTo(Full with { IsComplete = false });
+    }
+
+    // A drive that drops out says the same of its folders as one that never had them.
+    [Fact]
+    public void AFolderThatIsNotThere_IsNoFileThatIsEmpty() => CheckFile.Read(_folder.PathOf("set", "V7")).IsUnread.Should().BeTrue();
+
+    // The file was in use when a stopped run ended. What the run did not get to is known from the one before.
+    [Fact]
+    public void AStoppedResult_TakesNothingAway()
+    {
+        PictureMeasure a = new(1, Time, MeasureState.Measured, 10, 10, 1, 1, null, 0, 0, false), b = a with { Length = 2 }, c = a with { Length = 3 }, other = a with { Length = 9 };
+        var kept = CheckRecord.Empty with
+        {
+            Pictures = new Dictionary<string, PictureMeasure> { ["a"] = a, ["b"] = b, ["c"] = c }, IsComplete = true, History = [new CheckedOnce(Time, 1, 0, 0, 0)],
+            Pairs = [new SamePair("a", "b", SameHow.File), new SamePair("b", "c", SameHow.File)]
+        };
+        var stopped = CheckRecord.Empty with { Pictures = new Dictionary<string, PictureMeasure> { ["c"] = other }, History = [new CheckedOnce(Time.AddDays(1), 1, 0, 0, 0)] };
+
+        var after = stopped.Into(kept);
+
+        after.Pictures.Should().BeEquivalentTo(new Dictionary<string, PictureMeasure> { ["a"] = a, ["b"] = b, ["c"] = other });
+        after.Pairs.Should().Equal(new SamePair("a", "b", SameHow.File));
+        after.IsComplete.Should().BeFalse();
+    }
+
+    [Fact]
     public void AFolderThatIsGone_IsNotMadeAgain()
     {
         var gone = _folder.PathOf("set", "V7");

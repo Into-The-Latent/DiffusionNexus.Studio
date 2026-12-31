@@ -287,6 +287,15 @@ public class CheckRulesTests
         (finding.Kind, finding.Weight, finding.IsAboutSet).Should().Be((CheckKind.SameCaptionOnAll, weight, true));
     }
 
+    // One that is missing is said by itself. That the others are only the word stays as deliberate as it was.
+    [Fact]
+    public void OnlyTheWordOnAllThatHaveACaption_IsNoFault()
+    {
+        var found = Judge(Set(caption: i => i == 4 ? "" : "mychar"));
+
+        found.Select(f => (f.Kind, f.Weight)).Should().Equal((CheckKind.NoCaption, CheckWeight.Fix), (CheckKind.SameCaptionOnAll, CheckWeight.Note));
+    }
+
     [Theory]
     [InlineData(TrainingModel.Sd15, true)]
     [InlineData(TrainingModel.Sdxl, true)]

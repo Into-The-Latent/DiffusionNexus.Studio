@@ -600,7 +600,10 @@ else
 
     private bool IsOfThis(CheckRun? run) => run is not null && string.Equals(run.Folder, Version.Folder, StringComparison.OrdinalIgnoreCase);
 
-    private string? CheckProblem => _checkProblem ?? (Checks.Current is { End: CheckEnd.Failed } run && IsOfThis(run) ? run.Problem : null);
+    // What the user has said, or what a check has found, is on this page alone so far.
+    private bool HasUnsavedCheck => _checkResult is not null || _checkSaid.Count > 0;
+
+    private string? CheckProblem => _checkProblem is not null && _checkSaid.Count > 0 ? $"What you changed here is not saved yet. {_checkProblem}" : _checkProblem ?? (Checks.Current is { End: CheckEnd.Failed } run && IsOfThis(run) ? run.Problem : null);
 
     private void ShowCheck()
     {
@@ -621,7 +624,7 @@ else
         if (run.Problem is not null) _checkResult = result;
         _check = _isCheckRead ? result with { Settings = _check.Settings, Fine = _check.Fine } : _checkSaid.Aggregate(result, (r, say) => say(r));
         _checkChanges++;
-        _checkProblem = run.Problem;
+        if (run.Problem is not null || !HasUnsavedCheck) _checkProblem = run.Problem;
 
         // It has looked at the folder as it was then.
         _ = LookAsync();
@@ -641,6 +644,9 @@ else
         if (_checkResult?.Into(read.Record) is { } with && ReferenceEquals(with, read.Record)) _checkResult = null;
         if (_checkResult is null && _checkSaid.Count == 0) _checkProblem = read.Problem;
         (_check, _isCheckRead) = (WithUnsaved(read.Record), true);
+
+        // The file can be read again, so it may be free to be written as well.
+        if (HasUnsavedCheck && _checkSave.IsCompleted) _ = SaveCheckAsync();
     }
 
     private CheckRecord WithUnsaved(CheckRecord kept) => _checkSaid.Aggregate(_checkResult?.Into(kept) ?? kept, (r, say) => say(r));
@@ -649,10 +655,11 @@ else
     {
         // What was typed or clicked last must be on the disk: the check reads it from there.
         await TypedCaptionsAsync();
+        if (HasUnsavedCheck && _checkSave.IsCompleted) _ = SaveCheckAsync();
         await Task.WhenAll(_ratingSave, _checkSave).ConfigureAwait(ConfigureAwaitOptions.ContinueOnCapturedContext | ConfigureAwaitOptions.SuppressThrowing);
         if (_disposed) return;
 
-        _checkProblem = null;
+        if (!HasUnsavedCheck) _checkProblem = null;
         if (!Checks.Start(Version, CheckNow().Kind) && !IsOfThis(Checks.Current)) Say("Another dataset is being checked.");
     }
 
@@ -674,12 +681,18 @@ else
         Fine = (answer.IsFine ? r.Fine.Append(answer.Finding.Fingerprint) : r.Fine.Where(f => f != answer.Finding.Fingerprint)).ToHashSet()
     });
 
-    // It counts on the page at once. The saves run one after the other, and each takes along what the one before could not save.
+    // It counts on the page at once.
     private Task ChangeCheckAsync(Func<CheckRecord, CheckRecord> change)
     {
         _check = change(_check);
         _checkSaid.Add(change);
         _checkChanges++;
+        return SaveCheckAsync();
+    }
+
+    // The saves run one after the other, and each takes along what the one before could not save.
+    private Task SaveCheckAsync()
+    {
         var before = _checkSave;
         return _checkSave = WriteAsync(async () =>
         {

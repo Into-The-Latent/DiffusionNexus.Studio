@@ -29,7 +29,17 @@ public sealed record CheckRecord(
     {
         ArgumentNullException.ThrowIfNull(kept);
 
-        return Last is not { } mine || kept.Last?.AtUtc >= mine.AtUtc ? kept : this with { Settings = kept.Settings, Fine = kept.Fine, History = [.. kept.History, mine] };
+        if (Last is not { } mine || kept.Last?.AtUtc >= mine.AtUtc) return kept;
+
+        var result = this with { Settings = kept.Settings, Fine = kept.Fine, History = [.. kept.History, mine] };
+        if (IsComplete) return result;
+
+        // It was stopped: what it did not get to is known from the time before.
+        var pictures = new Dictionary<string, PictureMeasure>(kept.Pictures, StringComparer.OrdinalIgnoreCase);
+        foreach (var (name, measure) in Pictures) pictures[name] = measure;
+        return result with { Pictures = pictures, Pairs = [.. Pairs.Union(kept.Pairs.Where(p => IsTheSame(p.A) && IsTheSame(p.B)))] };
+
+        bool IsTheSame(string name) => pictures.TryGetValue(name, out var now) && kept.Pictures.TryGetValue(name, out var then) && now == then;
     }
 }
 
@@ -138,11 +148,24 @@ public static class CheckFile
 
     private static (FileState State, CheckRecord Record, string? Problem) Load(string path)
     {
-        if (!File.Exists(path)) return (FileState.Missing, CheckRecord.Empty, null);
-
         try
         {
-            if (AtomicFile.Parse(path, text => JsonNode.Parse(text)) is not JsonObject root)
+            JsonNode? json = null;
+            var isThere = true;
+            AtomicFile.Patiently(() =>
+            {
+                try
+                {
+                    json = AtomicFile.Parse(path, text => JsonNode.Parse(text));
+                }
+                catch (FileNotFoundException)
+                {
+                    // This alone is "no file". A folder that is not there may be one whose drive dropped out.
+                    isThere = false;
+                }
+            });
+            if (!isThere) return (FileState.Missing, CheckRecord.Empty, null);
+            if (json is not JsonObject root)
                 return (FileState.Damaged, CheckRecord.Empty, "What was kept of the last check is damaged, so it counts as not checked.");
             if (Number(root["version"]) > Format)
                 return (FileState.Untouchable, CheckRecord.Empty, "The last check of this version was saved by a newer Studio, so this one can neither show nor replace it.");

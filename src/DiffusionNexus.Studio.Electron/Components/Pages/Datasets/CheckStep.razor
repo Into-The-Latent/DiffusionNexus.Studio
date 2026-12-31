@@ -87,6 +87,7 @@
     private IReadOnlyList<CheckRow> _rows = [];
     private CheckView? _seen;
     private bool _isTyping;
+    private readonly Dictionary<string, ImageRating> _ratedBefore = new(StringComparer.OrdinalIgnoreCase);
 
     // The picture the engine is asked about, one at a time.
     private DatasetPictureItem? _better;
@@ -133,8 +134,15 @@
 
     private Task FineAsync((CheckFinding Finding, bool IsFine) answer) => IsMeant() ? OnFine.InvokeAsync(answer) : Task.CompletedTask;
 
-    private Task TrashAsync(DatasetPictureItem item) =>
-        IsMeant() ? OnRate.InvokeAsync(([item], item.Rating == ImageRating.Trash ? ImageRating.None : ImageRating.Trash)) : Task.CompletedTask;
+    // A second click takes the first one back, and with it what the picture was rated before.
+    private Task TrashAsync(DatasetPictureItem item)
+    {
+        if (!IsMeant()) return Task.CompletedTask;
+        if (item.Rating == ImageRating.Trash) return OnRate.InvokeAsync(([item], _ratedBefore.GetValueOrDefault(item.Media.Name)));
+
+        _ratedBefore[item.Media.Name] = item.Rating;
+        return OnRate.InvokeAsync(([item], ImageRating.Trash));
+    }
 
     private RenderFragment? BetterOf(CheckRow row)
     {

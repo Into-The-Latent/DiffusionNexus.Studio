@@ -301,6 +301,45 @@ public class CheckStepTests : DatasetPagesContext
         cut.WaitForAssertion(() => Verdict(cut).Should().NotBe("Not checked yet"), PatientWaits.Guard);
     }
 
+    // The answer was clicked while another program held the file. Nothing else is clicked: it has to get there by itself.
+    [Fact]
+    public void AnAnswerThatCouldNotBeSaved_IsSavedWithTheNextLook()
+    {
+        WasChecked(Small);
+        var cut = Page();
+        using (File.Open(Path.Combine(Folder, CheckFile.FileName), FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            Press(cut, "It's fine", row: 0);
+            cut.WaitForAssertion(() => cut.Find(".ck-problem").TextContent.Should().StartWith("What you changed here is not saved yet."), PatientWaits.Guard);
+        }
+
+        Do(cut, () => Services.GetRequiredService<DiffusionNexus.Studio.Electron.Services.WindowFocus>().RaiseReturned());
+
+        cut.WaitForAssertion(() => Kept.Fine.Should().ContainSingle(), PatientWaits.Guard);
+        cut.WaitForAssertion(() => cut.FindAll(".ck-problem").Should().BeEmpty(), PatientWaits.Guard);
+    }
+
+    [Fact]
+    public void AnAnswerThatCouldNotBeSaved_IsSavedBeforeTheNextCheck()
+    {
+        WasChecked(Small);
+        var cut = Page();
+        using (File.Open(Path.Combine(Folder, CheckFile.FileName), FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            Press(cut, "It's fine", row: 0);
+            cut.WaitForAssertion(() => cut.FindAll(".ck-problem").Should().ContainSingle(), PatientWaits.Guard);
+
+            // Still held: the check runs, and the page goes on saying that the answer is not saved.
+            Press(cut, "Check again");
+            Wait(cut, () => Checks.Started.Should().ContainSingle());
+            cut.Find(".ck-problem").TextContent.Should().StartWith("What you changed here is not saved yet.");
+        }
+
+        Checks.End(Result(Small));
+        Wait(cut, () => Kept.Fine.Should().ContainSingle());
+        Wait(cut, () => cut.FindAll(".ck-problem").Should().BeEmpty());
+    }
+
     // The run is still the last one of the app when the page is opened again.
     [Fact]
     public void AResultThatWasSavedLater_IsNotTakenAgain()
@@ -508,6 +547,20 @@ public class CheckStepTests : DatasetPagesContext
         Press(cut, "👎 Trash", row: 0);
         cut.WaitForAssertion(() => Fixture.Content("Robot", 1).Items[3].Rating.Should().Be(ImageRating.None), PatientWaits.Guard);
         State(Rows(cut)[0]).Should().Be("");
+    }
+
+    [Fact]
+    public void TrashTakenBack_IsTheRatingFromBefore()
+    {
+        WasChecked(Small);
+        Fixture.Write(@"Robot\V1\.ratings.json", """{ "version": 1, "ratings": { "03.png": "Approved" } }""");
+        var cut = Page();
+
+        Press(cut, "👎 Trash", row: 0);
+        cut.WaitForAssertion(() => Fixture.Content("Robot", 1).Items[3].Rating.Should().Be(ImageRating.Trash), PatientWaits.Guard);
+        Press(cut, "👎 Trash", row: 0);
+
+        cut.WaitForAssertion(() => Fixture.Content("Robot", 1).Items[3].Rating.Should().Be(ImageRating.Ready), PatientWaits.Guard);
     }
 
     [Fact]

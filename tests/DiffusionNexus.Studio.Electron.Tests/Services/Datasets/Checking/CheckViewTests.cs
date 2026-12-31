@@ -1,6 +1,7 @@
 using DiffusionNexus.Studio.Core.Datasets;
 using DiffusionNexus.Studio.Core.Datasets.Checking;
 using DiffusionNexus.Studio.Core.Selection;
+using DiffusionNexus.Studio.Core.Tests.Logging;
 using DiffusionNexus.Studio.Electron.Services.Datasets;
 using DiffusionNexus.Studio.Electron.Services.Datasets.Checking;
 using DiffusionNexus.Studio.Electron.Tests.Support;
@@ -143,6 +144,57 @@ public sealed class CheckViewTests : IDisposable
 
         CheckRows.Of(view, CheckFilter.All).Select(r => r.Key).Should().Equal("a.png");
         CheckRows.Of(view, CheckFilter.Ignored).Select(r => r.Key).Should().Equal(twice.Id);
+    }
+
+    // "It's fine" was said of the old text. The new one has the same fault.
+    [Fact]
+    public void AnIgnoredFindingThatHoldsForTheNewText_CountsAgain()
+    {
+        List<DatasetPictureItem> items = [.. "abcdefghijkl".Select(n => Item($"{n}.png", n == 'a' ? "it stands." : $"sks, {n} stands somewhere."))];
+        var record = Record(items.Select(i => i.Key)) with { Settings = CheckSettings.Default with { Trigger = "sks" } };
+        var missing = CheckView.Of(record, items, LoraKind.Character).Findings.Single();
+        record = record with { Fine = new HashSet<string> { missing.Fingerprint } };
+        var rows = CheckRows.Of(CheckView.Of(record, items, LoraKind.Character), CheckFilter.Ignored);
+
+        items[0] = Item("a.png", "it still stands.");
+        var view = CheckView.Of(record, items, LoraKind.Character);
+        var row = CheckRows.Merge(rows, view, items, CheckFilter.Ignored).Should().ContainSingle().Subject;
+
+        view.Summary.Fixes.Should().Be(1);
+        row.State.Should().Be(CheckRowState.CountsAgain);
+        view.Findings.Should().Contain(row.Findings.Single().Finding, "a click on it is about the finding as it is now");
+    }
+
+    [Fact]
+    public void APictureThatChangesItsGroup_LeavesBothRowsTrue()
+    {
+        string[] captions = ["one", "one", "one", "two", "two", "c", "d", "e", "f", "g"];
+        List<DatasetPictureItem> items = [.. captions.Select((c, i) => Item($"{i}.png", $"{c} stands."))];
+        var record = Record(items.Select(i => i.Key));
+        var rows = CheckRows.Of(CheckView.Of(record, items, LoraKind.Character), CheckFilter.All);
+
+        items[0] = Item("0.png", "two stands.");
+        rows = CheckRows.Merge(rows, CheckView.Of(record, items, LoraKind.Character), items, CheckFilter.All);
+
+        rows.Select(r => (string.Join(",", r.Findings.Single().Finding.Pictures), r.State)).Should().Equal(("1.png,2.png", CheckRowState.Open), ("0.png,3.png,4.png", CheckRowState.Open));
+    }
+
+    // While the engine writes captions, the page merges with each one. In processor cycles, because the PC does other things too.
+    [Fact]
+    public void ManySettledRows_AreNotSlow()
+    {
+        Work(20);
+        Work(800).Should().BeLessThan(9 * Work(200));
+
+        long Work(int count)
+        {
+            List<DatasetPictureItem> items = [.. Enumerable.Range(0, count).Select(i => Item($"{i}.png", i % 2 == 0 ? $"{i} stands." : ""))];
+            var record = Record(items.Select(i => i.Key));
+            var rows = CheckRows.Of(CheckView.Of(record, items, LoraKind.Character), CheckFilter.All);
+            List<DatasetPictureItem> written = [.. items.Select((item, i) => i % 4 == 1 ? Item(item.Key, $"{i} stands.") : item)];
+            var view = CheckView.Of(record, written, LoraKind.Character);
+            return Enumerable.Range(0, 3).Min(_ => ThreadWork.Of(() => CheckRows.Merge(rows, view, written, CheckFilter.All)));
+        }
     }
 
     // The user is at the row, with the mouse or in its box: it stays where it is, and says what became of it.

@@ -342,7 +342,9 @@ The step "Check" with the rules that need no AI. Differences from the text above
 - Beside "Use it" for a proposed trigger word stands "There is none". A trigger word may be followed by a comma, a colon or a full stop: real sets have all of them.
 - "Write a better caption" is there when the engine is installed and has its caption model. It saves nothing; "Use it" does.
 - The colour of the set is that of the pictures that are not Trash. Rating one Trash can therefore bring up a finding that was just under the limit.
-- A check file that is in use is not an empty one: the page keeps what it knows, and a later save changes only what the user has changed.
+- A check file that is in use is not an empty one: the page keeps what it knows, and a later save changes only what the user has changed. What could not be saved is tried again by itself, with the next
+  look at the folder and before the next check, and the page says so until then.
+- "Trash", taken back in this step, gives the picture the rating it had before.
 - Two pictures count as the same only when a closer look agrees with the hash. The hash alone took figures on white for one, however they stood.
 - Pixel art that was enlarged without smoothing has blocks of its own accord. When (nearly) all changes are at the blocks' edges, it is no JPEG: the worst real JPEG had 60 % of them there at
   quality 10.
