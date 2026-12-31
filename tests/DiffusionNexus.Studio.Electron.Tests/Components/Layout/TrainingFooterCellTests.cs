@@ -89,7 +89,7 @@ public class TrainingFooterCellTests : DatasetPagesContext
     [Theory]
     [InlineData(ToolkitStatus.Completed, "on", "Training finished")]
     [InlineData(ToolkitStatus.Error, "bad", "Training failed")]
-    public void AnEnd_ComesFirst_AndGoesWithTheClick(ToolkitStatus status, string lamp, string text)
+    public void AnEnd_ComesFirst_AndAClickLeadsToIt(ToolkitStatus status, string lamp, string text)
     {
         Version(isNsfw: false);
         Watch.Set(new WatchState([One(ToolkitStatus.Running, 5, "2", @"X:\sets\Other\V1")], [One(status, 3000)], false));
@@ -99,9 +99,22 @@ public class TrainingFooterCellTests : DatasetPagesContext
 
         cut.Find(".tr-cell").Click();
 
-        Watch.Calls.Should().Equal(@"seen X:\sets\Secret\V2");
+        Watch.Calls.Should().BeEmpty("its Train step says it, and takes it away when it has");
         Address(Services).Should().Be("datasets/Secret%20%231?v=2&step=train");
-        cut.Find(".tr-cell").TextContent.Trim().Should().Be("Training: step 5 of 3,000");
+    }
+
+    [Fact]
+    public void WhenTheUserComesBack_ItIsAskedAgain()
+    {
+        var cut = Render<TrainingFooterCell>();
+        var focus = Services.GetRequiredService<DiffusionNexus.Studio.Electron.Services.WindowFocus>();
+
+        focus.RaiseReturned();
+        Watch.Calls.Should().Equal("again");
+
+        cut.Instance.Dispose();
+        focus.RaiseReturned();
+        Watch.Calls.Should().Equal("again");
     }
 
     // The failed one is the one to look at.
@@ -146,6 +159,7 @@ public class TrainingFooterCellTests : DatasetPagesContext
         cut.Find(".tr-cell").Click();
 
         Address(Services).Should().Be(address);
+        Watch.Calls.Should().HaveCount(address == "datasets" ? 1 : 0, "what no page can show would be said for ever");
     }
 
     [Theory]

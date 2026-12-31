@@ -2,8 +2,10 @@ using AngleSharp.Dom;
 using Bunit;
 using DiffusionNexus.Studio.Core.Content;
 using DiffusionNexus.Studio.Core.Settings;
+using DiffusionNexus.Studio.Core.Training;
 using DiffusionNexus.Studio.Electron.Components.Pages.Datasets;
 using DiffusionNexus.Studio.Electron.Components.Viewer;
+using DiffusionNexus.Studio.Electron.Services.Training;
 using DiffusionNexus.Studio.Electron.Services.Viewer;
 using DiffusionNexus.Studio.Electron.Tests.Support;
 using DiffusionNexus.Studio.Engine;
@@ -323,6 +325,29 @@ public class DatasetCaptionsTests : DatasetPagesContext
         order.Targets.Select(t => (t.Media.Name, t.Text)).Should().Equal(("a.png", "sks, red"));
         order.Wish.Should().Be(new CaptionWish("Say it.", "sks", 40, "blurry"));
         Settings.SavedCaptionDialogs.Should().BeEmpty();
+    }
+
+    // One click would start the engine beside it (#151).
+    [Fact]
+    public void WhileATrainingRuns_TheWriteButtonAsksFirst()
+    {
+        TheEngine.Current = EngineStates.Ready();
+        Watch.Set(new WatchState([new Watched(@"X:\other", new StartedTraining("1", "secret", DateTime.UtcNow, "", ""), FakeAiToolkit.Job("1", "secret", ToolkitStatus.Running))], [], false));
+        var cut = Page();
+
+        Do(cut, () => Row(cut, "a.png").QuerySelector(".cap-write")!.Click());
+        cut.WaitForAssertion(() => cut.Find(".dlg").TextContent.Should().Contain("A training runs on this PC. Captions need the graphics card too, and may end it."), PatientWaits.Guard);
+        Writer.Calls.Should().BeEmpty();
+        Do(cut, () => cut.FindAll(".dlg button").Single(b => b.TextContent.Trim() == "Cancel").Click());
+        cut.FindAll(".dlg").Should().BeEmpty();
+        Writer.Orders.Should().BeEmpty();
+
+        Do(cut, () => Row(cut, "a.png").QuerySelector(".cap-write")!.Click());
+        cut.WaitForAssertion(() => cut.FindAll(".dlg").Should().ContainSingle(), PatientWaits.Guard);
+        Do(cut, () => cut.FindAll(".dlg button").Single(b => b.TextContent.Trim() == "Write anyway").Click());
+
+        cut.WaitForAssertion(() => Writer.Orders.Should().ContainSingle(), PatientWaits.Guard);
+        cut.FindAll(".dlg").Should().BeEmpty();
     }
 
     [Fact]

@@ -16,6 +16,9 @@ internal sealed class FakeTrainings : ITrainings
     /// <summary>The ids of each look.</summary>
     public List<string[]> Looks { get; } = [];
 
+    /// <summary>Before each answer.</summary>
+    public Func<Task>? Before { get; set; }
+
     public event Action<string, StartedTraining>? Started;
 
     public string? WhyNotNow => null;
@@ -24,12 +27,13 @@ internal sealed class FakeTrainings : ITrainings
 
     public void Job(string id, ToolkitStatus status, int step = 0) => Jobs[id] = FakeAiToolkit.Job(id, "secret " + id, status, step: step, config: FakeAiToolkit.Config(steps: 3000));
 
-    public Task<TrainingLook> LookAsync(IReadOnlyList<StartedTraining> trainings, CancellationToken ct = default)
+    public async Task<TrainingLook> LookAsync(IReadOnlyList<StartedTraining> trainings, CancellationToken ct = default)
     {
         Looks.Add([.. trainings.Select(t => t.Id)]);
-        return Task.FromResult(IsSilent
+        if (Before is { } before) await before();
+        return IsSilent
             ? new TrainingLook(new Dictionary<string, ToolkitJob?>(), "AI-Toolkit is not running.")
-            : new TrainingLook(trainings.ToDictionary(t => t.Id, t => Jobs.GetValueOrDefault(t.Id)), null));
+            : new TrainingLook(trainings.ToDictionary(t => t.Id, t => Jobs.GetValueOrDefault(t.Id)), null);
     }
 
     public Task<TrainingOffer> OfferAsync(CancellationToken ct = default) => throw new NotSupportedException();
@@ -44,7 +48,7 @@ internal sealed class FakeTrainingWatch : ITrainingWatch
 {
     public WatchState Current { get; private set; } = WatchState.Empty;
 
-    /// <summary>What was asked of it: "follow id", "seen folder".</summary>
+    /// <summary>What was asked of it: "tell id status", "seen folder", "again".</summary>
     public List<string> Calls { get; } = [];
 
     public Func<string, (Dataset, DatasetVersion)?> Finds { get; set; } = _ => null;
@@ -59,7 +63,9 @@ internal sealed class FakeTrainingWatch : ITrainingWatch
         Changed?.Invoke();
     }
 
-    public void Follow(string versionFolder, StartedTraining training) => Calls.Add("follow " + training.Id);
+    public void Tell(string versionFolder, StartedTraining training, ToolkitJob? job) => Calls.Add($"tell {training.Id} {job?.Status.ToString() ?? "gone"}");
+
+    public void LookAgain() => Calls.Add("again");
 
     public void Seen(string versionFolder)
     {

@@ -219,12 +219,165 @@ public sealed class TrainingWatchTests : IDisposable
         watch.Current.Ended.Should().ContainSingle();
         _trainings.Job("1", ToolkitStatus.Running, 3100);
 
-        watch.Follow(_version, Made());
-        watch.Follow(_version, Made());
+        watch.Tell(_version, Made(), _trainings.Jobs["1"]);
+        watch.Tell(_version, Made(), _trainings.Jobs["1"]);
         await watch.Settled;
 
         (watch.Current.Ended.Count, watch.Current.Open.Single().Job!.Step).Should().Be((0, 3100));
+        _trainings.Looks.Should().ContainSingle("the page has just asked");
+        await PassAsync(watch, 15);
         _trainings.Looks.Should().HaveCount(2);
+    }
+
+    // The user has just read it there.
+    [Theory]
+    [InlineData(ToolkitStatus.Completed, true)]
+    [InlineData(ToolkitStatus.Error, true)]
+    [InlineData(ToolkitStatus.Stopped, false)]
+    [InlineData(null, false)]
+    public async Task AnEndThePageShows_IsNotSaidAnyMore(ToolkitStatus? status, bool isNoted)
+    {
+        var watch = await FollowingAsync();
+        if (status is { } now) _trainings.Job("1", now, 3000);
+        else _trainings.Jobs.Clear();
+
+        watch.Tell(_version, Made(), _trainings.Jobs.GetValueOrDefault("1"));
+        watch.Current.Should().BeEquivalentTo(WatchState.Empty);
+        await PassAsync(watch, 60);
+
+        watch.Current.Should().BeEquivalentTo(WatchState.Empty);
+        _trainings.Looks.Should().ContainSingle();
+        TrainingFile.Read(_version).Trainings.Single().EndWasSeen.Should().Be(isNoted);
+    }
+
+    // Every old training of a version is told whenever its Train step is opened.
+    [Fact]
+    public async Task WhatNobodyFollows_AndIsOver_ChangesNothing()
+    {
+        var watch = Watch();
+        var raised = 0;
+        watch.Changed += () => raised++;
+
+        watch.Tell(_version, Made(), FakeAiToolkit.Job("1", "x"));
+        watch.Tell(_version, Made(), null);
+        await watch.Settled;
+
+        (raised, watch.Current).Should().Be((0, WatchState.Empty));
+    }
+
+    [Fact]
+    public async Task OneThatIsToldWhileALookIsUnderWay_IsNotForgotten_NorBroughtBack()
+    {
+        var watch = await FollowingAsync();
+        var (asked, answer) = (new TaskCompletionSource(), new TaskCompletionSource());
+        _trainings.Before = () => { asked.TrySetResult(); return answer.Task; };
+        _clock.Advance(TimeSpan.FromSeconds(15));
+        await asked.Task;
+
+        _trainings.Job("2", ToolkitStatus.Running, 7);
+        watch.Tell(_version, Made("2"), _trainings.Jobs["2"]);
+        watch.Tell(_version, Made(), FakeAiToolkit.Job("1", "x"));
+        answer.SetResult();
+        await watch.Settled;
+
+        watch.Current.Open.Single().Training.Id.Should().Be("2");
+    }
+
+    // The user comes back from AI-Toolkit, where he has let the failed one go on.
+    [Fact]
+    public async Task WhenTheUserComesBack_TheEndsAreAskedForAsWell()
+    {
+        var watch = await FollowingAsync(ToolkitStatus.Error);
+        TrainingFile.Add(_version, Made("2"));
+        _trainings.Job("2", ToolkitStatus.Completed);
+        _trainings.Start(_version, Made("2"));
+        await watch.Settled;
+        watch.Current.Ended.Select(e => e.Training.Id).Should().Equal("1", "2");
+        _trainings.Job("1", ToolkitStatus.Running, 40);
+
+        watch.LookAgain();
+        await watch.Settled;
+
+        (watch.Current.Open.Single().Job!.Step, watch.Current.Ended.Single().Training.Id).Should().Be((40, "2"));
+        _log.Messages.Count(m => m.StartsWith("A training has")).Should().Be(2, "the end of the other one is not news");
+        _trainings.IsSilent = true;
+        watch.LookAgain();
+        await watch.Settled;
+        watch.Current.Ended.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task WithNothingToAskFor_ComingBackAsksNobody()
+    {
+        var watch = Watch();
+
+        watch.LookAgain();
+        await watch.Settled;
+
+        _trainings.Looks.Should().BeEmpty();
+    }
+
+    // Renamed in Explorer, or an old dataset got its second version, which moves the first one into V1.
+    [Theory]
+    [InlineData(ToolkitStatus.Running)]
+    [InlineData(ToolkitStatus.Completed)]
+    public async Task AVersionThatWasMoved_TakesItsTrainingAlong(ToolkitStatus status)
+    {
+        var watch = await FollowingAsync(status);
+        var now = _fixture.PathOf("Renamed", "V1");
+        Directory.Move(_fixture.PathOf("Robot"), _fixture.PathOf("Renamed"));
+
+        await _list.RefreshAsync();
+        await watch.Settled;
+
+        watch.Current.Open.Concat(watch.Current.Ended).Single().VersionFolder.Should().Be(now);
+        watch.Find(watch.Current.Open.Concat(watch.Current.Ended).Single().VersionFolder).Should().NotBeNull();
+        _trainings.Looks.Should().ContainSingle();
+    }
+
+    // Copied in Explorer, notes and all: the training is still that of the first one.
+    [Fact]
+    public async Task ACopyOfTheVersion_TakesNothing()
+    {
+        var watch = await FollowingAsync();
+        _fixture.Picture(@"Copy\V1\a.png");
+        File.Copy(Path.Combine(_version, TrainingFile.FileName), _fixture.PathOf("Copy", "V1", TrainingFile.FileName));
+
+        await _list.RefreshAsync();
+        await watch.Settled;
+
+        watch.Current.Open.Single().VersionFolder.Should().Be(_version);
+    }
+
+    [Fact]
+    public async Task WhatIsSeenOfOneVersion_LeavesTheEndsOfTheOthers()
+    {
+        var watch = await FollowingAsync(ToolkitStatus.Completed);
+        _trainings.Job("2", ToolkitStatus.Completed);
+        _trainings.Start(_fixture.PathOf("Other", "V1"), Made("2"));
+        await watch.Settled;
+        var raised = 0;
+        watch.Changed += () => raised++;
+
+        watch.Seen(_version);
+
+        (raised, watch.Current.Ended.Single().Training.Id).Should().Be((1, "2"));
+    }
+
+    [Fact]
+    public async Task AFaultInOneLook_DoesNotEndTheNext()
+    {
+        var watch = await FollowingAsync();
+        _trainings.Before = () => throw new InvalidOperationException("nobody thought of this");
+        await PassAsync(watch, 15);
+        _log.Line("The trainings could not be followed");
+        _trainings.Before = null;
+        _trainings.Job("1", ToolkitStatus.Running, 300);
+
+        watch.LookAgain();
+        await watch.Settled;
+
+        watch.Current.Open.Single().Job!.Step.Should().Be(300);
     }
 
     // It goes on for hours, and Studio may be closed meanwhile.
@@ -234,7 +387,7 @@ public sealed class TrainingWatchTests : IDisposable
         var before = await FollowingAsync(ToolkitStatus.Completed);
         before.Seen(_version);
         _trainings.Job("1", ToolkitStatus.Running, 3100);
-        before.Follow(_version, Made());
+        before.Tell(_version, Made(), _trainings.Jobs["1"]);
         await before.Settled;
         TrainingFile.Read(_version).Trainings.Single().EndWasSeen.Should().BeFalse();
         await _list.RefreshAsync();

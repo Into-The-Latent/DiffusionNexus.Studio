@@ -8,9 +8,9 @@
 
 @* What the engine would write for one picture, beside what is there (#139). Nothing is saved before the user has read it and says so. *@
 <div class="ck-better">
-    @if (_isAsking)
+    @if (_runs is not null)
     {
-        <TrainingRunsNote />
+        <p class="tr-runs" role="status">@_runs</p>
         <div class="ck-acts">
             <button type="button" class="eng-btn" @onclick="DespiteAsync">Try it anyway</button>
             <button type="button" class="eng-btn" @onclick="OnClose">Leave it</button>
@@ -69,18 +69,18 @@
     private string? _problem;
     private string? _text;
 
-    // A training runs, and the click on "Write a better caption" would start the engine beside it.
-    private bool _isAsking;
+    // A training runs, and the click on "Write a better caption" would start the engine beside it. As it was said: the question stays when the training ends.
+    private string? _runs;
 
     protected override Task OnInitializedAsync()
     {
-        _isAsking = TrainWords.Runs(Watch.Current) is not null;
-        return _isAsking ? Task.CompletedTask : TryAsync(anyway: false);
+        _runs = TrainWords.Runs(Watch.Current);
+        return _runs is not null ? Task.CompletedTask : TryAsync(anyway: false);
     }
 
     private Task DespiteAsync()
     {
-        _isAsking = false;
+        _runs = null;
         return TryAsync(anyway: false);
     }
 

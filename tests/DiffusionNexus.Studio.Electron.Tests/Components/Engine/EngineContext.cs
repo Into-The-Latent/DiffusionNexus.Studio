@@ -17,6 +17,9 @@ public abstract class EngineContext : BunitContext
 
     internal FakeCaptionWriter Writer { get; } = new();
 
+    /// <summary>What is known of the trainings (#151): none, unless a test says so.</summary>
+    internal FakeTrainingWatch Watch { get; } = new();
+
     internal FakeDesktopShell Shell { get; } = new();
 
     internal ConsolePanelState Console { get; } = new();
@@ -28,6 +31,7 @@ public abstract class EngineContext : BunitContext
         JSInterop.Mode = JSRuntimeMode.Loose;
         Services.AddSingleton<IEngine>(TheEngine);
         Services.AddSingleton<ICaptionWriter>(Writer);
+        Services.AddSingleton<DiffusionNexus.Studio.Electron.Services.Training.ITrainingWatch>(Watch);
         Services.AddSingleton<IDesktopShell>(Shell);
         Services.AddSingleton(Console);
         Services.AddSingleton<TimeProvider>(Clock);
