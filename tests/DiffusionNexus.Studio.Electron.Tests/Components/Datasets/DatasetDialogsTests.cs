@@ -394,6 +394,16 @@ public class DatasetDialogsTests : DatasetPagesContext
     }
 
     [Fact]
+    public void Export_SaysThatAGifArrivesAsItsFirstPicture()
+    {
+        Fixture.Picture(@"Robot\V3\d.bmp");
+        Fixture.Picture(@"Robot\V3\e.gif");
+
+        OpenExport("4 pictures, 1 caption").Find(".ex-png").TextContent.Should()
+            .Be("2 BMP or GIF pictures become PNG files, because trainers do not read them. Of a GIF that is its first picture.");
+    }
+
+    [Fact]
     public void Export_CancelledAtTheFolder_LeavesTheDialogOpen()
     {
         var cut = OpenExport();

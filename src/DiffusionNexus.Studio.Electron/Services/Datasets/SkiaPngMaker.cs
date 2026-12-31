@@ -10,21 +10,37 @@ internal sealed class SkiaPngMaker : IPngMaker
     {
         using var stream = DatasetPreviews.Open(picture);
         using var codec = SKCodec.Create(stream) ?? throw new InvalidDataException("It is no picture, or a damaged one.");
-        using var decoded = new SKBitmap(codec.Info.WithColorType(SKColorType.Rgba8888).WithAlphaType(SKAlphaType.Premul));
+
+        // The header alone says how large it is, and a damaged one says anything.
+        var info = codec.Info.WithColorType(SKColorType.Rgba8888).WithAlphaType(SKAlphaType.Unpremul);
+        using var decoded = new SKBitmap();
+        if (info.BytesSize64 > int.MaxValue || !decoded.TryAllocPixels(info)) throw new InvalidDataException("It is too large.");
 
         // Not even the part that is there of a file that is cut off: a trainer would learn the rest as black.
-        if (codec.GetPixels(decoded.Info, decoded.GetPixels()) != SKCodecResult.Success) throw new InvalidDataException("The file is damaged.");
+        if (codec.GetPixels(info, decoded.GetPixels()) != SKCodecResult.Success) throw new InvalidDataException("The file is damaged.");
 
-        // Trainers drop the transparency, and what is under it may be any colour. The tagger puts white there too.
-        using var opaque = new SKBitmap(decoded.Info.WithAlphaType(SKAlphaType.Opaque));
-        using (var canvas = new SKCanvas(opaque))
-        {
-            canvas.Clear(SKColors.White);
-            canvas.DrawBitmap(decoded, 0, 0, SKSamplingOptions.Default);
-        }
+        PutOnWhite(decoded.GetPixelSpan(), codec.EncodedFormat == SKEncodedImageFormat.Bmp);
 
-        using var image = SKImage.FromBitmap(opaque);
-        using var data = image.Encode(SKEncodedImageFormat.Png, 100) ?? throw new InvalidDataException("It is too large.");
+        // Packed quickly: as small as it can be takes seconds for a large picture.
+        using var opaque = new SKPixmap(info.WithAlphaType(SKAlphaType.Opaque), decoded.GetPixels());
+        using var data = opaque.Encode(new SKPngEncoderOptions(SKPngEncoderFilterFlags.Sub, 1)) ?? throw new InvalidDataException("It is too large.");
         data.SaveTo(png);
+    }
+
+    // Trainers drop the transparency, and what is under it may be any colour. The tagger puts white there too.
+    private static void PutOnWhite(Span<byte> pixels, bool isBmp)
+    {
+        // Some programs name the transparency of a BMP and leave it at 0 everywhere: then it says nothing.
+        var isMeant = !isBmp;
+        for (var i = 3; i < pixels.Length && !isMeant; i += 4) isMeant = pixels[i] != 0;
+
+        for (var i = 0; i < pixels.Length; i += 4)
+        {
+            var alpha = pixels[i + 3];
+            pixels[i + 3] = 255;
+            if (alpha == 255 || !isMeant) continue;
+
+            for (var c = i; c < i + 3; c++) pixels[c] = (byte)((pixels[c] * alpha + 255 * (255 - alpha) + 127) / 255);
+        }
     }
 }

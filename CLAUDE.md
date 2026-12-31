@@ -594,7 +594,7 @@ same format**: both apps work on them side by side. There is no database and no 
   - Copy with `AtomicFile.Copy`: a copy of a read-only file could never be changed or deleted.
   - A change is whole or not at all. A new version is copied into `.new-version-…` and renamed when complete; an old dataset
     without version folders is moved into `V1` only after that.
-  - **The export hands over what a trainer reads** (#142): every caption as UTF-8 without a mark (AI-Toolkit stops at any other), and a PNG in place of a BMP or GIF (it leaves
+  - **The export hands over what a trainer reads** (#142): every caption as UTF-8 without a mark (AI-Toolkit stops at any other encoding, and a mark becomes part of the words), and a PNG in place of a BMP or GIF (it leaves
     them out without a word). Only the copy is changed, never the dataset. A new picture type in `DatasetFiles.ImageExtensions` needs an answer in `DatasetExport.BecomesPng`.
   - Failures are a `DatasetFileException` whose message is a sentence for the page.
   - **Whether two paths are one file is `FileIdentity.IsSameFile`'s answer** (`Core/Files`, #80: Windows' volume and file number), never a comparison of the

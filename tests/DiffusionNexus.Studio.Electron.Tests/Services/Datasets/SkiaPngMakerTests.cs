@@ -54,6 +54,40 @@ public sealed class SkiaPngMakerTests : IDisposable
         made.GetPixel(0, 0).Should().Be(SKColors.White);
     }
 
+    // A tiny file that says 65,535 x 65,535: the bitmap for it cannot be had, and the window has to outlive that.
+    [Fact]
+    public void WhatThereIsNoMemoryFor_IsRefused()
+    {
+        var huge = Convert.FromBase64String(Gif);
+        foreach (var at in new[] { 6, 7, 8, 9, 32, 33, 34, 35 }) huge[at] = 0xFF;
+
+        FluentActions.Invoking(() => Make(huge)).Should().Throw<InvalidDataException>().Which.Message.Should().EndWith(".");
+    }
+
+    // Some programs write a header with transparency and leave it at 0 everywhere: what they mean is the picture.
+    [Theory]
+    [InlineData(0, 0, 255, 0, 0)]
+    [InlineData(0, 255, 255, 255, 255)]
+    [InlineData(255, 255, 255, 0, 0)]
+    public void ABmpWithTransparency_IsWhiteOnlyWhereItIsMeant(byte alphaOfRed, byte alphaOfBlue, byte red, byte green, byte blue)
+    {
+        using var made = Read(Make(WithAlpha(alphaOfRed, alphaOfBlue)));
+
+        made.GetPixel(0, 0).Should().Be(new SKColor(red, green, blue));
+        made.GetPixel(1, 0).Should().Be(SKColors.Blue);
+    }
+
+    /// <summary>The same two pixels with the newer header (V4), whose masks name a byte of transparency.</summary>
+    private static byte[] WithAlpha(byte red, byte blue)
+    {
+        var file = new byte[14 + 108 + 8];
+        (file[0], file[1], file[2], file[10], file[14], file[18], file[22], file[26], file[28], file[30], file[34]) = (0x42, 0x4D, (byte)file.Length, 122, 108, 2, 1, 1, 32, 3, 8);
+        (file[56], file[59], file[62], file[69]) = (0xFF, 0xFF, 0xFF, 0xFF);
+        "BGRs"u8.CopyTo(file.AsSpan(70));
+        new byte[] { 0, 0, 255, red, 255, 0, 0, blue }.CopyTo(file, 122);
+        return file;
+    }
+
     // A trainer would learn the missing part as black.
     [Theory]
     [InlineData(0), InlineData(3), InlineData(56)]

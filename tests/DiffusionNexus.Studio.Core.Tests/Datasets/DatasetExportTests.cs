@@ -179,6 +179,50 @@ public sealed class DatasetExportTests : IDisposable
         });
     }
 
+    // The ratings choose others the next time. A name that depended on them would let the BMP replace the PNG it had stood beside.
+    [Fact]
+    public async Task ABmp_HasTheSameNameWhicheverPicturesAreChosen()
+    {
+        foreach (var name in new[] { "a.bmp", "a.gif", "a.png" }) _folder.Write($@"two\V1\{name}", name);
+        var items = ItemsOf("two");
+
+        await HandOverAsync(items, Way.ToolkitWithFiles);
+        await HandOverAsync([.. items.Where(i => i.Media.Name == "a.gif")], Way.ToolkitWithFiles);
+        await HandOverAsync([.. items.Where(i => i.Media.Name == "a.bmp")], Way.ToolkitWithFiles);
+
+        _target.Names("out").Should().Equal("a.png", "a_bmp.png", "a_gif.png", "there.png");
+        File.ReadAllText(_target.PathOf("out", "a.png")).Should().Be("a.png");
+        File.ReadAllText(_target.PathOf("out", "a_bmp.png")).Should().Be("png of a.bmp");
+    }
+
+    [Theory]
+    [InlineData(Way.Folder), InlineData(Way.Zip)]
+    public async Task AMadeUpName_TakesNoOtherPicturesCaption(Way way)
+    {
+        foreach (var name in new[] { "a.bmp", "a.png", "a_bmp.jpg" }) _folder.Write($@"two\V1\{name}", name);
+        _folder.Write(@"two\V1\a.txt", "words of a");
+        _folder.Write(@"two\V1\a_bmp.txt", "words of the jpg");
+
+        var there = await HandOverAsync(ItemsOf("two"), way);
+
+        there.Keys.Should().BeEquivalentTo("a.png", "a.txt", "a_bmp.jpg", "a_bmp.txt", "a_bmp_2.png", "a_bmp_2.txt");
+        Encoding.UTF8.GetString(there["a_bmp.txt"]).Should().Be("words of the jpg");
+    }
+
+    // An older Studio exported the BMP itself. Nobody trains with it, and its words are not those of the PNG.
+    [Fact]
+    public async Task ToToolkit_Keep_TheBmpOfAnOlderExport_KeepsNoOldWords()
+    {
+        _folder.Write(@"bmp\V1\a.bmp", "a");
+        _target.Write(@"datasets\set\a.bmp", "a");
+        _target.Write(@"datasets\set\a.txt", "old words");
+
+        await _export.ToToolkitAsync(ItemsOf("bmp"), _target.PathOf("datasets"), "set", emptyFirst: false, null);
+
+        _target.Names("datasets", "set").Should().Equal("a.bmp", "a.png");
+        _bin.ContentOf("a.txt").Should().Be("old words");
+    }
+
     [Fact]
     public async Task ABmpThatCannotBeRead_IsNamed_AndNothingIsExported()
     {

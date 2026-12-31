@@ -221,7 +221,8 @@ public sealed class DatasetExport(IRecycleBin bin, IPngMaker pngs)
     private async Task MoveInAsync(IReadOnlyList<Handed> pictures, string from, string folder)
     {
         // The words of a picture that stays are not to be removed.
-        var exported = pictures.Select(p => p.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        // A BMP an older Studio brought there itself is no such picture: its PNG has come in its place.
+        var exported = pictures.SelectMany(p => new[] { p.Name, Path.GetFileName(p.Path) }).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var staying = Directory.EnumerateFiles(folder).Select(p => Path.GetFileName(p))
             .Where(n => DatasetFiles.IsMedia(n) && !exported.Contains(n))
             .Select(DatasetFiles.BaseName).ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -278,22 +279,34 @@ public sealed class DatasetExport(IRecycleBin bin, IPngMaker pngs)
         }
     }
 
-    // A picture as it arrives: a PNG made of a BMP takes a name of its own when another picture of the export has that name.
+    // A picture as it arrives.
     private static List<Handed> Handover(IReadOnlyList<DatasetItem> items)
     {
-        var taken = items.Select(i => i.Media.Name).Where(n => !BecomesPng(n)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var names = items.Select(i => Path.GetDirectoryName(i.Media.Path)!).Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(folder => folder, PngNames, StringComparer.OrdinalIgnoreCase);
         return
         [
             .. items.Select(i => new Handed(
-                i.Media.Path, BecomesPng(i.Media.Name) ? Free(i.Media.Name) : i.Media.Name,
+                i.Media.Path, names[Path.GetDirectoryName(i.Media.Path)!].GetValueOrDefault(i.Media.Name) ?? i.Media.Name,
                 DatasetCaptions.HasText(new FileInfo(DatasetFiles.CaptionPath(i.Media.Path)))))
         ];
+    }
+
+    // What each BMP and GIF of a folder is called as a PNG: its own name, or another one beside a picture of that name. All of the folder count, not the chosen ones alone:
+    // with other ratings chosen the next time, the BMP would else take the name of the PNG it had stood beside, and replace it at the trainer.
+    private static Dictionary<string, string> PngNames(string folder)
+    {
+        string[] pictures = [.. Directory.EnumerateFiles(folder).Select(p => Path.GetFileName(p)).Where(DatasetFiles.IsMedia).Order(StringComparer.OrdinalIgnoreCase)];
+
+        // Without their endings: the caption goes by that.
+        var taken = pictures.Where(n => !BecomesPng(n)).Select(DatasetFiles.BaseName).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return pictures.Where(BecomesPng).ToDictionary(n => n, n => Free(n) + ".png", StringComparer.OrdinalIgnoreCase);
 
         string Free(string name)
         {
             var plain = DatasetFiles.BaseName(name);
-            var free = plain + ".png";
-            for (var n = 1; !taken.Add(free); n++) free = $"{plain}_{Path.GetExtension(name)[1..].ToLowerInvariant()}{(n == 1 ? "" : $"_{n}")}.png";
+            var free = plain;
+            for (var n = 1; !taken.Add(free); n++) free = $"{plain}_{Path.GetExtension(name)[1..].ToLowerInvariant()}{(n == 1 ? "" : $"_{n}")}";
             return free;
         }
     }
