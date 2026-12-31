@@ -28,17 +28,17 @@ internal sealed partial class EngineRemoval(IEngineSdk sdk, ICaptionModel model,
     public async Task<EngineContents> LookAsync(string folder, CancellationToken ct)
     {
         var entry = await sdk.EntryAsync(ct).ConfigureAwait(false);
+        var note = EngineNote.Read(folder) is { } noted ? await SettleAsync(folder, noted).ConfigureAwait(false) : null;
         return await Task.Run(() =>
         {
             var packs = entry is null ? null : EngineFolder.NodePacksOf(entry).ToHashSet(StringComparer.OrdinalIgnoreCase);
             var models = EngineFolder.Models(folder);
-            var note = EngineNote.Read(folder);
-            var fetched = note is null ? [] : FetchedBefore(folder, note);
+            var fetched = note?.Fetched ?? [];
             var names = PartNames(entry, note);
 
             // The user's own model is his in every part of the folder, but for the files Studio has fetched.
             var own = note is { IsOwnModel: true, ModelFiles: { } his } ? new[] { FileIdentity.Of(his.Model), FileIdentity.Of(his.Projector) }.OfType<FileIdentity>().ToList() : [];
-            long parts = 0, model = 0, others = 0;
+            long parts = 0, studios = 0, others = 0;
             var count = 0;
             foreach (var file in EngineFolder.Files(folder))
             {
@@ -46,7 +46,7 @@ internal sealed partial class EngineRemoval(IEngineSdk sdk, ICaptionModel model,
                 if (string.Equals(file.DirectoryName, models, StringComparison.OrdinalIgnoreCase)
                     && (fetched.Any(f => f.Is(file)) || CaptionModel.IsPart(file.Name, names) || (note?.Model is null && names.Any(n => CaptionModel.IsNameOrSuffixed(file.Name, n)))))
                 {
-                    model += EngineFolder.Bytes(file);
+                    studios += EngineFolder.Bytes(file);
                 }
                 else if ((own.Count > 0 && FileIdentity.Of(file.FullName) is { } id && own.Contains(id)) || IsOther(Path.GetRelativePath(folder, file.FullName).Split(Path.DirectorySeparatorChar), file.Length, packs))
                 {
@@ -60,24 +60,13 @@ internal sealed partial class EngineRemoval(IEngineSdk sdk, ICaptionModel model,
             }
 
             List<(string, long)> found = [(PartsName, parts)];
-            if (model > 0) found.Add((ModelName, model));
+            if (studios > 0) found.Add((ModelName, studios));
             return new EngineContents(folder, found, count, others);
         }, ct).ConfigureAwait(false);
     }
 
-    /// <summary>
-    /// The files in the engine's model folder that Studio has fetched and that are still what it fetched. An engine of an older Studio has noted none: then its own model, which
-    /// it writes with, is what there is.
-    /// </summary>
-    internal static IReadOnlyList<FetchedFile> FetchedBefore(string folder, EngineNote note)
-    {
-        var models = new DirectoryInfo(EngineFolder.Models(folder));
-        if (!models.Exists) return [];
-
-        var noted = note.Fetched ?? [];
-        string?[] used = note.IsOwnModel ? [] : [note.Model, note.Projector];
-        return [.. models.EnumerateFiles().Where(f => noted.Any(n => n.Is(f)) || used.Contains(f.FullName, StringComparer.OrdinalIgnoreCase)).Select(FetchedFile.Of)];
-    }
+    /// <inheritdoc cref="FetchedFiles.SettleAsync"/>
+    public Task<EngineNote> SettleAsync(string folder, EngineNote note) => FetchedFiles.SettleAsync(model, folder, note, _log);
 
     // Only for what the queue has begun: its parts have a name nobody else gives.
     private static List<string> PartNames(EngineEntry? entry, EngineNote? note) =>
@@ -87,7 +76,8 @@ internal sealed partial class EngineRemoval(IEngineSdk sdk, ICaptionModel model,
     public async Task<UnusedModel?> LookForUnusedAsync(string folder, EngineNote note, CancellationToken ct)
     {
         var entry = await sdk.EntryAsync(ct).ConfigureAwait(false);
-        var files = await Task.Run(() => Unused(folder, note, entry), ct).ConfigureAwait(false);
+        var settled = await SettleAsync(folder, note).ConfigureAwait(false);
+        var files = await Task.Run(() => Unused(folder, settled, entry), ct).ConfigureAwait(false);
 
         return files.Count == 0 ? null : new UnusedModel(NameOf(files), files.Sum(EngineFolder.Bytes));
     }
@@ -101,6 +91,7 @@ internal sealed partial class EngineRemoval(IEngineSdk sdk, ICaptionModel model,
     }
 
     /// <summary>Deletes it for good.</summary>
+    /// <param name="note">Settled (<see cref="SettleAsync"/>): the list of downloads, which knows what has arrived, is emptied first.</param>
     /// <returns>Null: it is gone. Otherwise the sentence for the page.</returns>
     public async Task<string?> RemoveUnusedAsync(string folder, EngineNote note)
     {
@@ -165,7 +156,7 @@ internal sealed partial class EngineRemoval(IEngineSdk sdk, ICaptionModel model,
         // The user's model is out of reach: it may be one of these files, by another path.
         if (note.IsOwnModel && used.Contains(null)) return [];
 
-        var (names, fetched) = (PartNames(entry, note), FetchedBefore(folder, note));
+        var (names, fetched) = (PartNames(entry, note), note.Fetched ?? []);
         return
         [
             .. models.EnumerateFiles().Where(f => !f.Attributes.HasFlag(FileAttributes.ReparsePoint) && (fetched.Any(n => n.Is(f)) || CaptionModel.IsPart(f.Name, names))

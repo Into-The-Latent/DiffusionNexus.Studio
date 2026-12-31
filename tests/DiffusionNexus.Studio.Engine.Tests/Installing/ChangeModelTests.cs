@@ -166,7 +166,7 @@ public sealed class ChangeModelTests : IDisposable
             Fault.FileGone => "Newer.mmproj.gguf is not there.",
             _ => "The engine could not write a test caption with this model." + Kept
         });
-        _bench.Note.Should().Be(note);
+        _bench.Note.Should().BeEquivalentTo(note);
         (_bench.Host.Current.Stage, _bench.Host.Current.Installed).Should().Be((EngineStage.Ready, installed));
         _bench.Process.HasWork.Should().BeFalse();
 
@@ -252,7 +252,7 @@ public sealed class ChangeModelTests : IDisposable
             (await ChangedAsync(Own())).Problem.Should().Be("The model works, but Studio could not write into the engine's folder." + Kept);
         }
 
-        _bench.Note.Should().Be(note);
+        _bench.Note.Should().BeEquivalentTo(note);
         _bench.Host.Current.Installed!.IsOwnModel.Should().BeFalse();
     }
 
@@ -294,7 +294,8 @@ public sealed class ChangeModelTests : IDisposable
 
         _bench.Host.Current.ModelChange!.Should().Match<ModelChange>(c => c.IsStopping || c.IsOver);
         (await OverAsync()).Problem.Should().Be("Stopped. The engine keeps the model it had.");
-        (_bench.Note, _bench.Host.Current.Stage).Should().Be((note, EngineStage.Ready));
+        _bench.Note.Should().BeEquivalentTo(note);
+        _bench.Host.Current.Stage.Should().Be(EngineStage.Ready);
         _bench.Process.Stops.Should().Equal(StopReason.ByUser);
     }
 
@@ -432,9 +433,9 @@ public sealed class ChangeModelTests : IDisposable
     {
         // A later catalog has another one.
         if (isInTheCatalog) HasSizes();
+        _bench.Model.Content = (new byte[100], "projector"u8.ToArray());
         await _bench.InstalledAsync();
         var studios = _bench.Host.Current.Installed!.Model;
-        File.WriteAllText(studios.Model, new string('m', 100));
         (await _bench.Host.LookForUnusedModelAsync()).Should().BeNull("the engine writes with it");
         await ChangedAsync(Own());
         var mine = _bench.Folder.File(@"DiffusionNexusEngine\ComfyUI\models\LLM\another.gguf");
@@ -630,6 +631,7 @@ public sealed class ChangeModelTests : IDisposable
         await _bench.Host.EndAsync();
         Directory.CreateDirectory(Models);
         File.WriteAllText(Path.Combine(Models, "model.gguf"), "arrived");
+        _bench.Model.Arrived.Add(Path.Combine(Models, "model.gguf"));
 
         var host = _bench.Restart();
         await host.StartAsync();
@@ -669,10 +671,9 @@ public sealed class ChangeModelTests : IDisposable
     public async Task What_Studio_fetched_does_not_become_the_users_by_being_chosen()
     {
         HasSizes();
+        _bench.Model.Content = (Gguf.Model(), Gguf.Projector());
         await _bench.InstalledAsync();
         var studios = _bench.Host.Current.Installed!.Model;
-        File.WriteAllBytes(studios.Model, Gguf.Model());
-        File.WriteAllBytes(studios.Projector, Gguf.Projector());
 
         (await ChangedAsync(studios with { Handler = ModelKind.Qwen3 })).Problem.Should().BeNull();
         (await ChangedAsync(Own())).Problem.Should().BeNull();
@@ -710,7 +711,188 @@ public sealed class ChangeModelTests : IDisposable
         await _bench.InstalledAsync();
         var text = File.ReadAllText(Path.Combine(_bench.Engine, EngineNote.FileName));
 
-        text.Should().NotContain("handler").And.NotContain("fetched");
+        text.Should().NotContain("handler").And.NotContain("isOwnModel").And.NotContain("thinks");
         (_bench.Note.ModelFiles!.Handler, _bench.Note.IsOwnModel).Should().Be((ModelKind.Qwen3, false));
+    }
+
+    // It has noted nothing of what it has fetched.
+    [Fact]
+    public async Task What_an_older_Studio_writes_with_counts_as_fetched()
+    {
+        await _bench.InstalledAsync();
+        (_bench.Note with { Fetched = null }).Write(_bench.Engine);
+        _bench.Model.Arrived.Clear();
+        await _bench.Restart().StartAsync();
+        (await ChangedAsync(Own())).Problem.Should().BeNull();
+
+        (await _bench.Host.LookForUnusedModelAsync()).Should().Be(new UnusedModel("model", "model".Length + "projector".Length));
+    }
+
+    // ---------- only what Studio has fetched (review round 3) ----------
+
+    // "Nothing to download": the user had put it there himself.
+    [Fact]
+    public async Task A_model_Studio_only_found_is_never_offered()
+    {
+        await _bench.InstalledAsync();
+        await ChangedAsync(Own());
+        (await _bench.Host.RemoveUnusedModelAsync()).Should().BeNull();
+        _bench.Model.There = null;
+        var fetches = _bench.Model.Fetches;
+        var his = Put("model.gguf", "mmproj.gguf");
+
+        (await ChangedAsync(null)).Problem.Should().BeNull();
+        _bench.Model.Fetches.Should().Be(fetches);
+        (await ChangedAsync(Own())).Problem.Should().BeNull();
+
+        await StayAsync(his);
+    }
+
+    // The same at the installation of an engine.
+    [Fact]
+    public async Task A_model_the_installation_only_found_is_never_offered()
+    {
+        Directory.CreateDirectory(_bench.Folder.At("Models"));
+        var his = Own(folder: "Models");
+        _bench.Model.There = his;
+        await _bench.InstalledAsync();
+        _bench.Note.Fetched.Should().BeEmpty("it is known that nothing was fetched");
+        (await ChangedAsync(Own())).Problem.Should().BeNull();
+
+        await StayAsync(his);
+    }
+
+    // The very file Studio wanted, so its size is right too.
+    [Theory]
+    [InlineData(true), InlineData(false)]
+    public async Task After_a_failed_download_the_file_brought_by_hand_is_the_users(bool isChosen)
+    {
+        await _bench.InstalledAsync();
+        await ChangedAsync(Own());
+        await _bench.Host.RemoveUnusedModelAsync();
+        _bench.Model.There = null;
+        _bench.Model.Bytes = Gguf.Model().Length;
+        _bench.Model.While = (_, _) => throw new EngineProblemException("The caption model could not be downloaded.");
+        (await ChangedAsync(null)).Problem.Should().NotBeNull();
+
+        var his = Put("model.gguf", "mmproj.gguf");
+        if (isChosen) (await ChangedAsync(his)).Problem.Should().BeNull();
+        (await _bench.Host.LookAtContentsAsync()).OtherFiles.Should().Be(2);
+        (await ChangedAsync(Own())).Problem.Should().BeNull();
+
+        await StayAsync(his);
+    }
+
+    // One of the two arrived, the other did not.
+    [Fact]
+    public async Task Half_a_model_that_arrived_can_be_deleted_also_when_a_file_of_it_was_held()
+    {
+        await _bench.InstalledAsync();
+        await ChangedAsync(Own());
+        await _bench.Host.RemoveUnusedModelAsync();
+        _bench.Model.There = null;
+        _bench.Model.Bytes = 7;
+        _bench.Model.While = (_, _) =>
+        {
+            File.WriteAllText(Path.Combine(Models, "model.gguf"), "arrived");
+            File.WriteAllText(Path.Combine(Models, "mmproj.gguf.part"), "1234");
+            _bench.Model.Arrived.Add(Path.Combine(Models, "model.gguf"));
+            throw new EngineProblemException("The caption model could not be downloaded.");
+        };
+        (await ChangedAsync(null)).Problem.Should().NotBeNull();
+
+        (await _bench.Host.LookForUnusedModelAsync()).Should().Be(new UnusedModel("model", 11));
+        using (new FileStream(Path.Combine(Models, "model.gguf"), FileMode.Open, FileAccess.Read, FileShare.Read))
+            (await _bench.Host.RemoveUnusedModelAsync()).Should().NotBeNull();
+
+        (await _bench.Host.LookForUnusedModelAsync()).Should().Be(new UnusedModel("model", 7), "the list of downloads has forgotten it, the note has not");
+        (await _bench.Host.RemoveUnusedModelAsync()).Should().BeNull();
+        Directory.GetFiles(Models).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Behind_a_link_nothing_is_offered()
+    {
+        await _bench.InstalledAsync();
+        await ChangedAsync(Own());
+        var elsewhere = _bench.Folder.At("Elsewhere");
+        Directory.Move(Models, elsewhere);
+        await Links.MakeAsync(Models, elsewhere);
+
+        (await _bench.Host.LookForUnusedModelAsync()).Should().BeNull();
+        await _bench.Host.RemoveUnusedModelAsync();
+
+        Directory.GetFiles(elsewhere).Should().HaveCount(2);
+        Directory.Delete(Models);
+    }
+
+    // It would be fetched into what is being deleted.
+    [Fact]
+    public async Task While_the_old_model_is_deleted_no_change_begins()
+    {
+        await _bench.InstalledAsync();
+        await ChangedAsync(Own());
+        _bench.Host.DismissModelChange();
+        _bench.Model.Forgetting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var deleting = _bench.Host.RemoveUnusedModelAsync();
+        await Wait.Until(() => _bench.Model.Downloads.Count > 0, "the deleting");
+
+        _bench.Host.ChangeModel(null);
+
+        _bench.Host.Current.ModelChange.Should().BeNull();
+        _bench.Model.Forgetting.SetResult();
+        (await deleting).Should().BeNull();
+    }
+
+    // The test caption is there, and the user has pressed Stop.
+    [Fact]
+    public async Task Stopped_at_the_very_end_the_old_model_stays()
+    {
+        await _bench.InstalledAsync();
+        _bench.Process.Comfy.Answer = (_, workflow) =>
+        {
+            if (workflow["2"]!["inputs"]!["config_override"] is null) _bench.Host.StopChangingModel();
+            return new ComfyAnswer("A house.", null);
+        };
+
+        (await ChangedAsync(Own())).Problem.Should().Be("Stopped. The engine keeps the model it had.");
+
+        _bench.Note.IsOwnModel.Should().BeFalse();
+    }
+
+    // ---------- thoughts (review round 3) ----------
+
+    // It writes where they begin, so an answer without that is no thought.
+    [Fact]
+    public async Task A_model_that_thinks_only_sometimes_is_not_held_to_it()
+    {
+        await _bench.InstalledAsync();
+        _bench.Process.Comfy.Answer = (_, _) => new ComfyAnswer("<think>Hm, a house.</think>\n\nA house.", null);
+
+        (await ChangedAsync(Own())).Caption.Should().Be("A house.");
+
+        _bench.Host.Current.Installed!.Model.Thinks.Should().BeFalse();
+    }
+
+    // The answer was cut off at its longest, and where it began stood in the question.
+    [Fact]
+    public async Task A_test_caption_that_never_ends_is_a_thought()
+    {
+        await _bench.InstalledAsync();
+        _bench.Process.Comfy.Answer = (_, _) => new ComfyAnswer("Okay, one sentence. " + string.Concat(Enumerable.Repeat("Let me look at it again, there is a house and ", 30)), null);
+
+        (await ChangedAsync(Own())).Problem.Should().Be("The engine could not write a test caption with this model." + Kept);
+    }
+
+    [Fact]
+    public async Task An_installation_notes_that_its_model_thinks_and_the_next_model_starts_anew()
+    {
+        _bench.Process.Comfy.Answer = (_, _) => new ComfyAnswer("Hm.</think>A house.", null);
+        await _bench.InstalledAsync();
+        _bench.Note.Thinks.Should().BeTrue();
+
+        _bench.Process.Comfy.Answer = (_, _) => new ComfyAnswer("A house.", null);
+        (await ChangedAsync(Own())).Problem.Should().BeNull();
+        _bench.Note.Thinks.Should().BeFalse();
     }
 }

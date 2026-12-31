@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using DiffusionNexus.Studio.Core;
 using DiffusionNexus.Studio.Core.Datasets;
 using DiffusionNexus.Studio.Core.Logging;
@@ -51,6 +52,9 @@ internal sealed class CaptionWriter : ICaptionWriter, IDisposable
     // Guards the start of a run and of a try, and their ends.
     private readonly Lock _gate = new();
     private readonly Dictionary<string, int> _typing = new(StringComparer.OrdinalIgnoreCase);
+
+    // Models that turned out to think only here, not in their test caption.
+    private readonly ConcurrentDictionary<string, bool> _hidingThoughts = new(StringComparer.OrdinalIgnoreCase);
     private Run? _run;
     private (CancellationTokenSource Stop, Task Done)? _trying;
     private CaptionRun? _current;
@@ -423,13 +427,15 @@ internal sealed class CaptionWriter : ICaptionWriter, IDisposable
             ComfyAnswer answer;
             try
             {
-                answer = CaptionJob.Judge(await ComfyJobs.WaitAsync(client, id, _clock, ct).ConfigureAwait(false), model.Thinks);
+                answer = CaptionJob.Judge(await ComfyJobs.WaitAsync(client, id, _clock, ct).ConfigureAwait(false), model.Thinks || _hidingThoughts.ContainsKey(model.Model));
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
                 await InterruptAsync(client, id).ConfigureAwait(false);
                 throw;
             }
+
+            if (answer.HidesThoughts) _hidingThoughts[model.Model] = true;
 
             // "…" is a text as well, and no caption.
             if (answer.Text is not { } raw || !raw.Any(char.IsLetterOrDigit)) return Described.Engine(NoCaptionText, answer.Error ?? answer.Text);

@@ -250,7 +250,8 @@ internal sealed class EngineInstaller(
 
         var wasThere = answer.There is not null;
         run.Loaded(answer.BytesOfAll - answer.BytesToFetch, answer.BytesOfAll);
-        var files = await model.FetchAsync(answer, run.Loaded, ct).ConfigureAwait(false);
+        run.Write(await FetchedFiles.SettleAsync(model, run.Folder, run.Note, run.Out).ConfigureAwait(false));
+        var files = await FetchedFiles.FetchAsync(model, answer, run.Note, fetched => run.Write(run.Note with { Fetched = fetched }), run.Loaded, ct).ConfigureAwait(false);
         run.Write(run.Note with { Model = files.Model, Projector = files.Projector, ModelName = answer.Name, Handler = null, IsOwnModel = false, Thinks = false });
         run.End(wasThere ? "it is on this PC already" : SizeText.Of(answer.BytesOfAll), LogText.List([files.Model, files.Projector]));
         return files;

@@ -9,6 +9,7 @@
 @using DiffusionNexus.Studio.Electron.Services.Engine
 @using DiffusionNexus.Studio.Engine
 @using DiffusionNexus.Studio.Engine.Captions
+@using DiffusionNexus.Studio.Engine.Catalog
 @using DiffusionNexus.Studio.Engine.Running
 @inject IEngine Engine
 @inject ICaptionWriter Writer
@@ -169,9 +170,9 @@ else if (_asks == Question.DeleteModel && _unused is { } old)
     private bool _isStarting;
     private bool _isDisposed;
 
-    // What the engine has left behind, and the model it had when that was looked for.
+    // What the engine has left behind, and when that was looked for: with which model, and after which change.
     private UnusedModel? _unused;
-    private EngineInstalled? _lookedWith;
+    private (string Folder, ModelFiles Model, ModelChange? Change)? _lookedWith;
 
     private bool IsBusy(EngineState state) => state.IsRemoving || state.IsChangingModel || Writer.IsRunning;
 
@@ -300,13 +301,15 @@ else if (_asks == Question.DeleteModel && _unused is { } old)
         return LookForUnusedAsync();
     }
 
-    // Once for each model the engine has: it looks at the disk.
+    // Once for each model the engine has and for each change that has ended, also one that failed: that may have fetched gigabytes. It looks at the disk.
     private async Task LookForUnusedAsync()
     {
-        if (Engine.Current is not { Stage: EngineStage.Ready, IsChangingModel: false, IsRemoving: false, Installed: { } installed }) return;
-        if (_lookedWith is { } before && (before.Folder, before.Model) == (installed.Folder, installed.Model)) return;
+        if (Engine.Current is not { Stage: EngineStage.Ready, IsChangingModel: false, IsRemoving: false, Installed: { } installed, ModelChange: var change }) return;
 
-        _lookedWith = installed;
+        var with = (installed.Folder, installed.Model, change);
+        if (_lookedWith == with) return;
+
+        _lookedWith = with;
         UnusedModel? found = null;
         try
         {
@@ -318,7 +321,7 @@ else if (_asks == Question.DeleteModel && _unused is { } old)
         }
 
         // The engine has another one by now: that look is under way.
-        if (!ReferenceEquals(_lookedWith, installed) || _isDisposed) return;
+        if (_lookedWith != with || _isDisposed) return;
 
         _unused = found;
         if (found is null && _asks == Question.DeleteModel) _asks = Question.None;

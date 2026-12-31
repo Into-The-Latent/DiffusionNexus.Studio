@@ -14,7 +14,7 @@ public sealed record ModelFiles(string Model, string Projector)
     /// <summary>How the engine talks to it: one of <see cref="ModelKind"/>.</summary>
     public string Handler { get; init; } = ModelKind.Qwen3;
 
-    /// <summary>It thought in the test caption although it is told not to: an answer without the end of its thoughts is nothing but thoughts.</summary>
+    /// <summary>It thinks although it is told not to, and does not say where that begins: an answer without the end of its thoughts is nothing but thoughts.</summary>
     public bool Thinks { get; init; }
 
     /// <summary>For the page: the model's file name without its ending.</summary>
@@ -48,6 +48,9 @@ internal interface ICaptionModel
     /// </summary>
     /// <param name="progress">Bytes that are there, and all of them.</param>
     Task<ModelFiles> FetchAsync(ModelAnswer answer, Action<long, long> progress, CancellationToken ct);
+
+    /// <summary>The files that are in an engine's folder because the queue has fetched them, as far as its list still knows.</summary>
+    Task<IReadOnlyList<string>> ArrivedAsync(string engineFolder, CancellationToken ct);
 
     /// <summary>Pauses every download into an engine's folder and waits until none has its file open. What has arrived is kept.</summary>
     Task PauseAsync(string engineFolder, CancellationToken ct);
@@ -197,6 +200,9 @@ internal sealed class CaptionModel(IDownloads downloads, IHuggingFaceOffers offe
         var end = new[] { ".part", ".part.json" }.FirstOrDefault(e => file.EndsWith(e, StringComparison.OrdinalIgnoreCase));
         return end is null ? null : file[..^end.Length];
     }
+
+    public async Task<IReadOnlyList<string>> ArrivedAsync(string engineFolder, CancellationToken ct) =>
+        [.. (await IntoAsync(engineFolder, ct).ConfigureAwait(false)).Where(j => j.State == DownloadState.Done).Select(j => j.FinalPath).OfType<string>()];
 
     public async Task PauseAsync(string engineFolder, CancellationToken ct)
     {

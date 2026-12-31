@@ -287,6 +287,7 @@ internal sealed class EngineHost : IEngine, IDisposable
 
             try
             {
+                note = await _removal.SettleAsync(folder, note).ConfigureAwait(false);
                 var problem = await _removal.RemoveUnusedAsync(folder, note).ConfigureAwait(false);
                 await MeasureAsync(folder, note).ConfigureAwait(false);
                 return problem;
@@ -312,11 +313,8 @@ internal sealed class EngineHost : IEngine, IDisposable
     {
         try
         {
-            // A name whose file is gone says nothing about the next file that gets it.
-            var next = await Task.Run(() => note with
-            {
-                Bytes = EngineFolder.Measure(folder), Fetched = EngineRemoval.FetchedBefore(folder, note) is { Count: > 0 } there ? there : null
-            }).ConfigureAwait(false);
+            var settled = await _removal.SettleAsync(folder, note).ConfigureAwait(false);
+            var next = await Task.Run(() => settled with { Bytes = EngineFolder.Measure(folder) }).ConfigureAwait(false);
             next.Write(folder);
             lock (_gate) _note = next;
             Set(s => s.Installed is { } installed ? s with { Installed = installed with { Bytes = next.Bytes } } : null);
