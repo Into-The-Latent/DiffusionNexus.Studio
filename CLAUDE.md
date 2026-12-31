@@ -716,9 +716,10 @@ It copies one of his jobs there with the pictures, the name, the trigger word, t
 - **Bringing it home** (#149, plan `docs/superpowers/plans/2026-12-31-lora-home.md`): "Add to my LoRAs…" on a training. `TrainingOutput` (Core) reads what was saved, `LoraCopy` (Core) makes the copy, `TrainedLoras` (Electron, one at a time in the
   whole app) does all of it in this order: is the library open, copy, library, note. What fails before the library has it takes the copies away; what fails after it is only said.
   - **`LoraCopy` is the only way a file gets from AI-Toolkit into a LoRA folder.** AI-Toolkit writes in place and deletes old steps while it trains: a file has to be whole by its own header, older than 10 seconds and the same after the copy. It is
-    never moved, and never replaces another file.
+    never moved, and never replaces another file, nor another picture beside it (`{name}.preview_2`). What is there already is taken, half a pair too: only what is missing is copied (`OwnLoraFile.IsNew`).
   - `ILoraLibrary.AddOwnAsync` is the second way into the library, for LoRAs without a Civitai page: `DataSource.Manual`, one card for each name, a version for each step.
-    Under the same name and path it is the same version, renewed: trigger words, base model, picture. **A row of another LoRA that had this place loses it** (review round 1), unless the bytes are the same: else the user's LoRA would get a page of Civitai's.
+    Under the same name and path it is the same version, renewed: trigger words, base model, picture. With a folder for each base model, another base model is another place, and so a second file and a version of its own.
+    The version's NSFW mark is read once more after the copy. **A row of another LoRA that had this place loses it** (review round 1), unless the bytes are the same: else the user's LoRA would get a page of Civitai's.
   - `TrainingOutput.Read` needs `TrainedModels.IsPair`: of Wan 2.2 14B one half can be trained alone, and half a pair is otherwise no step. The step of the last file, whose name has none, stands in its header.
   - Copying, hashing and the library call run off the page's thread, and the write goes through `UserWrites`.
   - `TrainedModels` proposes a base model only where the job leaves no doubt. A wrong one puts the file into the wrong folder.

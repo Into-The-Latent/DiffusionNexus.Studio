@@ -208,7 +208,7 @@
         }
     }
 
-    private async Task AddedAsync((string Name, string? Problem) added)
+    private async Task AddedAsync((string Said, string? Problem) added)
     {
         // SFW mode hides the version meanwhile, and its name. The LoRA is in the library all the same.
         if (_cancel.IsCancellationRequested) return;
@@ -217,7 +217,7 @@
         var folder = Folder;
         var kept = await Task.Run(() => TrainingFile.Read(folder));
         if (folder == Folder && !kept.IsUnread) _all = [.. kept.Trainings.Reverse()];
-        if (added.Problem is null) await OnSay.InvokeAsync($"{added.Name} is in your LoRAs.");
+        if (added.Problem is null) await OnSay.InvokeAsync(added.Said);
     }
 
     private async Task StopAsync(ToolkitJob job)

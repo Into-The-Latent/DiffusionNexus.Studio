@@ -23,10 +23,10 @@ public sealed record LoraCopy(IReadOnlyList<OwnLoraFile> Files, string? Picture)
     public string? PictureProblem { get; private init; }
 
     /// <summary>
-    /// Copies the files under this name, with a number when another file has it. The very same file that is there already is taken as the copy. Throws <see cref="DatasetFileException"/> or the
-    /// caller's cancel, and leaves nothing then.
+    /// Copies the files under this name, with a number when another file has it. The very same file that is there already is taken as the copy, and of a pair only the half that is missing is
+    /// put there. Throws <see cref="DatasetFileException"/> or the caller's cancel, and leaves nothing then.
     /// </summary>
-    /// <param name="picture">Becomes "{name}.preview.jpg" beside them. One that cannot be copied is left out.</param>
+    /// <param name="picture">Becomes "{name}.preview.jpg" beside them, or "{name}.preview_2.jpg" beside another picture. One that cannot be copied is left out.</param>
     /// <param name="folder">Made when it is not there.</param>
     /// <param name="progress">In percent.</param>
     public static async Task<LoraCopy> MakeAsync(SavedStep step, string? picture, string folder, string name, DateTime nowUtc, IProgress<FileProgress>? progress, CancellationToken ct = default)
@@ -127,15 +127,62 @@ public sealed record LoraCopy(IReadOnlyList<OwnLoraFile> Files, string? Picture)
         for (var n = 1; ; n++)
         {
             var stem = Path.Combine(folder, n == 1 ? name : $"{name}_{n}");
-            var targets = files.ConvertAll(f => new OwnLoraFile(stem + f.End + Extension, f.Sha256, f.Size));
-            if (targets.TrueForAll(IsThere)) return new LoraCopy(targets, PictureOf(stem));
+            var targets = files.ConvertAll(f =>
+            {
+                var file = new OwnLoraFile(stem + f.End + Extension, f.Sha256, f.Size);
+                return file with { IsNew = !IsThere(file) };
+            });
+            var missing = targets.FindAll(t => t.IsNew);
+            if (missing.Exists(t => File.Exists(t.Path))) continue;
 
-            // A picture alone may be of a LoRA that was deleted: it would be shown for this one by other programs.
-            if (targets.Exists(t => File.Exists(t.Path)) || PictureOf(stem) is not null) continue;
-            if (!TryMove(files.ConvertAll(f => f.Part), targets.ConvertAll(t => t.Path))) continue;
+            // A picture alone may be of a LoRA that was deleted: other programs would show it for this one. Unless it is the very one that belongs here.
+            if (missing.Count == targets.Count && PictureOf(stem) is { } lone && !IsSame(lone, picture)) continue;
+            if (!TryMove([.. files.Where((_, i) => targets[i].IsNew).Select(f => f.Part)], missing.ConvertAll(t => t.Path))) continue;
 
-            var (copied, pictureProblem) = CopyPicture(picture, stem);
-            return new LoraCopy(targets, copied) { PictureProblem = pictureProblem, Made = [.. targets.Select(t => t.Path), .. copied is null ? Array.Empty<string>() : [copied]] };
+            var (there, isCopied, problem) = PictureFor(picture, stem);
+            return new LoraCopy(targets, there) { PictureProblem = problem, Made = [.. missing.Select(t => t.Path), .. isCopied ? [there!] : Array.Empty<string>()] };
+        }
+    }
+
+    // The one that was asked for, wherever it is by now. Another one that is there may be the user's: it stays, under its name.
+    private static (string? Path, bool IsCopied, string? Problem) PictureFor(string? picture, string stem)
+    {
+        if (picture is null) return (PictureOf(stem), false, null);
+
+        for (var n = 1; ; n++)
+        {
+            var pattern = stem + (n == 1 ? ".preview" : $".preview_{n}");
+            if (PictureLike(pattern) is { } there)
+            {
+                if (IsSame(there, picture)) return (there, false, null);
+                continue;
+            }
+
+            var target = pattern + Path.GetExtension(picture).ToLowerInvariant();
+            try
+            {
+                AtomicFile.Copy(picture, target);
+                return (target, true, null);
+            }
+            catch (Exception ex) when (AtomicFile.IsIo(ex))
+            {
+                // One that cannot be read is no other picture either: the LoRA keeps what it has.
+                return (null, false, ex.Message);
+            }
+        }
+    }
+
+    private static bool IsSame(string there, string? picture)
+    {
+        if (picture is null) return false;
+
+        try
+        {
+            return new FileInfo(there).Length == new FileInfo(picture).Length && AtomicFile.ReadAllBytes(there).AsSpan().SequenceEqual(AtomicFile.ReadAllBytes(picture));
+        }
+        catch (Exception ex) when (AtomicFile.IsIo(ex))
+        {
+            return false;
         }
     }
 
@@ -188,22 +235,8 @@ public sealed record LoraCopy(IReadOnlyList<OwnLoraFile> Files, string? Picture)
         }
     }
 
-    private static string? PictureOf(string stem) =>
-        Directory.EnumerateFiles(Path.GetDirectoryName(stem)!, Path.GetFileName(stem) + ".preview.*").FirstOrDefault(DatasetFiles.IsImage);
+    private static string? PictureOf(string stem) => PictureLike(stem + ".preview");
 
-    private static (string? Path, string? Problem) CopyPicture(string? picture, string stem)
-    {
-        if (picture is null) return (null, null);
-
-        var target = stem + ".preview" + Path.GetExtension(picture).ToLowerInvariant();
-        try
-        {
-            AtomicFile.Copy(picture, target);
-            return (target, null);
-        }
-        catch (Exception ex) when (AtomicFile.IsIo(ex))
-        {
-            return (null, ex.Message);
-        }
-    }
+    private static string? PictureLike(string path) =>
+        Directory.EnumerateFiles(Path.GetDirectoryName(path)!, Path.GetFileName(path) + ".*").FirstOrDefault(DatasetFiles.IsImage);
 }

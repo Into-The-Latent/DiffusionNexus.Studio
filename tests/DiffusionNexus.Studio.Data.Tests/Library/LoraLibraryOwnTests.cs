@@ -240,6 +240,55 @@ public class LoraLibraryOwnTests : IAsyncLifetime
         (await library.GetInstalledAsync()).Sha256.Should().Equal("ab12");
     }
 
+    // Review round 2: the file it was known by is gone, and nobody ever read it.
+    [Fact]
+    public async Task ANewFile_InThePlaceOfOneThatWasNeverRead_IsAnotherLora()
+    {
+        await AddRowAsync(Theirs(null, null));
+        var library = Library();
+
+        await library.AddOwnAsync(Made() with { Files = [Made().Files[0] with { IsNew = true }] });
+
+        (await library.GetCardsAsync()).Should().ContainSingle().Which.Name.Should().Be("Robot");
+    }
+
+    // The place and the name are the same, and it is still not the user's own.
+    [Theory]
+    [InlineData(7, "ee")]
+    [InlineData(null, "ee")]
+    public async Task ThePlaceOfAnotherLora_WithTheSameName_DoesNotMakeItThatOne(int? civitaiId, string? sha256)
+    {
+        await AddRowAsync(Theirs(civitaiId, sha256, name: "Robot"));
+        var library = Library();
+
+        await library.AddOwnAsync(Made());
+
+        var card = (await library.GetCardsAsync()).Should().ContainSingle().Subject;
+        (card.CivitaiPageId, card.TriggerWords.Single()).Should().Be((null, "rob0t"));
+        (await CountsAsync()).Models.Should().Be(2);
+    }
+
+    // The user's own, of another name.
+    [Fact]
+    public async Task ThePlaceOfAnotherOwnLora_DoesNotMakeItThatOne()
+    {
+        var library = Library();
+        await library.AddOwnAsync(Made(name: "Old"));
+
+        await library.AddOwnAsync(Made(sha256: "cd"));
+
+        (await library.GetCardsAsync()).Should().ContainSingle().Which.Name.Should().Be("Robot");
+    }
+
+    // Two windows of two Studios. In one, the service lets one through at a time.
+    [Fact]
+    public async Task ManyAtOnce_AreOneLora()
+    {
+        await Task.WhenAll(Enumerable.Range(0, 8).Select(i => Task.Run(() => Library().AddOwnAsync(Made($"r{i}.safetensors", version: $"Step {i}", sha256: $"a{i}")))));
+
+        (await CountsAsync()).Should().Be((1, 8, 8, 8));
+    }
+
     // One that was found on the disk by its file alone is nobody's work.
     [Fact]
     public async Task ALoraFromTheDisk_WithTheSameName_StaysApart()

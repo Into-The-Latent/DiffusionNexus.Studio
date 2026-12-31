@@ -25,10 +25,11 @@ public sealed record HomeOrder(
 
     public static string FileNameOf(string name, int? step) => step is { } number ? string.Create(CultureInfo.InvariantCulture, $"{name}_{number}") : name;
 
-    public string Folder => LoraFolderRule.TargetDirectory(LoraFolder, BaseModel, category: null, ByBaseModel, byCategory: false);
+    // The library knows a file by its path, in one spelling.
+    public string Folder => Path.GetFullPath(LoraFolderRule.TargetDirectory(LoraFolder, BaseModel, category: null, ByBaseModel, byCategory: false));
 }
 
-/// <param name="File">Where the LoRA is now; null: it was not added, and nothing is left of it.</param>
+/// <param name="File">Where the LoRA is now, which may be another name than the one that was asked for; null: it was not added, and nothing is left of it.</param>
 /// <param name="Problem">What went wrong, as a sentence.</param>
 public sealed record HomeOutcome(string? File, string? Problem);
 
@@ -53,12 +54,22 @@ public sealed class TrainedLoras(ILoraLibrary library, IStudioDatabase database,
             if (status != DatabaseStatus.Ready) return Not("Studio's library could not be opened, so it cannot take the LoRA.");
 
             // Off the page's thread: gigabytes are hashed, and the library may wait for its lock.
-            var copy = await Task.Run(() => LoraCopy.MakeAsync(order.Step, order.Picture, order.Folder, order.FileName, clock.GetUtcNow().UtcDateTime, progress, ct), ct);
-            var (picture, pictureProblem) = PictureOf(copy.Picture);
-            pictureProblem ??= copy.PictureProblem;
+            var (picture, isNsfw, pictureProblem) = ((OwnLoraPicture?)null, order.IsNsfw, (string?)null);
+            var copy = await Task.Run(async () =>
+            {
+                // One nobody can read is not put beside the LoRA.
+                (var asked, pictureProblem) = PictureOf(order.Picture);
+                var made = await LoraCopy.MakeAsync(order.Step, asked?.Path, order.Folder, order.FileName, clock.GetUtcNow().UtcDateTime, progress, ct);
+                (picture, var problem) = PictureOf(made.Picture);
+                pictureProblem ??= made.PictureProblem ?? problem;
+
+                // The copy takes a while, and it may have been marked meanwhile. Only ever more: what was shown at the click counts too.
+                isNsfw |= DatasetSettingsFile.IsMarkedNsfw(order.VersionFolder);
+                return made;
+            }, ct);
             try
             {
-                var lora = new OwnLora(order.Name, VersionName(order.Step.Step), order.BaseModel, order.Trigger.Length > 0 ? [order.Trigger] : [], copy.Files, picture, order.IsNsfw);
+                var lora = new OwnLora(order.Name, VersionName(order.Step.Step), order.BaseModel, order.Trigger.Length > 0 ? [order.Trigger] : [], copy.Files, picture, isNsfw);
                 await Task.Run(() => library.AddOwnAsync(lora, CancellationToken.None), CancellationToken.None);
             }
             catch (Exception ex)

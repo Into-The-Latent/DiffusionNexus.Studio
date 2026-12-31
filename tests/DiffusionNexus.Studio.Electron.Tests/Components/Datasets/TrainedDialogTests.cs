@@ -336,6 +336,70 @@ public class TrainedDialogTests : DatasetPagesContext
         cut.FindAll(".toast, .tr-added").Should().BeEmpty();
     }
 
+    // Review round 2: the click came too late, the library refused, and from then on the dialog closed itself without a word.
+    [Fact]
+    public async Task AfterACancelThatCameTooLate_TheNextAddWorks()
+    {
+        var cut = OpenDialog();
+        var gate = new TaskCompletionSource();
+        Loras.OnOwn = () => gate.Task.Wait();
+        Loras.AddError = new InvalidOperationException("locked");
+        cut.Find(".dlg-go").Click();
+        cut.WaitForAssertion(() => cut.Find(".dlg").TextContent.Should().Contain("Copying"), PatientWaits.Guard);
+        await Wait.Until(() => Directory.GetFiles(_loras, "*.safetensors", SearchOption.AllDirectories).Length == 1, "the copy");
+        Press(cut, "Cancel");
+        gate.SetResult();
+        cut.WaitForAssertion(() => Text(cut.Find(".dlg-error")).Should().StartWith("Studio's library could not take the LoRA"), PatientWaits.Guard);
+
+        Loras.AddError = null;
+        Do(cut, () => Go(cut).Click());
+
+        cut.WaitForAssertion(() => cut.Find(".toast").TextContent.Should().Be("Robot_V1, Last step is in your LoRAs."), PatientWaits.Guard);
+    }
+
+    // The dialog had promised the other name.
+    [Fact]
+    public void WhenAnotherFileHasTheName_TheNewOneIsSaid()
+    {
+        Directory.CreateDirectory(Path.Combine(_loras, "Flux.1 D"));
+        File.WriteAllText(Path.Combine(_loras, "Flux.1 D", "Robot_V1.safetensors"), "somebody's");
+        var cut = OpenDialog();
+
+        Do(cut, () => Go(cut).Click());
+
+        cut.WaitForAssertion(() => cut.Find(".toast").TextContent.Should().Be("Robot_V1, Last step is in your LoRAs, as Robot_V1_2.safetensors: another file has its name."), PatientWaits.Guard);
+    }
+
+    [Fact]
+    public void WhatWentWrongAfterIt_IsSaidOnThePage()
+    {
+        foreach (var picture in Directory.GetFiles(Path.Combine(_output, "samples"))) File.WriteAllText(picture, "no picture");
+        var cut = OpenDialog();
+
+        Do(cut, () => Go(cut).Click());
+
+        cut.WaitForAssertion(() => Text(cut.Find(".tr-problem")).Should().Be("The LoRA was added without its picture. The Console says why."), PatientWaits.Guard);
+        cut.FindAll(".dlg, .toast").Should().BeEmpty();
+    }
+
+    // The note is in use at that moment: the list is not empty for that.
+    [Fact]
+    public async Task ANoteThatCannotBeReadRightNow_LeavesTheListAsItIs()
+    {
+        var cut = OpenDialog();
+        var gate = new TaskCompletionSource();
+        Loras.BeforeOwn = gate.Task;
+        cut.Find(".dlg-go").Click();
+        await Wait.Until(() => Loras.Own.Count == 1, "the library to be asked");
+        using (File.Open(Path.Combine(Folder, TrainingFile.FileName), FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            gate.SetResult();
+            cut.WaitForAssertion(() => Text(cut.Find(".tr-problem")).Should().StartWith("The LoRA was added, but its dataset does not know it"), PatientWaits.Guard);
+        }
+
+        cut.FindAll(".tr-row").Should().ContainSingle();
+    }
+
     [Fact]
     public void WhatWasTrainedOnAnNsfwVersion_IsNsfw_AndThatIsSaid()
     {
