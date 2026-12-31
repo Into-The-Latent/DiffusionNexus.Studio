@@ -731,7 +731,7 @@ It copies one of his jobs there with the pictures, the name, the trigger word, t
   - Copying, hashing and the library call run off the page's thread, and the write goes through `UserWrites`.
   - `TrainedModels` proposes a base model only where the job leaves no doubt. A wrong one puts the file into the wrong folder.
 - **Seen on every page** (#151, plan `docs/superpowers/plans/2026-12-31-training-in-the-footer.md`): `ITrainingWatch` (one for the app) knows the trainings that are not over and asks through `ITrainings.LookAsync`, every 15 seconds, every minute while AI-Toolkit does not
-  answer, and not at all when none is open. It starts and stops nothing. The footer's `TrainingFooterCell` says what it knows and **never names a training, in either content mode**.
+  answer, and by itself not at all when none is open. It starts and stops nothing. The footer's `TrainingFooterCell` says what it knows and **never names a training, in either content mode**.
   - It hears of trainings when Studio starts one, when the Train step tells what it has just learned of one (`Tell`), and when the list of datasets was read by whoever needed it: it never reads that list itself, so the start of Studio costs nothing. After a restart it asks for those
     of the last 14 days whose end nobody has seen (`StartedTraining.EndWasSeen`, in the version's file).
   - An end (finished, failed) stays in the footer until its Train step shows it; a click leads there. One that was stopped goes without a word: the user did that. When the user comes back to the window the ends are asked for as well (`LookAgain`): a failed one may go on by now.
@@ -744,7 +744,7 @@ It copies one of his jobs there with the pictures, the name, the trigger word, t
   - Whatever starts the engine shows `TrainingRunsNote` first (`TrainWords.Runs`): both want the graphics card. Where the click itself starts it ("Write", "Write a better caption") it is a question. It forbids nothing.
 - **The test pictures** (#153, plan `docs/superpowers/plans/2026-12-31-test-pictures.md`): "Test pictures" on a training opens `TestPictures`, a table in the page (steps across, the newest first; prompts down), read from the folder alone (`TrainingOutput.Tests`), so
   also of steps whose file AI-Toolkit has deleted. It looks again whenever `TrainingList` draws itself. **A `TestPictureItem` stays the same instance while its file is the same,** or an open viewer would lose its picture at every look; a picture that was not whole yet is another one then.
-  - It is no dialog, because the viewer lies below dialogs, and it marks, rates and deletes nothing.
+  - It is no dialog, because the viewer lies below dialogs, and it rates and deletes nothing; the one mark is the picture that was looked at last.
 - Tests use `FakeAiToolkit` and `MadeLora`; a page's tests have `FakeTrainingWatch`. A real training is a hand test and needs the owner's word.
 
 ## Gallery

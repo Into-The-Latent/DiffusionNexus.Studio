@@ -471,6 +471,72 @@ public sealed class TrainingWatchTests : IDisposable
         _trainings.Looks.Should().HaveCount(asked + 1);
     }
 
+    // It went on after it was stopped, and the open Train step heard of its end first: the user has seen it.
+    [Theory]
+    [InlineData(ToolkitStatus.Completed, "A training has finished")]
+    [InlineData(ToolkitStatus.Error, "A training has failed")]
+    public async Task AnEndOfOneTheFooterHasNoWordFor_IsNotSaidAgainAfterARestart(ToolkitStatus status, string says)
+    {
+        var watch = await FollowingAsync();
+        watch.Tell(_version, Made(), FakeAiToolkit.Job("1", "a", ToolkitStatus.Stopped, step: 100));
+
+        for (var i = 0; i < 3; i++) watch.Tell(_version, Made(), FakeAiToolkit.Job("1", "a", status, step: 3000));
+        await watch.Settled;
+
+        watch.Current.Open.Concat(watch.Current.Ended).Should().BeEmpty();
+        TrainingFile.Read(_version).Trainings.Single().EndWasSeen.Should().BeTrue();
+        _log.Messages.Count(m => m == says).Should().Be(1);
+    }
+
+    // It has no more steps than before, but another reason.
+    [Fact]
+    public async Task OneThatFailsAgainAtOnce_ForAnotherReason_IsNews()
+    {
+        var watch = await FollowingAsync();
+        watch.Tell(_version, Made(), FakeAiToolkit.Job("1", "a", ToolkitStatus.Error, info: "The card is full"));
+        watch.Seen(_version);
+        _trainings.Jobs["1"] = FakeAiToolkit.Job("1", "a", ToolkitStatus.Error, info: "A file is missing");
+
+        watch.LookAgain();
+        await watch.Settled;
+
+        watch.Current.Ended.Single().Job!.Info.Should().Be("A file is missing");
+    }
+
+    // What is known from the notes alone: asked for when the user comes back, followed from then on, wherever the version is by then.
+    [Fact]
+    public async Task AfterARestart_OneWhoseEndWasSeen_MayGoOn_InAnotherPlace()
+    {
+        foreach (var id in new[] { "1", "2" })
+        {
+            TrainingFile.Add(_version, Made(id));
+            TrainingFile.NoteSeen(_version, id);
+            _trainings.Job(id, ToolkitStatus.Completed, 3000);
+        }
+
+        await _list.RefreshAsync();
+        var watch = Watch();
+        await watch.Settled;
+        watch.LookAgain();
+        await watch.Settled;
+        watch.Current.Ended.Should().BeEmpty("how they ended is known");
+
+        Directory.Move(_fixture.PathOf("Robot"), _fixture.PathOf("Android"));
+        var there = _fixture.PathOf("Android", "V1");
+        await _list.RefreshAsync();
+        await watch.Settled;
+        _trainings.Job("1", ToolkitStatus.Running, 3100);
+        watch.LookAgain();
+        await watch.Settled;
+        var goesOn = watch.Current.Open.Should().ContainSingle().Which;
+        (goesOn.Training.Id, goesOn.VersionFolder).Should().Be(("1", there));
+
+        _trainings.Job("1", ToolkitStatus.Completed, 4000);
+        await PassAsync(watch, 15);
+        watch.Current.Ended.Should().ContainSingle().Which.VersionFolder.Should().Be(there);
+        TrainingFile.Read(there).Trainings.Select(t => t.EndWasSeen).Should().Equal(false, true);
+    }
+
     [Fact]
     public async Task WithNothingToAskFor_ComingBackAsksNobody()
     {

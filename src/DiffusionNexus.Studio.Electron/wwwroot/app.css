@@ -4490,7 +4490,7 @@ html, body {
 }
 
 .tp-pic:focus-visible {
-    outline-offset: -3px; /* outside it, the head and the prompts would cover it */
+    outline-offset: -1px; /* on its own border: outside it the head and the prompts would cover it, and inside the picture does */
 }
 
 .tp-pic .ds-thumb img {

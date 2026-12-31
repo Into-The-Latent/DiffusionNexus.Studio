@@ -296,6 +296,8 @@ public class TestPicturesTests : DatasetPagesContext
     [Fact]
     public void ThePictureThatWasLookedAtLast_IsMarked()
     {
+        // While it trains the list draws itself every few seconds, and would hide a choice that draws nothing.
+        Job(ToolkitStatus.Completed, step: 500);
         Pictures(250);
         Pictures(500);
         var cut = OpenPictures();
