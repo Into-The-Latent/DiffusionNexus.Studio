@@ -25,8 +25,9 @@ public sealed record TrainingOffer(IReadOnlyList<ToolkitJob> Jobs, ToolkitFolder
 /// <param name="VersionFolder">Where it is noted.</param>
 /// <param name="TemplateId">The job it is made from.</param>
 /// <param name="ProtectedClass">Only for a template that has one. Null: the template's.</param>
+/// <param name="IsNsfw">The version is, and so is every copy of it.</param>
 public sealed record TrainingOrder(string VersionFolder, IReadOnlyList<DatasetItem> Pictures, string TemplateId, string Name, string Trigger, int Steps, IReadOnlyList<string> Prompts,
-    string? ProtectedClass = null);
+    string? ProtectedClass = null, bool IsNsfw = false);
 
 /// <param name="Training">Null: nothing was started, and nothing is left of it.</param>
 /// <param name="Problem">What went wrong, as a sentence. With a training: that one is in AI-Toolkit, and this did not work after it.</param>

@@ -144,9 +144,9 @@ public sealed class Trainings(IAiToolkit toolkit, DatasetExport export, IEngine 
         // Once more: minutes may lie between the dialog's look and the click.
         var offer = await OfferAsync(ct);
         var template = offer.Jobs.FirstOrDefault(j => j.Id == order.TemplateId) ?? throw new NotStartedException("The job to train like is not in AI-Toolkit any more. Choose another one.");
-        if ((TrainingTemplate.WhyNot(template.Config) ?? TrainingTemplate.WhyNotName(order.Name, offer.Taken) ?? TrainingTemplate.WhyNotWith(template.Config!, order.Trigger, order.Prompts)) is { } problem) throw new NotStartedException(problem);
+        if ((TrainingTemplate.WhyNot(template.Config) ?? TrainingTemplate.WhyNotName(order.Name, offer.Taken) ?? TrainingTemplate.WhyNotWith(template.Config!, order.Trigger, order.Prompts, order.ProtectedClass)) is { } problem) throw new NotStartedException(problem);
 
-        var pictures = await export.ToNewToolkitFolderAsync(order.Pictures, offer.Folders.Datasets, order.Name, progress, ct);
+        var pictures = await export.ToNewToolkitFolderAsync(order.Pictures, offer.Folders.Datasets, order.Name, progress, ct, order.IsNsfw);
         var mayBeInUse = false;
         try
         {

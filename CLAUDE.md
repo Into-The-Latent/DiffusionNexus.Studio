@@ -707,7 +707,8 @@ It copies one of his jobs there with the pictures, the name, the trigger word, t
 - **One door:** `IAiToolkit` (Core, `Training/`) is the only class that asks AI-Toolkit, and only on this PC. `ITrainings` is the pages' door to it. Neither starts AI-Toolkit nor a training by itself.
 - **Never** a POST with an `id` (it would change a job of the user's) and never `/delete` (it removes the folder with the checkpoints). The answer of its settings call holds a Hugging Face token: only the two folders are read out of it, and it
   never reaches a log or an error.
-- **What would end the training at its first line is refused before the start** (`WhyNotName`, `WhyNotWith`): `${…}` anywhere, and letters Windows' code page does not have (`LogLetters`): AI-Toolkit prints the name into a log it opens without an encoding.
+- **The copy of an NSFW version that lands among Studio's own datasets is marked NSFW there** (review round 3; `DatasetExport.Mark`, every export into a folder): both apps may use one folder, and SFW mode would else show it as another dataset. It has settings of its own then, so a later export does not go into it.
+- **What would end the training at its first line is refused before the start** (`WhyNotName`, `WhyNotWith`): `${` anywhere, also without its bracket, and letters Windows' code page does not have (`LogLetters`): AI-Toolkit prints the name into a log it opens without an encoding.
 - **A name is used once.** AI-Toolkit goes on from what it finds in the folder of that name, also when the job was deleted.
 - `StartAsync` has an order that must stay: the pictures first, then the job, the version's file, the queue. Whatever goes wrong before the job exists leaves nothing behind.
 - What Studio remembers is in the version's `.studio-trainings.json` (`TrainingFile` alone reads and writes it), never in the old app's `config.json`. The state is AI-Toolkit's and is not stored.

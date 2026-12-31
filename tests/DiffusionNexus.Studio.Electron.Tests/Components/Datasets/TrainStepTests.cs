@@ -370,6 +370,104 @@ public class TrainStepTests : DatasetPagesContext
         cut.WaitForAssertion(() => Error(cut).Should().Contain("Studio cannot tell").And.Contain("AI-Toolkit has something with this name already"), PatientWaits.Guard);
     }
 
+    // ---------- review round 3 ----------
+
+    [Fact]
+    public void ThatAiToolkitIsNotRunning_IsNotSaidAnyMore_WhenItRunsAgain()
+    {
+        var cut = OpenDialog();
+        Toolkit.Before = _ => throw Gone;
+        Press(cut, "Start");
+        cut.WaitForAssertion(() => Error(cut).Should().Be(Gone.Message), PatientWaits.Guard);
+
+        Toolkit.Before = null;
+        BackInTheWindow(cut);
+
+        cut.WaitForAssertion(() => Error(cut).Should().BeEmpty(), PatientWaits.Guard);
+        Go(cut).HasAttribute("disabled").Should().BeFalse();
+    }
+
+    // The job was refused just then, so there is nothing to cancel, and the dialog stays. It has to go on working.
+    [Fact]
+    public void AfterACancelThatCameTooLate_TheNextStartWorks()
+    {
+        var cut = OpenDialog();
+        Toolkit.Before = call =>
+        {
+            if (!call.StartsWith("create")) return;
+            cut.InvokeAsync(() => cut.FindComponent<DiffusionNexus.Studio.Electron.Components.Shared.Dialog>().Instance.OnCancel.InvokeAsync());
+            throw new ToolkitException(ToolkitProblem.NameTaken, "taken");
+        };
+        Press(cut, "Start");
+        cut.WaitForAssertion(() => Error(cut).Should().Contain("taken"), PatientWaits.Guard);
+
+        Toolkit.Before = null;
+        Press(cut, "Start");
+
+        cut.WaitForAssertion(() => Rows(cut).Should().ContainSingle(), PatientWaits.Guard);
+    }
+
+    [Fact]
+    public void WithVideosAlone_AJobForPictures_IsSaidToFail()
+    {
+        foreach (var name in new[] { "a.png", "b.png", "c.png" }) File.Delete(Fixture.PathOf("Robot", "V1", name));
+        Fixture.Write(@"Robot\V1\e.mp4");
+
+        Notes(OpenDialog()).Should().Contain("There is only 1 video here, and the job learns from pictures: AI-Toolkit stops without one.");
+    }
+
+    [Fact]
+    public void AnotherTemplate_BringsItsOwnClass()
+    {
+        Template(p => (p["train"]!["diff_output_preservation"], p["train"]!["diff_output_preservation_class"]) = (true, "woman"));
+        var second = FakeAiToolkit.Config("second");
+        (second["config"]!["process"]![0]!["train"]!["diff_output_preservation"], second["config"]!["process"]![0]!["train"]!["diff_output_preservation_class"]) = (true, "dog");
+        Toolkit.Jobs.Add(FakeAiToolkit.Job("s", "second", config: second));
+        var cut = OpenDialog();
+        Do(cut, () => cut.Find(".tr-class").Input("man"));
+
+        Do(cut, () => cut.Find(".tr-like").Change("s"));
+
+        Value(cut, ".tr-class").Should().Be("dog");
+    }
+
+    [Fact]
+    public void InSfwMode_AJobThatComparesWithAnNsfwVersion_IsNotNamed()
+    {
+        Hidden("""{"version":1,"trainings":[]}""");
+        var config = FakeAiToolkit.Config("words");
+        config["config"]!["process"]![0]!["datasets"]!.AsArray().Add(new JsonObject { ["folder_path"] = Fixture.PathOf("Hidden", "V1"), ["is_reg"] = true });
+        Toolkit.Jobs.Insert(0, FakeAiToolkit.Job("c", "words", config: config));
+
+        OpenDialog().Markup.Should().NotContain("words");
+    }
+
+    // The proposed name of a dataset AI-Toolkit's log cannot write is another one than the dataset's.
+    [Fact]
+    public void InSfwMode_AJobWithTheProposedNameOfAnNsfwVersion_IsNotNamed()
+    {
+        Fixture.Picture("a{b}\\V1\\x.png");
+        Fixture.Settings("a{b}", """{ "VersionNsfwFlags": { "1": true } }""");
+        Mode.Mode = ContentMode.Sfw;
+        Toolkit.Jobs.Insert(0, FakeAiToolkit.Job("c", "a(b)_V1"));
+
+        OpenDialog().Markup.Should().NotContain("a(b)");
+    }
+
+    // Started from another window, or the file was in use when the step was opened.
+    [Fact]
+    public void ATrainingThatWasNotedMeanwhile_IsThere_WhenTheUserComesBack()
+    {
+        var cut = Page();
+        Rows(cut).Should().BeEmpty();
+        Toolkit.Jobs.Insert(0, FakeAiToolkit.Job("new", "Robot_V1", ToolkitStatus.Queued));
+        Started();
+
+        BackInTheWindow(cut);
+
+        cut.WaitForAssertion(() => Rows(cut).Should().Equal("Waits in AI-Toolkit's queue"), PatientWaits.Guard);
+    }
+
     // Once more round 1's own rules, which no test held.
     [Fact]
     public void ATemplateThatIsHiddenMeanwhile_TakesItsStepsAlong()

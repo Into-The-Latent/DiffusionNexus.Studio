@@ -26,13 +26,14 @@ internal static partial class LogLetters
         return null;
     }
 
-    /// <summary>The same with letters it can write: the nearest one ("Ł" is "L"), or "_".</summary>
+    /// <summary>The same with letters it can write: the nearest one ("Ł" is "L"), or "_". It is for a name of a file, so no other letter comes into it that such a name cannot have.</summary>
     /// <inheritdoc cref="FirstUnknown"/>
     public static string Plain(string text, int? codePage = null)
     {
         if (PageOf(codePage) is not { } page || FirstUnknown(text, codePage) is null) return text;
 
-        var plain = string.Concat(text.EnumerateRunes().Select(r => Written(r, page) is var there && (there != "?" && there != "??" || r.Value == '?') ? there : "_"));
+        // The nearest letter of a wide colon is the plain one, which no file name can have.
+        var plain = string.Concat(text.EnumerateRunes().Select(r => Written(r, page) is var there && there.IndexOfAny(Path.GetInvalidFileNameChars()) < 0 ? there : "_"));
         return Underscores().Replace(plain, "_").TrimStart('_');
     }
 
