@@ -18,7 +18,10 @@ public enum ToolkitProblem
     NameTaken,
 
     /// <summary>It refused, or something else answers there.</summary>
-    Refused
+    Refused,
+
+    /// <summary>What was to be sent cannot be written. Nothing was.</summary>
+    Unsendable
 }
 
 /// <summary>What went wrong with a call, as a sentence for the page. It never holds anything of the answer.</summary>
@@ -104,7 +107,18 @@ public sealed class AiToolkitClient(HttpClient http) : IAiToolkit
     {
         ArgumentNullException.ThrowIfNull(config);
 
-        return AskAsync(HttpMethod.Post, "/api/jobs", new JsonObject { ["name"] = name, ["gpu_ids"] = card, ["job_config"] = config.DeepClone() }, answer =>
+        string body;
+        try
+        {
+            body = new JsonObject { ["name"] = name, ["gpu_ids"] = card, ["job_config"] = config.DeepClone() }.ToJsonString();
+        }
+        catch (InvalidOperationException ex)
+        {
+            // Half a character, as a text has that was cut in the middle of an emoji.
+            return Task.FromException<string>(new ToolkitException(ToolkitProblem.Unsendable, "The job to train like has a damaged text in its settings, and AI-Toolkit cannot be given a copy of it. Choose another one.", ex));
+        }
+
+        return AskAsync(HttpMethod.Post, "/api/jobs", body, answer =>
         {
             using var json = JsonDocument.Parse(answer);
             return TextOf(json.RootElement, "id") is { Length: > 0 } id ? id : null;
@@ -123,14 +137,14 @@ public sealed class AiToolkitClient(HttpClient http) : IAiToolkit
     private Task DoAsync(string path, CancellationToken ct) => AskAsync(HttpMethod.Get, path, null, _ => "done", ct);
 
     /// <param name="read">Null: that is no answer of AI-Toolkit's.</param>
-    private async Task<T> AskAsync<T>(HttpMethod method, string path, JsonObject? body, Func<ReadOnlyMemory<byte>, T?> read, CancellationToken ct) where T : class
+    private async Task<T> AskAsync<T>(HttpMethod method, string path, string? body, Func<ReadOnlyMemory<byte>, T?> read, CancellationToken ct) where T : class
     {
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
         limit.CancelAfter(Most);
         try
         {
             using var request = new HttpRequestMessage(method, Address + path);
-            if (body is not null) request.Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json");
+            if (body is not null) request.Content = new StringContent(body, Encoding.UTF8, "application/json");
             using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, limit.Token).ConfigureAwait(false);
             switch (response.StatusCode)
             {
@@ -223,7 +237,10 @@ public sealed class AiToolkitClient(HttpClient http) : IAiToolkit
         return new ToolkitJob(
             id, name, TextOf(job, "gpu_ids") ?? "", status, job.TryGetProperty("step", out var step) && step.ValueKind == JsonValueKind.Number && step.TryGetInt32(out var at) ? at : 0,
             TextOf(job, "info") ?? "", TextOf(job, "speed_string") ?? "",
-            job.TryGetProperty("created_at", out var made) && made.ValueKind == JsonValueKind.String && made.TryGetDateTimeOffset(out var created) ? created : null, ConfigOf(TextOf(job, "job_config")));
+            job.TryGetProperty("created_at", out var made) && made.ValueKind == JsonValueKind.String && made.TryGetDateTimeOffset(out var created) ? created : null, ConfigOf(TextOf(job, "job_config")))
+        {
+            IsPutBack = status == ToolkitStatus.Queued && IsTrue(job, "return_to_queue")
+        };
     }
 
     private static ToolkitStatus StatusOf(string? word) => word switch

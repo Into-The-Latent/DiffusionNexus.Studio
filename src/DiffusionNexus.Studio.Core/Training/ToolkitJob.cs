@@ -24,6 +24,11 @@ public enum ToolkitStatus
 /// <param name="Config">Its settings; null: they cannot be read.</param>
 public sealed record ToolkitJob(string Id, string Name, string Card, ToolkitStatus Status, int Step, string Info, string Speed, DateTimeOffset? Created, JsonObject? Config)
 {
+    /// <summary>
+    /// It waits because its queue was stopped while it ran. AI-Toolkit puts such a one back each time its turn comes, for ever, until it is started there by hand: whatever waits behind it does not begin.
+    /// </summary>
+    public bool IsPutBack { get; init; }
+
     /// <summary>It holds the card, or is about to give it back.</summary>
     public bool IsOnCard => Status is ToolkitStatus.Running or ToolkitStatus.Stopping;
 

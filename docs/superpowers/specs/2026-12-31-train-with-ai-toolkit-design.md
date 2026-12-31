@@ -119,14 +119,19 @@ Built with the recommended answers to the questions below, as far as they can be
 - **What is not copied** (review round 1): the process' own name, the upload to Hugging Face, `dataset_path`, a trigger word and other caption settings of the old pictures, `start_step`, a caption for pictures without
   one that holds the old word when there is no new one, and every folder of pictures but the first. **What is copied and said:** another LoRA the job goes on from, a caption for pictures without one, that it is a job for videos.
   A job that trains a whole model, or a slider, is no template.
-- Each test prompt keeps its own settings (size, seed), wherever it stands now. A job without settings for test pictures makes none.
+- **Also not copied** (review round 2): the report to Weights & Biases, and test pictures of its own for the time before the training. A folder that is listed twice, for two sizes or for pictures and videos, stays listed twice.
+- **"Differential Output Preservation"** has a box of its own in the dialog, because "woman" is wrong for a man. AI-Toolkit needs a trigger word for it, and so does the dialog.
+- **What AI-Toolkit would stop at is said before the start:** `${…}` in a name, a trigger word or a prompt, and a letter in the name that Windows' code page does not have ("花", "Ł"). The proposed name has none of these.
+- Each test prompt keeps its own settings (size, seed), wherever it stands now. A further one gets those of the last. A job without settings for test pictures makes none.
 - Only jobs with the very same cards wait for each other in AI-Toolkit: the dialog says when one of another queue is on the same card.
 - Everything is prepared before the job exists: the pictures are copied into a new folder first, then the job is made, then it goes into the queue, and the card's queue is turned on last. A start that is cancelled or fails before the job
   exists takes its folder away again. One that fails after it leaves the job in AI-Toolkit and in the version's list, and the page says so.
 - A job that has only been made waits for ever without its queue. When other jobs wait in a queue that is off, they start too: the dialog says how many.
+- A job that was put back when its queue was stopped blocks that queue for ever in AI-Toolkit. The dialog says so.
 - "Stop…" sets AI-Toolkit's stop mark for a running job. A waiting one is taken out of the queue instead.
 - **The list of trainings** is the version's own file (`.studio-trainings.json`). The step asks every 5 seconds while something in it is not finished, and nobody when it is not open.
-- **SFW mode:** AI-Toolkit knows no NSFW. The template list leaves out the jobs Studio started from an NSFW version, and those that learn from its folder, and those with the name, or a picture folder with the name, of one. **Any other job is shown by its name.**
+- **SFW mode:** AI-Toolkit knows no NSFW. The template list leaves out the jobs Studio started from an NSFW version, and those that learn from its folder, and those with the name, or a picture folder with the name, of one or of a training that was started from one (a clone keeps that folder). When the trainings of an NSFW version cannot be read, only jobs that were
+  started from another version are shown. **Any other job is shown by its name,** also one the user made by himself elsewhere.
 - **Not built of the design:** captions do not wait while a training runs. The caption dialog only says when the card is nearly full.
 - A training whose program was killed still counts as running in AI-Toolkit, so Studio shows it so. "Mark as stopped" there ends that.
 - The number of the old app's training runs is shown only when there are any.

@@ -270,13 +270,144 @@ public class TrainStepTests : DatasetPagesContext
             p["network"]!["pretrained_lora_path"] = "D:\\a.safetensors";
             p["datasets"]![0]!["default_caption"] = "a photo of oldie";
             p["datasets"]!.AsArray().Add(new JsonObject { ["folder_path"] = "D:\\old\\b" });
+            p["logging"] = new JsonObject { ["use_wandb"] = true };
+            p["model"]!["lora_path"] = "D:\\b.safetensors";
+            p["sample"]!["samples"]![0]!["ctrl_img"] = "D:\\her.png";
         });
 
         Notes(OpenDialog()).Should().Equal(
             "1 picture has no caption. The job has one for such pictures: “a photo of sks”.",
             "The job learns from 2 folders of pictures. This one learns from the pictures here alone.",
             "The job does not begin anew, it goes on from another LoRA. So does this one.",
-            "The job puts its LoRA on Hugging Face at the end. This one does not.");
+            "The job's model has another LoRA merged into it. So has this one's.",
+            "The job's test pictures are made from pictures of its own. So are this one's: change them in AI-Toolkit if they do not fit.",
+            "The job puts its LoRA on Hugging Face at the end. This one does not.",
+            "The job reports to Weights & Biases, with its test pictures. This one does not.");
+    }
+
+    // Review round 2. AI-Toolkit stops at once without a trigger word, and "woman" is wrong for a man.
+    [Fact]
+    public void AJobThatProtectsAClass_AsksForIt_AndForATriggerWord()
+    {
+        Template(p => (p["train"]!["diff_output_preservation"], p["train"]!["diff_output_preservation_class"]) = (true, "woman"));
+        var cut = OpenDialog();
+        Value(cut, ".tr-class").Should().Be("woman");
+
+        Do(cut, () => cut.Find(".tr-trigger").Input(" "));
+        Error(cut).Should().Contain("trigger word");
+        Go(cut).HasAttribute("disabled").Should().BeTrue();
+
+        Do(cut, () => cut.Find(".tr-trigger").Input("sks"));
+        Do(cut, () => cut.Find(".tr-class").Input(" man "));
+        Press(cut, "Start");
+        cut.WaitForAssertion(() => Rows(cut).Should().ContainSingle(), PatientWaits.Guard);
+        TrainingTemplate.FactsOf(Toolkit.Jobs[0].Config!).ProtectedClass.Should().Be("man");
+    }
+
+    [Fact]
+    public void AJobThatProtectsNothing_HasNoBoxForIt() => OpenDialog().FindAll(".tr-class").Should().BeEmpty();
+
+    [Fact]
+    public void WhatAiToolkitWouldStopAt_IsSaidBeforeTheStart()
+    {
+        var cut = OpenDialog();
+
+        Do(cut, () => cut.Find(".tr-prompts").Input("sks for ${5}"));
+
+        Error(cut).Should().Contain("${");
+        Go(cut).HasAttribute("disabled").Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData(false, "The job learns from pictures and from videos, and AI-Toolkit stops when one kind is missing. There is no video here.")]
+    [InlineData(true, null)]
+    public void AJobForBoth_NeedsBoth(bool withVideo, string? says)
+    {
+        if (withVideo) Fixture.Write(@"Robot\V1\e.mp4");
+        Template(p =>
+        {
+            var again = p["datasets"]![0]!.DeepClone();
+            again["num_frames"] = 41;
+            p["datasets"]!.AsArray().Add(again);
+        });
+
+        var notes = Notes(OpenDialog());
+
+        notes.Should().NotContain(n => n.Contains("folders") || n.Contains("Only a model for videos") || n.Contains("a job for videos"));
+        if (says is null) notes.Should().NotContain(n => n.Contains("one kind"));
+        else notes.Should().Contain(says);
+    }
+
+    [Fact]
+    public void TheOldTriggerWord_InAPrompt_IsSaid()
+    {
+        var cut = OpenDialog();
+        const string says = "The test prompts still have “oldie” in them, the trigger word of the job.";
+        Notes(cut).Should().NotContain(says);
+
+        Do(cut, () => cut.Find(".tr-trigger").Input(""));
+        Value(cut, ".tr-prompts").Should().Be("oldie in a cafe");
+        Notes(cut).Should().Contain(says);
+
+        Do(cut, () => cut.Find(".tr-prompts").Input("in a cafe"));
+        Notes(cut).Should().NotContain(says);
+    }
+
+    // The user is told to look in AI-Toolkit. When he comes back, the name is taken, by the very job he looked for.
+    [Fact]
+    public void WhereToLookForALostStart_StillStandsThere_WhenTheUserComesBack()
+    {
+        var cut = OpenDialog();
+        var isGone = false;
+        Toolkit.Before = _ => { if (isGone) throw Gone; };
+        Toolkit.After = call => { if (call.StartsWith("create")) { isGone = true; throw Gone; } };
+        Press(cut, "Start");
+        cut.WaitForAssertion(() => Error(cut).Should().Contain("Studio cannot tell"), PatientWaits.Guard);
+
+        isGone = false;
+        BackInTheWindow(cut);
+
+        cut.WaitForAssertion(() => Error(cut).Should().Contain("Studio cannot tell").And.Contain("AI-Toolkit has something with this name already"), PatientWaits.Guard);
+    }
+
+    // Once more round 1's own rules, which no test held.
+    [Fact]
+    public void ATemplateThatIsHiddenMeanwhile_TakesItsStepsAlong()
+    {
+        Fixture.Picture(@"Hidden\V1\x.png");
+        Fixture.Settings("Hidden", """{ "VersionNsfwFlags": { "1": true } }""");
+        Toolkit.Jobs.Insert(0, FakeAiToolkit.Job("h", "Hidden_V1", config: FakeAiToolkit.Config("Hidden_V1", steps: 700)));
+        var cut = OpenDialog();
+        Value(cut, ".tr-like").Should().Be("h");
+        Do(cut, () => cut.Find(".tr-steps").Input("55"));
+
+        Do(cut, () => _ = Mode.SetModeAsync(ContentMode.Sfw));
+
+        cut.WaitForAssertion(() => Value(cut, ".tr-like").Should().Be("t"), PatientWaits.Guard);
+        Value(cut, ".tr-steps").Should().Be("2000");
+        cut.Markup.Should().NotContain("Hidden");
+    }
+
+    [Fact]
+    public void WhenOnlyHiddenJobsAreThere_TheUserIsNotToldThatThereIsNone()
+    {
+        Fixture.Picture(@"Hidden\V1\x.png");
+        Fixture.Settings("Hidden", """{ "VersionNsfwFlags": { "1": true } }""");
+        Toolkit.Jobs[0] = FakeAiToolkit.Job("h", "Hidden_V1");
+        Mode.Mode = ContentMode.Sfw;
+
+        var cut = OpenDialog();
+
+        Text(cut.Find(".tr-none")).Should().Be("SFW mode hides every job that Studio could copy. Switch to NSFW mode, or make another one in AI-Toolkit.");
+    }
+
+    // Turning the queue on starts that one, which sees its mark and is put back, again and again.
+    [Fact]
+    public void AJobThatWasPutBack_HasToBeStartedInAiToolkitFirst()
+    {
+        Toolkit.Jobs.Insert(0, FakeAiToolkit.Job("q", "waits", ToolkitStatus.Queued) with { IsPutBack = true });
+
+        Notes(OpenDialog()).Should().Contain("A job was put back when this card's queue was stopped, and AI-Toolkit does not get past it. Start that one in AI-Toolkit first, or this one never begins.");
     }
 
     [Theory]
@@ -448,6 +579,56 @@ public class TrainStepTests : DatasetPagesContext
         OpenDialog().FindAll(".tr-like option").Should().ContainSingle();
     }
 
+    private void Hidden(string trainings)
+    {
+        Fixture.Picture(@"Hidden\V1\x.png");
+        Fixture.Settings("Hidden", """{ "VersionNsfwFlags": { "1": true } }""");
+        Fixture.Write(@"Hidden\V1\.studio-trainings.json", trainings);
+        Mode.Mode = ContentMode.Sfw;
+    }
+
+    // Review round 2. "Clone" in AI-Toolkit keeps the pictures and gives the job another name.
+    [Fact]
+    public void InSfwMode_ACloneOfAnNsfwVersionsTraining_IsNotNamed()
+    {
+        Hidden("""{"version":1,"trainings":[{"id":"k","name":"my words","started":"2026-12-30T00:00:00Z","template":"old","folder":""}]}""");
+        var config = FakeAiToolkit.Config("my words_copy");
+        config["config"]!["process"]![0]!["datasets"]![0]!["folder_path"] = @"D:\tk\datasets\my words";
+        Toolkit.Jobs.Insert(0, FakeAiToolkit.Job("c", "my words_copy", config: config));
+
+        OpenDialog().Markup.Should().NotContain("my words");
+    }
+
+    // Two processes: no template, but it is in the list with its name.
+    [Fact]
+    public void InSfwMode_AJobOfTwoProcesses_IsJudgedByAllItsPictures()
+    {
+        Hidden("""{"version":1,"trainings":[]}""");
+        var config = FakeAiToolkit.Config("words");
+        var second = config["config"]!["process"]![0]!.DeepClone();
+        second["datasets"]![0]!["folder_path"] = Fixture.PathOf("Hidden", "V1");
+        config["config"]!["process"]!.AsArray().Add(second);
+        Toolkit.Jobs.Insert(0, FakeAiToolkit.Job("c", "words", config: config));
+
+        OpenDialog().Markup.Should().NotContain("words");
+    }
+
+    // Which jobs are of that version cannot be told: then only those are named that are known to be of another.
+    [Theory]
+    [InlineData("""{"version":99}""")]
+    [InlineData("damaged")]
+    public void InSfwMode_WhenAnNsfwVersionsTrainingsCannotBeRead_OnlySafeJobsAreNamed(string file)
+    {
+        Hidden(file);
+        Started("mine", "Robot_V1");
+        Toolkit.Jobs.InsertRange(0, [FakeAiToolkit.Job("k", "words"), FakeAiToolkit.Job("mine", "Robot_V1")]);
+
+        var cut = OpenDialog();
+
+        cut.FindAll(".tr-like option").Select(o => o.GetAttribute("value")).Should().Equal("mine");
+        Text(cut.Find(".tr-hidden")).Should().Be("2 jobs hidden by SFW mode. What was trained from an NSFW version cannot be read right now, so every job Studio is not sure of is among them.");
+    }
+
     // It was made from a job of a version that is hidden now.
     [Fact]
     public void InSfwMode_TheJobATrainingWasMadeFrom_IsNotNamed()
@@ -585,6 +766,44 @@ public class TrainStepTests : DatasetPagesContext
         Toolkit.Before = null;
         _clock.Advance(TimeSpan.FromSeconds(5));
         cut.WaitForAssertion(() => cut.FindAll(".tr-problem").Should().BeEmpty(), PatientWaits.Guard);
+    }
+
+    // Review round 2: nothing is open, so nobody would ask again until the user goes away and comes back once more.
+    [Fact]
+    public void WhenAllAreFinished_ALookThatFailed_IsMadeAgain()
+    {
+        Started();
+        Toolkit.Jobs.Insert(0, FakeAiToolkit.Job("new", "Robot_V1", ToolkitStatus.Completed, step: 2000));
+        var cut = Page();
+        cut.WaitForAssertion(() => Rows(cut).Should().Equal("Finished · 2,000 steps"), PatientWaits.Guard);
+        Toolkit.Before = _ => throw Gone;
+        BackInTheWindow(cut);
+        cut.WaitForAssertion(() => cut.FindAll(".tr-problem").Should().ContainSingle(), PatientWaits.Guard);
+
+        Toolkit.Before = null;
+        _clock.Advance(TimeSpan.FromSeconds(5));
+        cut.WaitForAssertion(() => cut.FindAll(".tr-problem").Should().BeEmpty(), PatientWaits.Guard);
+
+        // And then no more: it is finished.
+        var asked = Toolkit.Calls.Count;
+        _clock.Advance(TimeSpan.FromSeconds(30));
+        Do(cut, () => { });
+        Toolkit.Calls.Should().HaveCount(asked);
+    }
+
+    [Fact]
+    public void WhenTheLastOneIsRemoved_NothingIsSaidOfAiToolkitAnyMore()
+    {
+        Started();
+        var cut = Page();
+        cut.WaitForAssertion(() => Rows(cut).Should().Equal("Not in AI-Toolkit any more"), PatientWaits.Guard);
+        Toolkit.Before = _ => throw Gone;
+        BackInTheWindow(cut);
+        cut.WaitForAssertion(() => cut.FindAll(".tr-problem").Should().ContainSingle(), PatientWaits.Guard);
+
+        Press(cut, "Remove from this list");
+
+        cut.WaitForAssertion(() => cut.FindAll(".tr-row, .tr-problem").Should().BeEmpty(), PatientWaits.Guard);
     }
 
     [Fact]
