@@ -51,6 +51,34 @@ public sealed class FileIdentityTests : IDisposable
         FileIdentity.Of(_folder.Junction("link", _folder.PathOf("real"))).Should().BeNull();
     }
 
+    // Of folders the path says as little (review round 2 of #142).
+    [Theory]
+    [InlineData("real", "real", true)]
+    [InlineData("real", @"real\in\deep", true)]
+    [InlineData("real", @"link\in", true)]
+    [InlineData("link", @"real\in", true)]
+    [InlineData("link", @"across", true)]
+    [InlineData(@"real\in", "real", false)]
+    [InlineData("real", "other", false)]
+    [InlineData(@"link\in", @"link\on", false)]
+    public void WhatAFolderHolds(string folder, string inside, bool expected)
+    {
+        foreach (var made in new[] { @"real\in\deep", @"real\on", "other" }) _folder.Folder(made);
+        _folder.Junction("link", _folder.PathOf("real"));
+        _folder.Junction("across", _folder.PathOf("real", "in", "deep"));
+
+        FileIdentity.HoldsFolder(_folder.PathOf(folder), _folder.PathOf(inside)).Should().Be(expected);
+    }
+
+    [Fact]
+    public void AFolderThatIsNotThere_IsNotKnown()
+    {
+        _folder.Folder("real");
+
+        FileIdentity.HoldsFolder(_folder.PathOf("gone"), _folder.PathOf("real")).Should().BeNull();
+        FileIdentity.HoldsFolder(_folder.PathOf("real"), _folder.PathOf("gone")).Should().BeNull();
+    }
+
     // Review round 2: nobody may read it, and Windows says all the same which file it is.
     [Fact]
     public void AFileThatAnotherProgramHoldsForItselfAlone_IsRecognized()

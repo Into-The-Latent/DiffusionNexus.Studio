@@ -95,11 +95,14 @@ public static class DatasetCaptions
         }
     }
 
+    /// <summary>The caption as trainers read it: UTF-8 without a mark, words and line ends as they are.</summary>
+    internal static byte[] ReadAsUtf8(string mediaPath) => new UTF8Encoding(false).GetBytes(Decode(AtomicFile.ReadAllBytes(DatasetFiles.CaptionPath(mediaPath))));
+
     private static string? ReadFile(string path) => File.Exists(path) ? Decode(AtomicFile.ReadAllBytes(path)) : null;
 
     private static string ToBox(string text) => text.Replace("\r\n", "\n");
 
-    // UTF-8 with or without a mark, UTF-16 with one (Notepad's "Unicode"), else Windows' Western encoding. Read as UTF-8 the
+    // UTF-8 or UTF-16 (Notepad's "Unicode"), with or without a mark, else Windows' Western encoding. Read as UTF-8 the
     // umlauts and quotes of the last two would turn into garbage, and the next save would make that permanent.
     private static string Decode(byte[] bytes)
     {
@@ -107,6 +110,19 @@ public static class DatasetCaptions
         {
             var mark = marked.Preamble.Length;
             if (bytes.AsSpan().StartsWith(marked.Preamble)) return marked.GetString(bytes, mark, bytes.Length - mark);
+        }
+
+        // UTF-16 without its mark: of ordinary letters every other byte is a zero. A single one in a text means nothing.
+        if (bytes.Length % 2 == 0 && bytes.AsSpan().Contains((byte)0))
+        {
+            var (even, odd) = (0, 0);
+            for (var i = 0; i < bytes.Length; i++)
+            {
+                if (bytes[i] == 0) _ = i % 2 == 0 ? even++ : odd++;
+            }
+
+            if (Math.Min(even, odd) == 0 && Math.Max(even, odd) * 4 >= bytes.Length)
+                return (odd > 0 ? Encoding.Unicode : Encoding.BigEndianUnicode).GetString(bytes);
         }
 
         try
