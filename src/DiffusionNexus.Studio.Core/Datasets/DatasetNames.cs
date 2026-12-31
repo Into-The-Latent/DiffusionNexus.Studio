@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace DiffusionNexus.Studio.Core.Datasets;
 
 /// <summary>
@@ -32,5 +34,43 @@ public static class DatasetNames
         if (Reserved.Contains(name.Split('.')[0].Trim())) return "Windows keeps this name for itself.";
         if (taken.Contains(name, StringComparer.OrdinalIgnoreCase)) return "There is already one with this name.";
         return null;
+    }
+
+    /// <summary>The name for a dataset of what was dropped (#157): that of the one folder or ZIP file, with a number when it is taken. Empty when there is none that could be used.</summary>
+    public static string Proposed(IReadOnlyList<string> paths, IReadOnlyCollection<string> taken)
+    {
+        ArgumentNullException.ThrowIfNull(paths);
+        ArgumentNullException.ThrowIfNull(taken);
+
+        if (paths.Count != 1) return "";
+
+        // A folder may have a dot in its name: only the endings a dataset knows make it a file.
+        var name = Path.GetFileName(Path.TrimEndingDirectorySeparator(paths[0]));
+        if (DatasetFiles.IsImage(name) || DatasetFiles.IsVideo(name) || DatasetFiles.IsCaption(name)) return "";
+        if (name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)) name = name[..^4];
+
+        // The folder of a version says nothing: its dataset does.
+        else if (name.Length > 1 && name[0] is 'V' or 'v' && name.AsSpan(1).IndexOfAnyExceptInRange('0', '9') < 0 && Path.GetFileName(Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(paths[0]))) is { Length: > 0 } above) name = above;
+
+        name = Cut(name, MaxLength);
+        if (WhyNot(name, []) is not null) return "";
+
+        var free = name;
+        for (var number = 2; taken.Contains(free, StringComparer.OrdinalIgnoreCase); number++)
+        {
+            var end = string.Create(CultureInfo.InvariantCulture, $" {number}");
+            free = Cut(name, MaxLength - end.Length) + end;
+        }
+
+        return free;
+    }
+
+    // Never through the middle of a character, and never so that it ends with what Windows does not allow there.
+    private static string Cut(string name, int most)
+    {
+        if (name.Length <= most) return name;
+
+        var starts = StringInfo.ParseCombiningCharacters(name);
+        return name[..starts.Last(s => s <= most)].TrimEnd(' ', '.');
     }
 }

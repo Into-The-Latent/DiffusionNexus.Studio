@@ -152,6 +152,7 @@ public static class HostServiceCollectionExtensions
 
         // The Image Comparer (#113): what is open in this window, and what is on its stage.
         services.AddScoped<Comparing.ComparerSession>();
+        services.AddScoped<NewSetErrand>();
 
         services.AddSingleton<DiffusionNexus.Studio.Civitai.ICivitaiBaseModelCatalog>(_ =>
             new DiffusionNexus.Studio.Civitai.CivitaiBaseModelCatalog(httpClient: null, cacheDirectory: StudioPaths.CivitaiCacheFolder));

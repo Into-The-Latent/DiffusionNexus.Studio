@@ -3480,6 +3480,39 @@ html, body {
     padding: 6px 18px 24px;
 }
 
+/* The whole page takes dropped files (#157). It scrolls inside the area, so that what the area says is in view. */
+.drop-area.ds-everywhere {
+    height: 100%;
+}
+
+.ds-everywhere > .ds-page {
+    flex: 1;
+    min-width: 0;
+    overflow: auto;
+}
+
+.nd-dropped {
+    overflow-wrap: anywhere;
+}
+
+.nd-own {
+    display: -webkit-box;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    overflow-wrap: anywhere;
+}
+
+.nd-more {
+    margin: 6px 0 0 24px;
+}
+
+.dlg-body p.nd-quiet {
+    margin: 4px 0 8px;
+    color: var(--muted);
+    font-size: 12px;
+}
+
 .bar .ds-flatten {
     -webkit-app-region: no-drag;
     display: flex;

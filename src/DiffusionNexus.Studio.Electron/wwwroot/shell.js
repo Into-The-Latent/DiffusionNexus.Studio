@@ -758,7 +758,11 @@ window.dnShell = (() => {
                 }
             });
             dialogs.set(dialog, before);
-            (fields()[0] || dialog).focus();
+            const first = fields()[0] || dialog;
+            first.focus();
+
+            // A name that is only proposed is written over, not added to.
+            if (first.hasAttribute('data-select')) first.select();
         },
 
         // An open dialog went busy, and the button that had the focus went with it: its first field gets the focus, or the

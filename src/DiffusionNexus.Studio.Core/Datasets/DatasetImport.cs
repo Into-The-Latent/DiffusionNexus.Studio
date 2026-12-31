@@ -27,6 +27,9 @@ public sealed record ImportFile(string? MediaPath, string? CaptionPath, string O
     /// <summary>Pictures of one source and base name belong together and keep one name between them.</summary>
     internal string Pair { get; init; } = "";
 
+    /// <summary>There are words in its caption file. An empty one is none, as everywhere.</summary>
+    public bool HasCaption { get; init; }
+
     internal string BaseName => DatasetFiles.BaseName(MediaPath ?? CaptionPath!);
 }
 
@@ -61,6 +64,9 @@ public sealed class ImportPlan : IDisposable
 
     /// <summary>Files, folders or ZIP files that could not be read.</summary>
     public required int Unreadable { get; init; }
+
+    /// <summary>Folders inside the given ones: nobody looks into them.</summary>
+    public int SubFolders { get; init; }
 
     public void Dispose()
     {
@@ -101,14 +107,15 @@ public sealed class DatasetImport(DatasetEditor editor, string tempRoot, ILogger
     /// Finds the pictures in the given files, folders (without their subfolders) and ZIP files, and compares their names
     /// with the version's. Nothing is added yet.
     /// </summary>
-    public Task<ImportPlan> PlanAsync(DatasetVersion version, IReadOnlyList<string> paths, CancellationToken ct = default)
+    /// <param name="version">Null: one that is still to be made, and has nothing in it.</param>
+    public Task<ImportPlan> PlanAsync(DatasetVersion? version, IReadOnlyList<string> paths, CancellationToken ct = default)
     {
-        ArgumentNullException.ThrowIfNull(version);
         ArgumentNullException.ThrowIfNull(paths);
+        var place = version?.Folder ?? "for a new dataset";
 
         return Task.Run(() =>
         {
-            var step = _log.Step("Looking at files for a dataset", version.Folder);
+            var step = _log.Step("Looking at files for a dataset", place);
             DeleteLeftovers();
             var temp = Path.Combine(tempRoot, Guid.NewGuid().ToString("N"));
             try
@@ -117,13 +124,13 @@ public sealed class DatasetImport(DatasetEditor editor, string tempRoot, ILogger
                 var plan = Plan(version, paths, temp, problems, ct);
                 step.Done(
                     $"{plan.New.Count} new, {plan.Clashes.Count} with a name that is taken, {plan.CaptionsOnly.Count} captions alone, {plan.OrphanCaptions + plan.OtherFiles} left out, {plan.Unreadable} not readable",
-                    LogText.List([version.Folder, .. problems]), plan.Unreadable > 0 ? LogLevel.Warning : LogLevel.Information);
+                    LogText.List([place, .. problems]), plan.Unreadable > 0 ? LogLevel.Warning : LogLevel.Information);
                 return plan;
             }
             catch (Exception ex)
             {
                 if (ex is OperationCanceledException) step.Stopped();
-                else step.Failed(ex, version.Folder);
+                else step.Failed(ex, place);
                 TryDeleteFolder(temp);
                 if (AtomicFile.IsIo(ex)) throw new DatasetFileException($"The files could not be added: {ex.Message}", ex);
                 throw;
@@ -165,14 +172,14 @@ public sealed class DatasetImport(DatasetEditor editor, string tempRoot, ILogger
         }
     }
 
-    private static ImportPlan Plan(DatasetVersion version, IReadOnlyList<string> paths, string temp, List<string> problems, CancellationToken ct)
+    private static ImportPlan Plan(DatasetVersion? version, IReadOnlyList<string> paths, string temp, List<string> problems, CancellationToken ct)
     {
-        var existing = new DirectoryInfo(version.Folder).EnumerateFiles()
+        var existing = (version is null ? [] : new DirectoryInfo(version.Folder).EnumerateFiles())
             .Where(f => DatasetFiles.IsMedia(f.Name))
             .OrderBy(f => f.Name, StringComparer.OrdinalIgnoreCase)
             .ToLookup(f => DatasetFiles.BaseName(f.Name), StringComparer.OrdinalIgnoreCase);
 
-        var (sources, other, unreadable) = Collect(paths, temp, problems, ct);
+        var (sources, other, unreadable, folders) = Collect(paths, temp, problems, ct);
         var media = sources.Where(s => DatasetFiles.IsMedia(s.Path)).ToList();
         var captions = sources.Where(s => DatasetFiles.IsCaption(s.Path)).ToList();
 
@@ -198,7 +205,8 @@ public sealed class DatasetImport(DatasetEditor editor, string tempRoot, ILogger
         {
             var file = new ImportFile(source.Path, captionOf.GetValueOrDefault(source.Path)?.Path, source.Origin)
             {
-                Pair = source.Folder + "|" + source.BaseName.ToUpperInvariant()
+                Pair = source.Folder + "|" + source.BaseName.ToUpperInvariant(),
+                HasCaption = captionOf.TryGetValue(source.Path, out var words) && DatasetCaptions.HasText(new FileInfo(words.Path))
             };
             var taken = existing[source.BaseName].ToList();
             if (taken.Count == 0)
@@ -230,16 +238,16 @@ public sealed class DatasetImport(DatasetEditor editor, string tempRoot, ILogger
         return new ImportPlan
         {
             TempFolder = temp, New = added, Clashes = clashes, CaptionsOnly = captionsOnly,
-            OrphanCaptions = orphans, OtherFiles = other, Unreadable = unreadable
+            OrphanCaptions = orphans, OtherFiles = other, Unreadable = unreadable, SubFolders = folders
         };
     }
 
     // Every file that could be added, with the folders and ZIP files opened. Problems: what could not be read, and why, for the log.
-    private static (List<Source> Sources, int Other, int Unreadable) Collect(
+    private static (List<Source> Sources, int Other, int Unreadable, int SubFolders) Collect(
         IReadOnlyList<string> paths, string temp, List<string> problems, CancellationToken ct)
     {
         var sources = new List<Source>();
-        int other = 0, unreadable = 0, archives = 0;
+        int other = 0, unreadable = 0, archives = 0, folders = 0;
         foreach (var path in paths.Select(Path.GetFullPath).Distinct(StringComparer.OrdinalIgnoreCase))
         {
             ct.ThrowIfCancellationRequested();
@@ -248,6 +256,7 @@ public sealed class DatasetImport(DatasetEditor editor, string tempRoot, ILogger
                 try
                 {
                     foreach (var file in Directory.EnumerateFiles(path).Order(StringComparer.OrdinalIgnoreCase)) Take(file);
+                    folders += Directory.EnumerateDirectories(path).Count(f => !Path.GetFileName(f).StartsWith('.'));
                 }
                 catch (Exception ex) when (AtomicFile.IsIo(ex))
                 {
@@ -266,7 +275,7 @@ public sealed class DatasetImport(DatasetEditor editor, string tempRoot, ILogger
             }
         }
 
-        return ([.. sources.DistinctBy(s => s.Path, StringComparer.OrdinalIgnoreCase)], other, unreadable);
+        return ([.. sources.DistinctBy(s => s.Path, StringComparer.OrdinalIgnoreCase)], other, unreadable, folders);
 
         void Take(string file)
         {

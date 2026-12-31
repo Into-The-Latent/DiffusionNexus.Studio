@@ -28,7 +28,7 @@ training was started.
    does not exist yet.
 4. **The user says the same thing three times:** the model in the check, the template in the training, the model again in the captions' style. The check keeps its own answer "for which model", and a template with another one is not
    noticed. The training dialog knows both and could say so.
-5. **Four steps by hand between the pictures and the training.** Each works on its own; nobody leads through them. The owner asked for "throw in, get out".
+5. **Four steps by hand between the pictures and the training.** Each works on its own; nobody leads through them. The owner asked for "throw in, get out". **Pictures dropped on the Datasets page lead as far as the check (issue 157).**
 6. **After the start Studio forgets the card.** It stops its engine before a training, but a run of captions that is started later would start it again. Only the dialog about a full card may catch that. **Done for captions (issue 151): it is said before they are written.**
 7. **Each start copies the pictures** into AI-Toolkit's folder, and nobody takes the copies away. That is right for repeating a run, and it adds up: ten starts of a set of 200 MB are 2 GB.
 8. **The work is a stack of six open pull requests.** Each builds on the one before, so a fault in the first has to be carried through all of them.
@@ -43,7 +43,7 @@ training was started.
 | 4 | **Steps that fit the set** (built: issue 155) | A copied "3,000 steps" is right for the template's 40 pictures and wrong for 12. The dialog can say "75 steps for each picture, the template had 75" | Both numbers are known when the template's folder is still there |
 | 5 | **Crop and scale** | The check finds small and very long pictures, and there is nothing to act on it | The measured sizes |
 | 6 | **Which settings gave which LoRA** (built: issue 159) | Two runs of one version side by side: steps, model, test pictures. That is how one learns what works | The version's list of trainings, and each job's settings |
-| 7 | **One drop for everything** | The sentence this began with | All its steps |
+| 7 | **One drop for everything** (built: issue 157) | The sentence this began with | All its steps |
 | 8 | **Civitai** | For whoever has no strong card | Nothing. Its open questions need the owner's account |
 
 | 9 | **LoRAs copied into a folder by hand** | They never show: Studio does not look into the LoRA folders, it only knows what was imported or downloaded. It is about every LoRA, not only trained ones | The hash of a file and Civitai's answer to it |

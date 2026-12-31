@@ -52,6 +52,9 @@ else if (_slow)
     /// <summary>What was dropped; null: the dialog asks.</summary>
     [Parameter] public IReadOnlyList<string>? Paths { get; set; }
 
+    /// <summary>What was found when somebody has looked already (#157): it is added at once, and that is to be seen from the first moment. It is disposed here.</summary>
+    [Parameter] public ImportPlan? Plan { get; set; }
+
     /// <summary>It is done: what to tell the user, and what went wrong (null: nothing).</summary>
     [Parameter, EditorRequired] public EventCallback<(string Message, string? Problem)> OnDone { get; set; }
 
@@ -85,7 +88,12 @@ else if (_slow)
 
     protected override async Task OnInitializedAsync()
     {
-        if (Paths is { } dropped) await LookAsync(dropped);
+        if (Plan is { } known)
+        {
+            (_plan, _slow) = (known, true);
+            await RunAsync();
+        }
+        else if (Paths is { } dropped) await LookAsync(dropped);
         else _choosing = true;
     }
 

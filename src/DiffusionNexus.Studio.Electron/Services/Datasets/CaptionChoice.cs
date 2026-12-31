@@ -1,11 +1,33 @@
 using DiffusionNexus.Studio.Core.Datasets;
+using DiffusionNexus.Studio.Core.Settings;
+using DiffusionNexus.Studio.Engine;
 using DiffusionNexus.Studio.Engine.Captions;
 
 namespace DiffusionNexus.Studio.Electron.Services.Datasets;
 
 /// <summary>What the user wants written (#117): which pictures get a caption, and how it is to be.</summary>
-public sealed record CaptionChoice(IReadOnlyList<DatasetPictureItem> Items, CaptionWish Wish)
+/// <param name="ThenCheck">And check the set when they are written (#157).</param>
+public sealed record CaptionChoice(IReadOnlyList<DatasetPictureItem> Items, CaptionWish Wish, bool ThenCheck = false)
 {
+    /// <summary>The engine can begin a run right now.</summary>
+    public static bool CanWrite(EngineState engine, ICaptionWriter writer) =>
+        engine is { Stage: EngineStage.Ready, Installed.ModelIsThere: true, IsRemoving: false, IsChangingModel: false } && !writer.IsRunning;
+
+    /// <summary>How the caption dialog was left. The trigger word is not kept.</summary>
+    public static CaptionWish WishOf(CaptionDialogSetting setting, string trigger) => new(setting.Instruction, trigger, setting.MostWords, setting.LeaveOut);
+
+    public static async Task<CaptionDialogSetting> SettingAsync(IStudioSettingsStore settings)
+    {
+        try
+        {
+            return (await settings.LoadAsync()).Settings.CaptionDialog;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            return CaptionDialogSetting.Default;
+        }
+    }
+
     /// <summary>
     /// What the engine can write of these: pictures, one for each caption file, and none with a text of the user's that is not on the disk yet.
     /// </summary>
