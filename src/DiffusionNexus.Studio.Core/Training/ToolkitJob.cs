@@ -26,6 +26,15 @@ public sealed record ToolkitJob(string Id, string Name, string Card, ToolkitStat
 {
     /// <summary>It holds the card, or is about to give it back.</summary>
     public bool IsOnCard => Status is ToolkitStatus.Running or ToolkitStatus.Stopping;
+
+    /// <summary>Whether it takes one of these cards ("0" and "0,1"). Only jobs with the very same text wait for each other: each text has its own queue.</summary>
+    public bool SharesCard(string card)
+    {
+        ArgumentNullException.ThrowIfNull(card);
+        return Of(Card).Intersect(Of(card), StringComparer.Ordinal).Any();
+
+        static string[] Of(string cards) => cards.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+    }
 }
 
 /// <summary>Where AI-Toolkit keeps things today. The user may have moved both.</summary>

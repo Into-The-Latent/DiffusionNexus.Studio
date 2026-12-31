@@ -1,4 +1,5 @@
 @implements IDisposable
+@using DiffusionNexus.Studio.Core.Content
 @using DiffusionNexus.Studio.Core.Datasets
 @using DiffusionNexus.Studio.Core.Training
 @using DiffusionNexus.Studio.Electron.Components.Pages.LoraViewer
@@ -7,6 +8,8 @@
 @inject ITrainings Trainings
 @inject IDesktopShell Desktop
 @inject TimeProvider Clock
+@inject IContentModeService Mode
+@inject WindowFocus Focus
 
 @* The trainings Studio has started from this version (#147), as AI-Toolkit tells of them. *@
 @if (_all.Count > 0)
@@ -18,7 +21,8 @@
             var isKnown = _known.TryGetValue(training.Id, out var job);
             <div class="tr-row" @key="training.Id">
                 <span class="tr-title" title="@training.Name">@training.Name</span>
-                <span class="tr-when">@LibraryText.Moment(training.StartedUtc) · like @training.Template</span>
+                @* That job may be of a version SFW mode hides, and nobody knows it any more once it is gone from AI-Toolkit. *@
+                <span class="tr-when">@LibraryText.Moment(training.StartedUtc)@(Mode.Mode == ContentMode.Sfw ? null : $" · like {training.Template}")</span>
                 <span class="tr-state @(job?.Status == ToolkitStatus.Error ? "bad" : null)">@(isKnown ? TrainWords.State(job) : TrainWords.NotKnown)</span>
                 <span class="tr-tools">
                     @if (job?.Status is ToolkitStatus.Queued or ToolkitStatus.Running)
@@ -65,9 +69,16 @@
     private ToolkitJob? _stopping;
     private bool _looking;
     private bool _lookAgain;
+    private bool _lookAtAll;
     private string? _fileProblem;
     private string? _lookProblem;
     private string? _problem;
+
+    protected override void OnInitialized()
+    {
+        Mode.Changed += OnMode;
+        Focus.Returned += OnReturned;
+    }
 
     protected override async Task OnParametersSetAsync()
     {
@@ -87,11 +98,22 @@
 
     public void Dispose()
     {
+        Mode.Changed -= OnMode;
+        Focus.Returned -= OnReturned;
         _timer?.Dispose();
         _cancel.Cancel();
     }
 
-    // Everything that may still change. One that was finished or taken away stays so.
+    private void OnMode() => _ = InvokeAsync(StateHasChanged);
+
+    // AI-Toolkit goes on with a finished one when it is given more steps.
+    private void OnReturned() => _ = InvokeAsync(() =>
+    {
+        _lookAtAll = true;
+        return LookAsync();
+    });
+
+    // Everything that may still change. One that was finished or taken away stays so while nobody is at AI-Toolkit.
     private async Task LookAsync()
     {
         _lookAgain = true;
@@ -104,7 +126,9 @@
             {
                 _lookAgain = false;
                 var folder = Folder;
-                List<StartedTraining> open = [.. _all.Where(t => !_known.TryGetValue(t.Id, out var job) || job is { Status: not ToolkitStatus.Completed })];
+                var all = _lookAtAll;
+                _lookAtAll = false;
+                List<StartedTraining> open = [.. _all.Where(t => all || !_known.TryGetValue(t.Id, out var job) || job is { Status: not ToolkitStatus.Completed })];
                 if (open.Count == 0) return;
 
                 var look = await Trainings.LookAsync(open, _cancel.Token);
@@ -151,7 +175,7 @@
     {
         if (!await Task.Run(() => Directory.Exists(training.Folder)))
         {
-            _problem = "AI-Toolkit has saved nothing of it yet.";
+            _problem = "There is no folder of it: AI-Toolkit has saved nothing yet, or it was deleted.";
             return;
         }
 

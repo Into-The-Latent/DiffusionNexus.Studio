@@ -12,6 +12,9 @@ public sealed record TrainingOffer(IReadOnlyList<ToolkitJob> Jobs, ToolkitFolder
     /// <summary>What holds this card: the new one waits for it.</summary>
     public ToolkitJob? On(string card) => Jobs.FirstOrDefault(j => j.Card == card && j.IsOnCard);
 
+    /// <summary>What holds this card from another queue: the new one does not wait for it.</summary>
+    public ToolkitJob? Beside(string card) => Jobs.FirstOrDefault(j => j.Card != card && j.IsOnCard && j.SharesCard(card));
+
     /// <summary>What waits for this card though its queue is off. It begins before the new one, because turning the queue on is the only way to start that.</summary>
     public int StartsToo(string card) => CardsOn.Contains(card) ? 0 : Jobs.Count(j => j.Card == card && j.Status == ToolkitStatus.Queued);
 }

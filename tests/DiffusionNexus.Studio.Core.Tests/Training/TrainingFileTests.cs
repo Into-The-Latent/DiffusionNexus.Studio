@@ -34,6 +34,15 @@ public sealed class TrainingFileTests : IDisposable
         _folder.Names(@"set\V1").Should().Equal(TrainingFile.FileName);
     }
 
+    // Half a character in a name (review round 1).
+    [Fact]
+    public void ATextThatIsNone_IsADamagedFile()
+    {
+        File.WriteAllText(FilePath, """{ "version": 1, "trainings": [ { "id": "1", "name": "a \ud83d", "started": "2026-01-02T03:04:05Z", "template": "t", "folder": "f" } ] }""");
+
+        TrainingFile.Read(_version).Problem.Should().Contain("damaged");
+    }
+
     [Fact]
     public void Removing_TakesThatOneAlone()
     {

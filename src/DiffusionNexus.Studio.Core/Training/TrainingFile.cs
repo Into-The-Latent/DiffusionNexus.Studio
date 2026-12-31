@@ -122,9 +122,9 @@ public static class TrainingFile
 
             return (FileState.Valid, [.. (root["trainings"] as JsonArray ?? []).Select(TrainingOf).OfType<StartedTraining>()], null);
         }
-        catch (Exception ex) when (ex is JsonException or ArgumentException)
+        catch (Exception ex) when (ex is JsonException or ArgumentException or InvalidOperationException)
         {
-            // ArgumentException: a name twice, or half a character.
+            // A name twice, or half a character.
             return (FileState.Damaged, [], DamagedText);
         }
         catch (Exception ex) when (AtomicFile.IsIo(ex))

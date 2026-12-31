@@ -115,14 +115,20 @@ settings with a token (which must be in no line of the log). On screen on the Be
 
 Built with the recommended answers to the questions below, as far as they can be taken back: the template is the way, and **Studio does not start AI-Toolkit itself** (question 2 is open).
 
-- "Train with AI-Toolkit…" on the Train step is the main button; "Export for training…" is under it. The dialog asks AI-Toolkit when it opens. As long as there is no template to choose from it asks again whenever Studio's window gets
-  the focus; with one the boxes are left alone.
+- "Train with AI-Toolkit…" on the Train step is the main button; "Export for training…" is under it. The dialog asks AI-Toolkit when it opens, and again whenever Studio's window gets the focus. What stands in the boxes stays.
+- **What is not copied** (review round 1): the process' own name, the upload to Hugging Face, `dataset_path`, a trigger word and other caption settings of the old pictures, `start_step`, a caption for pictures without
+  one that holds the old word when there is no new one, and every folder of pictures but the first. **What is copied and said:** another LoRA the job goes on from, a caption for pictures without one, that it is a job for videos.
+  A job that trains a whole model, or a slider, is no template.
+- Each test prompt keeps its own settings (size, seed), wherever it stands now. A job without settings for test pictures makes none.
+- Only jobs with the very same cards wait for each other in AI-Toolkit: the dialog says when one of another queue is on the same card.
 - Everything is prepared before the job exists: the pictures are copied into a new folder first, then the job is made, then it goes into the queue, and the card's queue is turned on last. A start that is cancelled or fails before the job
   exists takes its folder away again. One that fails after it leaves the job in AI-Toolkit and in the version's list, and the page says so.
 - A job that has only been made waits for ever without its queue. When other jobs wait in a queue that is off, they start too: the dialog says how many.
 - "Stop…" sets AI-Toolkit's stop mark for a running job. A waiting one is taken out of the queue instead.
 - **The list of trainings** is the version's own file (`.studio-trainings.json`). The step asks every 5 seconds while something in it is not finished, and nobody when it is not open.
-- **SFW mode:** AI-Toolkit knows no NSFW. The template list leaves out the jobs Studio started from an NSFW version, and those with the name, or a picture folder with the name, of one. **Any other job is shown by its name.**
+- **SFW mode:** AI-Toolkit knows no NSFW. The template list leaves out the jobs Studio started from an NSFW version, and those that learn from its folder, and those with the name, or a picture folder with the name, of one. **Any other job is shown by its name.**
+- **Not built of the design:** captions do not wait while a training runs. The caption dialog only says when the card is nearly full.
+- A training whose program was killed still counts as running in AI-Toolkit, so Studio shows it so. "Mark as stopped" there ends that.
 - The number of the old app's training runs is shown only when there are any.
 - On screen it was looked at in a browser with a made-up AI-Toolkit, at 1,400 and 1,000 px. **No real AI-Toolkit was asked and nothing was trained:** that needs the owner's word.
 

@@ -31,6 +31,15 @@ internal static class TrainWords
         return string.Join(" · ", new[] { job.Name, facts.Model, $"{LibraryText.Number(facts.Steps)} steps", day }.Where(p => !string.IsNullOrEmpty(p)));
     }
 
+    /// <summary>What the copy does otherwise than its template, and what it takes along though nobody would think of it.</summary>
+    public static IEnumerable<string> OfTemplate(TemplateFacts facts, bool hasVideo)
+    {
+        if (facts.IsForVideos) yield return $"This is a job for videos: AI-Toolkit then leaves pictures out{(hasVideo ? "" : ", and a training without a video fails")}.";
+        if (facts.Folders > 1) yield return $"The job learns from {facts.Folders} folders of pictures. This one learns from the pictures here alone.";
+        if (facts.StartsFromALora) yield return "The job does not begin anew, it goes on from another LoRA. So does this one.";
+        if (facts.Uploads) yield return "The job puts its LoRA on Hugging Face at the end. This one does not.";
+    }
+
     private static string Steps(ToolkitJob job) =>
         LibraryText.Number(job.Step) + (TrainingTemplate.WhyNot(job.Config) is null ? $" of {LibraryText.Number(TrainingTemplate.FactsOf(job.Config!).Steps)}" : "");
 }
