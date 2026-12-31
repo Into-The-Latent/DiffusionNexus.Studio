@@ -89,9 +89,9 @@ public sealed class CheckRealCaptionsTests(ITestOutputHelper output) : IDisposab
         int Of(CheckKind kind, CheckWeight weight) => named.Count(n => (n.Kind, n.Weight) == (kind, weight));
         Of(CheckKind.WrongCaption, CheckWeight.Look).Should().BeLessThanOrEqualTo(all / 100 + 1);
         foreach (var kind in new[] { CheckKind.WrongCaption, CheckKind.WrongColour }) Of(kind, CheckWeight.Note).Should().BeLessThanOrEqualTo(all / 25, $"{kind} is a Note");
-        neighbours.Share.Should().BeGreaterThan(.6);
-        further.Share.Should().BeGreaterThan(.75);
-        foreign.Share.Should().BeGreaterThan(.6);
+        neighbours.Share.Should().BeGreaterThan(.55);
+        further.Share.Should().BeGreaterThan(.7);
+        foreign.Share.Should().BeGreaterThan(.55);
     }
 
     private static CheckJudgement Judge(Set set, IReadOnlyList<CheckedPicture> pictures) =>

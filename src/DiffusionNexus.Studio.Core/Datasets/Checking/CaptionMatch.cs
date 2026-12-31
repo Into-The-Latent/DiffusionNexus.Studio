@@ -1,12 +1,13 @@
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace DiffusionNexus.Studio.Core.Datasets.Checking;
 
 public enum CaptionFit
 {
-    /// <summary>It has too few words that the tagger knows and that tell these pictures apart.</summary>
+    /// <summary>It has too few words that the tagger knows and that tell these pictures apart, or is not in English.</summary>
     CannotSay,
     Fits,
     Doubtful,
@@ -24,7 +25,7 @@ public sealed record CaptionJudgement(string Picture, CaptionFit Fit, IReadOnlyL
 /// Whether each caption is about its own picture (#141): it is held against all pictures of the version, and its own has to be among the ones it fits best. The
 /// formula, its limits and what they were measured on are in the design ("A caption against its picture").
 /// </summary>
-public static class CaptionMatch
+public static partial class CaptionMatch
 {
     /// <summary>With fewer pictures the comparison names too many good captions.</summary>
     public const int LeastPictures = 10;
@@ -32,6 +33,15 @@ public static class CaptionMatch
 
     /// <summary>The share of the other pictures its own one has to be better than.</summary>
     public const double LeastShare = 0.75;
+
+    /// <summary>
+    /// By so much for each word (in the measure of <see cref="Compared"/>, over the root of their number) another picture has to fit better to count against it: the tagger is never equally sure of two
+    /// pictures of one scene, and in a set of two scenes half of the right captions were behind the others of their own. Not for a caption that speaks against its picture: that one may be equally far from all.
+    /// </summary>
+    private const double Clearly = 0.5;
+
+    /// <summary>With fewer others, because the rest is the same picture, one alone would decide.</summary>
+    private const int LeastOthers = 5;
 
     /// <summary>A caption that says so many things the tagger knows, and on average so little of them is in the picture, is not about it.</summary>
     private const int LeastUnseen = 4;
@@ -135,8 +145,12 @@ public static class CaptionMatch
 
         private CaptionJudgement Of(int own, string caption)
         {
-            var said = WordsOf(caption);
-            int[] known = [.. said.SelectMany(s => _parts.StartingWith[s]).Where(w => _parts.Of[w].All(said.Contains)).Order()];
+            var all = WordsOf(caption);
+            if (IsForeign(all)) return new CaptionJudgement(_names[own], CaptionFit.CannotSay, [], []);
+
+            // "No hat" says nothing of a hat, but "no humans" is a word of the tagger's own.
+            var said = WordsOf(Denied().Replace(caption, " "));
+            int[] known = [.. all.SelectMany(s => _parts.StartingWith[s]).Where(w => _parts.Of[w].All(_parts.Of[w].Any(Denying.Contains) ? all.Contains : said.Contains)).Order()];
             int[] named = [.. known.Where(w => _against[w] is not null)];
 
             // "Blue eyes and white hair" has the words of "blue hair" and does not say it.
@@ -148,7 +162,7 @@ public static class CaptionMatch
                 // One of quite another dataset has nothing to be compared by: none of these pictures has any of it. The tagger's words begin with the most common ones.
                 var things = Things(together);
                 return things.Count >= LeastUnseen && things.Average(t => t.Max(w => (double)seen[w])) < Unseen
-                    ? new CaptionJudgement(_names[own], CaptionFit.Wrong, Named(together), Seen())
+                    ? new CaptionJudgement(_names[own], CaptionFit.Wrong, NotThere(together.OrderByDescending(w => _parts.Of[w].Length)), Seen())
                     : new CaptionJudgement(_names[own], CaptionFit.CannotSay, [], []);
             }
 
@@ -156,26 +170,36 @@ public static class CaptionMatch
             var fits = new float[_names.Length];
             foreach (var w in named) Add(_against[w]!, fits);
 
-            var (others, worse) = (0, 0);
+            var (others, worse, clearly) = (0, 0, fits[own] + (fits[own] < 0 ? 0 : Clearly * Math.Sqrt(named.Length)));
             var same = _same[own].ToHashSet();
             for (var i = 0; i < fits.Length; i++)
             {
                 if (i == own || same.Contains(i)) continue;
 
                 others++;
-                if (fits[i] < fits[own]) worse++;
+                if (fits[i] < clearly) worse++;
             }
 
-            if (others == 0 || worse >= LeastShare * others) return new CaptionJudgement(_names[own], CaptionFit.Fits, [], []);
+            if (others < LeastOthers) return new CaptionJudgement(_names[own], CaptionFit.CannotSay, [], []);
+            if (worse >= LeastShare * others) return new CaptionJudgement(_names[own], CaptionFit.Fits, [], []);
 
             return new CaptionJudgement(
                 _names[own], fits[own] < 0 ? CaptionFit.Wrong : CaptionFit.Doubtful,
-                Named(together.Where(w => _against[w] is not null && (double)seen[w] < NotSeen).OrderBy(w => seen[w])),
+                NotThere(together.Where(w => _against[w] is not null).OrderBy(w => seen[w])),
                 Seen());
 
             List<string> Seen() =>
-                Named(Enumerable.Range(0, seen.Length).Where(w => _against[w] is not null && (double)seen[w] >= IsSeen && Array.BinarySearch(named, w) < 0).OrderByDescending(w => _against[w]![own]));
+                [.. InWords(Named(Enumerable.Range(0, seen.Length).Where(w => _against[w] is not null && (double)seen[w] >= IsSeen && Array.BinarySearch(named, w) < 0).OrderByDescending(w => _against[w]![own])))];
+
+            // Nor "2girls" when it sees one. The number is the tagger's, not the caption's.
+            List<string> NotThere(IEnumerable<int> which)
+            {
+                List<int> there = [.. Enumerable.Range(0, seen.Length).Where(w => (double)seen[w] >= NotSeen && _parts.Of[w].Length > 0)];
+                return [.. InWords(Named(which.Where(w => !there.Exists(t => _parts.Of[w].All(_parts.Of[t].Contains))))).Select(w => char.IsAsciiDigit(w[0]) ? Singular(w.TrimStart(Numbers)) : w)];
+            }
         }
+
+        private IEnumerable<string> InWords(List<int> which) => which.Select(w => _scores.Words[w].Replace('_', ' '));
 
         // "shirt" and "white shirt" are one thing to say, and so are "1girl" to "6+girls".
         private bool IsOneThing(int a, int b) => _parts.Of[a].All(_parts.Of[b].Contains) || _parts.Of[b].All(_parts.Of[a].Contains);
@@ -193,7 +217,7 @@ public static class CaptionMatch
             return things;
         }
 
-        private List<string> Named(IEnumerable<int> which)
+        private List<int> Named(IEnumerable<int> which)
         {
             List<int> chosen = [];
             foreach (var w in which)
@@ -202,8 +226,31 @@ public static class CaptionMatch
                 if (!chosen.Exists(c => IsOneThing(c, w))) chosen.Add(w);
             }
 
-            return [.. chosen.Select(w => _scores.Words[w].Replace('_', ' '))];
+            return chosen;
         }
+    }
+
+    private static readonly char[] Numbers = [.. "0123456789+ "];
+
+    private static readonly HashSet<string> Denying = new(StringComparer.Ordinal) { "no", "not", "without" };
+
+    // The two words after it: "without a red hat". More would take along what stands behind it.
+    [GeneratedRegex(@"\b(no|not|without)\b(\s+(a|an|any|the|her|his|their|its)\b)*(\s+[a-z-]+){1,2}", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex Denied();
+
+    // The tagger's words are English, and "hat", "arm" and "hand" are German as well. Only words that are none in English and in no name. In the singular, as WordsOf has them.
+    private static readonly HashSet<string> Foreign = [.. new[]
+    {
+        "der", "das", "ein", "eine", "einem", "einen", "einer", "mit", "und", "auf", "ist", "sind", "im", "vor", "les", "des", "une", "avec", "dans", "sur", "est", "un", "una", "uno", "con", "los", "las", "por", "para",
+        "sobre", "della", "che", "sono", "nel", "com", "uma", "em", "seu", "sua", "het", "een", "niet"
+    }.Select(Singular)];
+
+    private static readonly HashSet<string> English = [.. new[] { "a", "the", "and", "of", "with", "is", "her", "his", "their", "she", "he", "at", "to", "are", "holding", "wearing", "on", "while", "from", "by" }.Select(Singular)];
+
+    private static bool IsForeign(HashSet<string> words)
+    {
+        var foreign = words.Count(Foreign.Contains);
+        return foreign >= 2 && foreign > words.Count(English.Contains);
     }
 
     // Thousands of pictures for each word of each caption: as many at once as the processor can.
