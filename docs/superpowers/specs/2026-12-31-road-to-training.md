@@ -1,10 +1,55 @@
 # From pictures to a trained LoRA: what is weak and what is missing
 
 Written 2026-12-31, after parts 1 and 2 of the dataset check (#139, #141). The goal, in the owner's words: throw pictures in, get captions out, hand
-it over to AI-Toolkit or to Civitai. This is a list to choose from, not a design: nothing in it is approved or started.
+it over to AI-Toolkit or to Civitai. This is a list to choose from, not a design: nothing in it is approved.
 
 Checked by reading Studio's code, the code of AI-Toolkit (`e811eda`, 2026-12-01) and Civitai's developer pages. Nothing was sent to Civitai, and no
 training was started.
+
+## Where it stands on the evening of the same day
+
+| Of the list below | State |
+|---|---|
+| Faults 1 and 2 of the export | Built (#142) |
+| Fault 4, the folder AI-Toolkit really uses, and fault 5, the trigger word | Built for "Train with AI-Toolkit…" (#147). The plain export still guesses the folder and does not hand the word over |
+| Train from Studio, its state and "Stop…", the engine stopped first | Built (#147), **never tried on a real AI-Toolkit** |
+| Another vision model | Built (#144), tried on a made-up engine only |
+| Second opinion | Only its trial is prepared |
+| Everything else | Open |
+
+## What is weak in the approach itself
+
+1. **Nothing of it has met the real thing.** The training was started on a made-up AI-Toolkit, the other vision model on a made-up engine. What was read in their code is right as far as reading goes. One real, short training
+   and one real change of the model tell more than another review, and both need the owner's word.
+2. **The check is measured on faults that were made,** by swapping captions and changing colours in 20 real sets. Whether a set with a better number gives a better LoRA was never measured. The number is a list of
+   things to look at, and must not be sold as more.
+3. **It is good at tags and poor at sentences.** The tagger knows about 10,000 words. "She holds the cup in her left hand" says nothing to it. For such captions the second opinion is the only real check, and it is the part that
+   does not exist yet.
+4. **The user says the same thing three times:** the model in the check, the template in the training, the model again in the captions' style. The check keeps its own answer "for which model", and a template with another one is not
+   noticed. The training dialog knows both and could say so.
+5. **Four steps by hand between the pictures and the training.** Each works on its own; nobody leads through them. The owner asked for "throw in, get out".
+6. **After the start Studio forgets the card.** It stops its engine before a training, but a run of captions that is started later would start it again. Only the dialog about a full card may catch that.
+7. **Each start copies the pictures** into AI-Toolkit's folder, and nobody takes the copies away. That is right for repeating a run, and it adds up: ten starts of a set of 200 MB are 2 GB.
+8. **The work is a stack of five open pull requests.** Each builds on the one before, so a fault in the first has to be carried through all of them.
+
+## The features that are missing, by what they give
+
+| | Feature | Why it is worth it | What is there already |
+|---|---|---|---|
+| 1 | **Bring the LoRA home** | Without it the way ends in AI-Toolkit's folder. Pick a checkpoint, and it is in the LoRA Viewer with its trigger word, a picture and the dataset it came from | AI-Toolkit lists its files and test pictures; Studio's library can take a file |
+| 2 | **Test pictures while it trains** | They are how one sees that a training is good, or that it went too far. As a grid: steps across, prompts down | AI-Toolkit lists them; the viewer and the comparer are there |
+| 3 | **A sign outside the page** | A run takes hours. One line in the footer, and a notice when it is done or failed | The footer has cells for downloads and the engine |
+| 4 | **Steps that fit the set** | A copied "3,000 steps" is right for the template's 40 pictures and wrong for 12. The dialog can say "75 steps for each picture, the template had 75" | Both numbers are known when the template's folder is still there |
+| 5 | **Crop and scale** | The check finds small and very long pictures, and there is nothing to act on it | The measured sizes |
+| 6 | **Which settings gave which LoRA** | Two runs of one version side by side: steps, model, test pictures. That is how one learns what works | The version's list of trainings, and each job's settings |
+| 7 | **One drop for everything** | The sentence this began with | All its steps |
+| 8 | **Civitai** | For whoever has no strong card | Nothing. Its open questions need the owner's account |
+
+**What I would build next: 1, then 3 and 2.** With 1 the way is complete for the first time.
+
+---
+
+*What follows is the list of the morning, unchanged.*
 
 ## Faults in the hand-over as it is today
 
