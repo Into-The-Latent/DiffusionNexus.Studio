@@ -15,6 +15,7 @@
 @inject IDesktopShell Desktop
 @inject ConsolePanelState Console
 @inject TimeProvider Clock
+@inject ILogger<EnginePage> Logger
 
 @* Studio's own ComfyUI (#117): what it does right now, what it is used for, and what of it is on this PC. *@
 <PageTitle>DiffusionNexus Studio</PageTitle>
@@ -85,10 +86,29 @@
                 else
                 {
                     <span class="chip bad">Its model is missing</span>
-                    <button type="button" class="eng-btn go" disabled="@state.IsRemoving" @onclick="Engine.FetchModel">Fetch it</button>
+                    @if (!engine.IsOwnModel)
+                    {
+                        <button type="button" class="eng-btn go" disabled="@(state.IsRemoving || state.IsChangingModel)" @onclick="Engine.FetchModel">Fetch it</button>
+                    }
                 }
-                <span class="eng-model">@engine.ModelName<small>@(engine.ModelIsThere ? ModelFolder(engine) : $"It is not there any more: {ModelFolder(engine)}")</small></span>
+                <span class="eng-model">
+                    @engine.ModelName
+                    <small>@EngineWords.Kind(engine)</small>
+                    <small>@(engine.ModelIsThere ? ModelFolder(engine) : $"It is not there any more: {ModelFolder(engine)}")</small>
+                </span>
+                <button type="button" class="eng-btn" disabled="@IsBusy(state)" @onclick="() => _asks = Question.Change">Change…</button>
             </div>
+            @if (state.ModelChange is { } change)
+            {
+                <div class="li-part eng-change">@Change(change)</div>
+            }
+            @if (_unused is { } unused && !state.IsChangingModel)
+            {
+                <div class="li-part eng-unused">
+                    <span>The engine does not use @unused.Name any more. It takes @SizeText.Of(unused.Bytes).</span>
+                    <button type="button" class="eng-btn" disabled="@IsBusy(state)" @onclick="() => _asks = Question.DeleteModel">Delete…</button>
+                </div>
+            }
         </section>
         <section class="li-section" aria-labelledby="eng-here">
             <h2 class="li-heading" id="eng-here">On this PC</h2>
@@ -106,11 +126,11 @@
             </div>
             <div class="li-actions">
                 <button type="button" disabled="@state.IsRemoving" @onclick="() => Desktop.OpenFolderAsync(engine.Folder)">Open folder</button>
-                <button type="button" disabled="@(state.IsRemoving || Writer.IsRunning)" @onclick="() => _asks = Question.Remove">Uninstall…</button>
+                <button type="button" disabled="@IsBusy(state)" @onclick="() => _asks = Question.Remove">Uninstall…</button>
             </div>
             @if (Writer.IsRunning)
             {
-                <p class="li-quiet">It can be uninstalled once the captions are written.</p>
+                <p class="li-quiet">It can be changed or uninstalled once the captions are written.</p>
             }
         </section>
     }
@@ -124,13 +144,23 @@ else if (_asks == Question.Remove)
 {
     <RemoveEngineDialog IsUninstall="@(state.Stage == EngineStage.Ready)" OnConfirm="RemoveAsync" OnClose="Close" />
 }
+else if (_asks == Question.Change)
+{
+    <ChangeModelDialog OnClose="Close" />
+}
+else if (_asks == Question.DeleteModel && _unused is { } old)
+{
+    <DeleteModelDialog Model="old" OnClose="ModelDeletedAsync" />
+}
 
 @code {
     private enum Question
     {
         None,
         SetUp,
-        Remove
+        Remove,
+        Change,
+        DeleteModel
     }
 
     private RedrawLimit? _redraw;
@@ -138,6 +168,44 @@ else if (_asks == Question.Remove)
     private bool _isLooking;
     private bool _isStarting;
     private bool _isDisposed;
+
+    // What the engine has left behind, and the model it had when that was looked for.
+    private UnusedModel? _unused;
+    private EngineInstalled? _lookedWith;
+
+    private bool IsBusy(EngineState state) => state.IsRemoving || state.IsChangingModel || Writer.IsRunning;
+
+    // Another model is fetched and tried, or how that has ended.
+    private RenderFragment Change(ModelChange change) => change switch
+    {
+        { IsOver: false } =>
+            @<text>
+                <span role="status">@(change.IsFetching ? $"Fetching {change.Name}".TrimEnd() + "…" : $"Trying {change.Name}: the engine writes a test caption…")</span>
+                <button type="button" class="eng-btn" disabled="@change.IsStopping" @onclick="Engine.StopChangingModel">@(change.IsStopping ? "Stopping…" : "Stop")</button>
+                @if (change is { IsFetching: true, BytesOfAll: > 0 })
+                {
+                    <span class="eng-bar"><i style="@EngineWords.Width(change.BytesDone, change.BytesOfAll)"></i></span>
+                    <small>@SizeText.Of(change.BytesDone) of @SizeText.Of(change.BytesOfAll)</small>
+                }
+                <small>The engine keeps the model it has until the new one has worked.</small>
+            </text>,
+        { Problem: { } problem } =>
+            @<text>
+                <span class="bad" role="alert">@(change.Name.Length > 0 ? $"{change.Name}: {problem}" : problem)</span>
+                @if (problem.Contains("the Console", StringComparison.OrdinalIgnoreCase))
+                {
+                    <button type="button" class="eng-btn" @onclick="ShowErrors">Show in the Console</button>
+                }
+                <button type="button" class="eng-btn" @onclick="Engine.DismissModelChange">OK</button>
+            </text>,
+        _ =>
+            @<text>
+                <span role="status">The engine writes with @change.Name now.</span>
+                <button type="button" class="eng-btn" @onclick="Engine.DismissModelChange">OK</button>
+                <small>Its test caption: “@change.Caption”</small>
+                <small>The test picture is a drawing of a red house, a green tree and a yellow sun. If the caption is about something else, this model cannot see: choose another one.</small>
+            </text>,
+    };
 
     // What there is to press in each state, the likely one first.
     private RenderFragment Buttons(EngineState state) => state.Stage switch
@@ -182,6 +250,8 @@ else if (_asks == Question.Remove)
     {
         if (!RendererInfo.IsInteractive) return;
 
+        _ = LookForUnusedAsync();
+
         _redraw = new RedrawLimit(Clock, Redraw);
         Engine.Changed += _redraw.Ask;
         Writer.Changed += _redraw.Ask;
@@ -223,6 +293,38 @@ else if (_asks == Question.Remove)
 
     private void Close() => _asks = Question.None;
 
+    private Task ModelDeletedAsync()
+    {
+        _asks = Question.None;
+        _lookedWith = null;
+        return LookForUnusedAsync();
+    }
+
+    // Once for each model the engine has: it looks at the disk.
+    private async Task LookForUnusedAsync()
+    {
+        if (Engine.Current is not { Stage: EngineStage.Ready, IsChangingModel: false, IsRemoving: false, Installed: { } installed }) return;
+        if (_lookedWith is { } before && (before.Folder, before.Model) == (installed.Folder, installed.Model)) return;
+
+        _lookedWith = installed;
+        UnusedModel? found = null;
+        try
+        {
+            found = await Task.Run(() => Engine.LookForUnusedModelAsync());
+        }
+        catch (Exception ex)
+        {
+            Logger.Warning("The engine's old model could not be looked for.", null, ex);
+        }
+
+        // The engine has another one by now: that look is under way.
+        if (!ReferenceEquals(_lookedWith, installed) || _isDisposed) return;
+
+        _unused = found;
+        if (found is null && _asks == Question.DeleteModel) _asks = Question.None;
+        StateHasChanged();
+    }
+
     private async Task RemoveAsync()
     {
         // The state says how it goes: also to who opens this page meanwhile.
@@ -243,11 +345,13 @@ else if (_asks == Question.Remove)
                 var fits = _asks switch
                 {
                     Question.SetUp => stage is EngineStage.None or EngineStage.FolderGone,
-                    Question.Remove => stage is EngineStage.Ready or EngineStage.Stopped && !Writer.IsRunning,
+                    Question.Remove => stage is EngineStage.Ready or EngineStage.Stopped && !Writer.IsRunning && !Engine.Current.IsChangingModel,
+                    Question.Change or Question.DeleteModel => stage == EngineStage.Ready && !IsBusy(Engine.Current),
                     _ => true,
                 };
                 if (!fits) _asks = Question.None;
                 StateHasChanged();
+                _ = LookForUnusedAsync();
             });
         }
         catch (ObjectDisposedException) { }

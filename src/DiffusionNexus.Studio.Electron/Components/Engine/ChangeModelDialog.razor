@@ -1,0 +1,176 @@
+@implements IDisposable
+@using DiffusionNexus.Studio.Core
+@using DiffusionNexus.Studio.Core.Logging
+@using DiffusionNexus.Studio.Electron.Services
+@using DiffusionNexus.Studio.Engine
+@using DiffusionNexus.Studio.Engine.Catalog
+@inject IEngine Engine
+@inject IDesktopShell Desktop
+@inject ILogger<ChangeModelDialog> Logger
+
+@* Another vision model for the engine (#144): two files of the user's own, or the one Studio brings along. What is chosen is only tried here; the engine
+   takes it by itself when it has written a caption. *@
+<Dialog Title="Change the vision model" ConfirmLabel="Try it" ConfirmDisabled="@(!CanTry)" Summary="@Total" OnConfirm="TryAsync" OnCancel="OnClose">
+    <p>The engine writes a test caption with the new model first. It keeps the one it has until that has worked.</p>
+
+    <label class="dlg-check"><input type="radio" name="@_group" data-opt="own" checked="@(!_isStudios)" @onchange="() => _isStudios = false" /> A model of your own</label>
+    @if (!_isStudios)
+    {
+        <div class="eng-way">
+            <p class="eng-free">It is a pair of GGUF files: the model, and the part that sees, whose name mostly begins with “mmproj”. They stay where they are.</p>
+            @FileRow("Model", _model, 0)
+            @FileRow("The part that sees", _projector, 1)
+            @if (_isLooking)
+            {
+                <p class="eng-asking" role="status">Studio looks at the files…</p>
+            }
+            else if (_look is { Problem: { } problem })
+            {
+                <p class="dlg-error" role="alert">@problem</p>
+            }
+            else if (_look?.Files is { } files)
+            {
+                <label class="dlg-field" for="@_kindId">Kind</label>
+                <select id="@_kindId" value="@files.Handler" @onchange="e => _look = _look! with { Files = files with { Handler = (string)e.Value! } }">
+                    @foreach (var kind in ModelKind.All)
+                    {
+                        <option value="@kind.Handler">@kind.Name</option>
+                    }
+                </select>
+                @if (_look.IsLargerThanTheCard)
+                {
+                    <p class="eng-also">Together they need more memory than your graphics card has. It may fail, or take minutes for each picture.</p>
+                }
+            }
+        </div>
+    }
+
+    <label class="dlg-check"><input type="radio" name="@_group" data-opt="studio" checked="@_isStudios" @onchange="() => _isStudios = true" /> The model Studio brings along</label>
+    <div class="eng-way">
+        @if (_offer is not { } offer)
+        {
+            <p class="eng-asking" role="status">Studio looks for it…</p>
+        }
+        else
+        {
+            @if (offer.Name.Length > 0)
+            {
+                <p class="eng-free">@offer.Name · @StudiosText(offer)</p>
+            }
+            @if (_isStudios && offer.Problem is { } why)
+            {
+                <p class="dlg-error" role="alert">@why</p>
+            }
+        }
+    </div>
+</Dialog>
+
+@code {
+    /// <summary>It was answered, one way or the other.</summary>
+    [Parameter, EditorRequired] public EventCallback OnClose { get; set; }
+
+    private const string LookProblem = "Studio could not look at these files. The Console says why.";
+
+    private readonly string _group = $"eng-model-{Guid.NewGuid():N}";
+    private readonly string _kindId = $"eng-kind-{Guid.NewGuid():N}";
+    private readonly CancellationTokenSource _closed = new();
+    private bool _isStudios;
+    private ModelOffer? _offer;
+    private string? _model;
+    private string? _projector;
+    private OwnModel? _look;
+    private bool _isLooking;
+    private int _looks;
+
+    private bool CanTry => _isStudios ? _offer is { Problem: null, IsInUse: false } : !_isLooking && _look is { Problem: null, Files: not null };
+
+    private string? Total => CanTry && !_isStudios ? SizeText.Of(_look!.Bytes) : null;
+
+    protected override Task OnInitializedAsync()
+    {
+        // What the engine has: another kind for the same files is a change too.
+        if (Engine.Current.Installed is { IsOwnModel: true, Model: var own }) (_model, _projector) = (own.Model, own.Projector);
+        return Task.WhenAll(AskAsync(), LookAsync(Engine.Current.Installed?.Model.Handler));
+    }
+
+    private async Task AskAsync()
+    {
+        try
+        {
+            // It asks the driver, the disks and Hugging Face: never on the window's thread.
+            _offer = await Task.Run(() => Engine.ModelOfferAsync(_closed.Token), _closed.Token);
+        }
+        catch (OperationCanceledException) when (_closed.IsCancellationRequested)
+        {
+            // Closed before the answer came.
+        }
+    }
+
+    /// <param name="handler">The kind the user has chosen for these files before; null: the file says it.</param>
+    private async Task LookAsync(string? handler = null)
+    {
+        var mine = ++_looks;
+        _look = null;
+        _isLooking = false;
+        if (_model is not { } model || _projector is not { } projector) return;
+
+        _isLooking = true;
+        OwnModel look;
+        try
+        {
+            look = await Task.Run(() => Engine.LookAtModelAsync(model, projector, _closed.Token), _closed.Token);
+        }
+        catch (OperationCanceledException) when (_closed.IsCancellationRequested)
+        {
+            return;
+        }
+        catch (Exception ex)
+        {
+            Logger.Error("The files chosen for the engine could not be looked at.", ex, model);
+            look = new OwnModel(null, 0, LookProblem);
+        }
+
+        // Another file was chosen meanwhile: this answer is about the ones before.
+        if (mine != _looks) return;
+
+        (_look, _isLooking) = (handler is not null && look.Files is { } same ? look with { Files = same with { Handler = handler } } : look, false);
+        if (look.Files is { } files) (_model, _projector) = (files.Model, files.Projector);
+    }
+
+    private async Task ChooseAsync(int row)
+    {
+        var files = await Desktop.PickFilesAsync(row == 0 ? "Choose the model, or both files at once" : "Choose the part that sees, or both files at once", "Models (GGUF)", ["gguf"]);
+        if (files.Count == 0) return;
+
+        if (files.Count > 1) (_model, _projector) = (files[0], files[1]);
+        else if (row == 0) _model = files[0];
+        else _projector = files[0];
+        await LookAsync();
+    }
+
+    private Task TryAsync()
+    {
+        if (!CanTry) return Task.CompletedTask;
+
+        Engine.ChangeModel(_isStudios ? null : _look!.Files);
+        return OnClose.InvokeAsync();
+    }
+
+    private static string StudiosText(ModelOffer offer) => offer switch
+    {
+        { IsInUse: true } => "The engine writes with it now",
+        { BytesToFetch: 0 } => "Nothing to download",
+        _ => $"{SizeText.Of(offer.BytesToFetch)} to download",
+    };
+
+    private RenderFragment FileRow(string label, string? path, int row) =>
+        @<div class="dlg-field">
+            <label for="@($"{_kindId}-{row}")">@label</label>
+            <span class="eng-path">
+                <input type="text" id="@($"{_kindId}-{row}")" value="@path" title="@path" placeholder="No file chosen" readonly />
+                <button type="button" class="eng-btn" @onclick="() => ChooseAsync(row)">Choose…</button>
+            </span>
+        </div>;
+
+    public void Dispose() => _closed.Cancel();
+}

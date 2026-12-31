@@ -364,6 +364,19 @@ public class DatasetCaptionsTests : DatasetPagesContext
         cut.WaitForAssertion(() => cut.FindAll(".cap-write").Should().BeEmpty());
     }
 
+    // Its try has the engine for itself (#144).
+    [Fact]
+    public void WhileAnotherModelIsTried_NoBoxOffersIt()
+    {
+        TheEngine.Current = EngineStates.Ready() with { ModelChange = new ModelChange("Newer", false, 0, 0) };
+        var cut = Page();
+        cut.FindAll(".cap-write").Should().BeEmpty();
+
+        TheEngine.Current = EngineStates.Ready();
+
+        cut.WaitForAssertion(() => cut.FindAll(".cap-write").Should().HaveCount(3));
+    }
+
     // ---------- the cursor ----------
 
     [Fact]

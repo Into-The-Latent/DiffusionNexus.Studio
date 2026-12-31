@@ -324,6 +324,11 @@ These four rest on reading code, not on a run. The plan proves them with the fir
 - New: "Remove what is there…" after a stopped installation, or gigabytes would lie around without a way to remove them.
 - Older cards and drivers are turned away, not only cards with little memory. The sample knows only "no NVIDIA card".
 
+## Later: another vision model (#144)
+
+The engine's model can be replaced since #144: by two GGUF files of the user's, or by the one of the catalog again. The plan `2026-12-31-engine-vision-model.md` has the decisions; "The engine" in
+`CLAUDE.md` has the rules. What this document says about "the caption model" holds for whichever the engine has.
+
 ## Left to the builder
 
 Class and CSS names beyond those above, how often ComfyUI is asked for its answer, how the job object is set up for the installation, the exact wording of sentences that are not quoted here.

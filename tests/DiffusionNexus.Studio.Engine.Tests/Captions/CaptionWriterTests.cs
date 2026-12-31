@@ -324,6 +324,31 @@ public sealed class CaptionWriterTests : IDisposable
         _bench.Engine.Calls.Should().Contain("look");
     }
 
+    // Studio cannot fetch it: it does not know where it came from.
+    [Fact]
+    public async Task Without_the_users_own_model_the_page_is_where_another_one_is_chosen()
+    {
+        _bench.Engine.Current = _bench.Engine.Current with { Installed = _bench.Engine.Current.Installed! with { IsOwnModel = true } };
+        File.Delete(_bench.Engine.Current.Installed!.Model.Model);
+
+        (await _bench.RunAsync(_bench.Pictures3())).Problem.Should().Be("The caption model is not there any more. Choose one on the Engine page.");
+    }
+
+    [Fact]
+    public async Task While_another_model_is_tried_out_nothing_begins()
+    {
+        _bench.Engine.Current = _bench.Engine.Current with { ModelChange = new ModelChange("Newer", false, 0, 0) };
+
+        var run = await _bench.RunAsync(_bench.Pictures3());
+
+        (run.End, run.Problem).Should().Be((CaptionRunEnd.Failed, "Another model is being tried out for the engine. Write the captions when that is over."));
+        _bench.Process.Starts.Should().Be(0);
+        _bench.Engine.Calls.Should().NotContain("look", "the engine is there");
+
+        _bench.Engine.Current = _bench.Engine.Current with { ModelChange = new ModelChange("Newer", false, 0, 0) { IsOver = true } };
+        (await _bench.RunAsync(_bench.Pictures3())).End.Should().Be(CaptionRunEnd.Done);
+    }
+
     // Its drive was switched off after Studio had looked.
     [Fact]
     public async Task An_engine_whose_folder_is_gone_is_the_reason_and_not_its_model()

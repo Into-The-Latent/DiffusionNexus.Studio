@@ -8105,6 +8105,42 @@ button.rp-title:hover {
     font-size: 12px;
 }
 
+/* Another vision model (#144): being tried, how it ended, and the old one. */
+.eng-change,
+.eng-unused {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
+}
+
+.eng-change > span:first-child,
+.eng-unused > span:first-child {
+    flex: 1;
+    min-width: 240px;
+    overflow-wrap: anywhere;
+}
+
+.eng-change .bad {
+    color: #ffb1ae;
+}
+
+.eng-change .eng-bar,
+.eng-change small {
+    flex-basis: 100%;
+}
+
+.eng-change small {
+    color: var(--muted);
+    font-size: 12px;
+    overflow-wrap: anywhere;
+}
+
+/* What belongs to one of the two ways, below its radio button. */
+.eng-way {
+    margin: 2px 0 14px 24px;
+}
+
 .eng-facts {
     display: grid;
     grid-template-columns: 130px 1fr;

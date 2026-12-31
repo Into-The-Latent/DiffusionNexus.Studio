@@ -26,6 +26,8 @@ internal sealed class CaptionWriter : ICaptionWriter, IDisposable
     internal const string EndedText = "The engine ended by itself. The Console says why.";
     internal const string VersionGoneText = "This version of the dataset is not there any more.";
     internal const string ModelGoneText = "The caption model is not there any more. The Engine page can fetch it again.";
+    internal const string OwnModelGoneText = "The caption model is not there any more. Choose one on the Engine page.";
+    internal const string ChangingText = "Another model is being tried out for the engine. Write the captions when that is over.";
     internal const string BusyText = "Studio is writing captions now. Try it when it is done.";
     internal const string RemovingText = "The engine is being removed.";
     internal const string BrokeOffText = "Something went wrong. The Console says what.";
@@ -370,18 +372,19 @@ internal sealed class CaptionWriter : ICaptionWriter, IDisposable
     /// </summary>
     private async Task<ModelFiles> ReadyAsync(CancellationToken ct)
     {
-        // A look would wait until the removal is over.
-        if (!_engine.Current.IsRemoving && Missing() is not null) await _engine.LookAgainAsync(ct).ConfigureAwait(false);
+        // A look would wait until the removal is over, and during a change of the model it says nothing.
+        if (_engine.Current is { IsRemoving: false, IsChangingModel: false } && Missing() is not null) await _engine.LookAgainAsync(ct).ConfigureAwait(false);
         if (Missing() is { } missing) throw missing;
         return _engine.Current.Installed!.Model;
 
         RunEndedException? Missing() => _engine.Current switch
         {
             { IsRemoving: true } => new RunEndedException(RemovingText, "the engine is being removed"),
+            { IsChangingModel: true } => new RunEndedException(ChangingText, "another model is being tried out"),
             { Installed: null, Problem: var why } => new RunEndedException(why ?? EngineProcess.NotInstalled, "the engine is not there"),
             { Installed.Folder: var folder } when !Directory.Exists(folder) => new RunEndedException(EngineProcess.FolderGone, "the engine is not there"),
-            { Installed.Model: var model } when !File.Exists(model.Model) || !File.Exists(model.Projector) =>
-                new RunEndedException(ModelGoneText, "the caption model is gone"),
+            { Installed: { Model: var model, IsOwnModel: var isOwn } } when !File.Exists(model.Model) || !File.Exists(model.Projector) =>
+                new RunEndedException(isOwn ? OwnModelGoneText : ModelGoneText, "the caption model is gone"),
             { Card: { Card: null, Problem: { } why } } => new RunEndedException(why, "the graphics card does not answer"),
             _ => null,
         };
