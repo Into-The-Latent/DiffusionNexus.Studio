@@ -4,7 +4,11 @@ using System.Text.Json.Nodes;
 namespace DiffusionNexus.Studio.Engine.Running;
 
 /// <summary>What a job ended with: the text it shows, or why there is none.</summary>
-internal sealed record ComfyAnswer(string? Text, string? Error);
+internal sealed record ComfyAnswer(string? Text, string? Error)
+{
+    /// <summary>It thought before it wrote (<see cref="CaptionJob.Judge"/>).</summary>
+    public bool HasThought { get; init; }
+}
 
 /// <summary>ComfyUI refused a job; the message says why, in its own words. For the log.</summary>
 internal sealed class ComfyException(string message) : Exception(message);

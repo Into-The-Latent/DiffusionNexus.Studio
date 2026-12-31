@@ -105,7 +105,7 @@
             @if (_unused is { } unused && !state.IsChangingModel)
             {
                 <div class="li-part eng-unused">
-                    <span>The engine does not use @unused.Name any more. It takes @SizeText.Of(unused.Bytes).</span>
+                    <span>The engine does not use @unused.Name any more. That takes @SizeText.Of(unused.Bytes).</span>
                     <button type="button" class="eng-btn" disabled="@IsBusy(state)" @onclick="() => _asks = Question.DeleteModel">Delete…</button>
                 </div>
             }

@@ -63,8 +63,11 @@ public sealed class CaptionJobTests
     [InlineData("<|channel>thought\n<channel|><|channel>thought\nA house.<channel|>\nA red house.", "A red house.", null)]
     [InlineData("<|channel>thought\nIt is a house, or", null, "It only thought, and wrote no text.")]
     [InlineData("A sign that says <think> in red.", "A sign that says <think> in red.", null)]
-    public void What_a_model_thinks_is_no_caption(string answer, string? text, string? error) =>
-        CaptionJob.Judge(new ComfyAnswer(answer, null)).Should().Be(new ComfyAnswer(text, error));
+    public void What_a_model_thinks_is_no_caption(string answer, string? text, string? error)
+    {
+        var judged = CaptionJob.Judge(new ComfyAnswer(answer, null));
+        (judged.Text, judged.Error).Should().Be((text, error));
+    }
 
     [Fact]
     public void Letting_the_model_go_is_a_job_that_leads_to_an_output()
@@ -106,6 +109,29 @@ public sealed class CaptionJobTests
     public void An_error_stays_one()
     {
         CaptionJob.Judge(new ComfyAnswer(null, "LoadImage: broken")).Error.Should().Be("LoadImage: broken");
+    }
+
+    // A model that is told not to think may write that it did not: that is no reason to wait for it the next time.
+    [Theory]
+    [InlineData("<think>\n\n</think>\n\nA house.", false)]
+    [InlineData("</think>A house.", false)]
+    [InlineData("<|channel>thought\n<channel|>A house.", false)]
+    [InlineData("A house.", false)]
+    [InlineData("A house?</think>A house.", true)]
+    [InlineData("<|channel>thought\nA house?<channel|>A house.", true)]
+    public void Only_a_thought_with_words_in_it_is_one(string answer, bool hasThought) =>
+        CaptionJob.Judge(new ComfyAnswer(answer, null)).HasThought.Should().Be(hasThought);
+
+    // Where they begin stood in the question, and the longest answer cut off their end: such a text looks like a caption.
+    [Theory]
+    [InlineData("Okay, the user wants a caption. There is a house, and", null)]
+    [InlineData("There is a house.</think>\n\nA house.", "A house.")]
+    public void Of_a_model_that_is_known_to_think_only_what_comes_after_its_thoughts_counts(string answer, string? text)
+    {
+        var judged = CaptionJob.Judge(new ComfyAnswer(answer, null), thinks: true);
+
+        judged.Text.Should().Be(text);
+        judged.Error.Should().Be(text is null ? "It only thought, and wrote no text." : null);
     }
 
     private static string? NodeAt(JsonObject workflow, JsonNode link) => (string?)workflow[link[0]!.GetValue<string>()]!["class_type"];

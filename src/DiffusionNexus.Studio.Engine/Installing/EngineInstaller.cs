@@ -251,7 +251,7 @@ internal sealed class EngineInstaller(
         var wasThere = answer.There is not null;
         run.Loaded(answer.BytesOfAll - answer.BytesToFetch, answer.BytesOfAll);
         var files = await model.FetchAsync(answer, run.Loaded, ct).ConfigureAwait(false);
-        run.Write(run.Note with { Model = files.Model, Projector = files.Projector, ModelName = answer.Name, Handler = null, IsOwnModel = false });
+        run.Write(run.Note with { Model = files.Model, Projector = files.Projector, ModelName = answer.Name, Handler = null, IsOwnModel = false, Thinks = false });
         run.End(wasThere ? "it is on this PC already" : SizeText.Of(answer.BytesOfAll), LogText.List([files.Model, files.Projector]));
         return files;
     }
@@ -259,7 +259,8 @@ internal sealed class EngineInstaller(
     private async Task TryOutAsync(Run run, ModelFiles files, CancellationToken ct)
     {
         run.Begin(7);
-        var text = await _test.WriteAsync(files, NoCaptionText, run.IsFull, run.Out, ct).ConfigureAwait(false);
+        var (text, thinks) = await _test.WriteAsync(files, NoCaptionText, run.IsFull, run.Out, ct).ConfigureAwait(false);
+        if (thinks) run.Write(run.Note with { Thinks = true });
         run.End($"a test caption of {LogText.Count(CaptionText.Words(text), "word", "words")}", text);
     }
 
