@@ -133,6 +133,30 @@ public sealed class DatasetCaptionsTests : IDisposable
         File.ReadAllBytes(_caption).Should().Equal(Encoding.UTF8.GetBytes(text + "!"));
     }
 
+    // Read as UTF-8 there would be a zero after every letter, on screen and at the trainer. No caption has one.
+    [Theory]
+    [InlineData("utf-16")]
+    [InlineData("utf-16BE")]
+    public void WideLettersWithoutAMark_AreRecognized(string name)
+    {
+        const string text = "ein K\u00e4tzchen \u2013 5 \u20ac";
+        File.WriteAllBytes(_caption, Encoding.GetEncoding(name).GetBytes(text));
+
+        DatasetCaptions.Read(_picture).Should().Be(text);
+    }
+
+    // A stray zero does not make the rest of a text wide.
+    [Theory]
+    [InlineData("a red house\0")]
+    [InlineData("a red\0 house with a tree")]
+    public void AZeroInAnOrdinaryText_ChangesNoLetter(string text)
+    {
+        File.WriteAllBytes(_caption, Encoding.UTF8.GetBytes(text));
+        (text.Length % 2).Should().Be(0);
+
+        DatasetCaptions.Read(_picture).Should().Be(text);
+    }
+
     // ---------- only when nobody changed it (#117) ----------
 
     [Fact]

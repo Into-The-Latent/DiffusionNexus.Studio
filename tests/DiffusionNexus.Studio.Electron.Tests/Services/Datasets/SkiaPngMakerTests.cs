@@ -1,4 +1,5 @@
 using DiffusionNexus.Studio.Electron.Services.Datasets;
+using DiffusionNexus.Studio.Electron.Tests.Support;
 using FluentAssertions;
 using SkiaSharp;
 using Xunit;
@@ -52,6 +53,18 @@ public sealed class SkiaPngMakerTests : IDisposable
         using var made = Read(Make(Convert.FromBase64String(Gif)));
 
         made.GetPixel(0, 0).Should().Be(SKColors.White);
+    }
+
+    // A photo that somebody renamed. The PNG cannot say how to turn it.
+    [Fact]
+    public void APhotoUnderAnotherEnding_IsTurnedTheRightWayUp()
+    {
+        using var fixture = new GalleryFixture();
+
+        using var made = Read(Make(File.ReadAllBytes(fixture.TurnedPhoto("photo.jpg", 40, 20, SKColors.Red, SKColors.Blue))));
+
+        (made.Width, made.Height).Should().Be((20, 40));
+        (made.GetPixel(10, 4).Red > 200, made.GetPixel(10, 36).Blue > 200).Should().Be((true, true));
     }
 
     // A tiny file that says 65,535 x 65,535: the bitmap for it cannot be had, and the window has to outlive that.

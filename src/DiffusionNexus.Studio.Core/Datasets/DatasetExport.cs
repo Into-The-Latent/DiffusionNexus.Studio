@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.IO.Compression;
+using DiffusionNexus.Studio.Core.Files;
 
 namespace DiffusionNexus.Studio.Core.Datasets;
 
@@ -15,6 +16,7 @@ public sealed class DatasetExport(IRecycleBin bin, IPngMaker pngs)
     private const string ToolkitSubfolder = "AI-Toolkit";
     private const string ToolkitDatasetsFolder = "datasets";
     private const string ToolkitScript = "run.py";
+    private const string ItselfText = "That is the folder of the dataset itself. Choose another name.";
 
     // AI-Toolkit loads .jpg, .jpeg, .png and .webp, and leaves out any other picture without a word.
     private static readonly string[] NotForTrainers = [".bmp", ".gif"];
@@ -59,24 +61,36 @@ public sealed class DatasetExport(IRecycleBin bin, IPngMaker pngs)
     /// <summary>Into a new folder <paramref name="name"/> below <paramref name="parent"/>, "name (2)" when that is there. Returns its path.</summary>
     public Task<string> ToFolderAsync(
         IReadOnlyList<DatasetItem> items, string parent, string name, IProgress<FileProgress>? progress, CancellationToken ct = default) =>
-        RunAsync(() =>
+        RunAsync(async () =>
         {
-            var folder = Path.Combine(parent, name);
-            for (var i = 2; Directory.Exists(folder) || File.Exists(folder); i++) folder = Path.Combine(parent, $"{name} ({i})");
-
-            Directory.CreateDirectory(folder);
+            // Studio ends with its window: what is not whole must not have the name of what is.
+            var pictures = Handover(items);
+            var temp = TempIn(parent);
             try
             {
-                Copy(Handover(items), folder, progress, ct);
-            }
-            catch
-            {
-                // Made a moment ago, and it holds only copies.
-                DatasetImport.TryDeleteFolder(folder);
-                throw;
-            }
+                Directory.CreateDirectory(temp);
+                Copy(pictures, temp, progress, ct);
 
-            return folder;
+                // Only now: while the copies were made somebody else may have taken the name.
+                var folder = Path.Combine(parent, name);
+                for (var i = 2; Directory.Exists(folder) || File.Exists(folder); i++) folder = Path.Combine(parent, $"{name} ({i})");
+
+                try
+                {
+                    await PutInPlaceAsync(pictures, temp, folder);
+                    return folder;
+                }
+                catch
+                {
+                    // Made a moment ago, and it holds only copies.
+                    DatasetImport.TryDeleteFolder(folder);
+                    throw;
+                }
+            }
+            finally
+            {
+                DatasetImport.TryDeleteFolder(temp);
+            }
         }, ct);
 
     /// <summary>Into a ZIP file, which replaces one of that name only when it is complete. Returns its path.</summary>
@@ -137,11 +151,14 @@ public sealed class DatasetExport(IRecycleBin bin, IPngMaker pngs)
 
             var pictures = Handover(items);
             var folder = Path.Combine(datasetsFolder, name);
-            var temp = Path.Combine(datasetsFolder, ".export-" + Guid.NewGuid().ToString("N"));
+            var temp = TempIn(datasetsFolder);
             try
             {
                 Directory.CreateDirectory(temp);
                 Copy(pictures, temp, progress, ct);
+
+                // Once more, right before anything there is touched: the name may lead to the dataset by now.
+                if (WhyNotTo(items, datasetsFolder, name) is { } meanwhile) throw new DatasetFileException(meanwhile);
 
                 var emptied = emptyFirst && Directory.Exists(folder);
                 if (emptied && !await bin.MoveAsync(folder, CancellationToken.None))
@@ -167,6 +184,8 @@ public sealed class DatasetExport(IRecycleBin bin, IPngMaker pngs)
             return folder;
         }, ct);
 
+    private static string TempIn(string folder) => Path.Combine(folder, ".export-" + Guid.NewGuid().ToString("N"));
+
     /// <summary>
     /// Why the pictures cannot go into AI-Toolkit under this name; null when they can. The dataset folder may be
     /// AI-Toolkit's own: the name of the dataset then means the dataset itself, and emptying that would take it away.
@@ -177,10 +196,19 @@ public sealed class DatasetExport(IRecycleBin bin, IPngMaker pngs)
         if (DatasetNames.WhyNot(name, []) is { } reason) return reason;
 
         var target = Inside(Path.Combine(datasetsFolder, name));
-        return items.Select(i => Inside(Path.GetDirectoryName(i.Media.Path)!)).Distinct(StringComparer.OrdinalIgnoreCase)
-            .Any(source => source.StartsWith(target, StringComparison.OrdinalIgnoreCase) || target.StartsWith(source, StringComparison.OrdinalIgnoreCase))
-            ? "That is the folder of the dataset itself. Choose another name."
-            : AnotherDataset();
+        var isThere = Directory.Exists(target);
+        foreach (var source in items.Select(i => Inside(Path.GetDirectoryName(i.Media.Path)!)).Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            if (source.StartsWith(target, StringComparison.OrdinalIgnoreCase) || target.StartsWith(source, StringComparison.OrdinalIgnoreCase)) return ItselfText;
+
+            // The path says nothing about which folder it is: it may lead through a link, a drive made with subst, or a share.
+            var isInSource = FileIdentity.HoldsFolder(source, isThere ? target : datasetsFolder);
+            var holdsSource = isThere ? FileIdentity.HoldsFolder(target, source) : false;
+            if (isInSource == true || holdsSource == true) return ItselfText;
+            if (isThere && holdsSource is null && Directory.Exists(source)) return "Windows does not say whether that is the folder of the dataset itself. Choose another name.";
+        }
+
+        return AnotherDataset();
 
         // Another dataset, when both use one folder: no version of it would have the pictures.
         string? AnotherDataset()
@@ -284,12 +312,17 @@ public sealed class DatasetExport(IRecycleBin bin, IPngMaker pngs)
     {
         var names = items.Select(i => Path.GetDirectoryName(i.Media.Path)!).Distinct(StringComparer.OrdinalIgnoreCase)
             .ToDictionary(folder => folder, PngNames, StringComparer.OrdinalIgnoreCase);
-        return
+        List<Handed> pictures =
         [
             .. items.Select(i => new Handed(
                 i.Media.Path, names[Path.GetDirectoryName(i.Media.Path)!].GetValueOrDefault(i.Media.Name) ?? i.Media.Name,
                 DatasetCaptions.HasText(new FileInfo(DatasetFiles.CaptionPath(i.Media.Path)))))
         ];
+
+        // A folder of WSL or of a network drive can hold both. Where they go the second would replace the first.
+        var same = pictures.GroupBy(p => p.Name, StringComparer.OrdinalIgnoreCase).FirstOrDefault(g => g.Count() > 1);
+        return same is null ? pictures
+            : throw new DatasetFileException($"{string.Join(" and ", same.Select(p => Path.GetFileName(p.Path)))} are one name to Windows. Rename one of them, then export again. Nothing was exported.");
     }
 
     // What each BMP and GIF of a folder is called as a PNG: its own name, or another one beside a picture of that name. All of the folder count, not the chosen ones alone:
@@ -300,7 +333,7 @@ public sealed class DatasetExport(IRecycleBin bin, IPngMaker pngs)
 
         // Without their endings: the caption goes by that.
         var taken = pictures.Where(n => !BecomesPng(n)).Select(DatasetFiles.BaseName).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        return pictures.Where(BecomesPng).ToDictionary(n => n, n => Free(n) + ".png", StringComparer.OrdinalIgnoreCase);
+        return pictures.Where(BecomesPng).ToDictionary(n => n, n => Free(n) + ".png", StringComparer.Ordinal);
 
         string Free(string name)
         {
@@ -372,6 +405,11 @@ public sealed class DatasetExport(IRecycleBin bin, IPngMaker pngs)
         }
         catch (Exception ex) when (AtomicFile.IsIo(ex))
         {
+            throw new DatasetFileException($"The export failed: {ex.Message}", ex);
+        }
+        catch (Exception ex) when (ex is not (DatasetFileException or OperationCanceledException))
+        {
+            // Pictures come from anywhere, and what reads them may throw anything. The window has to outlive it.
             throw new DatasetFileException($"The export failed: {ex.Message}", ex);
         }
     }

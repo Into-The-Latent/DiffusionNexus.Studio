@@ -41,6 +41,46 @@ public readonly record struct FileIdentity(uint Volume, ulong Index)
             || (Of(a) is { } one && Of(b) is { } other && one == other);
     }
 
+    /// <summary>
+    /// Whether a folder is another one, or holds it at any depth, whatever the two paths look like: links are followed, on the way too. Null: one of them is not there, or Windows
+    /// does not say.
+    /// </summary>
+    public static bool? HoldsFolder(string folder, string inside)
+    {
+        ArgumentNullException.ThrowIfNull(folder);
+        ArgumentNullException.ThrowIfNull(inside);
+        if (OfFolder(folder, out _) is not { } it || OfFolder(inside, out var real) is null || real is null) return null;
+
+        for (var on = real; on is not null; on = Path.GetDirectoryName(on))
+        {
+            if (OfFolder(on, out _) == it) return true;
+        }
+
+        return false;
+    }
+
+    /// <param name="real">Its path without links and drives that are none.</param>
+    private static FileIdentity? OfFolder(string path, out string? real)
+    {
+        real = null;
+        if (!OperatingSystem.IsWindows()) return null;
+
+        try
+        {
+            using var folder = CreateFile(ForWindows(Path.GetFullPath(path)), NoAccess, FileShare.ReadWrite | FileShare.Delete, 0, FileMode.Open, BackupSemantics, 0);
+            if (folder.IsInvalid || !GetFileInformationByHandle(folder, out var info) || (info.Attributes & (uint)FileAttributes.Directory) == 0) return null;
+
+            var text = new char[32768];
+            var length = GetFinalPathNameByHandle(folder, text, (uint)text.Length, 0);
+            if (length > 0 && length < text.Length) real = new string(text, 0, (int)length);
+            return new FileIdentity(info.VolumeSerialNumber, ((ulong)info.FileIndexHigh << 32) | info.FileIndexLow);
+        }
+        catch (Exception ex) when (ex is IOException or ArgumentException or NotSupportedException)
+        {
+            return null;
+        }
+    }
+
     [SupportedOSPlatform("windows")]
     private static FileIdentity? Ask(SafeFileHandle file) =>
         GetFileInformationByHandle(file, out var info) && (info.Attributes & (uint)FileAttributes.Directory) == 0 ? new FileIdentity(info.VolumeSerialNumber, ((ulong)info.FileIndexHigh << 32) | info.FileIndexLow) : null;
@@ -70,6 +110,9 @@ public readonly record struct FileIdentity(uint Volume, ulong Index)
 
     [DllImport("kernel32.dll", EntryPoint = "CreateFileW", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
     private static extern SafeFileHandle CreateFile(string path, uint access, FileShare share, nint security, FileMode mode, uint flags, nint template);
+
+    [DllImport("kernel32.dll", EntryPoint = "GetFinalPathNameByHandleW", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+    private static extern uint GetFinalPathNameByHandle(SafeFileHandle file, [Out] char[] path, uint length, uint flags);
 
     [DllImport("kernel32.dll", ExactSpelling = true, SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
