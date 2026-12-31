@@ -8464,7 +8464,8 @@ button.rp-title:hover {
     cursor: pointer;
 }
 
-.tr-runs {
+.tr-runs,
+.dlg-body p.tr-runs {
     margin: 0 0 10px;
     color: #f0b35e;
 }

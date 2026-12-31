@@ -64,6 +64,13 @@ public sealed class TrainingWatch : ITrainingWatch, IDisposable
     private WatchState _current = WatchState.Empty;
     private Task _work = Task.CompletedTask;
 
+    // Those the footer has no word for any more: stopped, or their end was seen. AI-Toolkit can go on with each of them, and nobody tells Studio. So they are asked for when the user comes
+    // back to the window, and shown nowhere. Under the gate, like the state.
+    private List<Watched> _aside = [];
+
+    // Those that were told of since the look under way began: what it brings of them is older. Under the gate.
+    private readonly HashSet<string> _told = [];
+
     // The versions whose notes are known. Only touched by the work, which is one after the other.
     private readonly HashSet<string> _read = new(StringComparer.OrdinalIgnoreCase);
 
@@ -84,9 +91,21 @@ public sealed class TrainingWatch : ITrainingWatch, IDisposable
     public event Action? Changed;
 
     /// <summary>For tests: what was asked of it until now is done.</summary>
-    internal Task Settled
+    internal Task Settled => SettledAsync();
+
+    // What it does may bring about more of it.
+    private async Task SettledAsync()
     {
-        get { lock (_gate) return _work; }
+        while (true)
+        {
+            Task work;
+            lock (_gate) work = _work;
+            await work.ConfigureAwait(false);
+            lock (_gate)
+            {
+                if (ReferenceEquals(work, _work)) return;
+            }
+        }
     }
 
     public void Dispose()
@@ -105,42 +124,55 @@ public sealed class TrainingWatch : ITrainingWatch, IDisposable
     public void Tell(string versionFolder, StartedTraining training, ToolkitJob? job)
     {
         ArgumentNullException.ThrowIfNull(training);
-        var one = new Watched(versionFolder, training, job);
-        bool isNew;
+        Watched one;
+        bool isNew, wasOpen, wasSilent;
         lock (_gate)
         {
             var (open, ended) = (_current.Open.ToList(), _current.Ended.ToList());
             var at = open.FindIndex(o => o.Training.Id == training.Id);
-            var wasKnown = ended.RemoveAll(e => e.Training.Id == training.Id) > 0 || at >= 0;
-            var isOpen = job?.Status is ToolkitStatus.Queued or ToolkitStatus.Running or ToolkitStatus.Stopping;
-            if (!isOpen && !wasKnown) return;
+            var known = open.Concat(ended).Concat(_aside).FirstOrDefault(o => o.Training.Id == training.Id);
+            _told.Add(training.Id);
 
-            isNew = isOpen && at < 0;
+            // The step of a copy of the folder has the same notes: the training stays where it is.
+            one = (known ?? new Watched(versionFolder, training, null)) with { Job = job };
+            wasOpen = at >= 0;
+            wasSilent = _current.IsSilent;
+            var isOpen = IsOpen(job);
+            if (!isOpen && known is null) return;
+            if (wasOpen && isOpen && !wasSilent && known!.Job is { } before && (before.Status, before.Step) == (job!.Status, job.Step)) return;
+
+            var wasShown = ended.RemoveAll(e => e.Training.Id == training.Id) > 0 || wasOpen;
+            _aside.RemoveAll(a => a.Training.Id == training.Id);
+            isNew = isOpen && !wasOpen;
             if (isNew) open.Add(one);
-            else if (!isOpen) open.RemoveAll(o => o.Training.Id == training.Id);
-            else if (open[at].Job is { } known && (known.Status, known.Step) == (job!.Status, job.Step)) return;
-            else open[at] = one;
+            else if (isOpen) open[at] = one;
+            else
+            {
+                if (wasOpen) open.RemoveAt(at);
+                if (job is not null) _aside.Add(one);
+                if (!wasShown) return;
+            }
 
-            _current = new WatchState(open, ended, _current.IsSilent && open.Count > 0);
+            // Whoever tells it has just had an answer.
+            _current = new WatchState(open, ended, false);
         }
 
+        if (wasOpen && IsEnd(job)) Say(one);
         Raise();
-        if (isNew) _timer.Change(Every, Timeout.InfiniteTimeSpan);
+        if (isNew || (wasSilent && IsOpen(job))) _timer.Change(Every, Timeout.InfiniteTimeSpan);
 
         // More steps may have been given to one whose end was seen: it will have another one.
-        if (isNew || job?.Status is ToolkitStatus.Completed or ToolkitStatus.Error)
-        {
-            Then(() =>
-            {
-                Note(one, isSeen: !isNew);
-                return Task.CompletedTask;
-            });
-        }
+        if (isNew || IsEnd(job)) Note([one], isSeen: !isNew);
     }
 
     public void LookAgain()
     {
-        if (Current is not { Open: [], Ended: [] }) Then(() => LookAsync(withEnds: true));
+        lock (_gate)
+        {
+            if (_current is { Open: [], Ended: [] } && _aside.Count == 0) return;
+        }
+
+        Then(() => LookAsync(withAll: true));
     }
 
     public void Seen(string versionFolder)
@@ -151,14 +183,11 @@ public sealed class TrainingWatch : ITrainingWatch, IDisposable
             seen = [.. _current.Ended.Where(e => FolderPaths.Same(e.VersionFolder, versionFolder))];
             if (seen.Count == 0) return;
             _current = _current with { Ended = [.. _current.Ended.Except(seen)] };
+            _aside.AddRange(seen);
         }
 
         Raise();
-        Then(() =>
-        {
-            foreach (var one in seen) Note(one, isSeen: true);
-            return Task.CompletedTask;
-        });
+        Note(seen, isSeen: true);
     }
 
     public (Dataset Dataset, DatasetVersion Version)? Find(string versionFolder)
@@ -181,28 +210,42 @@ public sealed class TrainingWatch : ITrainingWatch, IDisposable
     {
         var since = _clock.GetUtcNow().UtcDateTime - Forgotten;
         var found = new List<Watched>();
-        foreach (var folder in (_list.Current.Datasets ?? []).SelectMany(d => d.Versions).Select(v => v.Folder).Where(f => !_read.Contains(f)).ToList())
+        List<string> folders = [.. (_list.Current.Datasets ?? []).SelectMany(d => d.Versions).Select(v => v.Folder)];
+
+        // One that is gone may come back under its name, with what was moved there.
+        _read.IntersectWith(folders);
+        foreach (var folder in folders.Where(f => !_read.Contains(f)))
         {
             var kept = TrainingFile.Read(folder);
             if (kept.IsUnread) continue;
 
             _read.Add(folder);
-            found.AddRange(kept.Trainings.Where(t => !t.EndWasSeen && t.StartedUtc >= since).Select(t => new Watched(folder, t, null)));
+            found.AddRange(kept.Trainings.Where(t => t.StartedUtc >= since).Select(t => new Watched(folder, t, null)));
         }
 
         Move(found);
-        return Take(found) ? LookAsync() : Task.CompletedTask;
+
+        // A copy of a dataset has the same notes: it is one training, and its end was seen when any of them says so.
+        var ones = found.GroupBy(f => f.Training.Id).Select(g => g.FirstOrDefault(f => f.Training.EndWasSeen) ?? g.First()).ToList();
+        lock (_gate) _aside.AddRange(ones.Where(o => o.Training.EndWasSeen && !IsKnown(o)));
+        return Take([.. ones.Where(o => !o.Training.EndWasSeen)]) ? LookAsync() : Task.CompletedTask;
     }
 
     // The folder of a version has another name or place now: it was renamed, or an old dataset got its second version. A copy of it, notes and all, takes nothing.
     private void Move(IReadOnlyList<Watched> found)
     {
-        var known = Current;
-        var moved = found.Where(f => known.Open.Concat(known.Ended).Any(k => k.Training.Id == f.Training.Id && !File.Exists(Path.Combine(k.VersionFolder, TrainingFile.FileName))))
-            .ToDictionary(f => f.Training.Id, f => f.VersionFolder);
+        List<Watched> known;
+        lock (_gate) known = [.. _current.Open, .. _current.Ended, .. _aside];
+        var moved = found.Where(f => known.Any(k => k.Training.Id == f.Training.Id && !File.Exists(Path.Combine(k.VersionFolder, TrainingFile.FileName))))
+            .DistinctBy(f => f.Training.Id).ToDictionary(f => f.Training.Id, f => f.VersionFolder);
         if (moved.Count == 0) return;
 
-        lock (_gate) _current = _current with { Open = [.. _current.Open.Select(There)], Ended = [.. _current.Ended.Select(There)] };
+        lock (_gate)
+        {
+            _current = _current with { Open = [.. _current.Open.Select(There)], Ended = [.. _current.Ended.Select(There)] };
+            _aside = [.. _aside.Select(There)];
+        }
+
         Raise();
 
         Watched There(Watched one) => moved.TryGetValue(one.Training.Id, out var folder) ? one with { VersionFolder = folder } : one;
@@ -213,49 +256,98 @@ public sealed class TrainingWatch : ITrainingWatch, IDisposable
     {
         lock (_gate)
         {
-            var added = those.Where(t => !_current.Open.Concat(_current.Ended).Any(o => o.Training.Id == t.Training.Id)).ToList();
+            var added = those.Where(t => !IsKnown(t)).ToList();
             if (added.Count > 0) _current = _current with { Open = [.. _current.Open, .. added] };
             return added.Count > 0;
         }
     }
 
-    private async Task LookAsync(bool withEnds = false)
+    // Under the gate.
+    private bool IsKnown(Watched one) => _current.Open.Concat(_current.Ended).Concat(_aside).Any(o => o.Training.Id == one.Training.Id);
+
+    private static bool IsOpen(ToolkitJob? job) => job?.Status is ToolkitStatus.Queued or ToolkitStatus.Running or ToolkitStatus.Stopping;
+
+    private static bool IsEnd(ToolkitJob? job) => job?.Status is ToolkitStatus.Completed or ToolkitStatus.Error;
+
+    /// <param name="withAll">Also those whose end stands in the footer, and those it has no word for any more.</param>
+    private async Task LookAsync(bool withAll = false)
     {
-        var now = Current;
-        IReadOnlyList<Watched> asked = withEnds ? [.. now.Open, .. now.Ended] : now.Open;
+        IReadOnlyList<Watched> asked;
+        lock (_gate)
+        {
+            asked = withAll ? [.. _current.Open, .. _current.Ended, .. _aside] : _current.Open;
+            _told.Clear();
+        }
+
         if (asked.Count == 0) return;
 
         var look = await _trainings.LookAsync([.. asked.Select(o => o.Training)], _over.Token);
-        List<Watched> ended = [];
+
+        // Ends nobody knew of, and those that go on.
+        List<Watched> news = [];
+        List<Watched> again = [];
         bool isOver;
         lock (_gate)
         {
-            var open = new List<Watched>();
+            var (open, ended, aside) = (new List<Watched>(), new List<Watched>(), new List<Watched>());
+
+            // One nobody asked for stays where it is. One that was taken away there is forgotten: the user did that himself.
             foreach (var one in _current.Open)
             {
-                if (!look.Jobs.TryGetValue(one.Training.Id, out var job)) open.Add(one);
-                else if (job?.Status is ToolkitStatus.Completed or ToolkitStatus.Error) ended.Add(one with { Job = job });
-
-                // Stopped, or taken away there: the user did that himself.
-                else if (job is not (null or { Status: ToolkitStatus.Stopped })) open.Add(one with { Job = job });
+                if (!Has(one, out var job)) open.Add(one);
+                else if (IsOpen(job)) open.Add(one with { Job = job });
+                else if (IsEnd(job)) news.Add(one with { Job = job });
+                else if (job is not null) aside.Add(one with { Job = job });
             }
 
-            // It is an end still, or goes on. One nobody asked for stays as it is.
-            var before = new List<Watched>();
             foreach (var one in _current.Ended)
             {
-                if (!look.Jobs.TryGetValue(one.Training.Id, out var job)) before.Add(one);
-                else if (job?.Status is ToolkitStatus.Completed or ToolkitStatus.Error) before.Add(one with { Job = job });
-                else if (job is not (null or { Status: ToolkitStatus.Stopped })) open.Add(one with { Job = job });
+                if (!Has(one, out var job)) ended.Add(one);
+                else if (IsOpen(job)) again.Add(one with { Job = job });
+                else if (IsEnd(job)) ended.Add(one with { Job = job });
+                else if (job is not null) aside.Add(one with { Job = job });
             }
 
-            _current = new WatchState(open, [.. before, .. ended], look.Problem is not null && open.Count > 0);
-            isOver = open.Count == 0;
+            foreach (var one in _aside)
+            {
+                if (!Has(one, out var job)) aside.Add(one);
+                else if (IsOpen(job)) again.Add(one with { Job = job });
+
+                // It went on and was over before anybody looked. How one was that is known from its notes alone, nobody can say.
+                else if (IsEnd(job) && one.Job is { } before && (before.Status, before.Step) != (job!.Status, job.Step)) news.Add(one with { Job = job });
+                else if (job is not null) aside.Add(one with { Job = job });
+            }
+
+            bool Has(Watched one, out ToolkitJob? job)
+            {
+                job = null;
+                return !_told.Contains(one.Training.Id) && look.Jobs.TryGetValue(one.Training.Id, out job);
+            }
+
+            _current = new WatchState([.. open, .. again], [.. ended, .. news], look.Problem is not null && open.Count + again.Count > 0);
+            _aside = aside;
+            isOver = _current.Open.Count == 0;
         }
 
-        foreach (var one in ended) _log.Info(one.Job!.Status == ToolkitStatus.Error ? "A training has failed" : "A training has finished", $"{one.Training.Name}: {one.Job.Info}");
+        // It will have another end, or has one, whatever its notes say.
+        if (withAll) Note([.. again, .. news], isSeen: false);
+        foreach (var one in news) Say(one);
         Raise();
         if (!isOver && !_over.IsCancellationRequested) _timer.Change(look.Problem is null ? Every : EveryWhileSilent, Timeout.InfiniteTimeSpan);
+    }
+
+    private void Say(Watched one) =>
+        _log.Info(one.Job!.Status == ToolkitStatus.Error ? "A training has failed" : "A training has finished", $"{one.Training.Name}: {one.Job.Info}");
+
+    // In the order it was asked for: the last one counts.
+    private void Note(IReadOnlyList<Watched> those, bool isSeen)
+    {
+        if (those.Count == 0) return;
+        Then(() =>
+        {
+            foreach (var one in those) Note(one, isSeen);
+            return Task.CompletedTask;
+        });
     }
 
     private void Note(Watched one, bool isSeen)

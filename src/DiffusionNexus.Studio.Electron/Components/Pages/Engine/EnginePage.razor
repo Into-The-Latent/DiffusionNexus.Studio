@@ -44,7 +44,7 @@
             {
                 <p class="eng-problem" role="alert">@problem</p>
             }
-            @if (state.Stage == EngineStage.Ready)
+            @if (state.Stage is EngineStage.Ready or EngineStage.Stopped)
             {
                 <TrainingRunsNote />
             }
