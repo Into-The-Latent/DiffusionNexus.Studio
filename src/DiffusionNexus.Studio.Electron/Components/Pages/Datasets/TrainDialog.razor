@@ -103,7 +103,7 @@
         <RatingChoice @bind-Ready="_ready" @bind-Unrated="_unrated" @bind-Trash="_trash" Count="r => Items.Count(i => i.Rating == r)" />
         @if (Proposed is { } fitting)
         {
-            @* Below the ratings: it comes and goes with them, and would push them away under the mouse. *@
+            @* Below the ratings: it comes and goes with them. (In a large window they still move by half its height, as with every note here: the dialog is centred.) *@
             <p class="tr-note tr-fit">@FitText(fitting)
                 <button type="button" class="text-button" @onclick="() => TakeAsync(fitting)">Take @LibraryText.Number(fitting)</button></p>
         }
@@ -370,14 +370,14 @@
         {
             if (_there is not { } there || _steps is not null && _taken is null) return null;
 
-            var fitting = TrainingTemplate.StepsFor(Facts!.Steps, there, Here) ?? (_taken is null || Here == 0 ? null : Facts.Steps);
+            var fitting = TrainingTemplate.StepsFor(Facts!.Steps, there, Here) ?? (_taken is not null && TrainingTemplate.IsAboutRight(Facts.Steps, there, Here) ? Facts.Steps : null);
             return fitting == _taken ? null : fitting;
         }
     }
 
     private string FitText(int fitting) => fitting == Facts!.Steps
-        ? $"The {LibraryText.Number(_taken ?? 0)} steps were for another number of pictures. The job itself has {LibraryText.Number(fitting)}."
-        : $"The job has {LibraryText.Number(Facts.Steps)} steps, and {LibraryText.Count(_there ?? 0, "picture", "pictures")} in its folder. With {(Here == 1 ? "the 1" : $"the {LibraryText.Number(Here)}")} here, {LibraryText.Number(fitting)} steps show each about as often.";
+        ? $"The job itself has {LibraryText.Number(fitting)} steps, which is about right for the {LibraryText.Number(Here)} here."
+        : $"The job has {LibraryText.Number(Facts.Steps)} steps, and {LibraryText.Count(_there ?? 0, "picture", "pictures")} in its folder. With the {LibraryText.Number(Here)} here, {LibraryText.Number(fitting)} steps show each about as often.";
 
     // The button goes with the click, and the focus with it: without one the dialog hears no Esc.
     private async Task TakeAsync(int steps)

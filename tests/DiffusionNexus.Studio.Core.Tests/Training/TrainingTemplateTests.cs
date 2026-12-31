@@ -122,6 +122,7 @@ public sealed class TrainingTemplateTests
     [Theory]
     [InlineData("")]
     [InlineData("more")]
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
     public void AFolderThatMayNotBeRead_IsAnError(string which)
     {
         var folder = Directory.CreateTempSubdirectory("studio-template-").FullName;
@@ -157,6 +158,19 @@ public sealed class TrainingTemplateTests
     [InlineData(3000, 40, 0, null)]
     [InlineData(3000, 0, 12, null)]
     public void TheStepsThatFit_ShowEachPictureAsOften(int steps, int there, int here, int? fitting) => TrainingTemplate.StepsFor(steps, there, here).Should().Be(fitting);
+
+    [Theory]
+    [InlineData(3000, 40, 40, true)]
+    [InlineData(3000, 40, 32, true)]
+    [InlineData(3000, 40, 48, true)]
+    [InlineData(3000, 40, 31, false)]
+    [InlineData(3000, 40, 49, false)]
+    [InlineData(3000, 40, 5, false)]
+    [InlineData(3000, 40, 134, false)]
+    [InlineData(300, 40, 5, false)]
+    [InlineData(3000, 40, 0, false)]
+    [InlineData(3000, 0, 5, false)]
+    public void WhetherTheJobsStepsAreAboutRight(int steps, int there, int here, bool are) => TrainingTemplate.IsAboutRight(steps, there, here).Should().Be(are);
 
     private static JsonNode Filled(Action<JsonObject> change, TrainingChoice? choice = null) => TrainingTemplate.Fill(Config(change), choice ?? Choice)["config"]!["process"]![0]!;
 

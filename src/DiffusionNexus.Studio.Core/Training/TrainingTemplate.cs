@@ -122,6 +122,9 @@ public static class TrainingTemplate
         return fitting >= 500 && (fitting < steps || fitting <= 10_000) && Math.Abs(fitting - steps) * 5 > steps ? (int)fitting : null;
     }
 
+    /// <summary>The job shows its own pictures about as often as these with the steps it has: not a fifth more or less.</summary>
+    public static bool IsAboutRight(int steps, int there, int here) => there > 0 && here > 0 && Math.Abs((double)steps * here / there - steps) * 5 <= steps;
+
     /// <summary>What a picture without a caption gets in the copy; null: nothing. One with the old word in it says nothing true when there is no new one. Only for one that can be a template.</summary>
     public static string? DefaultCaption(JsonObject config, string trigger)
     {

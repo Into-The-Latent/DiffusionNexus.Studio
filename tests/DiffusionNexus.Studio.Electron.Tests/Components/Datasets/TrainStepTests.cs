@@ -291,7 +291,7 @@ public class TrainStepTests : DatasetPagesContext
 
         Do(cut, () => cut.Find(".dlg input[data-opt=unrated]").Change(false));
         Value(cut, ".tr-steps").Should().Be("4000", "nothing is changed unasked");
-        Fit(cut).Should().Be("The 4,000 steps were for another number of pictures. The job itself has 2,000. Take 2,000");
+        Fit(cut).Should().Be("The job itself has 2,000 steps, which is about right for the 3 here. Take 2,000");
         Press(cut, "Take 2,000");
         (Value(cut, ".tr-steps"), Fit(cut)).Should().Be(("2000", ""));
 
@@ -300,6 +300,24 @@ public class TrainStepTests : DatasetPagesContext
         Do(cut, () => cut.Find(".tr-steps").Input("4000"));
         Do(cut, () => cut.Find(".dlg input[data-opt=unrated]").Change(false));
         Fit(cut).Should().BeEmpty("that number was typed");
+    }
+
+    // The rule ends below 500 steps. That is no reason to advise the job's number, which is for far more pictures.
+    [Fact]
+    public void WhereTheRuleEnds_NothingIsAdvised_AlsoAfterANumberWasTaken()
+    {
+        for (var i = 0; i < 4; i++) Fixture.Picture($@"Robot\V1\more{i}.png");
+        Fixture.Write(@"Robot\V1\.ratings.json", """{ "version": 1, "ratings": { "a.png": "Approved", "c.png": "Rejected", "more0.png": "Approved", "more1.png": "Approved" } }""");
+        Template(p => p["datasets"]![0]!["folder_path"] = Pictures("old pictures", 20));
+        var cut = OpenDialog();
+        cut.WaitForAssertion(() => Fit(cut).Should().EndWith("Take 600"), PatientWaits.Guard);
+        Press(cut, "Take 600");
+
+        Do(cut, () => cut.Find(".dlg input[data-opt=unrated]").Change(false));
+        Fit(cut).Should().BeEmpty();
+
+        Do(cut, () => cut.Find(".dlg input[data-opt=ready]").Change(false));
+        Fit(cut).Should().BeEmpty("there is no picture at all");
     }
 
     private string Pictures(string name, int count)
