@@ -194,6 +194,9 @@ public class ContentModeServiceTests : IDisposable
 
         public Task SaveDatasetsFlattenedAsync(bool flattened, CancellationToken ct = default) => Task.CompletedTask;
 
+        public Task<IReadOnlyList<InstallationSetting>> EditInstallationsAsync(Func<IReadOnlyList<InstallationSetting>, IReadOnlyList<InstallationSetting>?> edit, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task SaveOldInstallationsSettledAsync(CancellationToken ct = default) => Task.CompletedTask;
+
         public Task SaveAiToolkitFolderAsync(string path, CancellationToken ct = default) => Task.CompletedTask;
 
         public Task SaveDatasetFolderAsync(string path, CancellationToken ct = default) => Task.CompletedTask;

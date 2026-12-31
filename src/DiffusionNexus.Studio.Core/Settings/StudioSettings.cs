@@ -29,6 +29,8 @@ namespace DiffusionNexus.Studio.Core.Settings;
 /// <param name="ComparerBar">What the Image Comparer's bar of pictures does (#113). Missing or unusable: Shown.</param>
 /// <param name="EngineFolder">Where Studio's engine is, or is being installed (#117). Missing or unusable: null, there is none.</param>
 /// <param name="CaptionDialog">What the caption dialog was left at (#117). Null here means the first start's: the property is never null.</param>
+/// <param name="Installations">The AI programs on this PC that Studio starts (#166). Null here means none: the property is never null.</param>
+/// <param name="OldInstallationsSettled">The old app's installations were taken over, or the user does not want them (#166). Missing or unusable: not yet.</param>
 public sealed record StudioSettings(
     UpdateChannel Channel,
     bool SidebarCollapsed = false,
@@ -50,7 +52,9 @@ public sealed record StudioSettings(
     CompareLayout ComparerView = CompareLayout.Slider,
     CompareBar ComparerBar = CompareBar.Shown,
     string? EngineFolder = null,
-    CaptionDialogSetting? CaptionDialog = null)
+    CaptionDialogSetting? CaptionDialog = null,
+    IReadOnlyList<InstallationSetting>? Installations = null,
+    bool OldInstallationsSettled = false)
 {
     /// <summary>Two downloads at a time unless the user picks another number (owner decision, 2026-12-18).</summary>
     public const int DefaultDownloadsAtOnce = 2;
@@ -66,7 +70,15 @@ public sealed record StudioSettings(
 
     /// <summary>Never null: a file without the key gives the defaults.</summary>
     public CaptionDialogSetting CaptionDialog { get; init; } = CaptionDialog ?? CaptionDialogSetting.Default;
+
+    /// <summary>Never null: a file without the key gives none.</summary>
+    public IReadOnlyList<InstallationSetting> Installations { get; init; } = Installations ?? [];
 }
+
+/// <summary>One installation as it is in the file (#166).</summary>
+/// <param name="Kind">The name of an <see cref="Installations.InstallationKind"/>. Text, so that one a newer Studio knows stays as it is.</param>
+/// <param name="Script">What starts it, from its folder on; null: Studio starts it directly.</param>
+public sealed record InstallationSetting(string Id, string Name, string Folder, string Kind, string? Script = null, bool IsForTraining = false);
 
 /// <summary>What the caption dialog was left at (#117). The trigger word is not in it: it belongs to a dataset.</summary>
 /// <param name="Instruction">The whole text, also a style's or one made from the user's choices (<see cref="CaptionAsk"/>): which it is follows from it.</param>
@@ -272,6 +284,13 @@ public interface IStudioSettingsStore
     /// <summary>The gallery folders' <see cref="EditLoraFoldersAsync"/> (#73).</summary>
     Task<IReadOnlyList<FolderSetting>> EditGalleryFoldersAsync(
         Func<IReadOnlyList<FolderSetting>, IReadOnlyList<FolderSetting>?> edit, CancellationToken ct = default);
+
+    /// <summary>The installations' <see cref="EditLoraFoldersAsync"/> (#166).</summary>
+    Task<IReadOnlyList<InstallationSetting>> EditInstallationsAsync(
+        Func<IReadOnlyList<InstallationSetting>, IReadOnlyList<InstallationSetting>?> edit, CancellationToken ct = default);
+
+    /// <summary>The old app's installations are not offered any more (#166).</summary>
+    Task SaveOldInstallationsSettledAsync(CancellationToken ct = default);
 
     /// <summary>Sets the LoRA folder downloads go to; null removes the key, so the first enabled folder applies.</summary>
     Task SaveLoraDownloadFolderAsync(string? path, CancellationToken ct = default);

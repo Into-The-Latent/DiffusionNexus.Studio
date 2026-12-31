@@ -53,6 +53,8 @@ public sealed class JsonStudioSettingsStore(string path, ILogger<JsonStudioSetti
     private const string CaptionOwnKey = "own";
     private const string CaptionOwnMostWordsKey = "ownMostWords";
     private const string GalleryViewKey = "galleryView";
+    private const string InstallationsKey = "installations";
+    private const string OldInstallationsSettledKey = "oldInstallationsSettled";
 
     // Inside galleryView.
     private const string GallerySortKey = "sort";
@@ -163,7 +165,9 @@ public sealed class JsonStudioSettingsStore(string path, ILogger<JsonStudioSetti
             ReadEnum(settingsObject, ComparerViewKey, missing: CompareLayout.Slider, unusable: CompareLayout.Slider),
             ReadEnum(settingsObject, ComparerBarKey, missing: CompareBar.Shown, unusable: CompareBar.Shown),
             ReadText(settingsObject, EngineFolderKey),
-            ReadCaptionDialog(settingsObject));
+            ReadCaptionDialog(settingsObject),
+            ReadList<InstallationSetting>(settingsObject, InstallationsKey),
+            ReadFlag(settingsObject, OldInstallationsSettledKey));
         return new SettingsLoad(settings, WasReset: hasChannel && channel is null);
     }
 
@@ -282,6 +286,13 @@ public sealed class JsonStudioSettingsStore(string path, ILogger<JsonStudioSetti
     public Task<IReadOnlyList<FolderSetting>> EditGalleryFoldersAsync(
         Func<IReadOnlyList<FolderSetting>, IReadOnlyList<FolderSetting>?> edit, CancellationToken ct = default) =>
         EditListAsync(GalleryFoldersKey, edit, folder => folder.Path, ct);
+
+    public Task<IReadOnlyList<InstallationSetting>> EditInstallationsAsync(
+        Func<IReadOnlyList<InstallationSetting>, IReadOnlyList<InstallationSetting>?> edit, CancellationToken ct = default) =>
+        EditListAsync(InstallationsKey, edit, installation => installation.Folder, ct);
+
+    public Task SaveOldInstallationsSettledAsync(CancellationToken ct = default) =>
+        SaveKeyAsync(OldInstallationsSettledKey, true, replaceUnusableFile: false, ct);
 
     // A folder list changed as the file holds it now, in the one read-change-write (review round 1 of #42: a page that kept
     // the list from when it opened wrote over the folders an import added meanwhile). An empty list stays in the file as
