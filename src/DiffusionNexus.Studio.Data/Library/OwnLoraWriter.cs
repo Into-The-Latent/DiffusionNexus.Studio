@@ -48,10 +48,10 @@ internal static class OwnLoraWriter
 
     private static bool IsNamed(string one, string other) => string.Equals(one, other, StringComparison.OrdinalIgnoreCase);
 
-    // Without a hash and without a page the row says nothing but that there is a file here.
+    // Without a hash and without a page the row says nothing but that there is a file here: that is this one only when it was there before.
     private static bool IsTheSame(ModelFile row, OwnLoraFile file) =>
         string.IsNullOrEmpty(row.HashSHA256)
-            ? row.ModelVersion is { CivitaiId: null, Model: { CivitaiId: null, CivitaiModelPageId: null } }
+            ? !file.IsNew && row.ModelVersion is { CivitaiId: null, Model: { CivitaiId: null, CivitaiModelPageId: null } }
             : IsNamed(row.HashSHA256, file.Sha256.Trim());
 
     private static async Task AddVersionAsync(StudioDbContext context, OwnLora lora, CancellationToken ct)

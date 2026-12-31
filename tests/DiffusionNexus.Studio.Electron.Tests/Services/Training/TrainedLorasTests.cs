@@ -195,8 +195,29 @@ public sealed class TrainedLorasTests : IDisposable
         outcome.File.Should().NotBeNull();
         outcome.Problem.Should().Be("The LoRA was added without its picture. The Console says why.");
         _library.Own.Single().Picture.Should().BeNull();
+        There().Should().ContainSingle("a file nobody can read is not put beside the LoRA");
         _log.Line("The picture of a trained LoRA could not be taken").Detail.Should().Contain(Path.GetFileName(order.Picture!));
         _log.NoMessageHolds("Robot", _loras);
+    }
+
+    // Review round 2: copying gigabytes takes a while, and another window or the old app may mark it meanwhile.
+    [Theory]
+    [InlineData("""{ "VersionNsfwFlags": { "1": true } }""", true)]
+    [InlineData("{ damaged", true)]
+    [InlineData("""{ "VersionNsfwFlags": { "2": true } }""", false)]
+    public async Task TheMark_IsTheOneOfTheEnd(string settings, bool isNsfw)
+    {
+        await Service().AddAsync(Order(), new Told(() => _fixture.Settings("Robot", settings)));
+
+        _library.Own.Single().IsNsfw.Should().Be(isNsfw);
+    }
+
+    [Fact]
+    public async Task ALoraFolderWithOtherSlashes_IsTheSameFolder()
+    {
+        var outcome = await Service().AddAsync(Order(byBaseModel: false) with { LoraFolder = _loras.Replace('\\', '/') + "/" }, null);
+
+        outcome.File.Should().Be(Path.Combine(_loras, "Robot.safetensors"));
     }
 
     // Two windows, or an impatient hand.

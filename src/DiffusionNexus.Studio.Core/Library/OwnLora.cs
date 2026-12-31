@@ -9,7 +9,11 @@ namespace DiffusionNexus.Studio.Core.Library;
 public sealed record OwnLora(string Name, string VersionName, string? BaseModel, IReadOnlyList<string> TriggerWords, IReadOnlyList<OwnLoraFile> Files, OwnLoraPicture? Picture, bool IsNsfw);
 
 /// <param name="Path">Where it lies now, in a LoRA folder.</param>
-public sealed record OwnLoraFile(string Path, string Sha256, long SizeBytes);
+public sealed record OwnLoraFile(string Path, string Sha256, long SizeBytes)
+{
+    /// <summary>It was put there just now: whatever the library knows of this place was another file.</summary>
+    public bool IsNew { get; init; }
+}
 
 /// <param name="Path">It is shown from there, so it has to stay.</param>
 public sealed record OwnLoraPicture(string Path, int Width, int Height);

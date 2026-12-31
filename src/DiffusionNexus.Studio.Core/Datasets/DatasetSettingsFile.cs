@@ -39,6 +39,16 @@ public static class DatasetSettingsFile
     /// <summary>Where the file was before there were versions. Read when the new one is missing.</summary>
     internal static string OldPathIn(string datasetFolder) => Path.Combine(datasetFolder, ".dataset.json");
 
+    /// <summary>Whether the version in this folder is marked NSFW right now. Settings that cannot be used count as a mark, as everywhere.</summary>
+    public static bool IsMarkedNsfw(string versionFolder)
+    {
+        var folder = Path.TrimEndingDirectorySeparator(Path.GetFullPath(versionFolder));
+
+        // A dataset without version folders is its own first version.
+        return Read(folder).IsNsfw(1)
+            || DatasetReader.VersionNumber(Path.GetFileName(folder)) is { } number && Path.GetDirectoryName(folder) is { } dataset && Read(dataset).IsNsfw(number);
+    }
+
     internal static DatasetSettings Read(string datasetFolder)
     {
         JsonObject? document;

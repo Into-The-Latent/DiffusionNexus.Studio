@@ -148,6 +148,8 @@ Built with the recommended answers to the questions below, as far as they can be
 - In the LoRA Viewer it is one card for each name, with a version for each step.
 - **Review round 1:** the same step added again renews its version. A LoRA whose file was deleted, and whose place the new one takes, keeps its card data but has no file any more. A training of Wan 2.2 14B with one half only can be added.
   The last file is shown with its step, which it says itself. A picture that cannot be taken is said. What a Studio that was closed while it copied left behind goes with the next copy into that folder.
+- **Review round 2:** a step that is added again takes the picture that is chosen now, beside the one it has. Of a pair only the missing half is put back. When another file has the name, the page says which name the new one got. A version that is
+  marked NSFW while the copy runs makes an NSFW LoRA. A cancel that came too late does not end the next try.
 - A LoRA from an NSFW version is NSFW, and the dialog says so.
 - It was looked at in a browser with made-up files, at 1,400 and 1,000 px, up to the card in the LoRA Viewer. **No file of a real training was ever added.**
 

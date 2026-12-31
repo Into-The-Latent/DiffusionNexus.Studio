@@ -127,13 +127,16 @@
     /// <summary>What the check knows, for a job that cannot be asked.</summary>
     [Parameter, EditorRequired] public string Trigger { get; set; } = "";
 
-    /// <summary>It is one of the user's LoRAs now. A problem says what went wrong after that.</summary>
-    [Parameter, EditorRequired] public EventCallback<(string Name, string? Problem)> OnAdded { get; set; }
+    /// <summary>It is one of the user's LoRAs now, as a sentence. A problem says what went wrong after that.</summary>
+    [Parameter, EditorRequired] public EventCallback<(string Said, string? Problem)> OnAdded { get; set; }
 
     [Parameter, EditorRequired] public EventCallback OnCancel { get; set; }
 
     private readonly string _group = $"td-{Guid.NewGuid():N}";
     private readonly CancellationTokenSource _cancel = new();
+
+    // Of the one that goes on. A click that comes too late must not end the next one.
+    private CancellationTokenSource? _adding;
 
     // The newest first. Null: not known yet.
     private IReadOnlyList<Shown>? _steps;
@@ -217,12 +220,13 @@
 
         (_error, _busy) = (null, "Copying");
         StateHasChanged();
+        using var adding = _adding = CancellationTokenSource.CreateLinkedTokenSource(_cancel.Token);
         var progress = new WorkProgress(InvokeAsync, text => { if (_busy is null) return; _busy = text; StateHasChanged(); }, p => $"Copying, {p.Done} %");
         try
         {
-            var outcome = await Loras.AddAsync(order, progress, _cancel.Token);
+            var outcome = await Loras.AddAsync(order, progress, adding.Token);
             if (outcome.File is null) _error = outcome.Problem;
-            else await OnAdded.InvokeAsync(($"{order.Name}, {TrainedLoras.VersionName(order.Step.Step)}", outcome.Problem));
+            else await OnAdded.InvokeAsync((Said(order, Path.GetFileName(outcome.File)), outcome.Problem));
         }
         catch (OperationCanceledException)
         {
@@ -230,8 +234,14 @@
         }
         finally
         {
-            _busy = null;
+            (_busy, _adding) = (null, null);
         }
+    }
+
+    private static string Said(HomeOrder order, string file)
+    {
+        var said = $"{order.Name}, {TrainedLoras.VersionName(order.Step.Step)} is in your LoRAs";
+        return file == order.FileName + LoraCopy.EndOf(order.Step.Files[0]) + ".safetensors" ? said + "." : $"{said}, as {file}: another file has its name.";
     }
 
     // While it copies, the copy is stopped first; that takes it away and then closes the dialog itself.
@@ -239,7 +249,7 @@
     {
         if (_busy is null) return OnCancel.InvokeAsync();
 
-        _cancel.Cancel();
+        _adding?.Cancel();
         return Task.CompletedTask;
     }
 

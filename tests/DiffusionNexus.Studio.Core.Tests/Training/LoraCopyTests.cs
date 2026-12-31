@@ -58,7 +58,7 @@ public sealed class LoraCopyTests : IDisposable
         var copy = await CopyAsync(Step(source), picture: picture);
         File.SetAttributes(source, FileAttributes.Normal);
 
-        copy.Files.Should().Equal(new OwnLoraFile(Path.Combine(_to, "robot.safetensors"), Convert.ToHexStringLower(SHA256.HashData(bytes)), bytes.Length));
+        copy.Files.Should().Equal(new OwnLoraFile(Path.Combine(_to, "robot.safetensors"), Convert.ToHexStringLower(SHA256.HashData(bytes)), bytes.Length) { IsNew = true });
         copy.Picture.Should().Be(Path.Combine(_to, "robot.preview.jpg"));
         File.ReadAllBytes(copy.Files[0].Path).Should().Equal(bytes);
         new FileInfo(copy.Files[0].Path).IsReadOnly.Should().BeFalse();
@@ -109,8 +109,85 @@ public sealed class LoraCopyTests : IDisposable
         var again = await CopyAsync(Step(source), picture: picture);
         again.TakeBack();
 
-        (again.Files, again.Picture).Should().BeEquivalentTo((first.Files, first.Picture));
+        again.Files.Should().Equal(first.Files.Select(f => f with { IsNew = false }));
+        again.Picture.Should().Be(first.Picture);
         There().Should().Equal("robot.preview.png", "robot.safetensors");
+    }
+
+    // Review round 2: the picture that was chosen the second time was never taken, and the page said that it was.
+    [Fact]
+    public async Task TheSameFileWithAnotherPicture_GetsThatOneToo_AndReplacesNone()
+    {
+        var source = Source("j.safetensors", Safetensors());
+        var (a, b) = (Source("a.png", [1]), Source("b.png", [2]));
+        await CopyAsync(Step(source), picture: a);
+
+        var again = await CopyAsync(Step(source), picture: b);
+
+        File.ReadAllBytes(again.Picture!).Should().Equal(2);
+        There().Should().Equal("robot.preview.png", "robot.preview_2.png", "robot.safetensors");
+        (await CopyAsync(Step(source), picture: b)).Picture.Should().Be(again.Picture);
+        Path.GetFileName((await CopyAsync(Step(source), picture: a)).Picture).Should().Be("robot.preview.png");
+        Path.GetFileName((await CopyAsync(Step(source))).Picture).Should().Be("robot.preview.png");
+        There().Should().HaveCount(3);
+
+        again.TakeBack();
+        There().Should().Equal("robot.preview.png", "robot.safetensors");
+    }
+
+    [Fact]
+    public async Task TheSameFileThatHasNoPicture_GetsOne()
+    {
+        var source = Source("j.safetensors", Safetensors());
+        await CopyAsync(Step(source));
+
+        (await CopyAsync(Step(source), picture: Source("p.png", [1]))).Picture.Should().NotBeNull();
+        var gone = await CopyAsync(Step(source), picture: Path.Combine(_from, "gone.png"));
+
+        (gone.Picture, gone.PictureProblem).Should().Match<(string?, string?)>(c => c.Item1 == null && !string.IsNullOrEmpty(c.Item2));
+        There().Should().Equal("robot.preview.png", "robot.safetensors");
+    }
+
+    // One was deleted by hand, or Studio was closed between the two.
+    [Theory]
+    [InlineData("robot_high_noise.safetensors")]
+    [InlineData("robot_low_noise.safetensors")]
+    public async Task OfAPair_OnlyTheMissingHalfIsPutBack(string gone)
+    {
+        var (step, picture) = (Step(Source("j_high_noise.safetensors", Safetensors(1)), Source("j_low_noise.safetensors", Safetensors(2))), Source("p.png", [1]));
+        var first = await CopyAsync(step, picture: picture);
+        File.Delete(Path.Combine(_to, gone));
+
+        var again = await CopyAsync(step, picture: picture);
+
+        again.Files.Select(f => f.Path).Should().Equal(first.Files.Select(f => f.Path));
+        again.Files.Single(f => f.IsNew).Path.Should().EndWith(gone);
+        again.TakeBack();
+        There().Should().HaveCount(2).And.NotContain(gone);
+    }
+
+    // The preview is this LoRA's own: the same picture lies beside AI-Toolkit's file.
+    [Fact]
+    public async Task ALoraWhoseFileAloneWasDeleted_GetsItsNameBack()
+    {
+        var (source, picture) = (Source("j.safetensors", Safetensors()), Source("p.png", [1]));
+        await CopyAsync(Step(source), picture: picture);
+        File.Delete(Path.Combine(_to, "robot.safetensors"));
+
+        (await CopyAsync(Step(source), picture: picture)).Files.Single().Path.Should().EndWith("robot.safetensors");
+
+        There().Should().Equal("robot.preview.png", "robot.safetensors");
+    }
+
+    [Fact]
+    public async Task ACancelAtTheVeryEndOfTheCopy_LeavesNothing()
+    {
+        using var cancel = new CancellationTokenSource();
+        var told = new Told(p => { if (p.Done == 100) cancel.Cancel(); });
+
+        await FluentActions.Invoking(() => CopyAsync(Step(Source("j.safetensors", Safetensors())), progress: told, ct: cancel.Token)).Should().ThrowAsync<OperationCanceledException>();
+
+        There().Should().BeEmpty();
     }
 
     [Fact]
