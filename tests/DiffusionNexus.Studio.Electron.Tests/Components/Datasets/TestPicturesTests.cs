@@ -79,7 +79,7 @@ public class TestPicturesTests : DatasetPagesContext
 
         var cut = OpenPictures();
 
-        Heads(cut).Should().Equal("Step 500 Add…", "Step 250 not saved", "Before it learned");
+        Heads(cut).Should().Equal("Step 500 Add…", "Step 250 no file", "Before it learned");
         cut.FindAll(".tp tbody th").Select(Text).Should().Equal("sks in a cafe", "sks in the rain");
         cut.FindAll(".tp tbody tr").Select(r => r.QuerySelectorAll("td").Select(d => d.QuerySelectorAll(".tp-pic").Length).ToArray()).Should().BeEquivalentTo(new[] { new[] { 1, 1, 1 }, [1, 0, 1] }, o => o.WithStrictOrdering());
         Button(cut).GetAttribute("aria-expanded").Should().Be("true");
@@ -115,7 +115,7 @@ public class TestPicturesTests : DatasetPagesContext
         Pictures(500);
         LookAgain(cut);
 
-        cut.WaitForAssertion(() => Heads(cut).Should().Equal("Step 500 not saved", "Step 250 not saved"), PatientWaits.Guard);
+        cut.WaitForAssertion(() => Heads(cut).Should().Equal("Step 500 no file", "Step 250 no file"), PatientWaits.Guard);
         cut.WaitForAssertion(() => Viewer.Items.Should().HaveCount(4), PatientWaits.Guard);
         Viewer.Current.Should().BeSameAs(open);
         Viewer.IsClosed.Should().BeFalse();
@@ -211,5 +211,99 @@ public class TestPicturesTests : DatasetPagesContext
 
         cut.WaitForAssertion(() => cut.FindAll(".tp").Should().BeEmpty(), PatientWaits.Guard);
         viewer.IsClosed.Should().BeTrue();
+    }
+
+    // AI-Toolkit keeps only its newest files. The user's copy is not one of them.
+    [Fact]
+    public void AStepThatWasAdded_SaysSo_AlsoWhenAiToolkitHasDeletedItsFile()
+    {
+        Pictures(250);
+        TrainingFile.NoteAdded(Folder, "new", new AddedLora(250, @"D:\loras\a.safetensors"));
+
+        Heads(OpenPictures()).Should().Equal("Step 250 In your LoRAs");
+    }
+
+    [Fact]
+    public void AStepThatIsSavedLater_CanBeAddedWithoutAnotherClick()
+    {
+        Pictures(250);
+        var cut = OpenPictures();
+        Heads(cut).Should().Equal("Step 250 no file");
+
+        MadeLora.Save(_output, "Robot_V1_000000250");
+        LookAgain(cut);
+
+        cut.WaitForAssertion(() => Heads(cut).Should().Equal("Step 250 Add…"), PatientWaits.Guard);
+    }
+
+    // Between the look and the click AI-Toolkit may delete it.
+    [Fact]
+    public void Add_OfAStepThatIsGoneByNow_SaysThatAnotherOneIsChosen()
+    {
+        foreach (var step in new[] { 250, 500 })
+        {
+            MadeLora.Save(_output, $"Robot_V1_{step:D9}");
+            Pictures(step);
+        }
+
+        var cut = OpenPictures();
+        foreach (var file in Directory.GetFiles(_output, "*000000250*")) File.Delete(file);
+
+        Do(cut, () => cut.FindAll(".tp-add")[1].Click());
+
+        cut.WaitForAssertion(() => Text(cut.Find(".td-gone")).Should().Be("The file of step 250 is not there any more. The newest one is chosen."), PatientWaits.Guard);
+        Text(cut.Find(".td-step.on .td-name")).Should().Be("Step 500");
+        Do(cut, () => cut.Find(".td-step input").Change(true));
+        cut.FindAll(".td-gone").Should().BeEmpty();
+    }
+
+    // The question was put to AI-Toolkit, and the pictures were there first.
+    [Fact]
+    public void APromptThatBecomesKnown_IsShown_AndTheOpenPictureStays()
+    {
+        Pictures(250);
+        var job = Toolkit.Jobs.Single(j => j.Id == "new");
+        Toolkit.Jobs.Remove(job);
+        var cut = OpenPictures();
+        Do(cut, () => cut.Find(".tp-pic").Click());
+        var open = Viewer!.Current!;
+        open.Title.Should().Be("Step 250");
+        var told = 0;
+        Viewer.Changed += () => told++;
+
+        Toolkit.Jobs.Insert(0, job);
+        LookAgain(cut);
+
+        cut.WaitForAssertion(() => cut.FindAll(".tp tbody th").Select(Text).Should().Equal("sks in a cafe", "sks in the rain"), PatientWaits.Guard);
+        cut.WaitForAssertion(() => open.Title.Should().Be("Step 250 · sks in a cafe"), PatientWaits.Guard);
+        Viewer.Current.Should().BeSameAs(open);
+        open.Should().BeAssignableTo<IGenerationInfoItem>().Which.Info!.Prompt.Should().Be("sks in a cafe");
+        cut.Find(".tp-pic").GetAttribute("title").Should().Be(open.Title);
+        told.Should().BePositive("the viewer draws itself only when it is told");
+    }
+
+    // AI-Toolkit puts the word in when it makes the picture.
+    [Fact]
+    public void ThePlaceOfTheTriggerWord_IsFilled()
+    {
+        Job(ToolkitStatus.Running, 600, "[trigger] in a cafe", "[name] in the rain");
+        Pictures(250);
+
+        OpenPictures().FindAll(".tp tbody th").Select(Text).Should().Equal("sks in a cafe", "sks in the rain");
+    }
+
+    [Fact]
+    public void WhenAllPicturesAreGone_TheViewerDoesNotBlameSfwMode()
+    {
+        Pictures(250, prompts: 1);
+        var cut = OpenPictures();
+        Do(cut, () => cut.Find(".tp-pic").Click());
+        var viewer = Viewer!;
+
+        Directory.Delete(Path.Combine(_output, "samples"), recursive: true);
+        LookAgain(cut);
+
+        cut.WaitForAssertion(() => cut.FindAll(".tp-pic").Should().BeEmpty(), PatientWaits.Guard);
+        (viewer.EmptyText, viewer.HiddenNote).Should().Be(("The test pictures are not there any more.", null));
     }
 }

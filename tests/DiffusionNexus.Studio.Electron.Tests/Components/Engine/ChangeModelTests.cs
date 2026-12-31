@@ -35,6 +35,21 @@ public class ChangeModelTests : EngineContext
     private static bool IsOff<T>(IRenderedComponent<T> cut, string button) where T : Microsoft.AspNetCore.Components.IComponent =>
         cut.FindAll("button").Single(b => b.TextContent.Trim() == button).HasAttribute("disabled");
 
+    // Whatever starts it, starts it beside the training (#151).
+    [Fact]
+    public void WhileATrainingRuns_ThePageAndItsDialogsSaySo()
+    {
+        var cut = Page(EngineStates.Ready());
+        cut.FindAll(".tr-runs").Should().BeEmpty();
+
+        Watch.Set(new([new(@"X:\other", new("1", "secret", DateTime.UnixEpoch, "", ""), FakeAiToolkit.Job("1", "secret", DiffusionNexus.Studio.Core.Training.ToolkitStatus.Running))], [], false));
+
+        cut.WaitForAssertion(() => cut.Find(".tr-runs").TextContent.Should().Contain("A training runs on this PC"), PatientWaits.Guard);
+        Click(cut, "Change…");
+        cut.WaitForAssertion(() => cut.FindAll(".dlg .tr-runs").Should().ContainSingle(), PatientWaits.Guard);
+        Render<SetUpEngineDialog>().FindAll(".tr-runs").Should().ContainSingle();
+    }
+
     // ---------- the page ----------
 
     [Fact]

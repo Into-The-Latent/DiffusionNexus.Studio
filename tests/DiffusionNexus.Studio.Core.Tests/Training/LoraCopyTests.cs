@@ -12,7 +12,8 @@ namespace DiffusionNexus.Studio.Core.Tests.Training;
 /// <summary>A saved step of a training on its way into a LoRA folder.</summary>
 public sealed class LoraCopyTests : IDisposable
 {
-    private static readonly DateTime Now = new(2026, 12, 31, 12, 0, 0, DateTimeKind.Utc);
+    // The files get the PC's own time, and what is an hour old counts as forgotten: another day here would have one copy clear another one away.
+    private static readonly DateTime Now = DateTime.UtcNow;
 
     private readonly DirectoryInfo _folder = Directory.CreateTempSubdirectory("studio-loras-");
     private readonly string _from;
@@ -164,6 +165,20 @@ public sealed class LoraCopyTests : IDisposable
         again.Files.Single(f => f.IsNew).Path.Should().EndWith(gone);
         again.TakeBack();
         There().Should().HaveCount(2).And.NotContain(gone);
+    }
+
+    // Another picture beside it is no reason for a second pair.
+    [Fact]
+    public async Task HalfAPair_IsPutBack_AlsoWithAnotherPicture()
+    {
+        var step = Step(Source("j_high_noise.safetensors", Safetensors(1)), Source("j_low_noise.safetensors", Safetensors(2)));
+        var first = await CopyAsync(step, picture: Source("a.png", [1]));
+        File.Delete(first.Files[1].Path);
+
+        var again = await CopyAsync(step, picture: Source("b.png", [2]));
+
+        again.Files.Select(f => f.Path).Should().Equal(first.Files.Select(f => f.Path));
+        There().Should().Equal("robot.preview.png", "robot.preview_2.png", "robot_high_noise.safetensors", "robot_low_noise.safetensors");
     }
 
     // The preview is this LoRA's own: the same picture lies beside AI-Toolkit's file.

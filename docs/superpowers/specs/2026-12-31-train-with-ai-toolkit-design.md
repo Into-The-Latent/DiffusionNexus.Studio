@@ -168,8 +168,9 @@ Built with the recommended answers to the questions below, as far as they can be
 - "Test pictures" on a training opens a table below it: a column for each step, the newest first, a row for each prompt with its text. Step 0 is "Before". The Train step takes the whole width while it is open.
 - It fills by itself while the training runs, and it is there afterwards, also when AI-Toolkit is off or has forgotten the job. Then the rows are only numbered.
 - A click opens the viewer; its arrow keys go through the table row by row.
-- A step whose file is there has "Add…", which opens "Add to my LoRAs…" with that step. The others say "not saved": AI-Toolkit keeps only the newest files.
-- Videos as test pictures are not shown.
+- A step whose file is there has "Add…", which opens "Add to my LoRAs…" with that step. The others say "no file": AI-Toolkit keeps only the newest ones. A step that was added says "In your LoRAs", with or without its file.
+- A model for videos makes moving pictures (animated WebP), which are shown as they are. Video files are not.
+- The prompt comes from the job as it is now, with the trigger word in its place. When the prompts were edited in AI-Toolkit later, older pictures stand beside the new text, because the picture does not say what it was made from.
 
 ## Questions for the owner
 

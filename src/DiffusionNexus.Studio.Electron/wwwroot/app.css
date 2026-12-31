@@ -4357,7 +4357,7 @@ html, body {
     width: 100%;
 }
 
-.train:has(.tp) > :not(.tr-list),
+.train:has(.tp) > :not(.tr-list, .dlg-back), /* a dialog is as wide as it always is */
 .train:has(.tp) .tr-row {
     max-width: 422px;
 }

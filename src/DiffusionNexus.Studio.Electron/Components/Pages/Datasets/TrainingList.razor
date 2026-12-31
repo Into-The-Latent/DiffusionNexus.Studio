@@ -123,6 +123,8 @@
         _read = (Folder, Started);
         if (!await ReadAsync()) return;
 
+        TakeOver(isFresh: _fileProblem is null);
+
         _timer ??= Clock.CreateTimer(_ => _ = InvokeAsync(LookAsync), null, Every, Every);
         await LookAsync();
     }
@@ -153,20 +155,33 @@
 
     private void OnMode() => _ = InvokeAsync(StateHasChanged);
 
-    private void OnWatch() => _ = InvokeAsync(TellTheFooter);
-
-    // It follows what is not over, and has nothing more to say of an end that stands here. Either of the two may hear of that end first.
-    private void TellTheFooter()
+    private void OnWatch() => _ = InvokeAsync(() =>
     {
-        if (_cancel.IsCancellationRequested) return;
+        if (TakeOver()) StateHasChanged();
+    });
 
-        foreach (var training in _all)
+    // What the footer knows and this list does not yet: how one ended, or how it was before AI-Toolkit was turned off. An end that stands here needs no word of the footer any more. True: something is new here.
+    // This asks nobody and tells the footer of nothing but that: only an answer of AI-Toolkit is told (LookAsync), or the two would go on telling each other what they were just told.
+    private bool TakeOver(bool isFresh = false)
+    {
+        if (_cancel.IsCancellationRequested) return false;
+
+        var now = Watch.Current;
+        var isNew = false;
+        foreach (var one in now.Open.Concat(now.Ended).Where(o => o.Job is not null && FolderPaths.Same(o.VersionFolder, Folder)))
         {
-            if (_known.GetValueOrDefault(training.Id)?.Status is ToolkitStatus.Queued or ToolkitStatus.Running or ToolkitStatus.Stopping) Watch.Follow(Folder, training);
+            if (_known.TryGetValue(one.Training.Id, out var known) && !(IsEnd(one.Job) && known is not null && !IsEnd(known))) continue;
+
+            _known[one.Training.Id] = one.Job;
+            isNew = true;
         }
 
-        if (Watch.Current.Ended.Any(e => FolderPaths.Same(e.VersionFolder, Folder) && _known.GetValueOrDefault(e.Training.Id)?.Status is ToolkitStatus.Completed or ToolkitStatus.Error)) Watch.Seen(Folder);
+        // One that is not on the list any more is shown nowhere.
+        if (now.Ended.Any(e => FolderPaths.Same(e.VersionFolder, Folder) && (_all.Any(t => t.Id == e.Training.Id) ? IsEnd(_known.GetValueOrDefault(e.Training.Id)) : isFresh))) Watch.Seen(Folder);
+        return isNew;
     }
+
+    private static bool IsEnd(ToolkitJob? job) => job?.Status is ToolkitStatus.Completed or ToolkitStatus.Error;
 
     // AI-Toolkit goes on with a finished one when it is given more steps, and another window may have started one.
     private void OnReturned() => _ = InvokeAsync(async () =>
@@ -203,7 +218,8 @@
                 if (look.Problem is not null) _lookAtAll |= all;
                 foreach (var (id, job) in look.Jobs) _known[id] = job;
                 _lookProblem = look.Problem is null || _known.Count == 0 ? look.Problem : $"{look.Problem} This is how it was when Studio last asked.";
-                TellTheFooter();
+                foreach (var training in open.Where(t => look.Jobs.ContainsKey(t.Id))) Watch.Tell(folder, training, look.Jobs[training.Id]);
+                TakeOver();
                 StateHasChanged();
             }
         }

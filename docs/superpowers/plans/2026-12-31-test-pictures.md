@@ -13,9 +13,9 @@ the folder that was noted at the start, so it also works when AI-Toolkit is off.
 - **How it lies:** a column for each step, the newest first as in "Add to my LoRAs…", a row for each prompt with its text in front. The prompt column stays in place when the table is scrolled sideways.
 - **Step 0** is the model before it learned: "Before".
 - **A click opens the image viewer** (`ViewerLink`), in the order of the table. No viewer of its own.
-- **Below a step's name:** "Add…" when its file is there (it opens "Add to my LoRAs…" with that step chosen), "In your LoRAs" when it was added, else "not saved".
-- **It follows the training:** whenever the list draws itself after a look at AI-Toolkit (every 5 seconds while one runs, on Refresh of the focus), the folder is read again, off the page's thread, one read at a time. What is the same stays the same instance, and nothing
-  is drawn when nothing is new.
+- **Below a step's name:** "Add…" when its file is there (it opens "Add to my LoRAs…" with that step chosen), "In your LoRAs" when it was added, else "no file": the older files are deleted.
+- **It follows the training:** whenever the list draws itself after a look at AI-Toolkit (every 5 seconds while one runs, on Refresh of the focus), the folder is read again, off the page's thread, one read at a time. What is the same stays the same instance, so an open
+  viewer keeps its picture.
 - **What cannot be told is said:** a folder that cannot be read keeps the pictures that were known.
 - No marks, no ratings, no deleting: the pictures are AI-Toolkit's.
 

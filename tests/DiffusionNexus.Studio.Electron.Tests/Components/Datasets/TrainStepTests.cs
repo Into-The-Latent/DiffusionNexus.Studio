@@ -6,6 +6,7 @@ using DiffusionNexus.Studio.Core.Content;
 using DiffusionNexus.Studio.Core.Datasets.Checking;
 using DiffusionNexus.Studio.Core.Training;
 using DiffusionNexus.Studio.Electron.Services;
+using DiffusionNexus.Studio.Electron.Services.Datasets;
 using DiffusionNexus.Studio.Electron.Tests.Support;
 using DiffusionNexus.Studio.Engine.Captions;
 using DiffusionNexus.Studio.Engine.Running;
@@ -811,7 +812,6 @@ public class TrainStepTests : DatasetPagesContext
         Toolkit.Calls.Should().HaveCount(asked);
     }
 
-    // AI-Toolkit goes on with a finished one when it gets more steps.
     // The footer says it on every other page, and has nothing more to say once it was read here (#151).
     [Theory]
     [InlineData(ToolkitStatus.Completed, "Finished")]
@@ -849,9 +849,76 @@ public class TrainStepTests : DatasetPagesContext
         var cut = Page();
 
         cut.WaitForAssertion(() => Rows(cut).Should().HaveCount(5).And.NotContain("Not known right now"), PatientWaits.Guard);
-        Watch.Calls.Distinct().Should().BeEquivalentTo("follow waits", "follow runs");
+        Watch.Calls.Distinct().Should().BeEquivalentTo("tell waits Queued", "tell runs Running", "tell stopped Stopped", "tell done Completed", "tell gone gone");
     }
 
+    private (TrainingWatch Watch, IRenderedComponent<IComponent> Cut) WithTheRealWatch()
+    {
+        TrainingWatch? watch = null;
+        WatchInstead = sp => watch = new TrainingWatch(sp.GetRequiredService<ITrainings>(), sp.GetRequiredService<IDatasetList>(), _clock, DialogLog.For<TrainingWatch>());
+        Started();
+        Toolkit.Jobs.Insert(0, FakeAiToolkit.Job("new", "Robot_V1", ToolkitStatus.Running, step: 100));
+        var cut = Page();
+        cut.WaitForAssertion(() => Rows(cut).Should().Equal("Training · 100 of 2,000"), PatientWaits.Guard);
+        return (watch!, cut);
+    }
+
+    // The two told each other what each knew, and asked AI-Toolkit again each time, some 60 times a second.
+    [Fact]
+    public async Task AnEndTheFooterHearsOfFirst_IsShownHere_AndNobodyIsAskedForIt()
+    {
+        var (watch, cut) = WithTheRealWatch();
+        await Wait.Until(() => watch.Current.Open is [{ Job: not null }], "the footer to follow it");
+        await watch.Settled;
+        var asked = Toolkit.Calls.Count;
+        Toolkit.Jobs[0] = Toolkit.Jobs[0] with { Status = ToolkitStatus.Completed, Step = 2000 };
+
+        watch.LookAgain();
+
+        cut.WaitForAssertion(() => Rows(cut).Should().Equal("Finished · 2,000 steps"), PatientWaits.Guard);
+        await Wait.Until(() => watch.Current.Ended.Count == 0, "the end to be seen");
+        await watch.Settled;
+        Toolkit.Calls.Count.Should().BeLessThan(asked + 5);
+        DialogLog.Messages.Count(m => m == "A training has finished").Should().Be(1);
+        Kept.Single().EndWasSeen.Should().BeTrue();
+        watch.Dispose();
+    }
+
+    // The footer beside it said "step 100" for up to 15 seconds more, and then "finished" on the next page.
+    [Fact]
+    public async Task AnEndThatIsShownHereFirst_IsNotSaidByTheFooterLater()
+    {
+        var (watch, cut) = WithTheRealWatch();
+        await Wait.Until(() => watch.Current.Open is [{ Job: not null }], "the footer to follow it");
+        Toolkit.Jobs[0] = Toolkit.Jobs[0] with { Status = ToolkitStatus.Completed, Step = 2000 };
+
+        _clock.Advance(TimeSpan.FromSeconds(5));
+
+        cut.WaitForAssertion(() => Rows(cut).Should().Equal("Finished · 2,000 steps"), PatientWaits.Guard);
+        await Wait.Until(() => watch.Current is { Open: [], Ended: [] }, "the footer to have nothing to say");
+        Do(cut, () => Services.GetRequiredService<NavigationManager>().NavigateTo("datasets/Robot?v=1&step=images"));
+        _clock.Advance(TimeSpan.FromSeconds(15));
+        await watch.Settled;
+        watch.Current.Ended.Should().BeEmpty();
+        watch.Dispose();
+    }
+
+    // The morning after: Studio knows how it ended, and AI-Toolkit is off by now.
+    [Fact]
+    public void AnEndTheFooterKnows_IsShown_WhenAiToolkitIsGone()
+    {
+        Started();
+        Toolkit.Before = _ => throw Gone;
+        Watch.Set(new WatchState([], [new Watched(Folder, Kept.Single(), FakeAiToolkit.Job("new", "Robot_V1", ToolkitStatus.Error, step: 700, info: "out of memory"))], false));
+
+        var cut = Page();
+
+        cut.WaitForAssertion(() => Rows(cut).Should().ContainSingle().Which.Should().Be("Failed: out of memory"), PatientWaits.Guard);
+        cut.WaitForAssertion(() => cut.Find(".tr-problem").TextContent.Should().Contain("This is how it was when Studio last asked."), PatientWaits.Guard);
+        Do(cut, () => Watch.Calls.Should().Contain("seen " + Folder));
+    }
+
+    // AI-Toolkit goes on with a finished one when it gets more steps.
     [Fact]
     public void AFinishedTraining_IsLookedAtAgain_WhenTheUserComesBack()
     {

@@ -34,6 +34,10 @@
     }
     else
     {
+        @if (_gone is not null)
+        {
+            <p class="tr-note td-gone" role="status">@_gone</p>
+        }
         <div class="td-look @(_picture is null ? "alone" : null)">
             <div class="td-steps" role="radiogroup" aria-label="Which step">
                 @foreach (var step in _steps)
@@ -146,6 +150,9 @@
     private Shown? _chosen;
     private DatasetMedia? _picture;
     private string? _problem;
+
+    // The step that was asked for has no file any more, and another one is chosen in its place.
+    private string? _gone;
     private string _name = "";
     private string _trigger = "";
     private string _baseModel = "";
@@ -194,7 +201,11 @@
         });
         (_steps, _problem) = (steps, output.Problem);
         if (output.IsUnread) Logger.Warning("What a training has saved cannot be read", $"{Training.Name}, {Training.Folder}: {output.Problem}");
-        if (steps.Count > 0) Choose(steps.FirstOrDefault(s => s.Saved.Files[0] == Step?.Files[0]) ?? steps[0], null);
+        if (steps.Count == 0) return;
+
+        var asked = steps.FirstOrDefault(s => s.Saved.Files[0] == Step?.Files[0]);
+        Choose(asked ?? steps[0], null);
+        if (Step is { } step && asked is null) _gone = $"The file of {TrainedLoras.VersionName(step.Step).ToLowerInvariant()} is not there any more. The newest one is chosen.";
     }
 
     // The list may have to come over the net. Nothing waits for it.
@@ -215,7 +226,7 @@
         }
     }
 
-    private void Choose(Shown step, DatasetMedia? picture) => (_chosen, _picture, _error) = (step, picture ?? step.Pictures.FirstOrDefault(), null);
+    private void Choose(Shown step, DatasetMedia? picture) => (_chosen, _picture, _error, _gone) = (step, picture ?? step.Pictures.FirstOrDefault(), null, null);
 
     private async Task AddAsync()
     {
@@ -244,7 +255,7 @@
     private static string Said(HomeOrder order, string file)
     {
         var said = $"{order.Name}, {TrainedLoras.VersionName(order.Step.Step)} is in your LoRAs";
-        return file == order.FileName + LoraCopy.EndOf(order.Step.Files[0]) + ".safetensors" ? said + "." : $"{said}, as {file}: another file has its name.";
+        return file == order.FileName + LoraCopy.EndOf(order.Step.Files[0]) + ".safetensors" ? said + "." : $"{said}, as {file}: its name was taken.";
     }
 
     // While it copies, the copy is stopped first; that takes it away and then closes the dialog itself.

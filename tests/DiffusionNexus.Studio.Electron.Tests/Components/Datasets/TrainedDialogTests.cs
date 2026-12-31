@@ -357,6 +357,19 @@ public class TrainedDialogTests : DatasetPagesContext
         cut.WaitForAssertion(() => cut.Find(".toast").TextContent.Should().Be("Robot_V1, Last step is in your LoRAs."), PatientWaits.Guard);
     }
 
+    // Each of its files ends in another way than the name that was asked for.
+    [Fact]
+    public void APair_HasTheNameItWasPromised()
+    {
+        foreach (var file in Directory.GetFiles(_output, "*.safetensors")) File.Delete(file);
+        foreach (var half in new[] { "high", "low" }) MadeLora.Save(_output, $"Robot_V1_000002500_{half}_noise");
+        var cut = OpenDialog();
+
+        Do(cut, () => Go(cut).Click());
+
+        cut.WaitForAssertion(() => cut.Find(".toast").TextContent.Should().Be("Robot_V1, Step 2,500 is in your LoRAs."), PatientWaits.Guard);
+    }
+
     // The dialog had promised the other name.
     [Fact]
     public void WhenAnotherFileHasTheName_TheNewOneIsSaid()
@@ -367,7 +380,7 @@ public class TrainedDialogTests : DatasetPagesContext
 
         Do(cut, () => Go(cut).Click());
 
-        cut.WaitForAssertion(() => cut.Find(".toast").TextContent.Should().Be("Robot_V1, Last step is in your LoRAs, as Robot_V1_2.safetensors: another file has its name."), PatientWaits.Guard);
+        cut.WaitForAssertion(() => cut.Find(".toast").TextContent.Should().Be("Robot_V1, Last step is in your LoRAs, as Robot_V1_2.safetensors: its name was taken."), PatientWaits.Guard);
     }
 
     [Fact]

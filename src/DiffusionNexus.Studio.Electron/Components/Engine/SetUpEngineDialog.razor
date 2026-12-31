@@ -1,6 +1,7 @@
 @implements IDisposable
 @using DiffusionNexus.Studio.Core
 @using DiffusionNexus.Studio.Core.Logging
+@using DiffusionNexus.Studio.Electron.Components.Pages.Datasets
 @using DiffusionNexus.Studio.Electron.Services
 @using DiffusionNexus.Studio.Electron.Services.Engine
 @using DiffusionNexus.Studio.Engine
@@ -12,6 +13,7 @@
    Captions step. *@
 <Dialog Title="Set up the engine" ConfirmLabel="Install" ConfirmDisabled="@(_isAsking || _offer?.Problem is not null)"
         ShowConfirm="@(!CannotBe)" CancelLabel="@(CannotBe ? "Close" : "Cancel")" Summary="@Total" OnConfirm="InstallAsync" OnCancel="OnClose">
+    <TrainingRunsNote />
     <p>The engine is a ComfyUI that belongs to Studio. Studio installs it, starts it and stops it; you never have to open it. Your own ComfyUI installs are not touched.</p>
     @if (_hasFailed)
     {
