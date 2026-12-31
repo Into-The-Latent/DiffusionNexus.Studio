@@ -87,6 +87,7 @@ public abstract class DatasetPagesContext : BunitContext
         Services.AddSingleton<IRecycleBin>(Fixture.Bin);
         Scores = new DiffusionNexus.Studio.Electron.Services.Datasets.Checking.TaggerScores(Path.Combine(Fixture.Other, "checks"), "made");
         Services.AddSingleton(Scores);
+        Services.AddScoped<NewSetErrand>();
         Services.AddSingleton<DatasetReader>();
         Services.AddSingleton<DatasetEditor>();
         Services.AddSingleton(sp => new DatasetImport(sp.GetRequiredService<DatasetEditor>(), Path.Combine(Fixture.Other, "import")));
