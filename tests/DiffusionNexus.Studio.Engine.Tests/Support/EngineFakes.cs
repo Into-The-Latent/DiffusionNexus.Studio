@@ -237,6 +237,12 @@ internal sealed class FakeModel : ICaptionModel
 
     public int Fetches { get; private set; }
 
+    /// <summary>What is fetched.</summary>
+    public (byte[] Model, byte[] Projector) Content { get; set; } = ("model"u8.ToArray(), "projector"u8.ToArray());
+
+    /// <summary>What the list of downloads says has arrived in the engine's folder.</summary>
+    public List<string> Arrived { get; } = [];
+
     /// <summary>What happens while it is fetched.</summary>
     public Func<Action<long, long>, CancellationToken, Task>? While { get; set; }
 
@@ -248,9 +254,19 @@ internal sealed class FakeModel : ICaptionModel
 
     public Exception? ForgetFails { get; set; }
 
+    public Task<IReadOnlyList<string>> ArrivedAsync(string engineFolder, CancellationToken ct) => Task.FromResult<IReadOnlyList<string>>([.. Arrived]);
+
     public Task PauseAsync(string engineFolder, CancellationToken ct) => Did("paused", engineFolder, PauseFails);
 
-    public Task ForgetAsync(string engineFolder, CancellationToken ct) => Did("forgotten", engineFolder, ForgetFails);
+    /// <summary>The queue takes its time to forget.</summary>
+    public TaskCompletionSource? Forgetting { get; set; }
+
+    public async Task ForgetAsync(string engineFolder, CancellationToken ct)
+    {
+        if (ForgetFails is null) Arrived.Clear();
+        await Did("forgotten", engineFolder, ForgetFails);
+        if (Forgetting is { } slow) await slow.Task;
+    }
 
     private Task Did(string what, string engineFolder, Exception? fails)
     {
@@ -276,8 +292,9 @@ internal sealed class FakeModel : ICaptionModel
         var folder = answer.ToFetch[0].TargetDirectory;
         Directory.CreateDirectory(folder);
         var files = new ModelFiles(Path.Combine(folder, "model.gguf"), Path.Combine(folder, "mmproj.gguf"));
-        File.WriteAllText(files.Model, "model");
-        File.WriteAllText(files.Projector, "projector");
+        File.WriteAllBytes(files.Model, Content.Model);
+        File.WriteAllBytes(files.Projector, Content.Projector);
+        Arrived.AddRange([files.Model, files.Projector]);
         return files;
     }
 

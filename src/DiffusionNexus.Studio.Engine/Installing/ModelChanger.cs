@@ -80,6 +80,7 @@ internal sealed class ModelChanger(
             // Whoever began before keeps the model it began with. Whoever comes after this sees that a change is under way.
             if (process.HasWork) throw new EngineProblemException(EngineHost.AtWorkText);
 
+            note = await FetchedFiles.SettleAsync(model, folder, note, _log).ConfigureAwait(false);
             var files = own ?? await FetchAsync().ConfigureAwait(false);
             if (own is not null && await Task.Run(() => OwnModel.Look(own.Model, own.Projector, _log), ct).ConfigureAwait(false) is { Problem: { } unusable })
                 throw new EngineProblemException(unusable);
@@ -93,7 +94,6 @@ internal sealed class ModelChanger(
             var next = note with
             {
                 Model = files.Model, Projector = files.Projector, ModelName = now.Name, Handler = own?.Handler, IsOwnModel = own is not null, Thinks = thinks,
-                Fetched = OrNull(EngineRemoval.FetchedBefore(folder, note)),
                 Bytes = own is null ? await Task.Run(() => EngineFolder.Measure(folder, ct), ct).ConfigureAwait(false) : note.Bytes
             };
             ct.ThrowIfCancellationRequested();
@@ -138,21 +138,15 @@ internal sealed class ModelChanger(
 
             Report(new ModelChange(answer.Name, IsFetching: true, answer.BytesOfAll - answer.BytesToFetch, answer.BytesOfAll));
 
-            // Said before it arrives: Studio may be closed meanwhile, and the queue goes on at the next start.
-            var before = EngineRemoval.FetchedBefore(folder, note);
-            Remember([.. before, .. answer.ToFetch.Where(r => r.SizeBytes is not null).Select(r => new FetchedFile(r.FileName, r.SizeBytes!.Value, null))]);
-            var files = await model.FetchAsync(answer, (done, all) => Report(now with { BytesDone = done, BytesOfAll = all }), ct).ConfigureAwait(false);
-            string?[] arrived = [answer.FetchModel is null ? null : files.Model, answer.FetchProjector is null ? null : files.Projector];
-            if (answer.ToFetch.Count > 0) Remember([.. before, .. arrived.OfType<string>().Select(f => new FileInfo(f)).Where(f => f.Exists).Select(FetchedFile.Of)]);
-            return files;
+            return await FetchedFiles.FetchAsync(model, answer, note, Remember, (done, all) => Report(now with { BytesDone = done, BytesOfAll = all }), ct).ConfigureAwait(false);
         }
 
         // What cannot be noted is never offered for deletion, and that is all.
-        void Remember(List<FetchedFile> fetched)
+        void Remember(IReadOnlyList<FetchedFile> fetched)
         {
             try
             {
-                note = note with { Fetched = OrNull(fetched) };
+                note = note with { Fetched = fetched };
                 note.Write(folder);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -161,8 +155,6 @@ internal sealed class ModelChanger(
             }
         }
     }
-
-    private static IReadOnlyList<FetchedFile>? OrNull(IReadOnlyList<FetchedFile> files) => files.Count > 0 ? files : null;
 
     // llama.cpp's own words, for a model and for the part that sees. The node pack only says that it could not be loaded.
     private static bool IsTooNew(string why) =>

@@ -111,16 +111,29 @@ public sealed class CaptionJobTests
         CaptionJob.Judge(new ComfyAnswer(null, "LoadImage: broken")).Error.Should().Be("LoadImage: broken");
     }
 
-    // A model that is told not to think may write that it did not: that is no reason to wait for it the next time.
+    // Where the thoughts begin stands in the question then, and that is so for every picture: the next answer without their end was cut off. One that shows both needs no such rule.
     [Theory]
     [InlineData("<think>\n\n</think>\n\nA house.", false)]
-    [InlineData("</think>A house.", false)]
     [InlineData("<|channel>thought\n<channel|>A house.", false)]
+    [InlineData("<|channel>thought\nA house?<channel|>A house.", false)]
+    [InlineData("<think>A house?</think>A house.", false)]
     [InlineData("A house.", false)]
+    [InlineData("</think>A house.", true)]
     [InlineData("A house?</think>A house.", true)]
-    [InlineData("<|channel>thought\nA house?<channel|>A house.", true)]
-    public void Only_a_thought_with_words_in_it_is_one(string answer, bool hasThought) =>
-        CaptionJob.Judge(new ComfyAnswer(answer, null)).HasThought.Should().Be(hasThought);
+    [InlineData("A house?<channel|>A house.", true)]
+    [InlineData("A house?◁/think▷A house.", true)]
+    [InlineData("A house?[/THINK]A house.", true)]
+    public void Only_thoughts_without_a_beginning_need_an_end_the_next_time(string answer, bool isHidden)
+    {
+        var judged = CaptionJob.Judge(new ComfyAnswer(answer, null));
+
+        (judged.Text, judged.HidesThoughts).Should().Be(("A house.", isHidden));
+    }
+
+    [Theory]
+    [InlineData("<think>A house"), InlineData("<|channel>thought\nA house"), InlineData("◁think▷A house"), InlineData("[THINK]A house")]
+    public void A_thought_without_an_end_is_no_caption(string answer) =>
+        CaptionJob.Judge(new ComfyAnswer(answer, null)).Error.Should().Be("It only thought, and wrote no text.");
 
     // Where they begin stood in the question, and the longest answer cut off their end: such a text looks like a caption.
     [Theory]

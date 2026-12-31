@@ -1135,16 +1135,17 @@ installs, starts, stops and removes a ComfyUI of its own; its first job is capti
     that is turned off or the end of Studio leaves the old one. Studio never copies, moves or deletes the user's files; the removal counts them as his, wherever they lie.
   - `ModelFiles.Handler` says how the node pack talks to a model. **The file's own header decides it** (`GgufFile`, `ModelKind.Of`: `general.architecture`), never its name; an unknown one takes
     the pack's general way. `GgufFile` reads 1 MB at most and trusts no length in it. A kind the pack learns is a row in `ModelKind`.
-  - **Thinking is off, and what a model thinks all the same never gets into a caption** (`CaptionJob.Judge`: the text after the last `</think>`, or `<channel|>`, which is Gemma's). Qwen3-VL's job has no such switch and stays as it was.
-    Thoughts that the longest answer cut off look like a caption, and the node pack does not say why a text ended. So a model that thought in the test caption is noted (`Thinks`), and an answer of it without the end of its thoughts is none.
+  - **Thinking is off, and what a model thinks all the same never gets into a caption** (`CaptionJob.Judge`: the text after the last end of thoughts; `Thoughts` has the marks of each family). Qwen3-VL's job has no such switch and stays as it was.
+    Thoughts that the longest answer cut off look like a caption, and the node pack does not say why a text ended. Where the answer shows their **beginning**, that alone tells. Where it shows only their end (`HidesThoughts`: the beginning
+    stood in the question, so it does for every picture), the model is noted (`Thinks`), and an answer of it without that end is no caption, from the first picture on that shows it. A test caption of more than 200 words is a thought too.
   - `EngineState.ModelChange` tells how it goes, and how it ended until the user has read that; the `Stage` stays `Ready`. **While one goes nothing else has the engine:** no captions, no removal, no second
     change; and it does not begin while the engine has work. Whoever adds something that uses the engine asks `IsChangingModel`.
   - Whether a model **sees** cannot be told by a program: one that does not writes a text as well. So the page shows the test caption beside what the test picture shows.
   - "Fetch it" is for Studio's own model alone. A user's that is gone leads to "Change…".
   - The old model is deleted only on a click, and only files Studio has fetched into the engine's model folder that are not the engine's by any path (`FileIdentity`). **What proves that Studio has fetched
-    a file is `EngineNote.Fetched` alone, with its size and time; a name never does,** not even one of the catalog: the user may have put another file there under any name, before or after. By name go only the
-    queue's own parts (`.part`, `.part.json`). It is noted before a download begins, by the size Hugging Face names, because the queue goes on after Studio was closed; and one whose file is
-    gone is dropped. While the user's model cannot be reached, nothing is offered: it may be one of these files.
+    a file is `EngineNote.Fetched` alone, with its size and time; a name never does,** nor that the engine writes with it: "Nothing to download" means that the user had put it there. By name go only the
+    queue's own parts (`.part`, `.part.json`). A download is noted before it begins, because the queue goes on after Studio was closed; **such an entry counts only for a file the queue says it has fetched** (`FetchedFiles.SettleAsync`),
+    never for one of the same size: after a failed download the user may bring the very same file by hand. An empty list and none at all are two things: only a note of an older Studio has none, and then its own model counts as fetched. While the user's model cannot be reached, nothing is offered: it may be one of these files.
   - A model larger than the card is told apart from a card that others fill (`CardIsFull.TooSmallCardBytes`): "Close what you do not need" cannot help then.
 - **Processes:** every program Studio starts for it is in `ChildProcesses` (a job object): it ends with Studio, also after a crash. `Add` also takes
   what the program has started before it could be added: Windows does that only for later ones, and an environment's python.exe starts the real one at once. Exceptions are the setup

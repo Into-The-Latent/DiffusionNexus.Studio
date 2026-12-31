@@ -14,7 +14,7 @@ internal enum NoteEnd
 }
 
 /// <summary>A file as Studio has fetched it, or is about to.</summary>
-/// <param name="WrittenUtc">Null: it has not arrived as far as anybody knows. It is then known by the size Hugging Face named, and the queue may have given its name a number.</param>
+/// <param name="WrittenUtc">Null: it was asked for and has not arrived as far as this note knows (<see cref="FetchedFiles.SettleAsync"/>).</param>
 internal sealed record FetchedFile(string Name, long Length, DateTime? WrittenUtc)
 {
     // What a copy to another kind of drive may change.
@@ -22,9 +22,12 @@ internal sealed record FetchedFile(string Name, long Length, DateTime? WrittenUt
 
     public static FetchedFile Of(FileInfo file) => new(file.Name, file.Length, file.LastWriteTimeUtc);
 
-    public bool Is(FileInfo file) => file.Length == Length && (WrittenUtc is { } written
-        ? file.Name.Equals(Name, StringComparison.OrdinalIgnoreCase) && (file.LastWriteTimeUtc - written).Duration() < Precision
-        : CaptionModel.IsNameOrSuffixed(file.Name, Name));
+    /// <summary>It is this one, still as it was fetched.</summary>
+    public bool Is(FileInfo file) =>
+        WrittenUtc is { } written && file.Length == Length && file.Name.Equals(Name, StringComparison.OrdinalIgnoreCase) && (file.LastWriteTimeUtc - written).Duration() < Precision;
+
+    /// <summary>It could be the one that was asked for: it has the size Hugging Face named. The queue may have given its name a number.</summary>
+    public bool IsAskedFor(FileInfo file) => WrittenUtc is null && file.Length == Length && CaptionModel.IsNameOrSuffixed(file.Name, Name);
 }
 
 /// <summary>
@@ -75,11 +78,14 @@ internal sealed record EngineNote
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool IsOwnModel { get; init; }
 
-    /// <summary>The model thinks although it is told not to.</summary>
+    /// <summary>The model thinks although it is told not to, and does not say where that begins (<see cref="Running.ComfyAnswer.HidesThoughts"/>).</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool Thinks { get; init; }
 
-    /// <summary>What Studio has fetched into the engine's model folder. <b>Only this proves that a file there is Studio's:</b> the user may have put another one under any name there.</summary>
+    /// <summary>
+    /// What Studio has fetched into the engine's model folder. <b>Only this proves that a file there is Studio's:</b> the user may have put another one under any name there.
+    /// Null: an older Studio wrote the note and has noted nothing of it. Empty: it is known that there is none.
+    /// </summary>
     public IReadOnlyList<FetchedFile>? Fetched { get; init; }
 
     public string? ComfyVersion { get; init; }

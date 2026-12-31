@@ -145,6 +145,19 @@ public class ChangeModelTests : EngineContext
         cut.WaitForAssertion(() => cut.FindAll(".eng-unused").Should().ContainSingle());
     }
 
+    // The way back has fetched gigabytes, and then it did not work: the engine has the model it had, and the page is open all the time.
+    [Fact]
+    public void WhatAFailedChangeLeft_IsLookedForToo()
+    {
+        var cut = Page(WithOwn());
+        Becomes(WithOwn() with { ModelChange = new ModelChange("Qwen3-VL-8B", true, 1, 7) });
+        TheEngine.Unused = new UnusedModel("Qwen3-VL-8B", 7 * EngineStates.GB);
+
+        Becomes(WithOwn() with { ModelChange = new ModelChange("Qwen3-VL-8B", false, 0, 0) { IsOver = true, Problem = "It did not work." } });
+
+        cut.WaitForAssertion(() => cut.FindAll(".eng-unused").Should().ContainSingle());
+    }
+
     [Fact]
     public void DuringARun_TheModelCannotBeChanged_AndAnOpenDialogGoes()
     {
