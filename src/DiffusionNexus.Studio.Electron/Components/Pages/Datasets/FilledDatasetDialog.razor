@@ -86,7 +86,7 @@
                 }
                 @if (MayCheck)
                 {
-                    <label class="dlg-check" title="Looks for what would harm a training: small, blurred or equal pictures, and captions that do not fit."><input type="checkbox" data-opt="check" checked="@_isToCheck" @onchange="e => _isToCheck = e.Value is true" /> @(IsToWrite ? "Then check the set" : "Check the set")</label>
+                    <label class="dlg-check" title="Looks for what would harm a training: small, blurred or equal pictures, and captions with faults."><input type="checkbox" data-opt="check" checked="@_isToCheck" @onchange="e => _isToCheck = e.Value is true" /> @(IsToWrite ? "Then check the set" : "Check the set")</label>
                 }
             }
         </ChildContent>

@@ -751,8 +751,13 @@ window.dnShell = (() => {
                 if (e.key !== 'Tab') return;
                 const all = fields();
                 if (all.length === 0) return;
-                const at = all.indexOf(document.activeElement);
-                if (e.shiftKey ? at <= 0 : at === all.length - 1) {
+                const active = document.activeElement;
+                const at = all.indexOf(active);
+
+                // A list that scrolls has the focus: Chromium makes it a stop of its own. The browser knows the way on, as long as there is a field there.
+                const way = e.shiftKey ? Node.DOCUMENT_POSITION_PRECEDING : Node.DOCUMENT_POSITION_FOLLOWING;
+                if (at < 0 && active !== dialog && dialog.contains(active) && all.some(f => active.compareDocumentPosition(f) & way)) return;
+                if (e.shiftKey ? at <= 0 : at < 0 || at === all.length - 1) {
                     e.preventDefault();
                     all[e.shiftKey ? all.length - 1 : 0].focus();
                 }

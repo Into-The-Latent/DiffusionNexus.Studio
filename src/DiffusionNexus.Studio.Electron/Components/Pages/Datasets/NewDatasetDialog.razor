@@ -1,7 +1,7 @@
 @using DiffusionNexus.Studio.Core.Datasets
 @inject DatasetEditor Editor
 
-<Dialog @ref="_dialog" Title="New dataset" Summary="@(_name.Trim().Length == 0 ? "It needs a name." : null)" ConfirmLabel="Create" ConfirmDisabled="@(Reason is not null || IsBlocked)" OnConfirm="CreateAsync" OnCancel="OnCancel">
+<Dialog @ref="_dialog" Title="New dataset" Summary="@WhyNot" SummaryWarns="@(Beside is not null)" ConfirmLabel="Create" ConfirmDisabled="@(Reason is not null || IsBlocked)" OnConfirm="CreateAsync" OnCancel="OnCancel">
     @if (Beside is null)
     {
         @Form
@@ -66,7 +66,7 @@
     </label>
     <p class="dlg-error" role="alert">@(_error ?? (_touched || _name.Length > 0 ? Reason : null))</p>
     <div class="dlg-cols">
-        <label class="dlg-field" title="Datasets are grouped by it. Character, Style and Concept also say what the captions are for.">Category
+        <label class="dlg-field" title="@($"Datasets are grouped by it.{(OnCategoryPicked.HasDelegate ? " Character, Style and Concept also say what the captions are for." : null)}")">Category
             <select class="nd-category" @onchange="OnCategory">
                 <option value="">None</option>
                 @for (var i = 0; i < Categories.Count; i++)
@@ -75,7 +75,7 @@
                 }
             </select>
         </label>
-        <label class="dlg-field" title="What the dataset holds: pictures or videos.">Type
+        <label class="dlg-field" title="What the dataset holds. Image: pictures. Video: clips. Instruction: pictures for a model that edits by instruction. It is a label; Studio treats all three alike.">Type
             <select class="nd-type" value="@Type" @onchange="OnType">
                 @foreach (var type in Enum.GetValues<DatasetType>())
                 {
@@ -91,6 +91,9 @@
     private bool IsNsfw => MustBeNsfw || _nsfw;
 
     private string? Reason => DatasetNames.WhyNot(_name.Trim(), Taken);
+
+    // In the large window the field with the reason may be out of sight.
+    private string? WhyNot => _name.Trim().Length == 0 ? "It needs a name." : Beside is not null ? Reason : null;
 
     private DatasetType Type => _type ?? ProposedType;
 

@@ -10,7 +10,7 @@ namespace DiffusionNexus.Studio.Electron.Services.Engine;
 internal static class CaptionWords
 {
     /// <summary>What the two fields are, wherever somebody says how captions are to be written.</summary>
-    public const string TriggerTip = "A made-up word that stands for what the LoRA learns. Studio puts it before every caption; in a prompt it calls the LoRA up.";
+    public const string TriggerTip = "A made-up word that stands for what the LoRA learns. Studio puts it before every caption it writes; in a prompt it calls the LoRA up.";
 
     public const string MostTip = "How long a caption may be. The caption model is asked to keep to it and may go a little over. Empty: no limit.";
 

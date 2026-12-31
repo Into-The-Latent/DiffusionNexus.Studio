@@ -51,6 +51,7 @@ public class CaptionBoxTests : BunitContext
         var writes = 0;
         var cut = Render<CaptionBox>(p => p.Add(b => b.Item, new Captioned(text)).Add(b => b.OnCommitted, () => { }).Add(b => b.OnWrite, () => { writes++; }));
         cut.Find(".cap-write").TextContent.Trim().Should().Be(label);
+        cut.Find(".cap-write").GetAttribute("title")!.Contains("Undo brings it back").Should().Be(text.Length > 0, "an empty box has nothing to lose");
         cut.Find(".cap-write").Click();
         writes.Should().Be(1);
     }

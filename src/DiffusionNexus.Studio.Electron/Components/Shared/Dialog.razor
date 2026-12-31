@@ -14,7 +14,7 @@
             }
             else
             {
-                <span class="dlg-sum @(SummaryWarns ? "warn" : null)" role="@(SummaryWarns ? "status" : null)">@Summary</span>
+                <span class="dlg-sum @(IsWarning ? "warn" : null)" role="@(IsWarning ? "status" : null)">@Summary</span>
             }
             <button type="button" class="dlg-cancel" @onclick="OnCancel">@CancelLabel</button>
             @if (Busy is null && ShowConfirm)
@@ -35,6 +35,9 @@
 
     /// <summary>It says why the confirm button is off, so it has to be seen (#164).</summary>
     [Parameter] public bool SummaryWarns { get; set; }
+
+    // Without a text there is nothing to frame.
+    private bool IsWarning => SummaryWarns && !string.IsNullOrEmpty(Summary);
 
     [Parameter, EditorRequired] public string ConfirmLabel { get; set; } = "";
 
