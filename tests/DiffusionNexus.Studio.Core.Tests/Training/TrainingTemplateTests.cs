@@ -80,6 +80,50 @@ public sealed class TrainingTemplateTests
         process["sample"]!["sample_every"]!.GetValue<int>().Should().Be(250);
     }
 
+    // As AI-Toolkit counts them: also below the folder, and only what it reads.
+    [Fact]
+    public void ThePicturesOfTheJob_AreCounted_WhereThatCanBeTold()
+    {
+        var folder = Directory.CreateTempSubdirectory("studio-template-").FullName;
+        try
+        {
+            foreach (var name in new[] { "a.png", "a.txt", "b.JPG", "c.webp", "d.bmp", @"more\e.jpeg", @"_controls\a.png" })
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(folder, name))!);
+                File.WriteAllText(Path.Combine(folder, name), "x");
+            }
+
+            var empty = Directory.CreateDirectory(Path.Combine(folder, "none")).FullName;
+            int? Count(params string[] sets) => TrainingTemplate.CountPictures(Config(p => p["datasets"] = new JsonArray([.. sets.Select(JsonNode? (s) => JsonNode.Parse(s))])));
+            string Set(string path, string more = "") => $$"""{ "folder_path": {{JsonValue.Create(path).ToJsonString()}}{{more}} }""";
+
+            Count(Set(folder)).Should().Be(4);
+            Count(Set(folder), Set(folder.ToUpperInvariant() + "\\"), Set(empty, ", \"is_reg\": true")).Should().Be(4, "one folder may be listed for each size");
+            Count(Set(folder), Set(Path.Combine(folder, "more"))).Should().BeNull("two folders may be repeated differently");
+            Count(Set(folder, ", \"num_frames\": 41")).Should().BeNull("those are videos");
+            Count(Set(empty)).Should().BeNull();
+            Count(Set(Path.Combine(folder, "gone"))).Should().BeNull();
+            Count(Set("datasets/mine")).Should().BeNull("it is below AI-Toolkit, wherever that is");
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData(3000, 40, 12, 900)]
+    [InlineData(3000, 12, 40, 10000)]
+    [InlineData(3000, 40, 7, 500)]
+    [InlineData(3000, 40, 40, null)]
+    [InlineData(3000, 40, 33, null)]
+    [InlineData(3000, 40, 31, 2300)]
+    [InlineData(3000, 40, 6, null)]
+    [InlineData(500000, 1, 5000, 1000000)]
+    [InlineData(3000, 40, 0, null)]
+    [InlineData(3000, 0, 12, null)]
+    public void TheStepsThatFit_ShowEachPictureAsOften(int steps, int there, int here, int? fitting) => TrainingTemplate.StepsFor(steps, there, here).Should().Be(fitting);
+
     private static JsonNode Filled(Action<JsonObject> change, TrainingChoice? choice = null) => TrainingTemplate.Fill(Config(change), choice ?? Choice)["config"]!["process"]![0]!;
 
     private static JsonObject Mine(JsonNode process) => process["datasets"]!.AsArray().Single(d => d!["is_reg"]?.GetValue<bool>() != true)!.AsObject();

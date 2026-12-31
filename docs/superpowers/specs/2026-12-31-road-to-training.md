@@ -39,7 +39,7 @@ training was started.
 | 1 | **Bring the LoRA home** | Without it the way ends in AI-Toolkit's folder. Pick a checkpoint, and it is in the LoRA Viewer with its trigger word, a picture and the dataset it came from | AI-Toolkit lists its files and test pictures; Studio's library can take a file |
 | 2 | **Test pictures while it trains** | They are how one sees that a training is good, or that it went too far. As a grid: steps across, prompts down | AI-Toolkit lists them; the viewer and the comparer are there |
 | 3 | **A sign outside the page** | A run takes hours. One line in the footer, and a notice when it is done or failed | The footer has cells for downloads and the engine |
-| 4 | **Steps that fit the set** | A copied "3,000 steps" is right for the template's 40 pictures and wrong for 12. The dialog can say "75 steps for each picture, the template had 75" | Both numbers are known when the template's folder is still there |
+| 4 | **Steps that fit the set** (built: issue 155) | A copied "3,000 steps" is right for the template's 40 pictures and wrong for 12. The dialog can say "75 steps for each picture, the template had 75" | Both numbers are known when the template's folder is still there |
 | 5 | **Crop and scale** | The check finds small and very long pictures, and there is nothing to act on it | The measured sizes |
 | 6 | **Which settings gave which LoRA** | Two runs of one version side by side: steps, model, test pictures. That is how one learns what works | The version's list of trainings, and each job's settings |
 | 7 | **One drop for everything** | The sentence this began with | All its steps |

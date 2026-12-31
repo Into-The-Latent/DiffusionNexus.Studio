@@ -260,6 +260,39 @@ public class TrainStepTests : DatasetPagesContext
         Toolkit.Jobs[0] = FakeAiToolkit.Job("t", "old", config: config);
     }
 
+    // "3,000 steps" was right for the pictures of the other one.
+    [Fact]
+    public void StepsForAnotherNumberOfPictures_AreProposed_AndTakenOnAClick()
+    {
+        var folder = Directory.CreateDirectory(Path.Combine(Fixture.Other, "old pictures")).FullName;
+        for (var i = 0; i < 4; i++) File.WriteAllText(Path.Combine(folder, $"{i}.png"), "x");
+        Template(p => p["datasets"]![0]!["folder_path"] = folder);
+        var cut = OpenDialog();
+
+        cut.WaitForAssertion(() => Text(cut.Find(".tr-fit")).Should().Be("The job had 4 pictures for its 2,000 steps. With the 2 here, 1,000 steps show each as often. Take 1,000"), PatientWaits.Guard);
+        Value(cut, ".tr-steps").Should().Be("2000", "nothing is changed unasked");
+
+        Press(cut, "Take 1,000");
+
+        Value(cut, ".tr-steps").Should().Be("1000");
+        cut.FindAll(".tr-fit").Should().BeEmpty();
+    }
+
+    // Whoever has typed a number knows what he wants.
+    [Fact]
+    public void StepsOfTheUser_AreNotDoubted()
+    {
+        var folder = Directory.CreateDirectory(Path.Combine(Fixture.Other, "old pictures")).FullName;
+        for (var i = 0; i < 4; i++) File.WriteAllText(Path.Combine(folder, $"{i}.png"), "x");
+        Template(p => p["datasets"]![0]!["folder_path"] = folder);
+        var cut = OpenDialog();
+        cut.WaitForAssertion(() => cut.FindAll(".tr-fit").Should().ContainSingle(), PatientWaits.Guard);
+
+        Do(cut, () => cut.Find(".tr-steps").Input("1900"));
+
+        cut.FindAll(".tr-fit").Should().BeEmpty();
+    }
+
     // What the copy does otherwise than its template, and what it takes along though nobody would think of it.
     [Fact]
     public void WhatTheUserWouldNotGuessOfTheTemplate_IsSaid()

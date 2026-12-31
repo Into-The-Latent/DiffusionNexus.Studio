@@ -78,6 +78,48 @@ public static class TrainingTemplate
             IsTrue(process["train"]![Protects]) ? Text(process["train"]![ProtectsWhat]) ?? "" : null);
     }
 
+    /// <summary>
+    /// How many pictures the job learned from, counted in its folder as AI-Toolkit does. Null: it cannot be told, because the folder is gone or cannot be read, holds none any more, or is one of several, or the job is for videos.
+    /// Only for one that can be a template.
+    /// </summary>
+    public static int? CountPictures(JsonObject config, CancellationToken ct = default)
+    {
+        var process = Process(config);
+        if (Own(process)!.Select(FolderOf).Distinct(StringComparer.OrdinalIgnoreCase).ToList() is not [var folder] || Mine(process).Exists(IsForVideos) || !Path.IsPathFullyQualified(folder)) return null;
+
+        try
+        {
+            var count = 0;
+            foreach (var file in Directory.EnumerateFiles(folder, "*", new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint }))
+            {
+                ct.ThrowIfCancellationRequested();
+                if (!Readable.Contains(Path.GetExtension(file)) || Path.GetFileName(Path.GetDirectoryName(file)) == "_controls") continue;
+
+                // Nobody trains on so many: it is a folder of something else.
+                if (++count > 50_000) return null;
+            }
+
+            return count > 0 ? count : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            return null;
+        }
+    }
+
+    // AI-Toolkit's image_extensions.
+    private static readonly HashSet<string> Readable = new(StringComparer.OrdinalIgnoreCase) { ".jpg", ".jpeg", ".png", ".webp" };
+
+    /// <summary>The steps that show each of these pictures as often as the job showed its own, in fifties; null: about as many as the job has, or fewer than 500, where that rule ends: a model does not learn anything in 50 steps, however few pictures there are.</summary>
+    /// <param name="there">See <see cref="CountPictures"/>.</param>
+    public static int? StepsFor(int steps, int there, int here)
+    {
+        if (there <= 0 || here <= 0) return null;
+
+        var fitting = Math.Min((long)Math.Round((double)steps * here / there / 50) * 50, 1_000_000);
+        return fitting >= 500 && Math.Abs(fitting - steps) * 5 > steps ? (int)fitting : null;
+    }
+
     /// <summary>What a picture without a caption gets in the copy; null: nothing. One with the old word in it says nothing true when there is no new one. Only for one that can be a template.</summary>
     public static string? DefaultCaption(JsonObject config, string trigger)
     {
