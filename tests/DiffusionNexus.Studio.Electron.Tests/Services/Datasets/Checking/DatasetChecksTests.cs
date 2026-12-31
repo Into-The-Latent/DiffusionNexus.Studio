@@ -144,6 +144,25 @@ public sealed class DatasetChecksTests : IDisposable
         Record.Pictures.Should().BeEquivalentTo(before.Pictures);
     }
 
+    // Its pictures count as compared only when they were.
+    [Fact]
+    public async Task ACheckStoppedWhileItCompares_LeavesNoDoubleUnseen()
+    {
+        Picture("a.png", Small(1));
+        File.Copy(Path.Combine(Folder, "a.png"), Path.Combine(Folder, "b.png"));
+        var isFirst = true;
+        _checks.Changed += () =>
+        {
+            if (isFirst && _checks.Current is { Phase: CheckPhase.Comparing }) _checks.Stop();
+        };
+        await RunAsync();
+        (_checks.Current!.End, Record.Pairs.Count).Should().Be((CheckEnd.Stopped, 0));
+
+        isFirst = false;
+        await RunAsync();
+        Record.Pairs.Should().ContainSingle();
+    }
+
     [Fact]
     public async Task OnlyOneRunsAtATime_AndEveryStepIsTold()
     {
@@ -179,15 +198,15 @@ public sealed class DatasetChecksTests : IDisposable
     }
 
     [Fact]
-    public async Task AFileInUse_AndOneTooLargeForTheMemory_AreNoFaultOfTheirs()
+    public async Task AFileInUse_IsNoFaultOfIts_AndOneNoProgramCanHoldIs()
     {
         Picture("a.png", Small(1));
         var held = Picture("held.png", Small(2));
         File.WriteAllBytes(Path.Combine(Folder, "huge.png"), DatasetFixture.HugePicture());
         using (new FileStream(held, FileMode.Open, FileAccess.Read, FileShare.None)) await RunAsync();
 
-        Record.Pictures.Keys.Should().Equal("a.png");
-        _log.Line("2 pictures could not be read*").Detail.Should().Contain("held.png").And.Contain("huge.png");
+        Record.Pictures.Select(p => (p.Key, p.Value.State)).Should().BeEquivalentTo([("a.png", MeasureState.Measured), ("huge.png", MeasureState.Unreadable)]);
+        _log.Line("1 picture could not be read*").Detail.Should().Contain("held.png").And.NotContain("huge.png");
         _log.NoMessageHolds("held", "huge", "V1");
     }
 

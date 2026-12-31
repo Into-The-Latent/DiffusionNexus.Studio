@@ -667,6 +667,9 @@ The step "Check" says whether a version is ready to train, and lists what to loo
 - **A limit changes only with a measurement on real sets** (`CheckRealSetsTests`; copies, `-c Release`; the numbers go into the design). What was never measured there is a Note, not a Look. **No picture, caption or name of a
   real set gets into this repository.** Tests make their pictures (`MadePictures`).
 - **Weights:** Fix (the training suffers for certain), Look (very likely a fault), Note (counts for nothing). While something was not checked, the verdict is never plain "Ready" and the page says what is missing.
+  - **What is wrong with a file is a finding, never an error:** `PictureMeasurer` throws only when the file cannot be read right now, because an error counts as "not looked at", and that names nobody. So a damaged head, or a size no program can
+    hold (more than 2 GB of points), is "cannot be read". `WhateverIsBrokenInAFile_IsNeverAnError` breaks 1,200 files at random.
+  - Right after a check has ended its rows take no answer for 400 ms: another picture may be under the mouse.
   - A picture that a whole run could not open counts as not looked at, also when an older run had seen it: it was compared with nothing. Only a stopped run takes over what was known.
 - `.studio-check.json` is Studio's own file: the old app never sees it, the export and the counts neither. `CheckFile` is its only reader and writer, one read-change-write under a lock: the page's settings and "It's fine"
   win over a run that ends meanwhile. **In use is not empty** (`CheckRead.IsUnread`): `VersionView` keeps what it knows then, and what is not saved yet (a run's result, what the user said) is kept as changes
@@ -681,6 +684,7 @@ The step "Check" says whether a version is ready to train, and lists what to loo
 - **Captions against pictures** (#141): the Gallery's tagger scores each picture once, and Core judges from the scores. `CaptionMatch` says whether a caption fits its picture (relative to the set, from 10 pictures and 3 known words on),
   `PictureWords` finds a wrong colour, writing in the picture and what nearly all share. The scores are never a finding: an edited caption is judged anew without the tagger.
   - A caption of which nothing is in any picture (at least 4 **things** it says, `CaptionMatch.Things`, seen under 0.005 on average) is wrong too. A thing is what stands together in the text; one tag inside another is the same thing. What "It says" names has to stand together as well.
+  - Another picture counts against a caption that speaks for its own only by a clear margin (`Clearly`): without it half of the right captions got a Note in a set of two scenes. One in another language is not judged, and what it denies ("no hat") it does not say.
   - **A run has two results:** `CheckRun.Result` is there as soon as the quick part is over, while the tagger still works (`IsWithTagger`), and once more at the end, with the captions as they are by then. It is **one check**: its line in the
     history keeps its time and gets other numbers (`CheckRecord.WithLine`), so the page merges its rows and never lists them anew. Whoever takes a result compares the instance, not the run's number.
   - What was worked out of the pictures is kept with their `WordScores` (`CaptionMatch.Sight`), so an edited caption costs one caption; and a record that says the same as before gives the same view. Without both a
