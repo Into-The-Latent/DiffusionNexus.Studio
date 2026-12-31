@@ -74,7 +74,7 @@ public static class TrainingSettings
     public static bool IsUsable(JsonObject config) => ValuesOrNone(config) is not null;
 
     /// <param name="configs">Null: nobody knows it. It is not compared.</param>
-    /// <param name="hidePaths">Say that it is a path, and not which.</param>
+    /// <param name="hidePaths">SFW mode: say that it is a path or a text, and not which.</param>
     public static IReadOnlyList<SettingRow> Compare(IReadOnlyList<JsonObject?> configs, bool hidePaths = false)
     {
         ArgumentNullException.ThrowIfNull(configs);
@@ -99,21 +99,27 @@ public static class TrainingSettings
 
     private static IReadOnlyList<string?> Shown(Setting setting, IReadOnlyList<string?> values, bool hidePaths)
     {
-        if (setting.Path is "trigger_word" or "datasets.default_caption") return values;
+        // The trigger word is the user's own for this very version; the others may come from the job of an NSFW one, which was the template.
+        if (setting.Path == "trigger_word") return values;
 
-        Func<string, bool> isPath = hidePaths ? MayNameAFile : IsPath;
+        var isText = setting.Path is "sample.neg" or "datasets.default_caption";
+        if (isText && !hidePaths) return values;
+
+        Func<string, bool> isPath = isText ? _ => true : hidePaths ? MayNameAFile : IsPath;
+        var (thing, place) = isText ? ("text", "") : ("file", " on this PC");
         var paths = values.OfType<string>().Where(isPath).Distinct(StringComparer.Ordinal).ToList();
         if (paths.Count == 0) return values;
 
         var isTold = paths.Select(LastPart).Distinct(StringComparer.OrdinalIgnoreCase).Count() == paths.Count;
-        return [.. values.Select(v => v is null || !isPath(v) ? v : hidePaths ? (paths.Count == 1 ? "A file on this PC" : $"File {paths.IndexOf(v) + 1} on this PC") : isTold ? LastPart(v) : v)];
+        return [.. values.Select(v => v is null || !isPath(v) ? v : hidePaths ? (paths.Count == 1 ? $"A {thing}{place}" : $"{char.ToUpperInvariant(thing[0])}{thing[1..]} {paths.IndexOf(v) + 1}{place}") : isTold ? LastPart(v) : v)];
     }
 
     private static bool IsPath(string value) => Path.IsPathFullyQualified(value);
 
     // Also one below AI-Toolkit's own folder, and one with something before it ("uint3|D:/…"). A model on Hugging Face ("maker/name") is none.
-    private static bool MayNameAFile(string value) => !value.StartsWith("https://", StringComparison.OrdinalIgnoreCase) && (
-        IsPath(value) || value.Contains('\\') || value.Contains(":/", StringComparison.Ordinal) || value.StartsWith('.') || value.Split('/').Length > 2 || ModelFiles.Contains(Path.GetExtension(value)));
+    private static bool MayNameAFile(string value) => value.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
+        ? ModelFiles.Contains(Path.GetExtension(value.Split('?', '#')[0]))
+        : IsPath(value) || value.Contains('\\') || value.Contains(":/", StringComparison.Ordinal) || value.StartsWith('.') || value.Split('/').Length > 2 || ModelFiles.Contains(Path.GetExtension(value));
 
     private static readonly HashSet<string> ModelFiles = new(StringComparer.OrdinalIgnoreCase) { ".safetensors", ".sft", ".gguf", ".ckpt", ".pt", ".pth", ".bin" };
 

@@ -85,15 +85,26 @@ public class TrainingSettingsTests
     [InlineData(@"loras\secret")]
     [InlineData("secret.safetensors")]
     [InlineData("secret.gguf")]
+    [InlineData("https://some.where/files/secret.safetensors?download=true")]
     public void WhateverMayNameAFile_IsNotShownInSfwMode(string value) =>
         TrainingSettings.Compare([Config($$$"""{"a":{{{System.Text.Json.JsonSerializer.Serialize(value)}}}}"""), Config("{}")], hidePaths: true).Should().ContainSingle().Which.Values.Should().Equal("A file on this PC", null);
 
     [Theory]
-    [InlineData("""{"datasets":[{"default_caption":"a man/woman/child in a park"}]}""", "a man/woman/child in a park")]
     [InlineData("""{"trigger_word":"a/b/c"}""", "a/b/c")]
     [InlineData("""{"model":{"name_or_path":"https://huggingface.co/maker/one"}}""", "https://huggingface.co/maker/one")]
     public void WhatNamesNoFile_IsShownInSfwModeToo(string process, string shown) =>
         TrainingSettings.Compare([Config(process), Config("{}")], hidePaths: true).Should().ContainSingle().Which.Values.Should().Equal(shown, null);
+
+    // They may come from the job of an NSFW set the training was made from.
+    [Theory]
+    [InlineData("""{"datasets":[{"default_caption":"a secret/other/one"}]}""", """{"datasets":[{"default_caption":"another"}]}""")]
+    [InlineData("""{"sample":{"neg":"a secret"}}""", """{"sample":{"neg":"another"}}""")]
+    public void WhatSomebodyWrote_IsOnlyToldApartInSfwMode(string one, string other)
+    {
+        TrainingSettings.Compare([Config(one), Config(other)], hidePaths: true).Should().ContainSingle().Which.Values.Should().Equal("Text 1", "Text 2");
+        TrainingSettings.Compare([Config(one), Config("{}")], hidePaths: true).Should().ContainSingle().Which.Values.Should().Equal("A text", null);
+        TrainingSettings.Compare([Config(one), Config(other)]).Should().ContainSingle().Which.Values.Should().Contain("another");
+    }
 
     // Two that are not the same must not look so.
     [Fact]

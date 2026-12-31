@@ -252,6 +252,18 @@ public class CompareTrainingsTests : DatasetPagesContext
         Text(cut.Find(".tc-sets")).Should().EndWith("Their settings are the same.", "the row above says that the set was another one");
     }
 
+    [Fact]
+    public void TheSameNumberOfPictures_IsNoDifference()
+    {
+        foreach (var name in new[] { "one", "two" })
+        {
+            Fixture.Picture($@"copy {name}\1.png");
+            Training(name, change: p => p["datasets"]![0]!["folder_path"] = Fixture.PathOf("copy " + name));
+        }
+
+        Text(Compared().Find(".tc-sets")).Should().Be("Their settings are the same. Their pictures and captions may not be: Studio does not compare these.");
+    }
+
     // From 4 on the "steps that fit" say nothing, but here it is only a number.
     [Fact]
     public void TheNumberOfPictures_IsSaid_WhateverTheBatchSizeIs()

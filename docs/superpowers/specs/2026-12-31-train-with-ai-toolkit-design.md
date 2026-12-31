@@ -191,3 +191,5 @@ Known and left as it is:
 - The settings are those of a training's last start: AI-Toolkit writes them anew when it goes on, so one that went on with another learning rate shows only the new one.
 - The prompts are those of the last start too. When they were changed there, an older picture stands beside a prompt it was not made from, and with the test pictures switched off the old ones are only called "Prompt 1", "Prompt 2".
 - "Not given" means that AI-Toolkit takes its own value, which may be the one another training names. For a LoKr of full rank the rank means nothing.
+- A stopped training is said to have got as far as its last saved file while AI-Toolkit does not answer, which may be a little less than it did.
+- In SFW mode the negative prompt and the caption for pictures without one are only "Text 1" and "Text 2": they may come from the job of an NSFW set.

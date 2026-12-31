@@ -260,6 +260,7 @@
         var folder = Folder;
         var kept = await Task.Run(() => TrainingFile.Read(folder));
         if (folder == Folder && !kept.IsUnread) _all = [.. kept.Trainings.Reverse()];
+        if (_all.Count < 2) _isComparing = false;
         if (added.Problem is null) await OnSay.InvokeAsync(added.Said);
     }
 
