@@ -13,6 +13,7 @@ internal static class CaptionQuestion
     public static string Of(string caption, string trigger)
     {
         var name = trigger.Length > 0 ? $"\n- \"{trigger}\" is only a name. It is never wrong." : "";
+        // The line ends of this file are whatever Git wrote.
         return $$"""
             Somebody wrote the text below as the caption of this picture. It may be the caption of another picture, or name something that is not there.
 
@@ -25,7 +26,7 @@ internal static class CaptionQuestion
             Answer with this JSON object and nothing else:
             {"fits": true, "wrong": []}
             "fits" is false when the caption is about another picture. "wrong" lists the words of the caption that are clearly not true of this picture, exactly as they stand there.
-            """;
+            """.ReplaceLineEndings("\n");
     }
 
     /// <returns>Null: it is no answer that can be read.</returns>
