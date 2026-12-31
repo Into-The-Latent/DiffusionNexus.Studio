@@ -106,6 +106,19 @@ internal sealed class FakeLoraLibrary : ILoraLibrary
     /// <summary>What <see cref="GetInstalledAsync"/> answers.</summary>
     public InstalledLoras Installed { get; set; } = InstalledLoras.None;
 
+    /// <summary>Every LoRA of the user's own, in order.</summary>
+    public List<OwnLora> Own { get; } = [];
+
+    public Task AddOwnAsync(OwnLora lora, CancellationToken ct = default)
+    {
+        if (AddError is not null)
+            return Task.FromException(AddError);
+
+        Own.Add(lora);
+        RaiseCardsChanged();
+        return Task.CompletedTask;
+    }
+
     public Task AddDownloadedAsync(LoraToAdd lora, CancellationToken ct = default)
     {
         if (AddError is not null)

@@ -54,6 +54,12 @@ public interface ILoraLibrary
     Task AddDownloadedAsync(LoraToAdd lora, CancellationToken ct = default);
 
     /// <summary>
+    /// Stores a LoRA the user has made himself, whose files are in place, and raises <see cref="CardsChanged"/> after the commit. One with a file the library knows by its path already changes
+    /// nothing but that the file is there. Throws like <see cref="AddDownloadedAsync"/> while the library is not open.
+    /// </summary>
+    Task AddOwnAsync(OwnLora lora, CancellationToken ct = default);
+
+    /// <summary>
     /// The Civitai version ids and SHA-256 of the LoRA files the LoRA Viewer counts as installed: a row that is not
     /// verified missing, in an enabled LoRA folder. Throws like <see cref="AddDownloadedAsync"/> while the library is not open.
     /// </summary>
@@ -108,6 +114,18 @@ internal sealed class LoraLibrary(
         LibraryNotOpenException.ThrowUnlessReady(database);
 
         await LoraLibraryWriter.AddAsync(factory, lora, ct);
+        CardsChanged?.Invoke();
+    }
+
+    public async Task AddOwnAsync(OwnLora lora, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(lora);
+        if (lora.Files.Count == 0)
+            throw new ArgumentException("A LoRA needs a file.", nameof(lora));
+
+        LibraryNotOpenException.ThrowUnlessReady(database);
+
+        await OwnLoraWriter.AddAsync(factory, lora, ct);
         CardsChanged?.Invoke();
     }
 
