@@ -75,7 +75,7 @@
                 <input type="text" class="tr-trigger" value="@_trigger" @oninput="e => (_trigger, _error) = (Of(e), null)" />
             </label>
             <label class="dlg-field">Steps
-                <input type="text" inputmode="numeric" class="tr-steps" @ref="_stepsBox" value="@StepsText" @oninput="e => (_steps, _error) = (Of(e), null)" />
+                <input type="text" inputmode="numeric" class="tr-steps" @ref="_stepsBox" value="@StepsText" @oninput="e => (_steps, _taken, _error) = (Of(e), null, null)" />
             </label>
             @if (Facts!.ProtectedClass is { } there)
             {
@@ -85,11 +85,6 @@
                 </label>
             }
         </div>
-        @if (_steps is null && _there is { } before && Here is var here && TrainingTemplate.StepsFor(Facts!.Steps, before, here) is { } fitting)
-        {
-            <p class="tr-note tr-fit">The job has @LibraryText.Number(Facts!.Steps) steps, and @LibraryText.Count(before, "picture", "pictures") in its folder. With @(here == 1 ? "the 1" : $"the {LibraryText.Number(here)}") here, @LibraryText.Number(fitting) steps show each about as often.
-                <button type="button" class="text-button" @onclick="() => TakeAsync(fitting)">Take @LibraryText.Number(fitting)</button></p>
-        }
         @if (Facts!.HasSampling)
         {
             <label class="dlg-field">Test prompts, one per line: AI-Toolkit makes a picture of each while it trains
@@ -106,6 +101,12 @@
         }
         <h4>Which pictures</h4>
         <RatingChoice @bind-Ready="_ready" @bind-Unrated="_unrated" @bind-Trash="_trash" Count="r => Items.Count(i => i.Rating == r)" />
+        @if (Proposed is { } fitting)
+        {
+            @* Below the ratings: it comes and goes with them, and would push them away under the mouse. *@
+            <p class="tr-note tr-fit">@FitText(fitting)
+                <button type="button" class="text-button" @onclick="() => TakeAsync(fitting)">Take @LibraryText.Number(fitting)</button></p>
+        }
         @foreach (var note in Notes)
         {
             <p class="tr-note">@note</p>
@@ -153,6 +154,9 @@
 
     // Null: the template's.
     private string? _steps;
+
+    // The steps are a number Studio proposed, for so many pictures as there were then. Null: they are the job's, or the user typed them.
+    private int? _taken;
     private string? _prompts;
 
     // How many pictures the template learned from; null: not known (yet).
@@ -312,7 +316,7 @@
     {
         var usable = Jobs.Where(j => TrainingTemplate.WhyNot(j.Config) is null).ToList();
         var chosen = usable.Find(j => j.Id == _template?.Id) ?? usable.FirstOrDefault();
-        if (chosen?.Id != _template?.Id) (_steps, _class) = (null, null);
+        if (chosen?.Id != _template?.Id) (_steps, _taken, _class) = (null, null, null);
 
         // What was counted stays until it is counted anew, but only for the same folder.
         if (chosen?.Id != _template?.Id || !TrainingTemplate.PicturesOf(chosen?.Config).SequenceEqual(TrainingTemplate.PicturesOf(_template?.Config))) _there = null;
@@ -324,7 +328,7 @@
     {
         if (Jobs.FirstOrDefault(j => j.Id == Of(e)) is not { } job || TrainingTemplate.WhyNot(job.Config) is not null) return;
 
-        (_template, _steps, _class, _error, _there) = (job, null, null, null, null);
+        (_template, _steps, _taken, _class, _error, _there) = (job, null, null, null, null, null);
         _ = CountAsync(job);
     }
 
@@ -359,10 +363,27 @@
         StateHasChanged();
     }
 
+    // Another number than the one in the box, for the pictures that go along now. A number that was taken is Studio's, so it is doubted again when they change; one that was typed is not.
+    private int? Proposed
+    {
+        get
+        {
+            if (_there is not { } there || _steps is not null && _taken is null) return null;
+
+            var fitting = TrainingTemplate.StepsFor(Facts!.Steps, there, Here) ?? (_taken is null || Here == 0 ? null : Facts.Steps);
+            return fitting == _taken ? null : fitting;
+        }
+    }
+
+    private string FitText(int fitting) => fitting == Facts!.Steps
+        ? $"The {LibraryText.Number(_taken ?? 0)} steps were for another number of pictures. The job itself has {LibraryText.Number(fitting)}."
+        : $"The job has {LibraryText.Number(Facts.Steps)} steps, and {LibraryText.Count(_there ?? 0, "picture", "pictures")} in its folder. With {(Here == 1 ? "the 1" : $"the {LibraryText.Number(Here)}")} here, {LibraryText.Number(fitting)} steps show each about as often.";
+
     // The button goes with the click, and the focus with it: without one the dialog hears no Esc.
     private async Task TakeAsync(int steps)
     {
-        (_steps, _error) = (steps.ToString(System.Globalization.CultureInfo.InvariantCulture), null);
+        var isTheJobs = steps == Facts!.Steps;
+        (_steps, _taken, _error) = (isTheJobs ? null : steps.ToString(System.Globalization.CultureInfo.InvariantCulture), isTheJobs ? null : steps, null);
         await _stepsBox.FocusAsync();
     }
 

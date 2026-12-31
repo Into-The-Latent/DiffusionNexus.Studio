@@ -277,6 +277,31 @@ public class TrainStepTests : DatasetPagesContext
         JSInterop.VerifyFocusAsyncInvoke().Arguments[0].Should().BeOfType<ElementReference>("the button had the focus and is gone, and without it Esc does not close the dialog");
     }
 
+    // "Which pictures" stands below the steps, so the number is often taken first.
+    [Fact]
+    public void ANumberThatWasTaken_IsDoubtedAgain_WhenThePicturesChange()
+    {
+        for (var i = 0; i < 4; i++) Fixture.Picture($@"Robot\V1\more{i}.png");
+        Fixture.Write(@"Robot\V1\.ratings.json", """{ "version": 1, "ratings": { "a.png": "Approved", "c.png": "Rejected", "more0.png": "Approved", "more1.png": "Approved" } }""");
+        Template(p => p["datasets"]![0]!["folder_path"] = Pictures("old pictures", 3));
+        var cut = OpenDialog();
+        cut.WaitForAssertion(() => Fit(cut).Should().EndWith("Take 4,000"), PatientWaits.Guard);
+        Press(cut, "Take 4,000");
+        Fit(cut).Should().BeEmpty();
+
+        Do(cut, () => cut.Find(".dlg input[data-opt=unrated]").Change(false));
+        Value(cut, ".tr-steps").Should().Be("4000", "nothing is changed unasked");
+        Fit(cut).Should().Be("The 4,000 steps were for another number of pictures. The job itself has 2,000. Take 2,000");
+        Press(cut, "Take 2,000");
+        (Value(cut, ".tr-steps"), Fit(cut)).Should().Be(("2000", ""));
+
+        Do(cut, () => cut.Find(".dlg input[data-opt=unrated]").Change(true));
+        Fit(cut).Should().EndWith("Take 4,000");
+        Do(cut, () => cut.Find(".tr-steps").Input("4000"));
+        Do(cut, () => cut.Find(".dlg input[data-opt=unrated]").Change(false));
+        Fit(cut).Should().BeEmpty("that number was typed");
+    }
+
     private string Pictures(string name, int count)
     {
         var folder = Directory.CreateDirectory(Path.Combine(Fixture.Other, name)).FullName;

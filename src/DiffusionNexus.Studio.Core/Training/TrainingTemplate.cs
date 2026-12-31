@@ -92,7 +92,7 @@ public static class TrainingTemplate
         try
         {
             var count = 0;
-            foreach (var file in Directory.EnumerateFiles(folder, "*", new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint }))
+            foreach (var file in Directory.EnumerateFiles(folder, "*", new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = false, AttributesToSkip = FileAttributes.ReparsePoint }))
             {
                 ct.ThrowIfCancellationRequested();
                 if (!Readable.Contains(Path.GetExtension(file)) || Path.GetFileName(Path.GetDirectoryName(file)) == "_controls") continue;

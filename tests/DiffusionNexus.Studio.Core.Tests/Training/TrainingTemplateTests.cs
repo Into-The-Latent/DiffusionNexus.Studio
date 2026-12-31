@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using DiffusionNexus.Studio.Core.Tests.Support;
 using DiffusionNexus.Studio.Core.Training;
 using FluentAssertions;
 using Xunit;
@@ -103,7 +104,7 @@ public sealed class TrainingTemplateTests
             Count(Set(folder, ", \"num_frames\": 41")).Should().BeNull("those are videos");
             Count(Set(empty)).Should().BeNull();
             Count(Set(Path.Combine(folder, "gone"))).Should().BeNull();
-            foreach (var (batch, count) in new (int, int?)[] { (1, 4), (2, 4), (4, null) })
+            foreach (var (batch, count) in new (int, int?)[] { (1, 4), (3, 4), (4, null) })
                 TrainingTemplate.CountPictures(Config(p =>
                 {
                     p["datasets"] = new JsonArray(JsonNode.Parse(Set(folder)));
@@ -117,12 +118,37 @@ public sealed class TrainingTemplateTests
         }
     }
 
+    // "Null" would say that the job has no pictures, and nobody would ever know why there is no proposal.
+    [Theory]
+    [InlineData("")]
+    [InlineData("more")]
+    public void AFolderThatMayNotBeRead_IsAnError(string which)
+    {
+        var folder = Directory.CreateTempSubdirectory("studio-template-").FullName;
+        try
+        {
+            File.WriteAllText(Path.Combine(folder, "a.png"), "x");
+            Directory.CreateDirectory(Path.Combine(folder, "more"));
+            using var denied = DeniedFolder.Create(Path.Combine(folder, which));
+            if (denied is null) return; // This user may read everything.
+
+            var count = () => TrainingTemplate.CountPictures(Config(p => p["datasets"] = new JsonArray(new JsonObject { ["folder_path"] = folder })));
+
+            count.Should().Throw<UnauthorizedAccessException>();
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
     [Theory]
     [InlineData(3000, 40, 12, 900)]
     [InlineData(3000, 12, 40, 10000)]
     [InlineData(3000, 40, 7, 500)]
     [InlineData(3000, 40, 40, null)]
     [InlineData(3000, 40, 33, null)]
+    [InlineData(3000, 40, 32, null)]
     [InlineData(3000, 40, 31, 2300)]
     [InlineData(3000, 40, 6, null)]
     [InlineData(3000, 20, 300, null)]
