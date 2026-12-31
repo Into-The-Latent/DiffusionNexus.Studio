@@ -7,18 +7,21 @@ namespace DiffusionNexus.Studio.Electron.Services.Training;
 
 /// <summary>A test picture of a training (#153), as its table and the viewer share it. The instance stays the same from one look at the folder to the next while the file does.</summary>
 /// <param name="row">The number of its prompt, from 0.</param>
-public sealed class TestPictureItem(DatasetMedia media, int step, int row, DatasetMediaKeys keys, DatasetPreviews previews) : IViewerItem, IGenerationInfoItem
+/// <param name="training">Where pictures of several stand together, whose it is.</param>
+public sealed class TestPictureItem(DatasetMedia media, int step, int row, DatasetMediaKeys keys, DatasetPreviews previews, string? training = null) : IViewerItem, IGenerationInfoItem
 {
     public DatasetMedia Media => media;
 
     public int Row => row;
 
+    public int Step => step;
+
     /// <summary>What it was made from; empty: not known.</summary>
     public string Prompt { get; private set; } = "";
 
-    public string Key => media.Name;
+    public string Key => training is null ? media.Name : media.Path;
 
-    public string Title => Prompt.Length == 0 ? StepName(step) : $"{StepName(step)} · {Prompt}";
+    public string Title => string.Join(" · ", new[] { training, StepName(step), Prompt }.Where(t => !string.IsNullOrEmpty(t)));
 
     /// <summary>Read from the file when the viewer asks.</summary>
     public double AspectRatio => previews.Dimensions(media) is { Height: > 0 } size ? (double)size.Width / size.Height : 1;
@@ -35,6 +38,13 @@ public sealed class TestPictureItem(DatasetMedia media, int step, int row, Datas
 
         (Prompt, Info) = (prompt, prompt.Length == 0 ? null : new GenerationInfo(prompt, null, null, [], null, null, null));
         return true;
+    }
+
+    /// <summary>AI-Toolkit puts the trigger word in its place when it makes the picture.</summary>
+    public static string AsMade(string prompt, string trigger)
+    {
+        ArgumentNullException.ThrowIfNull(prompt);
+        return (string.IsNullOrEmpty(trigger) ? prompt : prompt.Replace("[trigger]", trigger, StringComparison.Ordinal).Replace("[name]", trigger, StringComparison.Ordinal)).Trim();
     }
 
     /// <summary>Step 0 is the model as it was.</summary>

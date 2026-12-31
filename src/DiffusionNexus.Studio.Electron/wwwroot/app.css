@@ -4352,6 +4352,45 @@ html, body {
     font-size: 12px;
 }
 
+.tr-head {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 6px;
+}
+
+.tr-head h2 {
+    margin: 0;
+}
+
+/* The trainings beside each other (#159): the test pictures' table, with the settings below them */
+.tc .tp-step,
+.tc-sets td {
+    max-width: 190px;
+}
+
+.tc .tp-step {
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.tc-sets th,
+.tc-sets td {
+    padding: 5px 12px 5px 0;
+    border-top: 1px solid var(--border);
+    vertical-align: top;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+}
+
+.tc-sets td.none {
+    color: var(--muted);
+}
+
+.tc-sets td[colspan] {
+    max-width: none;
+}
+
 /* The test pictures of a training (#153): as wide as the page, while everything around them stays as narrow as it was */
 .train:has(.tp) {
     width: 100%;

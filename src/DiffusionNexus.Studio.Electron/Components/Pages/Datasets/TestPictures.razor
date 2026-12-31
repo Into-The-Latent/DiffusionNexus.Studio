@@ -125,11 +125,7 @@
         _viewer.Dispose();
     }
 
-    private string PromptOf(int prompt) => Facts is { } facts && facts.Prompts.ElementAtOrDefault(prompt) is { } text ? AsMade(text, facts.Trigger) : "";
-
-    // AI-Toolkit puts the trigger word in its place when it makes the picture.
-    private static string AsMade(string prompt, string trigger) =>
-        (trigger.Length == 0 ? prompt : prompt.Replace("[trigger]", trigger, StringComparison.Ordinal).Replace("[name]", trigger, StringComparison.Ordinal)).Trim();
+    private string PromptOf(int prompt) => Facts is { } facts && facts.Prompts.ElementAtOrDefault(prompt) is { } text ? TestPictureItem.AsMade(text, facts.Trigger) : "";
 
     // A picture that was written anew while the mouse was on its way is another one by now.
     private void Open(TestPictureItem item)

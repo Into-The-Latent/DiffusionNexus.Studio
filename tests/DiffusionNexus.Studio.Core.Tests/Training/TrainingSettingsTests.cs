@@ -9,7 +9,7 @@ namespace DiffusionNexus.Studio.Core.Tests.Training;
 /// <summary>What was different between two trainings (#159).</summary>
 public class TrainingSettingsTests
 {
-    private static JsonObject Config(string process) => JsonNode.Parse($$"""{"job":"extension","config":{"name":"{{Guid.NewGuid()}}","process":[{{process}}]}}""")!.AsObject();
+    private static JsonObject Config(string process) => JsonNode.Parse($$$"""{"job":"extension","config":{"name":"{{{Guid.NewGuid()}}}","process":[{{{process}}}]}}""")!.AsObject();
 
     private static string[] Rows(params string[] processes) => Rows(false, processes);
 
@@ -94,18 +94,18 @@ public class TrainingSettingsTests
     [Fact]
     public void TheFileOfTheTraining_IsRead()
     {
-        using var temp = new TempFolder();
-        TrainingSettings.Read(temp.Path).Should().BeNull("nothing was started yet");
-        TrainingSettings.Read(Path.Combine(temp.Path, "gone")).Should().BeNull();
+        using var temp = new DatasetFolder();
+        TrainingSettings.Read(temp.Root).Should().BeNull("nothing was started yet");
+        TrainingSettings.Read(Path.Combine(temp.Root, "gone")).Should().BeNull();
 
-        var file = Path.Combine(temp.Path, ".job_config.json");
+        var file = Path.Combine(temp.Root, ".job_config.json");
         File.WriteAllText(file, """{"config":{"name":"a"}}""");
-        TrainingSettings.Read(temp.Path)!["config"]!["name"]!.GetValue<string>().Should().Be("a");
+        TrainingSettings.Read(temp.Root)!["config"]!["name"]!.GetValue<string>().Should().Be("a");
 
-        foreach (var broken in new[] { "", "{", "[1]", "null", """{"a":1,"a":2}""" })
+        foreach (var broken in new[] { "", "{", "[1]", "null", """{"config":{"process":[{"a":1,"a":2}]}}""" })
         {
             File.WriteAllText(file, broken);
-            FluentActions.Invoking(() => TrainingSettings.Compare([TrainingSettings.Read(temp.Path)])).Should().NotThrow(broken);
+            TrainingSettings.Read(temp.Root).Should().BeNull(broken);
         }
     }
 }
