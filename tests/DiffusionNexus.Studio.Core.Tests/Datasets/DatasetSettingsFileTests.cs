@@ -27,6 +27,23 @@ public sealed class DatasetSettingsFileTests : IDisposable
 
     private void Update(Action<DatasetSettingsChange> change) => DatasetSettingsFile.Update(_folder.PathOf("set"), change);
 
+    // By its folder alone: a LoRA that was trained on it asks this way.
+    [Theory]
+    [InlineData("V1", "1", true)]
+    [InlineData("V1", "2", false)]
+    [InlineData("V2", "2", true)]
+    [InlineData("V2", "1", false)]
+    [InlineData("v12", "12", true)]
+    [InlineData(".", "1", true)]
+    [InlineData(".", "2", false)]
+    public void TheMark_IsTheVersionsOwn(string folder, string marked, bool isNsfw)
+    {
+        _folder.Settings("set", $$"""{ "VersionNsfwFlags": { "{{marked}}": true } }""");
+
+        DatasetSettingsFile.IsMarkedNsfw(Path.Combine(_folder.PathOf("set"), folder)).Should().Be(isNsfw);
+        DatasetSettingsFile.IsMarkedNsfw(Path.Combine(_folder.PathOf("set"), folder) + "\\").Should().Be(isNsfw);
+    }
+
     [Fact]
     public void AChange_KeepsEverythingElse()
     {

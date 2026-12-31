@@ -848,7 +848,7 @@ public class TrainStepTests : DatasetPagesContext
 
         var cut = Page();
 
-        cut.WaitForAssertion(() => Rows(cut).Should().NotContain("Not known right now"), PatientWaits.Guard);
+        cut.WaitForAssertion(() => Rows(cut).Should().HaveCount(5).And.NotContain("Not known right now"), PatientWaits.Guard);
         Watch.Calls.Distinct().Should().BeEquivalentTo("follow waits", "follow runs");
     }
 
