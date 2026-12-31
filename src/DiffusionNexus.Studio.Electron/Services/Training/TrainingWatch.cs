@@ -96,7 +96,15 @@ public sealed class TrainingWatch : ITrainingWatch, IDisposable
     public void Follow(string versionFolder, StartedTraining training)
     {
         ArgumentNullException.ThrowIfNull(training);
-        if (Take([new Watched(versionFolder, training, null)])) Then(LookAsync);
+        var one = new Watched(versionFolder, training, null);
+        if (!Take([one])) return;
+
+        // More steps may have been given to one whose end was seen: it will have another one.
+        Then(() =>
+        {
+            Note(one, isSeen: false);
+            return LookAsync();
+        });
     }
 
     public void Seen(string versionFolder)
@@ -112,7 +120,7 @@ public sealed class TrainingWatch : ITrainingWatch, IDisposable
         Raise();
         Then(() =>
         {
-            foreach (var one in seen) Note(one);
+            foreach (var one in seen) Note(one, isSeen: true);
             return Task.CompletedTask;
         });
     }
@@ -192,15 +200,15 @@ public sealed class TrainingWatch : ITrainingWatch, IDisposable
         if (!isOver && !_over.IsCancellationRequested) _timer.Change(look.Problem is null ? Every : EveryWhileSilent, Timeout.InfiniteTimeSpan);
     }
 
-    private void Note(Watched seen)
+    private void Note(Watched one, bool isSeen)
     {
         try
         {
-            TrainingFile.NoteSeen(seen.VersionFolder, seen.Training.Id);
+            TrainingFile.NoteSeen(one.VersionFolder, one.Training.Id, isSeen);
         }
         catch (DatasetFileException ex)
         {
-            _log.Warning("That the end of a training was seen could not be noted", $"{seen.Training.Name}: {ex.Message}", ex.InnerException);
+            _log.Warning("Whether the end of a training was seen could not be noted", $"{one.Training.Name}: {ex.Message}", ex.InnerException);
         }
     }
 

@@ -41,6 +41,7 @@ public class ShellTests : BunitContext
         Services.AddScoped<DiffusionNexus.Studio.Electron.Services.Downloads.DownloadsPanelState>();
         Services.AddScoped<DiffusionNexus.Studio.Electron.Services.Console.ConsolePanelState>();
         Services.AddSingleton<StudioLog>();
+        Services.AddSingleton<DiffusionNexus.Studio.Electron.Services.Training.ITrainingWatch>(new FakeTrainingWatch());
         Services.AddSingleton<DiffusionNexus.Studio.Engine.IEngine>(new DiffusionNexus.Studio.Engine.Tests.Support.FakeEngine());
         Services.AddSingleton<DiffusionNexus.Studio.Engine.Captions.ICaptionWriter>(new FakeCaptionWriter());
         Services.AddSingleton(sp => new LogFile(sp.GetRequiredService<StudioLog>(), new LogSecrets(), @"X:\Fixture\logs", TimeProvider.System));

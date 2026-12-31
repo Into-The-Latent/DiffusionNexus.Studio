@@ -51,6 +51,8 @@ internal sealed class FakeTrainingWatch : ITrainingWatch
 
     public event Action? Changed;
 
+    public int Listeners => Changed?.GetInvocationList().Length ?? 0;
+
     public void Set(WatchState state)
     {
         Current = state;

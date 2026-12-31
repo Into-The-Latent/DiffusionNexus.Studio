@@ -1,3 +1,4 @@
+using DiffusionNexus.Studio.Electron.Services.Training;
 using System.Text.Json.Nodes;
 using AngleSharp.Dom;
 using Bunit;
@@ -811,6 +812,46 @@ public class TrainStepTests : DatasetPagesContext
     }
 
     // AI-Toolkit goes on with a finished one when it gets more steps.
+    // The footer says it on every other page, and has nothing more to say once it was read here (#151).
+    [Theory]
+    [InlineData(ToolkitStatus.Completed, "Finished")]
+    [InlineData(ToolkitStatus.Error, "Failed")]
+    public void AnEndThatIsShown_IsSeen_WhoeverHearsOfItFirst(ToolkitStatus status, string state)
+    {
+        Started();
+        Toolkit.Jobs.Insert(0, FakeAiToolkit.Job("new", "Robot_V1", ToolkitStatus.Running, step: 0));
+        var ended = new WatchState([], [new Watched(Folder, Kept.Single(), null), new Watched(@"X:\other", Kept.Single() with { Id = "other" }, null)], false);
+        Watch.Set(ended);
+        var cut = Page();
+        cut.WaitForAssertion(() => Rows(cut).Should().Equal("Getting ready"), PatientWaits.Guard);
+        Watch.Calls.Should().NotContain(c => c.StartsWith("seen"), "the page does not show the end yet");
+
+        Toolkit.Jobs[0] = Toolkit.Jobs[0] with { Status = status };
+        cut.InvokeAsync(() => _clock.Advance(TimeSpan.FromSeconds(5)));
+
+        cut.WaitForAssertion(() => Rows(cut).Should().Equal(state), PatientWaits.Guard);
+        cut.WaitForAssertion(() => Watch.Calls.Count(c => c == "seen " + Folder).Should().Be(1), PatientWaits.Guard);
+        Watch.Set(ended);
+        cut.WaitForAssertion(() => Watch.Calls.Count(c => c == "seen " + Folder).Should().Be(2), PatientWaits.Guard);
+        Watch.Calls.Should().NotContain(@"seen X:\other");
+    }
+
+    // More steps were given to it in AI-Toolkit, or it was started before Studio was.
+    [Fact]
+    public void WhatIsNotOver_IsFollowedByTheFooter()
+    {
+        foreach (var id in new[] { "waits", "runs", "stopped", "done", "gone" }) Started(id, id);
+        Toolkit.Jobs.Insert(0, FakeAiToolkit.Job("waits", "waits", ToolkitStatus.Queued));
+        Toolkit.Jobs.Insert(0, FakeAiToolkit.Job("runs", "runs", ToolkitStatus.Running));
+        Toolkit.Jobs.Insert(0, FakeAiToolkit.Job("stopped", "stopped", ToolkitStatus.Stopped));
+        Toolkit.Jobs.Insert(0, FakeAiToolkit.Job("done", "done"));
+
+        var cut = Page();
+
+        cut.WaitForAssertion(() => Rows(cut).Should().NotContain("Not known right now"), PatientWaits.Guard);
+        Watch.Calls.Distinct().Should().BeEquivalentTo("follow waits", "follow runs");
+    }
+
     [Fact]
     public void AFinishedTraining_IsLookedAtAgain_WhenTheUserComesBack()
     {

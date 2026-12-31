@@ -8434,7 +8434,20 @@ button.rp-title:hover {
     font-size: 12px;
 }
 
-/* The footer's first cell: a link to the page. */
+/* The footer's first cell: a link to the page. The trainings' cell (#151) beside it looks the same and is a button. */
+.footer .tr-cell {
+    border: 0;
+    background: none;
+    font: inherit;
+    cursor: pointer;
+}
+
+.tr-runs {
+    margin: 0 0 10px;
+    color: #f0b35e;
+}
+
+.footer .tr-cell,
 .footer .eng-cell {
     display: flex;
     align-items: center;
@@ -8447,19 +8460,23 @@ button.rp-title:hover {
     font-variant-numeric: tabular-nums;
 }
 
+.footer .tr-cell:hover,
 .footer .eng-cell:hover {
     background: #262626;
     color: #fff;
 }
 
+.footer .tr-cell .dot.off,
 .footer .eng-cell .dot.off {
     background: #5a5a5a;
 }
 
+.footer .tr-cell .dot.wait,
 .footer .eng-cell .dot.wait {
     background: #f0b35e;
 }
 
+.footer .tr-cell .dot.bad,
 .footer .eng-cell .dot.bad {
     background: #d9534f;
 }

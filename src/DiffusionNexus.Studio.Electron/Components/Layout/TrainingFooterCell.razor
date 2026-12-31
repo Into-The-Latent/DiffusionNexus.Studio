@@ -1,0 +1,40 @@
+@implements IDisposable
+@using DiffusionNexus.Studio.Core.Content
+@using DiffusionNexus.Studio.Electron.Components.Pages.Datasets
+@using DiffusionNexus.Studio.Electron.Services.Datasets
+@using DiffusionNexus.Studio.Electron.Services.Training
+@inject ITrainingWatch Watch
+@inject IContentModeService ContentModes
+@inject NavigationManager Navigation
+
+@* How the trainings are that Studio has started (#151), on every page; nothing at all without one. It never names one, in either content mode. An end
+   stays until it was clicked here or its Train step shows it. A click opens that step. *@
+@if (TrainWords.Cell(Watch.Current) is { } cell)
+{
+    <button type="button" class="tr-cell" title="@cell.Title" @onclick="Open"><span class="dot @cell.Lamp"></span>@cell.Text</button>
+}
+
+@code {
+    protected override void OnInitialized() => Watch.Changed += Redraw;
+
+    // Where to is asked now: the mode may be another one since this was drawn, and the version renamed.
+    private void Open()
+    {
+        if (TrainWords.Cell(Watch.Current) is not { } cell) return;
+
+        var folder = cell.Of.VersionFolder;
+        var address = Watch.Find(folder) is { } found && ContentRules.IsVisible(found.Version.IsNsfw, ContentModes.Mode)
+            ? DatasetLinks.Page(found.Dataset.Name, found.Version.Number, "train")
+            : "datasets";
+        if (cell.IsOver) Watch.Seen(folder);
+        Navigation.NavigateTo(address);
+    }
+
+    private void Redraw()
+    {
+        try { _ = InvokeAsync(StateHasChanged); }
+        catch (ObjectDisposedException) { }
+    }
+
+    public void Dispose() => Watch.Changed -= Redraw;
+}

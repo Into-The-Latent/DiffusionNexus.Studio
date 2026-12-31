@@ -1,0 +1,21 @@
+@implements IDisposable
+@using DiffusionNexus.Studio.Electron.Services.Training
+@inject ITrainingWatch Watch
+
+@* Said wherever the engine is about to write captions: it and a training both want the graphics card (#151). *@
+@if (TrainWords.Runs(Watch.Current) is { } runs)
+{
+    <p class="tr-runs" role="status">@runs</p>
+}
+
+@code {
+    protected override void OnInitialized() => Watch.Changed += Redraw;
+
+    private void Redraw()
+    {
+        try { _ = InvokeAsync(StateHasChanged); }
+        catch (ObjectDisposedException) { }
+    }
+
+    public void Dispose() => Watch.Changed -= Redraw;
+}

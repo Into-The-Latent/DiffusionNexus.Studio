@@ -2,8 +2,10 @@ using AngleSharp.Dom;
 using Bunit;
 using DiffusionNexus.Studio.Core.Datasets;
 using DiffusionNexus.Studio.Core.Settings;
+using DiffusionNexus.Studio.Core.Training;
 using DiffusionNexus.Studio.Electron.Components.Pages.Datasets;
 using DiffusionNexus.Studio.Electron.Services.Datasets;
+using DiffusionNexus.Studio.Electron.Services.Training;
 using DiffusionNexus.Studio.Electron.Tests.Support;
 using DiffusionNexus.Studio.Engine;
 using DiffusionNexus.Studio.Engine.Captions;
@@ -52,6 +54,24 @@ public class WriteCaptionsDialogTests : DatasetPagesContext
     private static string Instruction(IRenderedComponent<WriteCaptionsDialog> cut) => cut.Find(".cw-instruction").GetAttribute("value")!;
 
     private static string Style(IRenderedComponent<WriteCaptionsDialog> cut) => cut.Find(".cw-style option[selected]").TextContent;
+
+    // Both want the whole card (#151). It is said and forbids nothing: there may be two cards.
+    [Theory]
+    [InlineData(ToolkitStatus.Running, false, "A training runs on this PC. Captions need the graphics card too, and may end it.")]
+    [InlineData(ToolkitStatus.Stopping, false, "A training runs on this PC. Captions need the graphics card too, and may end it.")]
+    [InlineData(ToolkitStatus.Running, true, "A training ran on this PC when AI-Toolkit last answered. Captions need the graphics card too, and may end it.")]
+    [InlineData(ToolkitStatus.Queued, false, null)]
+    public void WhileATrainingRuns_ItIsSaid(ToolkitStatus status, bool isSilent, string? says)
+    {
+        var cut = Open(Items(("a.png", null)));
+        cut.FindAll(".tr-runs").Should().BeEmpty();
+
+        Watch.Set(new WatchState([new Watched(@"X:\other", new StartedTraining("1", "secret", DateTime.UtcNow, "", ""), FakeAiToolkit.Job("1", "secret", status))], [], isSilent));
+
+        if (says is null) cut.FindAll(".tr-runs").Should().BeEmpty();
+        else cut.WaitForAssertion(() => cut.Find(".tr-runs").TextContent.Trim().Should().Be(says), PatientWaits.Guard);
+        Go(cut).HasAttribute("disabled").Should().BeFalse();
+    }
 
     [Fact]
     public void ThePicturesWithoutACaption_ArePreset()

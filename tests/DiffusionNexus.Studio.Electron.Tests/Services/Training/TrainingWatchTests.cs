@@ -227,6 +227,24 @@ public sealed class TrainingWatchTests : IDisposable
         _trainings.Looks.Should().HaveCount(2);
     }
 
+    // It goes on for hours, and Studio may be closed meanwhile.
+    [Fact]
+    public async Task OneThatGoesOn_IsNotTakenForSeen_AfterARestart()
+    {
+        var before = await FollowingAsync(ToolkitStatus.Completed);
+        before.Seen(_version);
+        _trainings.Job("1", ToolkitStatus.Running, 3100);
+        before.Follow(_version, Made());
+        await before.Settled;
+        TrainingFile.Read(_version).Trainings.Single().EndWasSeen.Should().BeFalse();
+        await _list.RefreshAsync();
+
+        var after = Watch();
+        await after.Settled;
+
+        after.Current.Open.Should().ContainSingle();
+    }
+
     // The version was deleted, or its drive is away.
     [Fact]
     public async Task ThatItWasSeen_NeedsNoFile()

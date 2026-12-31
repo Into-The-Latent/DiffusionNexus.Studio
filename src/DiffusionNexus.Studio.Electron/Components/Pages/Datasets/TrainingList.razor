@@ -1,6 +1,7 @@
 @implements IDisposable
 @using DiffusionNexus.Studio.Core.Content
 @using DiffusionNexus.Studio.Core.Datasets
+@using DiffusionNexus.Studio.Core.Library
 @using DiffusionNexus.Studio.Core.Training
 @using DiffusionNexus.Studio.Electron.Components.Pages.LoraViewer
 @using DiffusionNexus.Studio.Electron.Services
@@ -10,6 +11,7 @@
 @inject TimeProvider Clock
 @inject IContentModeService Mode
 @inject WindowFocus Focus
+@inject ITrainingWatch Watch
 
 @* The trainings Studio has started from this version (#147), as AI-Toolkit tells of them. *@
 @if (_all.Count > 0)
@@ -99,6 +101,7 @@
 
     protected override void OnInitialized()
     {
+        Watch.Changed += OnWatch;
         Mode.Changed += OnMode;
         Focus.Returned += OnReturned;
     }
@@ -132,6 +135,7 @@
 
     public void Dispose()
     {
+        Watch.Changed -= OnWatch;
         Mode.Changed -= OnMode;
         Focus.Returned -= OnReturned;
         _timer?.Dispose();
@@ -139,6 +143,21 @@
     }
 
     private void OnMode() => _ = InvokeAsync(StateHasChanged);
+
+    private void OnWatch() => _ = InvokeAsync(TellTheFooter);
+
+    // It follows what is not over, and has nothing more to say of an end that stands here. Either of the two may hear of that end first.
+    private void TellTheFooter()
+    {
+        if (_cancel.IsCancellationRequested) return;
+
+        foreach (var training in _all)
+        {
+            if (_known.GetValueOrDefault(training.Id)?.Status is ToolkitStatus.Queued or ToolkitStatus.Running or ToolkitStatus.Stopping) Watch.Follow(Folder, training);
+        }
+
+        if (Watch.Current.Ended.Any(e => FolderPaths.Same(e.VersionFolder, Folder) && _known.GetValueOrDefault(e.Training.Id)?.Status is ToolkitStatus.Completed or ToolkitStatus.Error)) Watch.Seen(Folder);
+    }
 
     // AI-Toolkit goes on with a finished one when it is given more steps, and another window may have started one.
     private void OnReturned() => _ = InvokeAsync(async () =>
@@ -176,6 +195,7 @@
                 foreach (var (id, job) in look.Jobs) _known[id] = job;
                 _lookProblem = look.Problem is null || _known.Count == 0 ? look.Problem : $"{look.Problem} This is how it was when Studio last asked.";
                 StateHasChanged();
+                TellTheFooter();
             }
         }
         catch (OperationCanceledException)

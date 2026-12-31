@@ -84,10 +84,10 @@ public static class TrainingFile
         bool IsNew(StartedTraining t) => t.Id == id && !t.Added.Any(a => string.Equals(a.File, lora.File, StringComparison.OrdinalIgnoreCase));
     }
 
-    /// <summary>Remembers that the user has seen how it ended.</summary>
+    /// <summary>Remembers whether the user has seen how it ended.</summary>
     /// <inheritdoc cref="Add"/>
-    public static IReadOnlyList<StartedTraining> NoteSeen(string versionFolder, string id) =>
-        Change(versionFolder, all => all.Any(t => t.Id == id && !t.EndWasSeen) ? [.. all.Select(t => t.Id == id ? t with { EndWasSeen = true } : t)] : all);
+    public static IReadOnlyList<StartedTraining> NoteSeen(string versionFolder, string id, bool isSeen = true) =>
+        Change(versionFolder, all => all.Any(t => t.Id == id && t.EndWasSeen != isSeen) ? [.. all.Select(t => t.Id == id ? t with { EndWasSeen = isSeen } : t)] : all);
 
     // The file is read again first, one change after the other, so nothing another change wrote is lost.
     private static IReadOnlyList<StartedTraining> Change(string versionFolder, Func<IReadOnlyList<StartedTraining>, IReadOnlyList<StartedTraining>> change)

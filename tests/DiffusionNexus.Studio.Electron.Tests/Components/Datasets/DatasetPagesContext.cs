@@ -45,6 +45,9 @@ public abstract class DatasetPagesContext : BunitContext
     /// <summary>AI-Toolkit (#147), with one job that can be a template.</summary>
     internal FakeAiToolkit Toolkit { get; }
 
+    /// <summary>What the footer knows of the trainings (#151): none, unless a test says so.</summary>
+    internal FakeTrainingWatch Watch { get; } = new();
+
     /// <summary>Where a trained LoRA goes.</summary>
     internal FakeLoraLibrary Loras { get; } = new();
 
@@ -68,6 +71,7 @@ public abstract class DatasetPagesContext : BunitContext
         Services.AddSingleton<DiffusionNexus.Studio.Core.Training.IAiToolkit>(Toolkit);
         Services.AddSingleton<DiffusionNexus.Studio.Electron.Services.Training.ITrainings, DiffusionNexus.Studio.Electron.Services.Training.Trainings>();
 
+        Services.AddSingleton<DiffusionNexus.Studio.Electron.Services.Training.ITrainingWatch>(Watch);
         Services.AddSingleton<DiffusionNexus.Studio.Data.Library.ILoraLibrary>(Loras);
         Services.AddSingleton<DiffusionNexus.Studio.Electron.Services.Training.TrainedLoras>();
         BaseModels.Setup(c => c.GetBaseModelsAsync(It.IsAny<bool>(), It.IsAny<CancellationToken>())).ReturnsAsync(["Flux.1 D", "Illustrious", "SDXL 1.0"]);
