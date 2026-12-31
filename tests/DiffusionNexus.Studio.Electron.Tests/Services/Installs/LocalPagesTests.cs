@@ -20,7 +20,13 @@ public sealed class LocalPagesTests
         {
             using var client = await server.AcceptTcpClientAsync();
             var stream = client.GetStream();
-            await stream.ReadAtLeastAsync(new byte[1], 1);
+
+            // To the empty line at its end: what is closed with something unread in it is reset, and the answer with it.
+            using var request = new StreamReader(stream, leaveOpen: true);
+            while (await request.ReadLineAsync() is { Length: > 0 })
+            {
+            }
+
             await stream.WriteAsync("HTTP/1.1 500 Not yet\r\nContent-Length: 0\r\n\r\n"u8.ToArray());
         });
 

@@ -35,7 +35,7 @@ public class InstallRunPageTests : InstallerManagerContext
         cut.Find(".im-log").TextContent.ReplaceLineEndings("\n").Should().Be("line 1\nline 2\nline 3");
         cut.FindAll(".im-log-note").Should().BeEmpty();
         cut.Find(".im-report tr.warn").TextContent.Should().Be("Download the modelFailedno network");
-        cut.Find(".im-back").GetAttribute("href").Should().Be("installer-manager");
+        cut.Find(".im-back").GetAttribute("href").Should().Be("installer-manager/history");
     }
 
     [Fact]
@@ -106,7 +106,7 @@ public class InstallRunPageTests : InstallerManagerContext
         History.Runs.Add(Run("a", folder: @"Q:\ComfyUI"));
         var cut = Render<InstallRunPage>(p => p.Add(c => c.Id, "a"));
 
-        await Wait.Until(() => { Clock.Advance(InstallerManagerPage.Brief); return cut.FindAll(".im-facts").Count == 1; }, "the run");
+        await Wait.Until(() => { Clock.Advance(RunHistoryPage.Brief); return cut.FindAll(".im-facts").Count == 1; }, "the run");
         cut.Find(".im-facts").TextContent.Should().NotContain("cannot be reached");
 
         Reach.Gate.SetResult();
@@ -270,7 +270,7 @@ public class InstallRunPageTests : InstallerManagerContext
         var folder = Path.Combine(Path.GetTempPath(), $"dn-history-{Guid.NewGuid():N}");
         History.Real = new FileInstallHistory(new InstallHistoryOptions { Folder = folder });
 
-        var list = Render<InstallerManagerPage>();
+        var list = Render<RunHistoryPage>();
 
         list.WaitForAssertion(() => list.Find(".im-empty").TextContent.Should().Be("Nothing has been run yet."), PatientWaits.Guard);
         Directory.Exists(folder).Should().BeFalse();
@@ -295,7 +295,7 @@ public class InstallRunPageTests : InstallerManagerContext
             });
             History.Real = real;
 
-            var list = Render<InstallerManagerPage>();
+            var list = Render<RunHistoryPage>();
             list.WaitForAssertion(() => list.Find(".im-badge").TextContent.Should().Be("Download complete"), PatientWaits.Guard);
             var cut = Page(run.Id!);
 

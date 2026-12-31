@@ -9499,33 +9499,16 @@ button.rp-title:hover {
     border-bottom: 1px solid var(--border);
 }
 
-.im-tabs button {
+.im-tabs a {
     padding: 10px 0 8px;
-    border: 0;
     border-bottom: 2px solid transparent;
-    background: none;
     color: var(--muted);
-    font: inherit;
-    cursor: pointer;
+    text-decoration: none;
 }
 
-.im-tabs button.on {
+.im-tabs a.on {
     border-color: var(--accent);
     color: #fff;
-}
-
-.im-tabs button:disabled {
-    opacity: .55;
-    cursor: default;
-}
-
-.im-tabs .tag {
-    margin-left: 6px;
-    padding: 0 6px;
-    border: 1px solid #555;
-    border-radius: 8px;
-    color: #aaa;
-    font-size: 9.5px;
 }
 
 .im-lead {
@@ -9799,4 +9782,115 @@ button.rp-title:hover {
 
 .im-report tr.warn td {
     color: #f0cf87;
+}
+
+/* ---------- The Installer Manager's installations (#166) ---------- */
+
+.in-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+}
+
+.in-head .eng-btn {
+    flex: none;
+}
+
+.in-old {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 12px;
+    padding: 11px 14px;
+    border: 1px solid #1f6f66;
+    border-radius: 8px;
+    background: #12302c;
+    color: #cfe9e5;
+}
+
+.in-old span {
+    flex: 1 1 320px;
+}
+
+.in-problem {
+    margin: 0 0 12px;
+    color: #ffb1ae;
+}
+
+.im-run.in-row {
+    grid-template-columns: 44px minmax(0, 1fr) auto;
+    align-items: center;
+}
+
+@container (max-width: 860px) {
+    .im-run.in-row {
+        grid-template-columns: 44px minmax(0, 1fr);
+    }
+}
+
+.in-icon {
+    display: grid;
+    place-items: center;
+    width: 40px;
+    height: 40px;
+    border-radius: 9px;
+    background: #2c2c2c;
+    color: #9ad;
+    font-weight: 700;
+}
+
+.in-star {
+    margin-left: 8px;
+    color: #ffc46b;
+    font-size: 12px;
+    white-space: nowrap;
+}
+
+/* A row keeps its height when what it says comes and goes, or the rows under it would move while the mouse is on them. */
+.in-row .im-outcome {
+    min-height: 22px;
+}
+
+.in-note {
+    margin-top: 16px;
+    color: var(--muted);
+}
+
+.in-note a {
+    color: var(--accent);
+}
+
+.in-pick {
+    display: flex;
+    gap: 8px;
+}
+
+.in-pick input {
+    flex: 1;
+    min-width: 0;
+}
+
+.dlg-body p.in-known {
+    color: #9fe3d9;
+}
+
+.dlg-body p.in-quiet {
+    color: var(--muted);
+    font-size: 12.5px;
+}
+
+/* Drawn from its lower end up: the browser keeps that end in view while lines are added, unless the user has scrolled away. */
+.in-live {
+    display: flex;
+    flex-direction: column-reverse;
+    max-height: max(260px, calc(100vh - 330px));
+    overflow: auto;
+}
+
+.in-live .im-log {
+    max-height: none;
+    margin: 0;
+    overflow: visible;
 }

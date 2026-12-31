@@ -1,0 +1,9 @@
+@* The Installer Manager's two pages. *@
+<nav class="im-tabs" aria-label="Installer Manager">
+    <a href="installer-manager" class="@(IsHistory ? null : "on")" aria-current="@(IsHistory ? null : "page")">Installations</a>
+    <a href="installer-manager/history" class="@(IsHistory ? "on" : null)" aria-current="@(IsHistory ? "page" : null)">History</a>
+</nav>
+
+@code {
+    [Parameter] public bool IsHistory { get; set; }
+}

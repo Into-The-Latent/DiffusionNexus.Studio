@@ -16,6 +16,9 @@ internal sealed class FakeStartedPrograms : IStartedPrograms
 
     public bool CannotEnd { get; set; }
 
+    /// <summary>Its page goes with it.</summary>
+    public Action? Ended { get; set; }
+
     /// <summary>What the next start writes at once.</summary>
     public string Writes { get; set; } = "";
 
@@ -37,6 +40,7 @@ internal sealed class FakeStartedPrograms : IStartedPrograms
         if (CannotEnd) return false;
 
         Running.Remove(id);
+        Ended?.Invoke();
         return true;
     }
 

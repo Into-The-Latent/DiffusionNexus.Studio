@@ -75,6 +75,10 @@ public static class HostServiceCollectionExtensions
             sp.GetRequiredService<IStudioSettingsStore>(), sp.GetRequiredService<Installs.IStartedPrograms>(), sp.GetRequiredService<Installs.ILocalPages>(),
             sp.GetRequiredService<Core.Training.IAiToolkit>(), sp.GetRequiredService<GalleryFolderChanges>(), sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<LogSecrets>(),
             StudioPaths.ProgramOutputFolder, logger: sp.GetRequiredService<ILogger<Installs.Installations>>()));
+        services.AddSingleton<Installs.IOldInstallations>(sp => new Installs.OldInstallations(
+            sp.GetRequiredService<IStudioSettingsStore>(), () => sp.GetRequiredService<Data.Legacy.ILegacyImportService>().ResolveSourcePathAsync(),
+            path => Data.Legacy.LegacyInstallations.ReadAsync(path, CancellationToken.None), StudioPaths.HasOwnDataFolder,
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), sp.GetRequiredService<ILogger<Installs.OldInstallations>>()));
 
         // The engine asks for small copies of the pictures it describes (#117); the library that can make them is here.
         services.AddSingleton<DiffusionNexus.Studio.Engine.Captions.IEnginePictures, Engine.EnginePictures>();

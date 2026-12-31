@@ -20,6 +20,9 @@ public interface IDesktopShell
     /// <summary>Opens the URL in the default browser. Only absolute <c>https://</c> URLs; anything else does nothing.</summary>
     Task OpenExternalAsync(string url);
 
+    /// <summary>Opens the page of a program that runs on this PC in the default browser (#166). Any other address does nothing.</summary>
+    Task OpenLocalPageAsync(string address);
+
     /// <summary>The open-file dialog for a database (<c>*.db</c>); null when it was cancelled.</summary>
     Task<string?> PickDatabaseFileAsync();
 
@@ -56,6 +59,11 @@ public static class DesktopShellRules
     /// </summary>
     public static bool IsOpenableUrl(string? url) =>
         Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps;
+
+    /// <summary>Only a web page of this PC, by one of its own names, without a user part.</summary>
+    public static bool IsLocalPage(string? address) =>
+        Uri.TryCreate(address, UriKind.Absolute, out var uri) && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps)
+        && uri.Host is "localhost" or "127.0.0.1" or "[::1]" && uri.UserInfo.Length == 0;
 
     /// <summary>Only full paths: a relative one would resolve against whatever the working folder is.</summary>
     public static bool IsShowablePath(string? path) =>
@@ -104,11 +112,12 @@ public sealed class ElectronDesktopShell : IDesktopShell
         }
     }
 
-    public async Task OpenExternalAsync(string url)
-    {
-        if (!DesktopShellRules.IsOpenableUrl(url))
-            return;
+    public Task OpenExternalAsync(string url) => DesktopShellRules.IsOpenableUrl(url) ? OpenPageAsync(url) : Task.CompletedTask;
 
+    public Task OpenLocalPageAsync(string address) => DesktopShellRules.IsLocalPage(address) ? OpenPageAsync(address) : Task.CompletedTask;
+
+    private async Task OpenPageAsync(string url)
+    {
         try
         {
             // Electron answers with an error text, empty on success.
@@ -274,6 +283,8 @@ public sealed class NullDesktopShell : IDesktopShell
     public Task ShowItemInFolderAsync(string path) => Task.CompletedTask;
 
     public Task OpenExternalAsync(string url) => Task.CompletedTask;
+
+    public Task OpenLocalPageAsync(string address) => Task.CompletedTask;
 
     public Task<string?> PickDatabaseFileAsync() => Task.FromResult<string?>(null);
 
