@@ -111,6 +111,21 @@ settings with a token (which must be in no line of the log). On screen on the Be
 - Studio never starts a training by itself, also not after the check says "Ready".
 - An AI-Toolkit with a password (`AI_TOOLKIT_AUTH`) is recognized and named; Studio does not take the password in the first version.
 
+## As built: the start (issue 147)
+
+Built with the recommended answers to the questions below, as far as they can be taken back: the template is the way, and **Studio does not start AI-Toolkit itself** (question 2 is open).
+
+- "Train with AI-Toolkit…" on the Train step is the main button; "Export for training…" is under it. The dialog asks AI-Toolkit when it opens. As long as there is no template to choose from it asks again whenever Studio's window gets
+  the focus; with one the boxes are left alone.
+- Everything is prepared before the job exists: the pictures are copied into a new folder first, then the job is made, then it goes into the queue, and the card's queue is turned on last. A start that is cancelled or fails before the job
+  exists takes its folder away again. One that fails after it leaves the job in AI-Toolkit and in the version's list, and the page says so.
+- A job that has only been made waits for ever without its queue. When other jobs wait in a queue that is off, they start too: the dialog says how many.
+- "Stop…" sets AI-Toolkit's stop mark for a running job. A waiting one is taken out of the queue instead.
+- **The list of trainings** is the version's own file (`.studio-trainings.json`). The step asks every 5 seconds while something in it is not finished, and nobody when it is not open.
+- **SFW mode:** AI-Toolkit knows no NSFW. The template list leaves out the jobs Studio started from an NSFW version, and those with the name, or a picture folder with the name, of one. **Any other job is shown by its name.**
+- The number of the old app's training runs is shown only when there are any.
+- On screen it was looked at in a browser with a made-up AI-Toolkit, at 1,400 and 1,000 px. **No real AI-Toolkit was asked and nothing was trained:** that needs the owner's word.
+
 ## Questions for the owner
 
 1. **Is the template the right way?** It needs one job per kind of model that was made in AI-Toolkit once. Recommended: yes.

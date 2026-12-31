@@ -159,7 +159,7 @@ public class CheckStepTests : DatasetPagesContext
         var cut = Page("datasets/Robot?v=1&step=train");
 
         cut.Find("[data-train='check']").TextContent.Should().Contain("Not checked yet");
-        cut.Find(".train button.primary").HasAttribute("disabled").Should().BeFalse();
+        cut.Find(".train-export").HasAttribute("disabled").Should().BeFalse();
     }
 
     [Fact]

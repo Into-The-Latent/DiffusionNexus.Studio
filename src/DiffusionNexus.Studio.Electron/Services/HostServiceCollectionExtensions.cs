@@ -62,6 +62,10 @@ public static class HostServiceCollectionExtensions
         services.AddSingleton(sp => new Datasets.Checking.TaggerScores(
             StudioPaths.CheckCacheFolder, TaggerModel.Revision, sp.GetRequiredService<ILogger<Datasets.Checking.TaggerScores>>()));
 
+        // A training in the user's own AI-Toolkit (#147). Resolving it asks nobody.
+        services.AddSingleton<Core.Training.IAiToolkit>(_ => new Core.Training.AiToolkitClient(Core.Training.AiToolkitClient.NewHttp()));
+        services.AddSingleton<Training.ITrainings, Training.Trainings>();
+
         // The engine asks for small copies of the pictures it describes (#117); the library that can make them is here.
         services.AddSingleton<DiffusionNexus.Studio.Engine.Captions.IEnginePictures, Engine.EnginePictures>();
         services.AddSingleton<IDatasetList, DatasetList>();

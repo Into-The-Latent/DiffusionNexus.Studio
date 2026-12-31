@@ -1,0 +1,488 @@
+using System.Text.Json.Nodes;
+using AngleSharp.Dom;
+using Bunit;
+using DiffusionNexus.Studio.Core.Content;
+using DiffusionNexus.Studio.Core.Datasets.Checking;
+using DiffusionNexus.Studio.Core.Training;
+using DiffusionNexus.Studio.Electron.Services;
+using DiffusionNexus.Studio.Electron.Tests.Support;
+using DiffusionNexus.Studio.Engine.Captions;
+using DiffusionNexus.Studio.Engine.Running;
+using DiffusionNexus.Studio.Engine.Tests.Support;
+using FluentAssertions;
+using Microsoft.AspNetCore.Components;
+using Microsoft.Extensions.DependencyInjection;
+using Xunit;
+
+namespace DiffusionNexus.Studio.Electron.Tests.Components.Datasets;
+
+/// <summary>"Train with AI-Toolkit…" and the trainings of a version (#147), on the page, with a made-up AI-Toolkit.</summary>
+public class TrainStepTests : DatasetPagesContext
+{
+    private const string Address = "datasets/Robot?v=1&step=train";
+    private static readonly ToolkitException Gone = new(ToolkitProblem.NotThere, "AI-Toolkit is not running.");
+
+    private readonly ManualClock _clock = new(DateTimeOffset.UtcNow);
+
+    protected override TimeProvider Clock => _clock;
+
+    // Three pictures: a with a caption and "Ready", b without, c is Trash.
+    public TrainStepTests()
+    {
+        foreach (var name in new[] { "a", "b", "c" }) Fixture.Picture($@"Robot\V1\{name}.png");
+        Fixture.Write(@"Robot\V1\a.txt", "sks, a robot");
+        Fixture.Write(@"Robot\V1\.ratings.json", """{ "version": 1, "ratings": { "a.png": "Approved", "c.png": "Rejected" } }""");
+        CheckFile.Change(Folder, r => r with { Settings = r.Settings with { Trigger = "sks" } });
+    }
+
+    private string Folder => Fixture.PathOf("Robot", "V1");
+
+    private IReadOnlyList<StartedTraining> Kept => TrainingFile.Read(Folder).Trainings;
+
+    private IRenderedComponent<IComponent> Page()
+    {
+        Services.GetRequiredService<NavigationManager>().NavigateTo(Address);
+        var cut = RenderWithHeader<PageForAddress>();
+        cut.WaitForAssertion(() => cut.FindAll(".train").Should().NotBeEmpty(), PatientWaits.Guard);
+        return cut;
+    }
+
+    private IRenderedComponent<IComponent> OpenDialog()
+    {
+        var cut = Page();
+        Press(cut, "Train with AI-Toolkit…");
+        cut.WaitForAssertion(() => cut.FindAll(".dlg .tr-asking").Should().BeEmpty(), PatientWaits.Guard);
+        return cut;
+    }
+
+    private static void Press(IRenderedComponent<IComponent> cut, string text) => Do(cut, () => cut.FindAll("button").Single(b => b.TextContent.Trim() == text).Click());
+
+    private static string Value(IRenderedComponent<IComponent> cut, string css) => cut.Find(css).GetAttribute("value") ?? "";
+
+    private static string Text(IElement element) => string.Join(' ', element.TextContent.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+
+    private static string[] Notes(IRenderedComponent<IComponent> cut) => [.. cut.FindAll(".dlg .tr-note").Select(Text)];
+
+    private static IElement Go(IRenderedComponent<IComponent> cut) => cut.Find(".dlg-go");
+
+    private static string Error(IRenderedComponent<IComponent> cut) => string.Join(" ", cut.FindAll(".dlg .dlg-error").Select(Text)).Trim();
+
+    private static string[] Rows(IRenderedComponent<IComponent> cut) => [.. cut.FindAll(".tr-row .tr-state").Select(Text)];
+
+    private void Started(string id = "new", string name = "Robot_V1") =>
+        TrainingFile.Add(Folder, new StartedTraining(id, name, DateTime.UtcNow, "old", Path.Combine(Toolkit.Folders.Output, name)));
+
+    // ---------- the dialog ----------
+
+    [Fact]
+    public void TheDialog_ProposesEverything()
+    {
+        var cut = OpenDialog();
+
+        cut.Find(".dlg h3").TextContent.Should().Be("Train Robot, V1");
+        Text(cut.Find(".tr-like option")).Should().Be("old · flux · 2,000 steps · 2026-12-30");
+        (Value(cut, ".tr-name"), Value(cut, ".tr-trigger"), Value(cut, ".tr-steps"), Value(cut, ".tr-prompts")).Should().Be(("Robot_V1", "sks", "2000", "sks in a cafe"));
+        cut.Find(".dlg-sum").TextContent.Should().Be("2 pictures, 1 caption");
+        Notes(cut).Should().Equal("1 picture has no caption.");
+        Go(cut).HasAttribute("disabled").Should().BeFalse();
+        Toolkit.Calls.Should().NotContain(c => c.StartsWith("create"));
+    }
+
+    [Fact]
+    public void Start_TrainsWhatWasChosen_AndTheStepShowsIt()
+    {
+        var cut = OpenDialog();
+        Do(cut, () => cut.Find(".tr-name").Input("my robot"));
+        Do(cut, () => cut.Find(".tr-steps").Input("1500"));
+        Do(cut, () => cut.Find(".tr-trigger").Input("zzz"));
+        Value(cut, ".tr-prompts").Should().Be("zzz in a cafe");
+        Do(cut, () => cut.Find(".tr-prompts").Input("zzz at the sea\n\n  zzz asleep  \n"));
+        Do(cut, () => cut.Find(".tr-trigger").Input("yyy"));
+        Value(cut, ".tr-prompts").Should().Be("zzz at the sea\n\n  zzz asleep  \n", "it is the user's now");
+
+        Press(cut, "Start");
+
+        cut.WaitForAssertion(() => Rows(cut).Should().Equal("Getting ready"), PatientWaits.Guard);
+        cut.FindAll(".dlg, .ds-problem").Should().BeEmpty();
+        cut.Find(".toast").TextContent.Should().Be("The training my robot was started in AI-Toolkit.");
+        TrainingTemplate.FactsOf(Toolkit.Jobs[0].Config!).Should().BeEquivalentTo(new TemplateFacts("flux", 1500, "yyy", ["zzz at the sea", "zzz asleep"]));
+        Directory.GetFiles(Path.Combine(Toolkit.Folders.Datasets, "my robot")).Select(Path.GetFileName).Should().BeEquivalentTo("a.png", "a.txt", "b.png");
+        Kept.Single().Name.Should().Be("my robot");
+    }
+
+    [Theory]
+    [InlineData(".tr-name", "", "name")]
+    [InlineData(".tr-name", "old", "AI-Toolkit has something with this name already")]
+    [InlineData(".tr-steps", "0", "steps")]
+    [InlineData(".tr-steps", "many", "steps")]
+    [InlineData(".tr-steps", "2000000", "steps")]
+    public void WhatCannotBe_IsSaid_AndDoesNotStart(string box, string value, string says)
+    {
+        var cut = OpenDialog();
+
+        Do(cut, () => cut.Find(box).Input(value));
+
+        Error(cut).Should().Contain(says);
+        Go(cut).HasAttribute("disabled").Should().BeTrue();
+    }
+
+    [Fact]
+    public void WithoutPictures_NothingStarts()
+    {
+        var cut = OpenDialog();
+
+        foreach (var which in new[] { "ready", "unrated" }) Do(cut, () => cut.Find($".dlg input[data-opt={which}]").Change(false));
+
+        cut.Find(".dlg-sum").TextContent.Should().Be("No pictures");
+        Go(cut).HasAttribute("disabled").Should().BeTrue();
+    }
+
+    [Fact]
+    public void AnotherTemplate_BringsItsOwnSteps_AndAJobThatIsNone_IsListedWithItsReason()
+    {
+        Toolkit.Jobs.Insert(0, FakeAiToolkit.Job("s", "sampler", config: new JsonObject()));
+        Toolkit.Jobs.Add(FakeAiToolkit.Job("u", "older", config: FakeAiToolkit.Config("older", "elder", 800)));
+        var cut = OpenDialog();
+
+        cut.FindAll(".tr-like option").Select(o => (Text(o), o.HasAttribute("disabled"))).Should().Equal(
+            ("sampler: It is no training of a LoRA that Studio knows.", true), ("old · flux · 2,000 steps · 2026-12-30", false), ("older · flux · 800 steps · 2026-12-30", false));
+        Value(cut, ".tr-steps").Should().Be("2000");
+
+        Do(cut, () => cut.Find(".tr-steps").Input("5"));
+        Do(cut, () => cut.Find(".tr-like").Change("u"));
+
+        (Value(cut, ".tr-steps"), Value(cut, ".tr-prompts")).Should().Be(("800", "sks in a cafe"));
+        Press(cut, "Start");
+        cut.WaitForAssertion(() => Kept.Should().ContainSingle().Which.Template.Should().Be("older"), PatientWaits.Guard);
+    }
+
+    [Fact]
+    public void AnAiToolkitWithoutAnyTraining_SaysWhatToDo_AndIsLookedAtAgain()
+    {
+        Toolkit.Jobs.Clear();
+        var cut = OpenDialog();
+        cut.Find(".tr-none").TextContent.Should().Contain("Make one there once");
+        cut.FindAll(".tr-like").Should().BeEmpty();
+        Go(cut).HasAttribute("disabled").Should().BeTrue();
+
+        Toolkit.Jobs.Add(FakeAiToolkit.Job("t", "old"));
+        Do(cut, () => Services.GetRequiredService<WindowFocus>().RaiseReturned());
+
+        cut.WaitForAssertion(() => Go(cut).HasAttribute("disabled").Should().BeFalse(), PatientWaits.Guard);
+    }
+
+    [Fact]
+    public void AnAiToolkitThatIsNotRunning_IsSaid_AndTriedAgain()
+    {
+        Settings.Settings = Settings.Settings with { AiToolkitFolder = Fixture.Other };
+        Toolkit.Before = _ => throw Gone;
+        var cut = OpenDialog();
+        Error(cut).Should().Be("AI-Toolkit is not running.");
+        Text(cut.Find(".tr-start")).Should().StartWith("Start it, then come back here.");
+        Go(cut).HasAttribute("disabled").Should().BeTrue();
+
+        Press(cut, "Open its folder");
+        cut.WaitForAssertion(() => Shell.OpenedFolders.Should().Equal(Fixture.Other), PatientWaits.Guard);
+
+        Toolkit.Before = null;
+        Press(cut, "Try again");
+
+        cut.WaitForAssertion(() => Go(cut).HasAttribute("disabled").Should().BeFalse(), PatientWaits.Guard);
+        Error(cut).Should().BeEmpty();
+    }
+
+    // The user goes to AI-Toolkit to look something up: what stands in the boxes is still there then.
+    [Fact]
+    public void ComingBackToTheWindow_LeavesTheBoxesAlone()
+    {
+        var cut = OpenDialog();
+        Do(cut, () => cut.Find(".tr-name").Input("mine"));
+        var asked = Toolkit.Calls.Count;
+
+        Do(cut, () => Services.GetRequiredService<WindowFocus>().RaiseReturned());
+
+        (Value(cut, ".tr-name"), Toolkit.Calls.Count).Should().Be(("mine", asked));
+    }
+
+    [Fact]
+    public void WhatTheCardIsDoing_IsSaidBefore()
+    {
+        TheEngine.Current = EngineStates.Ready(EnginePower.On);
+        Toolkit.Jobs.InsertRange(0, [FakeAiToolkit.Job("r", "secret", ToolkitStatus.Running), FakeAiToolkit.Job("q", "next", ToolkitStatus.Queued)]);
+
+        Notes(OpenDialog()).Should().Equal("1 picture has no caption.", "AI-Toolkit is training on this card right now. This one waits until that is done.",
+            "The queue of this card is stopped, and 1 job waits in it. It starts too, before this one.", "Studio's engine is stopped first: a training needs the graphics card for itself.");
+    }
+
+    [Fact]
+    public void WhoWaitsInAQueueThatIsOn_IsCounted()
+    {
+        Toolkit.CardsOn.Add("0");
+        Toolkit.Jobs.InsertRange(0, [FakeAiToolkit.Job("p", "x", ToolkitStatus.Queued), FakeAiToolkit.Job("q", "y", ToolkitStatus.Queued), FakeAiToolkit.Job("z", "z", ToolkitStatus.Queued, card: "1")]);
+
+        Notes(OpenDialog()).Should().Contain("2 jobs wait for this card before it.").And.NotContain(n => n.Contains("stopped"));
+    }
+
+    [Fact]
+    public void WhatHappensToThePictures_IsSaid()
+    {
+        Fixture.Write(@"Robot\V1\b.txt", "SKS on a chair");
+        Fixture.Picture(@"Robot\V1\d.bmp");
+        Fixture.Write(@"Robot\V1\d.txt", "sks sleeps");
+        Fixture.Write(@"Robot\V1\e.mp4");
+        Fixture.Write(@"Robot\V1\e.txt", "sks runs");
+
+        Notes(OpenDialog()).Should().Equal("1 caption has the trigger word in other letters (“SKS”): AI-Toolkit puts “sks” in front of it as well.",
+            "1 BMP or GIF picture becomes a PNG file, because trainers do not read it.", "1 video goes along. Only a model for videos learns from it.");
+    }
+
+    [Fact]
+    public void WithoutATriggerWord_AndWithoutPrompts_ItIsSaidWhatThatMeans()
+    {
+        var cut = OpenDialog();
+        Do(cut, () => cut.Find(".tr-trigger").Input(" "));
+        Do(cut, () => cut.Find(".tr-prompts").Input("  \n"));
+
+        Text(cut.Find(".tr-no-prompts")).Should().Be("No test pictures are made.");
+        Press(cut, "Start");
+        cut.WaitForAssertion(() => Kept.Should().ContainSingle(), PatientWaits.Guard);
+        TrainingTemplate.FactsOf(Toolkit.Jobs[0].Config!).Should().BeEquivalentTo(new TemplateFacts("flux", 2000, "", []));
+    }
+
+    // It is asked once more at the click.
+    [Fact]
+    public void AStartThatFails_KeepsTheDialogAndItsBoxes()
+    {
+        var cut = OpenDialog();
+        Do(cut, () => cut.Find(".tr-name").Input("mine"));
+        Writer.Current = EngineStates.Run(1, 3);
+
+        Press(cut, "Start");
+
+        cut.WaitForAssertion(() => Error(cut).Should().StartWith("Studio's engine is writing captions right now"), PatientWaits.Guard);
+        (Value(cut, ".tr-name"), Kept.Count, Toolkit.Jobs.Count).Should().Be(("mine", 0, 1));
+    }
+
+    [Fact]
+    public void AJobThatCouldNotBeStarted_IsInTheList_AndThePageSaysWhy()
+    {
+        Toolkit.Before = call => { if (call.StartsWith("enqueue")) throw Gone; };
+        var cut = OpenDialog();
+
+        Press(cut, "Start");
+
+        cut.WaitForAssertion(() => cut.Find(".ds-problem").TextContent.Should().Contain("is in AI-Toolkit, but Studio could not start it"), PatientWaits.Guard);
+        cut.FindAll(".dlg, .toast").Should().BeEmpty();
+        cut.WaitForAssertion(() => Rows(cut).Should().Equal("Not started"), PatientWaits.Guard);
+    }
+
+    [Fact]
+    public void CancelWhileItStarts_LeavesNothing()
+    {
+        var cut = OpenDialog();
+        Toolkit.Before = call => { if (call == "folders") cut.Find(".dlg-cancel").Click(); };
+
+        Press(cut, "Start");
+
+        cut.WaitForAssertion(() => cut.FindAll(".dlg").Should().BeEmpty(), PatientWaits.Guard);
+        (Kept.Count, Toolkit.Jobs.Count, Directory.Exists(Path.Combine(Toolkit.Folders.Datasets, "Robot_V1"))).Should().Be((0, 1, false));
+        cut.FindAll(".toast, .ds-problem").Should().BeEmpty();
+    }
+
+    // Other jobs have names of other datasets.
+    [Fact]
+    public void InSfwMode_JobsOfAnNsfwVersion_AreNotNamed()
+    {
+        Fixture.Picture(@"Hidden\V1\x.png");
+        Fixture.Settings("Hidden", """{ "VersionNsfwFlags": { "1": true } }""");
+        TrainingFile.Add(Fixture.PathOf("Hidden", "V1"), new StartedTraining("k", "secret", DateTime.UtcNow, "old", ""));
+        Toolkit.Jobs.InsertRange(0, [FakeAiToolkit.Job("k", "secret"), FakeAiToolkit.Job("h", "Hidden_V1"), FakeAiToolkit.Job("i", "hidden_v1_2"), FakeAiToolkit.Job("j", "Hidden_V12")]);
+        Mode.Mode = ContentMode.Sfw;
+        var cut = OpenDialog();
+
+        cut.FindAll(".tr-like option").Select(Text).Should().Equal("Hidden_V12 · flux · 2,000 steps · 2026-12-30", "old · flux · 2,000 steps · 2026-12-30");
+        Text(cut.Find(".tr-hidden")).Should().Be("3 jobs hidden by SFW mode");
+
+        Do(cut, () => _ = Mode.SetModeAsync(ContentMode.Nsfw));
+        cut.WaitForAssertion(() => cut.FindAll(".tr-like option").Should().HaveCount(5), PatientWaits.Guard);
+    }
+
+    // ---------- the trainings ----------
+
+    [Theory]
+    [InlineData(ToolkitStatus.Queued, 0, "", "Waits in AI-Toolkit's queue", "Stop…")]
+    [InlineData(ToolkitStatus.Running, 0, "Loading model", "Getting ready", "Stop…")]
+    [InlineData(ToolkitStatus.Running, 1250, "Training", "Training · 1,250 of 3,000", "Stop…")]
+    [InlineData(ToolkitStatus.Stopping, 1250, "", "Stopping", "")]
+    [InlineData(ToolkitStatus.Stopped, 1250, "", "Stopped at 1,250 of 3,000", "")]
+    [InlineData(ToolkitStatus.Stopped, 0, "", "Not started", "")]
+    [InlineData(ToolkitStatus.Completed, 3000, "", "Finished · 3,000 steps", "")]
+    [InlineData(ToolkitStatus.Error, 12, "CUDA out of memory", "Failed: CUDA out of memory", "")]
+    [InlineData(ToolkitStatus.Unknown, 12, "", "In a state this Studio does not know", "")]
+    public void ATraining_IsShownAsItIs(ToolkitStatus status, int step, string info, string state, string button)
+    {
+        Started();
+        Toolkit.Jobs.Insert(0, FakeAiToolkit.Job("new", "Robot_V1", status, config: FakeAiToolkit.Config("Robot_V1", "sks", 3000), step: step, info: info));
+
+        var cut = Page();
+
+        cut.WaitForAssertion(() => Rows(cut).Should().Equal(state), PatientWaits.Guard);
+        cut.Find(".tr-row .tr-title").TextContent.Should().Be("Robot_V1");
+        cut.FindAll(".tr-row button").Select(Text).Where(t => t != "Open folder").Should().Equal(button.Length > 0 ? [button] : []);
+    }
+
+    [Fact]
+    public void ATraining_IsLookedAtAgainAndAgain_UntilItIsDone()
+    {
+        Started();
+        void Is(ToolkitStatus status, int step) => Toolkit.Jobs[0] = FakeAiToolkit.Job("new", "Robot_V1", status, config: FakeAiToolkit.Config("Robot_V1", "sks", 3000), step: step);
+        Toolkit.Jobs.Insert(0, null!);
+        Is(ToolkitStatus.Running, 10);
+        var cut = Page();
+        cut.WaitForAssertion(() => Rows(cut).Should().Equal("Training · 10 of 3,000"), PatientWaits.Guard);
+
+        Is(ToolkitStatus.Running, 20);
+        _clock.Advance(TimeSpan.FromSeconds(5));
+        cut.WaitForAssertion(() => Rows(cut).Should().Equal("Training · 20 of 3,000"), PatientWaits.Guard);
+
+        Is(ToolkitStatus.Completed, 3000);
+        _clock.Advance(TimeSpan.FromSeconds(5));
+        cut.WaitForAssertion(() => Rows(cut).Should().Equal("Finished · 3,000 steps"), PatientWaits.Guard);
+
+        var asked = Toolkit.Calls.Count;
+        for (var i = 0; i < 5; i++) _clock.Advance(TimeSpan.FromSeconds(5));
+        Do(cut, () => { });
+        Toolkit.Calls.Should().HaveCount(asked);
+    }
+
+    [Fact]
+    public void NobodyIsAsked_WhenThereIsNoTraining_OrTheStepIsLeft()
+    {
+        var cut = Page();
+        _clock.Advance(TimeSpan.FromSeconds(30));
+        Toolkit.Calls.Should().BeEmpty();
+        cut.FindAll(".tr-list").Should().BeEmpty();
+        cut.FindAll("[data-train='runs']").Should().BeEmpty("no run of the old app is here, and \"0 runs\" beside a training would be wrong");
+
+        Started();
+        Toolkit.Jobs.Insert(0, FakeAiToolkit.Job("new", "Robot_V1", ToolkitStatus.Running));
+        Do(cut, () => Services.GetRequiredService<NavigationManager>().NavigateTo("datasets/Robot?v=1&step=images"));
+        Do(cut, () => Services.GetRequiredService<NavigationManager>().NavigateTo(Address));
+        cut.WaitForAssertion(() => Rows(cut).Should().ContainSingle().Which.Should().Be("Getting ready"), PatientWaits.Guard);
+
+        Do(cut, () => Services.GetRequiredService<NavigationManager>().NavigateTo("datasets/Robot?v=1&step=images"));
+        var asked = Toolkit.Calls.Count;
+        _clock.Advance(TimeSpan.FromSeconds(30));
+        Toolkit.Calls.Should().HaveCount(asked);
+    }
+
+    [Fact]
+    public void WhenAiToolkitIsGone_TheLastKnownStays_AndItIsSaidOnce()
+    {
+        Started("one", "Robot_V1");
+        Started("new", "Robot_V1_2");
+        Toolkit.Jobs.InsertRange(0, [FakeAiToolkit.Job("new", "Robot_V1_2", ToolkitStatus.Running), FakeAiToolkit.Job("one", "Robot_V1", ToolkitStatus.Stopped)]);
+        var cut = Page();
+        cut.WaitForAssertion(() => Rows(cut).Should().Equal("Getting ready", "Not started"), PatientWaits.Guard);
+
+        Toolkit.Before = _ => throw Gone;
+        _clock.Advance(TimeSpan.FromSeconds(5));
+
+        cut.WaitForAssertion(() => cut.FindAll(".tr-problem").Select(Text).Should().Equal("AI-Toolkit is not running. This is how it was when Studio last asked."), PatientWaits.Guard);
+        Rows(cut).Should().Equal("Getting ready", "Not started");
+
+        Toolkit.Before = null;
+        _clock.Advance(TimeSpan.FromSeconds(5));
+        cut.WaitForAssertion(() => cut.FindAll(".tr-problem").Should().BeEmpty(), PatientWaits.Guard);
+    }
+
+    [Fact]
+    public void WhenAiToolkitWasNeverReached_NothingIsClaimed()
+    {
+        Started();
+        Toolkit.Before = _ => throw Gone;
+
+        var cut = Page();
+
+        cut.WaitForAssertion(() => cut.FindAll(".tr-problem").Select(Text).Should().Equal("AI-Toolkit is not running."), PatientWaits.Guard);
+        Rows(cut).Should().Equal("Not known right now");
+        cut.FindAll(".tr-row button").Select(Text).Should().Equal("Open folder");
+    }
+
+    [Fact]
+    public void Stop_AsksFirst_AndWhatWasSavedStays()
+    {
+        Started();
+        Toolkit.Jobs.Insert(0, FakeAiToolkit.Job("new", "Robot_V1", ToolkitStatus.Running, step: 5));
+        var cut = Page();
+        cut.WaitForAssertion(() => cut.FindAll(".tr-row").Should().ContainSingle(), PatientWaits.Guard);
+        cut.WaitForAssertion(() => Rows(cut).Single().Should().StartWith("Training"), PatientWaits.Guard);
+
+        Press(cut, "Stop…");
+        cut.Find(".dlg-body").TextContent.Should().Contain("What it has saved until now stays");
+        Toolkit.Calls.Should().NotContain("stop new");
+        Do(cut, () => Go(cut).Click());
+
+        cut.WaitForAssertion(() => Rows(cut).Should().Equal("Stopping"), PatientWaits.Guard);
+        cut.FindAll(".dlg").Should().BeEmpty();
+        Toolkit.Calls.Should().ContainSingle(c => c == "stop new");
+    }
+
+    [Fact]
+    public void AStopThatFails_SaysWhy()
+    {
+        Started();
+        Toolkit.Jobs.Insert(0, FakeAiToolkit.Job("new", "Robot_V1", ToolkitStatus.Queued));
+        var cut = Page();
+        cut.WaitForAssertion(() => Rows(cut).Single().Should().StartWith("Waits"), PatientWaits.Guard);
+        Press(cut, "Stop…");
+        cut.Find(".dlg-body").TextContent.Should().Contain("It has not begun");
+        Toolkit.Before = call => { if (call.StartsWith("take out")) throw new ToolkitException(ToolkitProblem.Refused, "AI-Toolkit refused: it answered with the error 500."); };
+
+        Do(cut, () => Go(cut).Click());
+
+        cut.WaitForAssertion(() => cut.FindAll(".tr-problem").Select(Text).Should().Equal("It could not be stopped. AI-Toolkit refused: it answered with the error 500."), PatientWaits.Guard);
+    }
+
+    [Fact]
+    public void ATrainingThatIsGoneFromAiToolkit_CanBeForgotten()
+    {
+        Started();
+        var cut = Page();
+        cut.WaitForAssertion(() => Rows(cut).Should().Equal("Not in AI-Toolkit any more"), PatientWaits.Guard);
+
+        Press(cut, "Remove from this list");
+
+        cut.WaitForAssertion(() => cut.FindAll(".tr-list").Should().BeEmpty(), PatientWaits.Guard);
+        Kept.Should().BeEmpty();
+    }
+
+    // Explorer opens some other folder for one that is not there.
+    [Fact]
+    public void OpenFolder_OpensOnlyWhatIsThere()
+    {
+        Started();
+        Toolkit.Jobs.Insert(0, FakeAiToolkit.Job("new", "Robot_V1", ToolkitStatus.Queued));
+        var cut = Page();
+        cut.WaitForAssertion(() => Rows(cut).Should().ContainSingle(), PatientWaits.Guard);
+
+        Press(cut, "Open folder");
+        cut.WaitForAssertion(() => cut.FindAll(".tr-problem").Select(Text).Should().Equal("AI-Toolkit has saved nothing of it yet."), PatientWaits.Guard);
+        Shell.OpenedFolders.Should().BeEmpty();
+
+        var folder = Directory.CreateDirectory(Path.Combine(Toolkit.Folders.Output, "Robot_V1")).FullName;
+        Press(cut, "Open folder");
+        cut.WaitForAssertion(() => Shell.OpenedFolders.Should().Equal(folder), PatientWaits.Guard);
+        cut.FindAll(".tr-problem").Should().BeEmpty();
+    }
+
+    [Fact]
+    public void AFileThatCannotBeUsed_IsSaid()
+    {
+        File.WriteAllText(Path.Combine(Folder, TrainingFile.FileName), "{ broken");
+
+        var cut = Page();
+
+        cut.WaitForAssertion(() => Text(cut.Find(".tr-problem")).Should().Contain("is damaged"), PatientWaits.Guard);
+    }
+}

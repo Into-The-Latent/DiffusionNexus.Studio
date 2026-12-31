@@ -30,7 +30,7 @@ The owner asked on 2026-12-31 to go on without him. So the proposal is built wit
 9. **`.studio-trainings.json`** in the version's folder: id, name, time, template's name, output folder. Studio's own file, as `.studio-check.json`: never in an export, not taken along into a new version (it was not trained), moved into V1 with an
    old dataset. Unread is not empty; a newer or damaged file is never written over (damaged: set aside as `.bad`).
 10. **The state** is asked for every 5 s while the Train step is open, by id. AI-Toolkit that does not answer: "not running", with what is known. A job that is not there any more: "Not in AI-Toolkit any more", with "Remove from this list".
-11. **Stop…** asks first. It only sets AI-Toolkit's own stop mark. Studio never deletes a job, a folder of a training or a checkpoint.
+11. **Stop…** asks first. A running job gets AI-Toolkit's own stop mark; one that still waits is taken out of the queue (`mark_stopped`), because the mark alone would stop nothing there. Studio never deletes a job, a folder of a training or a checkpoint.
 12. **The trigger word:** AI-Toolkit puts it in front of each caption that does not hold it exactly. The dialog counts the captions that have it in another case, because they would hold it twice.
 13. **SFW mode** needs nothing of its own: the step belongs to a version that SFW mode hides as a whole. Log messages name nothing; names are the detail.
 
