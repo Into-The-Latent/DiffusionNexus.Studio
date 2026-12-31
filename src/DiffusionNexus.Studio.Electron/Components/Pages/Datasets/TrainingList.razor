@@ -92,6 +92,7 @@
     private bool _looking;
     private bool _lookAgain;
     private bool _lookAtAll;
+    private int _reads;
     private string? _fileProblem;
     private string? _lookProblem;
     private string? _problem;
@@ -108,14 +109,25 @@
 
         if (_read?.Folder != Folder) (_all, _known, _stopping, _adding, _lookProblem, _problem) = ([], [], null, null, null, null);
         _read = (Folder, Started);
-        var folder = Folder;
+        if (!await ReadAsync()) return;
+
+        _timer ??= Clock.CreateTimer(_ => _ = InvokeAsync(LookAsync), null, Every, Every);
+        await LookAsync();
+    }
+
+    // False: it is not wanted any more.
+    private async Task<bool> ReadAsync()
+    {
+        var (folder, number) = (Folder, ++_reads);
         var kept = await Task.Run(() => TrainingFile.Read(folder));
-        if (_cancel.IsCancellationRequested || folder != Folder) return;
+        if (_cancel.IsCancellationRequested || folder != Folder) return false;
+
+        // One that was removed since then would come back.
+        if (number != _reads) return true;
 
         _fileProblem = kept.Problem;
         if (!kept.IsUnread) _all = [.. kept.Trainings.Reverse()];
-        _timer ??= Clock.CreateTimer(_ => _ = InvokeAsync(LookAsync), null, Every, Every);
-        await LookAsync();
+        return true;
     }
 
     public void Dispose()
@@ -128,11 +140,14 @@
 
     private void OnMode() => _ = InvokeAsync(StateHasChanged);
 
-    // AI-Toolkit goes on with a finished one when it is given more steps.
-    private void OnReturned() => _ = InvokeAsync(() =>
+    // AI-Toolkit goes on with a finished one when it is given more steps, and another window may have started one.
+    private void OnReturned() => _ = InvokeAsync(async () =>
     {
         _lookAtAll = true;
-        return LookAsync();
+        if (!await ReadAsync()) return;
+
+        StateHasChanged();
+        await LookAsync();
     });
 
     // Everything that may still change. One that was finished or taken away stays so while nobody is at AI-Toolkit.
@@ -198,6 +213,7 @@
         try
         {
             var left = await Task.Run(() => TrainingFile.Remove(folder, training.Id));
+            _reads++;
             if (folder == Folder) (_all, _problem) = ([.. left.Reverse()], null);
             if (_all.Count == 0) _lookProblem = null;
         }

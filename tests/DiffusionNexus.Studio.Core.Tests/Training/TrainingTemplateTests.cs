@@ -255,7 +255,7 @@ public sealed class TrainingTemplateTests
         second["datasets"] = JsonNode.Parse("""[ { "folder_path": "E:\\two" } ]""");
         two["config"]!["process"]!.AsArray().Add(second);
 
-        TrainingTemplate.PicturesOf(two).Should().Equal(@"D:\old\a", @"D:\old\b", @"E:\two");
+        TrainingTemplate.PicturesOf(two).Should().BeEquivalentTo(@"D:\reg", @"D:\old\a", @"D:\old\b", @"E:\two");
     }
 
     // Taking the second of three away leaves the third what it had.
@@ -378,5 +378,41 @@ public sealed class TrainingTemplateTests
     {
         TrainingTemplate.WhyNotName("花の絵", [], 65001).Should().BeNull();
         TrainingTemplate.FreeName("花の絵", 3, [], 65001).Should().Be("花の絵_V3");
+    }
+
+    // Review round 3. Windows' nearest letter of a wide one is the plain one, which no file name can have.
+    [Theory]
+    [InlineData("Zelda\uFF1A Link", "Zelda_ Link_V3")]
+    [InlineData("a\uFF0Ab\uFF5Cc\uFF1Cd\uFF02e", "a_b_c_d_e_V3")]
+    public void TheProposedName_IsOneThatCanBeUsed(string dataset, string name)
+    {
+        TrainingTemplate.FreeName(dataset, 3, [], 1252).Should().Be(name);
+        TrainingTemplate.WhyNotName(name, [], 1252).Should().BeNull();
+    }
+
+    // Its rule is used on the whole file: without a bracket it takes the next one it finds.
+    [Theory]
+    [InlineData("costs ${5", "sks", null)]
+    [InlineData("x", "s${ks", null)]
+    [InlineData("x", "sks", "a ${b} man")]
+    public void WhatAiToolkitStopsAt_IsFoundWithoutItsBracket_AndInTheProtectedClass(string prompt, string trigger, string? protectedClass) =>
+        TrainingTemplate.WhyNotWith(Config(p => (p["train"]!["diff_output_preservation"], p["train"]!["diff_output_preservation_class"]) = (true, "woman")), trigger, [prompt], protectedClass).Should().Contain("${");
+
+    [Fact]
+    public void ANameWithHalfAVariable_IsRefused() => TrainingTemplate.WhyNotName("a${b", [], 1252).Should().Contain("${");
+
+    [Fact]
+    public void ThePicturesItComparesWith_CountToo() =>
+        TrainingTemplate.PicturesOf(Config(p => p["datasets"]!.AsArray().Add(new JsonObject { ["folder_path"] = @"D:\reg", ["is_reg"] = true }))).Should().Contain(@"D:\reg");
+
+    // Each has to be its own: one node has one place in a file.
+    [Fact]
+    public void SeveralFurtherPrompts_AllGetTheSettingsOfTheLastOne()
+    {
+        var template = Config(p => p["sample"]!["samples"] = new JsonArray(new JsonObject { ["prompt"] = "one", ["width"] = 640 }));
+
+        var samples = TrainingTemplate.Fill(template, Choice with { Prompts = ["a", "b", "c"] })["config"]!["process"]![0]!["sample"]!["samples"]!.AsArray();
+
+        samples.Select(s => ((string?)s!["prompt"], (int?)s["width"])).Should().Equal(("a", 640), ("b", 640), ("c", 640));
     }
 }

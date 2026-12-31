@@ -120,8 +120,9 @@ Built with the recommended answers to the questions below, as far as they can be
   one that holds the old word when there is no new one, and every folder of pictures but the first. **What is copied and said:** another LoRA the job goes on from, a caption for pictures without one, that it is a job for videos.
   A job that trains a whole model, or a slider, is no template.
 - **Also not copied** (review round 2): the report to Weights & Biases, and test pictures of its own for the time before the training. A folder that is listed twice, for two sizes or for pictures and videos, stays listed twice.
+- **When AI-Toolkit's datasets folder is Studio's own** (review round 3), the copy of the pictures is a dataset in Studio too. That of an NSFW version is marked NSFW there.
 - **"Differential Output Preservation"** has a box of its own in the dialog, because "woman" is wrong for a man. AI-Toolkit needs a trigger word for it, and so does the dialog.
-- **What AI-Toolkit would stop at is said before the start:** `${…}` in a name, a trigger word or a prompt, and a letter in the name that Windows' code page does not have ("花", "Ł"). The proposed name has none of these.
+- **What AI-Toolkit would stop at is said before the start:** `${` in a name, a trigger word, the word for what it is one of, or a prompt, and a letter in the name that Windows' code page does not have ("花", "Ł"). The proposed name has none of these.
 - Each test prompt keeps its own settings (size, seed), wherever it stands now. A further one gets those of the last. A job without settings for test pictures makes none.
 - Only jobs with the very same cards wait for each other in AI-Toolkit: the dialog says when one of another queue is on the same card.
 - Everything is prepared before the job exists: the pictures are copied into a new folder first, then the job is made, then it goes into the queue, and the card's queue is turned on last. A start that is cancelled or fails before the job

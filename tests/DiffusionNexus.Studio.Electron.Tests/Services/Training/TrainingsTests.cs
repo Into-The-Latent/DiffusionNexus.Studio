@@ -319,6 +319,38 @@ public sealed class TrainingsTests : IDisposable
         Lines().Should().Be(2);
     }
 
+    // Review round 3: an error answer, for a job that was made all the same.
+    [Fact]
+    public async Task AJobThatWasMade_ThoughTheAnswerWasAnError_KeepsItsPictures()
+    {
+        _toolkit.After = call => { if (call.StartsWith("create")) throw new ToolkitException(ToolkitProblem.Refused, "500"); };
+
+        (await _trainings.StartAsync(Order(), null)).Training!.Id.Should().Be("new");
+
+        Names(Path.Combine(Pictures, "set_V1")).Should().Equal("a.png", "a.txt", "b.png");
+    }
+
+    [Fact]
+    public async Task TheQueueOfItsOwnCard_IsTurnedOn()
+    {
+        _toolkit.Jobs[0] = FakeAiToolkit.Job("t", "old", card: "1");
+
+        (await _trainings.StartAsync(Order(), null)).Problem.Should().BeNull();
+
+        _toolkit.CardsOn.Should().Equal("1");
+    }
+
+    // AI-Toolkit's folder is Studio's own: the copy would be a dataset SFW mode shows.
+    [Fact]
+    public async Task TheCopyOfAnNsfwVersion_AmongStudiosDatasets_IsNsfw()
+    {
+        _toolkit.Folders = _toolkit.Folders with { Datasets = Path.GetDirectoryName(_fixture.PathOf("set"))! };
+
+        (await _trainings.StartAsync(Order() with { IsNsfw = true }, null)).Problem.Should().BeNull();
+
+        _fixture.Read("set_V1").IsNsfw.Should().BeTrue();
+    }
+
     // Somebody else's job of that name, made in the same moment.
     [Fact]
     public async Task AJobOfThatName_WithOtherPictures_IsNotTakenForTheLostOne()

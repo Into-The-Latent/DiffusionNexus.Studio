@@ -88,17 +88,18 @@ public static class TrainingTemplate
     private static string? DefaultCaption(JsonObject pictures, string old, string trigger) =>
         Text(pictures["default_caption"]) is not { Length: > 0 } caption ? null : trigger.Length > 0 ? WithTrigger([caption], old, trigger)[0] : Holds(caption, old) ? null : caption;
 
-    /// <summary>The folders it learns from, of any job, also one of several processes: none when it names none.</summary>
+    /// <summary>All its folders of pictures, also those it only compares with, of any job, also one of several processes: none when it names none.</summary>
     public static IReadOnlyList<string> PicturesOf(JsonObject? config) =>
-        [.. ((config?["config"] as JsonObject)?["process"] as JsonArray ?? []).OfType<JsonObject>().SelectMany(p => Own(p) ?? []).SelectMany(d => new[] { Text(d[FolderPath]), Text(d["dataset_path"]) }).OfType<string>()];
+        [.. ((config?["config"] as JsonObject)?["process"] as JsonArray ?? []).OfType<JsonObject>().SelectMany(p => (p["datasets"] as JsonArray ?? []).OfType<JsonObject>()).SelectMany(d => new[] { Text(d[FolderPath]), Text(d["dataset_path"]) }).OfType<string>()];
 
     /// <summary>Why the copy would end as soon as it begins, as a sentence; null: nothing is known that would. Only for one that can be a template.</summary>
-    public static string? WhyNotWith(JsonObject config, string trigger, IReadOnlyList<string> prompts)
+    public static string? WhyNotWith(JsonObject config, string trigger, IReadOnlyList<string> prompts, string? protectedClass = null)
     {
         ArgumentNullException.ThrowIfNull(trigger);
         ArgumentNullException.ThrowIfNull(prompts);
         return IsTrue(Process(config)["train"]![Protects]) && trigger.Length == 0 ? "The job protects what the model knows already, and AI-Toolkit does that only with a trigger word. Give it one."
             : HasVariable(trigger) ? $"The trigger word {VariableText}"
+            : HasVariable(protectedClass ?? "") ? $"What the trigger word is one of {VariableText}"
             : prompts.Any(HasVariable) ? $"A test prompt {VariableText}" : null;
     }
 
@@ -111,10 +112,10 @@ public static class TrainingTemplate
 
     private static string Alone(string word) => $@"(?<!\w){Regex.Escape(word)}(?!\w)";
 
-    // It takes ${a} for the name of a setting of Windows', and ends when there is none.
-    private const string VariableText = "cannot contain ${…}: AI-Toolkit would look for a setting of that name and stop.";
+    // It takes ${a} for the name of a setting of Windows', and ends when there is none. It looks through the whole file at once: without its bracket the name goes on to the next one there.
+    private const string VariableText = "cannot contain ${: AI-Toolkit would look for a setting of that name and stop.";
 
-    private static bool HasVariable(string text) => Regex.IsMatch(text, @"\$\{[^}]+\}");
+    private static bool HasVariable(string text) => text.Contains("${", StringComparison.Ordinal);
 
     /// <summary>The new word where the old one stands. Nothing happens when there is no old or no new one.</summary>
     public static IReadOnlyList<string> WithTrigger(IReadOnlyList<string> texts, string old, string now)
@@ -195,7 +196,7 @@ public static class TrainingTemplate
     /// <inheritdoc cref="WhyNotName"/>
     public static string FreeName(string dataset, int version, IReadOnlyCollection<string> taken, int? codePage = null)
     {
-        var name = LogLetters.Plain(DatasetExport.FolderName(dataset, version).Replace('[', '(').Replace(']', ')').Replace('{', '(').Replace('}', ')'), codePage);
+        var name = LogLetters.Plain(DatasetExport.FolderName(dataset, version), codePage).Replace('[', '(').Replace(']', ')').Replace('{', '(').Replace('}', ')');
         var free = name;
         for (var n = 2; taken.Contains(free, StringComparer.OrdinalIgnoreCase); n++) free = $"{name}_{n}";
         return free;

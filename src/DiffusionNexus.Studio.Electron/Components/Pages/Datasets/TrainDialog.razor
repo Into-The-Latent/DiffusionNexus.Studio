@@ -131,6 +131,9 @@
     [Parameter, EditorRequired] public EventCallback OnCancel { get; set; }
 
     private readonly CancellationTokenSource _cancel = new();
+
+    // Of the start that runs: a Cancel that came too late for one must not end the next.
+    private CancellationTokenSource? _start;
     private TrainingOffer? _offer;
     private ToolkitException? _problem;
     private bool _asking;
@@ -168,7 +171,7 @@
 
     private string? WhyNot =>
         TrainingTemplate.WhyNotName((_name ?? "").Trim(), _offer!.Taken) ?? (Steps is null ? $"The steps are a whole number from 1 to {LibraryText.Number(MostSteps)}."
-            : _template is null ? null : TrainingTemplate.WhyNotWith(_template.Config!, _trigger.Trim(), Prompts));
+            : _template is null ? null : TrainingTemplate.WhyNotWith(_template.Config!, _trigger.Trim(), Prompts, _class?.Trim()));
 
     private bool CanStart => _offer is not null && _template is not null && WhyNot is null && Chosen.Count > 0;
 
@@ -212,7 +215,9 @@
                 yield return $"{(pngs == 1 ? "1 BMP or GIF picture becomes a PNG file" : $"{pngs} BMP or GIF pictures become PNG files")}, because trainers do not read {(pngs == 1 ? "it" : "them")}.";
             var facts = Facts!;
             if (!facts.IsForVideos && !facts.IsForBoth && chosen.Count(i => i.Media.IsVideo) is > 0 and var videos)
-                yield return $"{DatasetText.Videos(videos)} {(videos == 1 ? "goes" : "go")} along. Only a model for videos learns from {(videos == 1 ? "it" : "them")}.";
+                yield return videos == chosen.Count
+                    ? $"There {(videos == 1 ? "is" : "are")} only {DatasetText.Videos(videos)} here, and the job learns from pictures: AI-Toolkit stops without one."
+                    : $"{DatasetText.Videos(videos)} {(videos == 1 ? "goes" : "go")} along. Only a model for videos learns from {(videos == 1 ? "it" : "them")}.";
 
             foreach (var note in TrainWords.OfTemplate(facts, chosen.Any(i => i.Media.IsVideo), chosen.Any(i => !i.Media.IsVideo))) yield return note;
             if (!facts.Trigger.Equals(trigger, StringComparison.OrdinalIgnoreCase) && Prompts.Any(p => TrainingTemplate.Holds(p, facts.Trigger)))
@@ -255,6 +260,7 @@
     {
         if (_asking) return;
 
+        var before = _problem;
         (_asking, _problem) = (true, null);
         try
         {
@@ -263,6 +269,9 @@
             var state = List.Current;
             (_nsfw, _isUnsure) = await Task.Run(() => TrainingJobs.OfNsfwVersions(offer.Jobs, state.Datasets ?? []), _cancel.Token);
             _offer = offer;
+
+            // "It is not running" is over, whoever said it.
+            if (_error is not null && _error == before?.Message) _error = null;
             _name ??= TrainingTemplate.FreeName(Dataset.Name, Version.Number, offer.Taken);
             ChooseVisible();
         }
@@ -323,10 +332,11 @@
 
         (_error, _busy) = (null, "Getting ready");
         StateHasChanged();
+        using var start = _start = CancellationTokenSource.CreateLinkedTokenSource(_cancel.Token);
         var progress = new WorkProgress(InvokeAsync, text => { if (_busy is null) return; _busy = text; StateHasChanged(); }, p => p.Done < p.Total ? $"Copying {p.Done} of {p.Total}" : "Starting it in AI-Toolkit");
         try
         {
-            var outcome = await Trainings.StartAsync(new TrainingOrder(Version.Folder, Chosen, _template!.Id, _name!.Trim(), _trigger.Trim(), Steps!.Value, Prompts, _class?.Trim()), progress, _cancel.Token);
+            var outcome = await Trainings.StartAsync(new TrainingOrder(Version.Folder, Chosen, _template!.Id, _name!.Trim(), _trigger.Trim(), Steps!.Value, Prompts, _class?.Trim(), Version.IsNsfw), progress, start.Token);
             if (outcome.Training is null)
             {
                 // The job, or the free name, may be gone by now.
@@ -341,7 +351,7 @@
         }
         finally
         {
-            _busy = null;
+            (_busy, _start) = (null, null);
         }
     }
 
@@ -350,7 +360,7 @@
     {
         if (_busy is null) return OnCancel.InvokeAsync();
 
-        _cancel.Cancel();
+        _start?.Cancel();
         return Task.CompletedTask;
     }
 }

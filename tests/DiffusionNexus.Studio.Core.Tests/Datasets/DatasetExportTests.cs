@@ -392,6 +392,63 @@ public sealed class DatasetExportTests : IDisposable
         _bin.Taken.Should().BeEmpty();
     }
 
+    // Both apps may use one folder (#147, review round 3): then the copy is a dataset in Studio too, and what is made from NSFW pictures is NSFW.
+    [Theory]
+    [InlineData(true, true, true)]
+    [InlineData(true, false, true)]
+    [InlineData(false, true, true)]
+    [InlineData(false, false, true)]
+    [InlineData(true, true, false)]
+    [InlineData(false, true, false)]
+    public async Task ACopyOfNsfwPictures_AmongStudiosDatasets_IsNsfwThereToo(bool forATraining, bool isNew, bool isNsfw)
+    {
+        if (!isNew) _folder.Write(forATraining ? @"other\x.png" : @"copy\x.png", "x");
+
+        if (forATraining) await _export.ToNewToolkitFolderAsync(_items, _folder.Root, "copy", null, isNsfw: isNsfw);
+        else await _export.ToToolkitAsync(_items, _folder.Root, "copy", emptyFirst: false, null, isNsfw: isNsfw);
+
+        var copy = new DatasetReader().Read(_folder.Root, "copy")!;
+        (copy.Versions.Single().IsNsfw, copy.SettingsError).Should().Be((isNsfw, null));
+        Directory.Exists(_folder.PathOf("copy", ".dataset")).Should().Be(isNsfw);
+    }
+
+    // One of the copies is open, so they are moved one by one.
+    [Fact]
+    public async Task ACopyOfNsfwPictures_ThatIsMovedFileByFile_IsNsfwToo()
+    {
+        FileStream? held = null;
+        var seen = new Progress(p => { if (p.Done == p.Total) held = new FileStream(Directory.GetFiles(Directory.GetDirectories(_folder.Root, ".export-*").Single(), "b.png").Single(), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete); });
+        try
+        {
+            await _export.ToToolkitAsync(_items, _folder.Root, "copy", emptyFirst: false, seen, isNsfw: true);
+        }
+        finally
+        {
+            held?.Dispose();
+        }
+
+        new DatasetReader().Read(_folder.Root, "copy")!.IsNsfw.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task ACopyOfNsfwPictures_IntoAFolderAmongTheDatasets_IsNsfwToo()
+    {
+        await _export.ToFolderAsync(_items, _folder.Root, "copy", null, isNsfw: true);
+        var elsewhere = await _export.ToFolderAsync(_items, _target.Root, "copy", null, isNsfw: true);
+
+        new DatasetReader().Read(_folder.Root, "copy")!.IsNsfw.Should().BeTrue();
+        Directory.Exists(Path.Combine(elsewhere, ".dataset")).Should().BeFalse();
+    }
+
+    // In its own folder nothing of Studio's belongs beside the pictures.
+    [Fact]
+    public async Task ACopyOfNsfwPictures_InAiToolkitsOwnFolder_HasThePicturesAlone()
+    {
+        var folder = await _export.ToNewToolkitFolderAsync(_items, _target.PathOf("datasets"), "copy", null, isNsfw: true);
+
+        Directory.EnumerateFileSystemEntries(folder).Select(p => Path.GetFileName(p)).Should().BeEquivalentTo("a.png", "a.txt", "b.png");
+    }
+
     // ---------- review round 1 ----------
 
     // The dataset folder can be AI-Toolkit's own "datasets": the dataset's name then means the dataset itself.
