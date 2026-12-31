@@ -50,6 +50,7 @@ public abstract class DatasetPagesContext : BunitContext
         Services.AddSingleton<DatasetReader>();
         Services.AddSingleton<DatasetEditor>();
         Services.AddSingleton(sp => new DatasetImport(sp.GetRequiredService<DatasetEditor>(), Path.Combine(Fixture.Other, "import")));
+        Services.AddSingleton<IPngMaker, SkiaPngMaker>();
         Services.AddSingleton<DatasetExport>();
         Services.AddSingleton(sp => ListInstead ?? ActivatorUtilities.CreateInstance<DatasetList>(sp));
         Services.AddSingleton<DatasetMediaKeys>();

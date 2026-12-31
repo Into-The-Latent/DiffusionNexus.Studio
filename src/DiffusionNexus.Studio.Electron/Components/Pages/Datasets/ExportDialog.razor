@@ -42,6 +42,10 @@
     }
     <h4>Which pictures</h4>
     <RatingChoice @bind-Ready="_ready" @bind-Unrated="_unrated" @bind-Trash="_trash" Count="r => Items.Count(i => i.Rating == r)" />
+    @if (Chosen.Count(i => DatasetExport.BecomesPng(i.Media.Name)) is > 0 and var pngs)
+    {
+        <p class="ex-png">@(pngs == 1 ? "1 BMP or GIF picture becomes a PNG file" : $"{pngs} BMP or GIF pictures become PNG files"), because trainers do not read @(pngs == 1 ? "it" : "them").</p>
+    }
     <p class="dlg-error" role="alert">@_error</p>
 </Dialog>
 

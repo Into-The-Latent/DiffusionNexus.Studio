@@ -1,4 +1,5 @@
 using System.IO.Compression;
+using System.Text;
 using DiffusionNexus.Studio.Core.Datasets;
 using DiffusionNexus.Studio.Core.Tests.Support;
 using FluentAssertions;
@@ -17,7 +18,7 @@ public sealed class DatasetExportTests : IDisposable
 
     public DatasetExportTests()
     {
-        _export = new DatasetExport(_bin);
+        _export = new DatasetExport(_bin, new FakePng());
         _folder.Write(@"set\V2\a.png", "a");
         _folder.Write(@"set\V2\a.txt", "caption a");
         _folder.Write(@"set\V2\b.png", "b");
@@ -112,6 +113,126 @@ public sealed class DatasetExportTests : IDisposable
     }
 
     // ---------- AI-Toolkit ----------
+
+    public enum Way
+    {
+        Folder,
+        Zip,
+        Toolkit,
+        ToolkitWithFiles
+    }
+
+    // AI-Toolkit opens captions strictly as UTF-8 and stops at any other; a mark would become part of the words.
+    [Theory]
+    [InlineData(Way.Folder), InlineData(Way.Zip), InlineData(Way.Toolkit), InlineData(Way.ToolkitWithFiles)]
+    public async Task ACaptionInAnotherEncoding_ArrivesAsUtf8(Way way)
+    {
+        const string text = "Tr\u00e4gerkleid,\r\nred";
+        foreach (var (name, bytes) in new Dictionary<string, byte[]>
+                 {
+                     ["old"] = [.. text.Select(c => (byte)c)], ["wide"] = [.. Encoding.Unicode.Preamble, .. Encoding.Unicode.GetBytes(text)],
+                     ["marked"] = [.. Encoding.UTF8.Preamble, .. Encoding.UTF8.GetBytes(text)], ["plain"] = Encoding.UTF8.GetBytes(text)
+                 })
+        {
+            _folder.Write($@"enc\V1\{name}.png", name);
+            File.WriteAllBytes(_folder.PathOf("enc", "V1", name + ".txt"), bytes);
+        }
+
+        var there = await HandOverAsync(ItemsOf("enc"), way);
+
+        foreach (var name in new[] { "old", "wide", "marked", "plain" }) there[name + ".txt"].Should().Equal(Encoding.UTF8.GetBytes(text), name);
+        File.ReadAllBytes(_folder.PathOf("enc", "V1", "old.txt")).Should().HaveCount(text.Length, "the dataset stays as it is");
+    }
+
+    // Trainers load neither and say nothing.
+    [Theory]
+    [InlineData(Way.Folder), InlineData(Way.Zip), InlineData(Way.Toolkit), InlineData(Way.ToolkitWithFiles)]
+    public async Task ABmpOrGif_ArrivesAsAPng_WithItsCaption(Way way)
+    {
+        _folder.Write(@"bmp\V1\a.BMP", "a");
+        _folder.Write(@"bmp\V1\a.txt", "words of a");
+        _folder.Write(@"bmp\V1\b.gif", "b");
+        _folder.Write(@"bmp\V1\c.webp", "c");
+
+        var there = await HandOverAsync(ItemsOf("bmp"), way);
+
+        there.Keys.Should().BeEquivalentTo("a.png", "a.txt", "b.png", "c.webp");
+        Encoding.UTF8.GetString(there["a.png"]).Should().Be("png of a");
+        Encoding.UTF8.GetString(there["a.txt"]).Should().Be("words of a");
+        _folder.Names("bmp", "V1").Should().Equal("a.BMP", "a.txt", "b.gif", "c.webp");
+    }
+
+    [Theory]
+    [InlineData(Way.Folder), InlineData(Way.Zip), InlineData(Way.Toolkit), InlineData(Way.ToolkitWithFiles)]
+    public async Task ABmpBesideAPngOfItsName_ReplacesNothing(Way way)
+    {
+        _folder.Write(@"two\V1\a.bmp", "bmp");
+        _folder.Write(@"two\V1\a.png", "png");
+        _folder.Write(@"two\V1\a.txt", "words");
+        _folder.Write(@"two\V1\a_bmp.png", "in the way");
+
+        var there = await HandOverAsync(ItemsOf("two"), way);
+
+        there.ToDictionary(f => f.Key, f => Encoding.UTF8.GetString(f.Value)).Should().BeEquivalentTo(new Dictionary<string, string>
+        {
+            ["a.png"] = "png", ["a.txt"] = "words", ["a_bmp.png"] = "in the way", ["a_bmp_2.png"] = "png of bmp", ["a_bmp_2.txt"] = "words"
+        });
+    }
+
+    [Fact]
+    public async Task ABmpThatCannotBeRead_IsNamed_AndNothingIsExported()
+    {
+        _folder.Write(@"bad\V1\a.bmp", FakePng.Broken);
+
+        var export = () => _export.ToFolderAsync(ItemsOf("bad"), _target.Root, "out", null);
+
+        (await export.Should().ThrowAsync<DatasetFileException>()).Which.Message.Should().Contain("a.bmp");
+        _target.Names().Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("a.bmp", true), InlineData("a.GIF", true), InlineData("a.png", false), InlineData("a.jpeg", false), InlineData("a.webp", false), InlineData("a.mp4", false)]
+    public void WhatBecomesAPng(string name, bool expected) => DatasetExport.BecomesPng(name).Should().Be(expected);
+
+    private IReadOnlyList<DatasetItem> ItemsOf(string dataset)
+    {
+        var reader = new DatasetReader();
+        return reader.ReadContent(reader.Read(_folder.Root, dataset)!.Versions.Single()).Items;
+    }
+
+    private async Task<Dictionary<string, byte[]>> HandOverAsync(IReadOnlyList<DatasetItem> items, Way way)
+    {
+        if (way == Way.Zip)
+        {
+            using var zip = ZipFile.OpenRead(await _export.ToZipAsync(items, _target.PathOf("out.zip"), null));
+            return zip.Entries.ToDictionary(e => e.FullName, e =>
+            {
+                using var from = e.Open();
+                using var to = new MemoryStream();
+                from.CopyTo(to);
+                return to.ToArray();
+            });
+        }
+
+        // With a file there the pictures go in one by one.
+        if (way == Way.ToolkitWithFiles) _target.Write(@"out\there.png", "there");
+        var folder = way == Way.Folder
+            ? await _export.ToFolderAsync(items, _target.Root, "out", null)
+            : await _export.ToToolkitAsync(items, _target.Root, "out", emptyFirst: false, null);
+        return Directory.GetFiles(folder).Where(f => Path.GetFileName(f) != "there.png").ToDictionary(f => Path.GetFileName(f), File.ReadAllBytes);
+    }
+
+    private sealed class FakePng : IPngMaker
+    {
+        public const string Broken = "broken";
+
+        public void Make(string picture, Stream png)
+        {
+            var text = File.ReadAllText(picture);
+            if (text == Broken) throw new InvalidDataException("It is no picture.");
+            png.Write(Encoding.UTF8.GetBytes("png of " + text));
+        }
+    }
 
     [Fact]
     public void ToolkitDatasets_KnowsBothLayouts()

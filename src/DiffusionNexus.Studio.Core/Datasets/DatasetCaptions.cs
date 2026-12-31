@@ -95,6 +95,9 @@ public static class DatasetCaptions
         }
     }
 
+    /// <summary>The caption as trainers read it: UTF-8 without a mark, words and line ends as they are.</summary>
+    internal static byte[] ReadAsUtf8(string mediaPath) => new UTF8Encoding(false).GetBytes(Decode(AtomicFile.ReadAllBytes(DatasetFiles.CaptionPath(mediaPath))));
+
     private static string? ReadFile(string path) => File.Exists(path) ? Decode(AtomicFile.ReadAllBytes(path)) : null;
 
     private static string ToBox(string text) => text.Replace("\r\n", "\n");

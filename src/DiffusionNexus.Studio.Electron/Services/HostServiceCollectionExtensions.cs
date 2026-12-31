@@ -54,6 +54,7 @@ public static class HostServiceCollectionExtensions
         services.AddSingleton<DatasetEditor>();
         services.AddSingleton(sp => new DatasetImport(
             sp.GetRequiredService<DatasetEditor>(), StudioPaths.DatasetImportFolder, sp.GetRequiredService<ILogger<DatasetImport>>()));
+        services.AddSingleton<IPngMaker, SkiaPngMaker>();
         services.AddSingleton<DatasetExport>();
 
         // The engine asks for small copies of the pictures it describes (#117); the library that can make them is here.
