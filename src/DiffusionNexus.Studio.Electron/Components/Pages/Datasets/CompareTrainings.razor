@@ -1,6 +1,8 @@
 @implements IDisposable
 @using System.Text.Json.Nodes
 @using DiffusionNexus.Studio.Core.Content
+@using DiffusionNexus.Studio.Core.Library
+@using DiffusionNexus.Studio.Core.Logging
 @using DiffusionNexus.Studio.Core.Selection
 @using DiffusionNexus.Studio.Core.Training
 @using DiffusionNexus.Studio.Electron.Components.Pages.LoraViewer
@@ -13,8 +15,9 @@
 @inject DockedViewerHost DockedViewer
 @inject IViewerWindowHost ViewerWindows
 @inject IContentModeService Mode
+@inject ILogger<CompareTrainings> Logger
 
-@* The trainings of a version side by side (#159): a column for each, first their newest test pictures and then the settings that differ. Like the test pictures it looks again whenever the list around it draws itself. *@
+@* The trainings of a version side by side (#159): a column for each, first what differs and then their newest test pictures. Like the test pictures it looks again whenever the list around it draws itself. *@
 <div class="tp tc">
     @if (_columns is null)
     {
@@ -22,6 +25,10 @@
     }
     else
     {
+        @foreach (var column in _columns.Where(c => c.Problem is not null))
+        {
+            <p class="tp-none" role="status" @key="column.Training.Id">@column.Training.Name: @column.Problem</p>
+        }
         <div class="tp-scroll">
             <table class="tp-table">
                 <thead>
@@ -36,25 +43,17 @@
                         }
                     </tr>
                 </thead>
-                <tbody class="tc-pics">
-                    @foreach (var row in _rows)
+                <tbody class="tc-sets">
+                    @foreach (var row in Results)
                     {
-                        <tr @key="row.Key">
-                            <th scope="row" title="@row.Text"><span>@row.Text</span></th>
-                            @foreach (var column in _columns)
+                        <tr @key="row.Name">
+                            <th scope="row">@row.Name</th>
+                            @foreach (var value in row.Values)
                             {
-                                <td @key="column.Training.Id">
-                                    @if (column.Items.TryGetValue(row.Key, out var item))
-                                    {
-                                        <button type="button" class="tp-pic @(_selection.IsSelected(item) ? "on" : null)" @key="item" title="@item.Title" aria-label="@item.Title" @onclick="() => Open(item)"><DatasetThumb Media="item.Media" /></button>
-                                        <span class="tp-file">@TestPictureItem.StepName(item.Step)</span>
-                                    }
-                                </td>
+                                <td class="@(value is null ? "none" : null)">@(value ?? "Not known")</td>
                             }
                         </tr>
                     }
-                </tbody>
-                <tbody class="tc-sets">
                     @if (_columns.Count(c => c.Config is not null) < 2)
                     {
                         <tr><td colspan="@(_columns.Count + 1)">There is nothing to compare: the settings of @(_columns.Any(c => c.Config is not null) ? "only one" : "none") of them are known.</td></tr>
@@ -68,14 +67,32 @@
                                 @for (var i = 0; i < _columns.Count; i++)
                                 {
                                     var value = setting.Values[i];
-                                    <td class="@(value is null ? "none" : null)">@(value ?? (_columns[i].Config is null ? "Not known" : "Not set"))</td>
+                                    <td class="@(value is null ? "none" : null)" title="@(value is null && _columns[i].Config is not null ? "AI-Toolkit then takes its own value" : null)">@(value ?? (_columns[i].Config is null ? "Not known" : "Not given"))</td>
                                 }
                             </tr>
                         }
                     }
                     else
                     {
-                        <tr><td colspan="@(_columns.Count + 1)">Their settings are the same.</td></tr>
+                        <tr><td colspan="@(_columns.Count + 1)">Their settings are the same. Their pictures and captions may not be: Studio does not compare these.</td></tr>
+                    }
+                </tbody>
+                <tbody class="tc-pics">
+                    @foreach (var row in _rows)
+                    {
+                        <tr @key="row.Key">
+                            <th scope="row" title="@row.Text"><span>@row.Text</span></th>
+                            @foreach (var column in _columns)
+                            {
+                                <td @key="column.Training.Id">
+                                    @if (row.Items.TryGetValue(column.Training.Id, out var item))
+                                    {
+                                        <button type="button" class="tp-pic @(_selection.IsSelected(item) ? "on" : null)" @key="item" title="@item.Title" aria-label="@item.Title" @onclick="() => Open(item)"><DatasetThumb Media="item.Media" /></button>
+                                        <span class="tp-file">@TestPictureItem.StepName(item.Step)</span>
+                                    }
+                                </td>
+                            }
+                        </tr>
                     }
                 </tbody>
             </table>
@@ -85,14 +102,18 @@
 
 @code {
     /// <param name="Config">What it ran with; null: nobody knows.</param>
-    /// <param name="Items">The newest picture of each prompt.</param>
-    private sealed record Column(StartedTraining Training, JsonObject? Config, IReadOnlyDictionary<PromptKey, TestPictureItem> Items);
+    /// <param name="Asked">The steps it was to make; null: not known.</param>
+    /// <param name="Reached">The last step anything tells of; null: nothing does.</param>
+    /// <param name="Pictures">How many it learned from; null: not known.</param>
+    /// <param name="Made">The newest picture of each prompt, in the order of the prompts.</param>
+    /// <param name="Problem">Its folder cannot be read right now, so this is what was known before.</param>
+    private sealed record Column(StartedTraining Training, JsonObject? Config, int? Asked, int? Reached, int? Pictures, IReadOnlyList<MadePicture> Made, string? Problem = null, bool IsUnread = false);
 
-    /// <summary>A prompt without its trigger word, for each training may have another one.</summary>
-    /// <param name="Nth">Of the same prompt more than once in a training.</param>
-    private readonly record struct PromptKey(string Text, int Nth);
+    /// <param name="Prompt">As it was made; empty: not known.</param>
+    /// <param name="Bare">The same without its trigger word, for each training may have another one.</param>
+    private sealed record MadePicture(TestPictureItem Item, string Prompt, string Bare);
 
-    private sealed record Row(PromptKey Key, string Text);
+    private sealed record Row(string Key, string Text, Dictionary<string, TestPictureItem> Items, HashSet<string> Prompts, HashSet<string> Bare);
 
     /// <summary>In the order of the list.</summary>
     [Parameter, EditorRequired] public IReadOnlyList<StartedTraining> Trainings { get; set; } = [];
@@ -107,6 +128,16 @@
     private bool _looking;
     private bool _lookAgain;
     private bool _isGone;
+
+    // What came of it, before what it was told: a training that was stopped early has the same settings as one that was not.
+    private IEnumerable<SettingRow> Results
+    {
+        get
+        {
+            if (_columns!.Any(c => c.Reached < c.Asked)) yield return new SettingRow("Trained until", [.. _columns!.Select(c => c.Reached is { } step ? TestPictureItem.StepName(step) : null)]);
+            if (_columns!.Select(c => c.Pictures).OfType<int>().Distinct().Count() > 1) yield return new SettingRow("Pictures", [.. _columns!.Select(c => c.Pictures is { } count ? LibraryText.Number(count) : null)]);
+        }
+    }
 
     // A path may name what SFW mode hides, as the template's name may.
     private IReadOnlyList<SettingRow> Settings => TrainingSettings.Compare([.. _columns!.Select(c => c.Config)], hidePaths: Mode.Mode == ContentMode.Sfw);
@@ -146,9 +177,12 @@
             while (_lookAgain && !_isGone)
             {
                 _lookAgain = false;
-                List<(StartedTraining Training, JsonObject? Config)> asked = [.. Trainings.Select(t => (t, Jobs.GetValueOrDefault(t.Id)?.Config))];
+                var asked = Trainings.Select((t, i) => (Training: t, Job: Jobs.GetValueOrDefault(t.Id), IsReplaced: Trainings.Take(i).Any(n => FolderPaths.Same(n.Folder, t.Folder)))).ToList();
                 var known = _selection.Items.ToDictionary(i => i.Media.Path);
-                var columns = await Task.Run(() => asked.ConvertAll(a => ColumnOf(a.Training, a.Config, known)));
+                var before = _columns ?? [];
+                var columns = await Task.Run(() => asked.ConvertAll(a => a.IsReplaced
+                    ? new Column(a.Training, UsableOf(a.Job?.Config), null, null, null, [], "Its folder was deleted, and a newer training of that name has it now.")
+                    : ColumnOf(a.Training, a.Job, known, before.FirstOrDefault(c => c.Training.Id == a.Training.Id))));
                 if (_isGone) return;
 
                 Take(columns);
@@ -162,32 +196,86 @@
 
     private void Take(List<Column> columns)
     {
-        // The words of the first training that has the prompt: its trigger word stands in it.
-        List<Row> rows = [.. columns.SelectMany(c => c.Items.OrderBy(i => i.Value.Row)).DistinctBy(i => i.Key).Select(i => new Row(i.Key, i.Value.Prompt.Length > 0 ? i.Value.Prompt : $"Prompt {i.Value.Row + 1}"))];
-        List<TestPictureItem> items = [.. rows.SelectMany(r => columns.Select(c => c.Items.GetValueOrDefault(r.Key)).OfType<TestPictureItem>())];
+        foreach (var column in columns.Where(c => c.IsUnread && _columns?.FirstOrDefault(o => o.Training.Id == c.Training.Id) is not { IsUnread: true }))
+            Logger.Warning("The folder of a training that is compared cannot be read", $"{column.Training.Name}, {column.Training.Folder}: {column.Problem}");
+
+        var rows = RowsOf(columns);
+        List<TestPictureItem> items = [.. rows.SelectMany(r => columns.Select(c => r.Items.GetValueOrDefault(c.Training.Id)).OfType<TestPictureItem>())];
+        var isNamed = columns.SelectMany(c => c.Made).Count(m => m.Item.Name(m.Prompt)) > 0;
         (_columns, _rows) = (columns, rows);
         if (!items.SequenceEqual(_selection.Items)) _selection.SetItems(items);
         StateHasChanged();
+        if (isNamed) _viewer.Session?.Refresh();
     }
 
-    private Column ColumnOf(StartedTraining training, JsonObject? told, Dictionary<string, TestPictureItem> known)
+    // The very same words first: a trigger word may be a common one ("woman"), and then the prompt without it is another one than that of a training without a word.
+    private static List<Row> RowsOf(List<Column> columns)
     {
-        var config = TrainingSettings.Read(training.Folder) ?? told;
-        var facts = TrainingTemplate.WhyNot(config) is null ? TrainingTemplate.FactsOf(config!) : null;
-        var items = new Dictionary<PromptKey, TestPictureItem>();
-        var tests = TrainingOutput.Read(training.Folder, training.Name).Tests;
-        foreach (var prompt in tests.SelectMany(t => t.Pictures).Select(p => p.Prompt).Distinct().Order())
+        List<Row> rows = [];
+        foreach (var column in columns)
         {
-            var (step, picture) = tests.Reverse().Select(t => (t.Step, t.Pictures.FirstOrDefault(p => p.Prompt == prompt))).First(t => t.Item2 is not null);
+            var id = column.Training.Id;
+            List<MadePicture> left = [.. column.Made];
+            left.RemoveAll(m => m.Prompt.Length > 0 && Put(rows.Find(r => !r.Items.ContainsKey(id) && r.Prompts.Contains(m.Prompt)), m));
+            left.RemoveAll(m => m.Prompt.Length > 0 && Put(rows.Find(r => !r.Items.ContainsKey(id) && r.Bare.Contains(m.Bare)), m));
+            foreach (var made in left)
+            {
+                // The words of the first training that has the prompt: its trigger word stands in it.
+                var text = made.Prompt.Length > 0 ? made.Prompt : $"Prompt {made.Item.Row + 1}";
+                var row = new Row($"{id} {made.Item.Row}", text, [], new(StringComparer.OrdinalIgnoreCase), new(StringComparer.OrdinalIgnoreCase));
+                rows.Add(row);
+                Put(row, made);
+            }
+
+            bool Put(Row? row, MadePicture made)
+            {
+                if (row is null) return false;
+
+                row.Items[id] = made.Item;
+                if (made.Prompt.Length > 0) (_, _) = (row.Prompts.Add(made.Prompt), row.Bare.Add(made.Bare));
+                return true;
+            }
+        }
+
+        return rows;
+    }
+
+    private static JsonObject? UsableOf(JsonObject? config) => config is not null && TrainingSettings.IsUsable(config) ? config : null;
+
+    private Column ColumnOf(StartedTraining training, ToolkitJob? job, Dictionary<string, TestPictureItem> known, Column? before)
+    {
+        var output = TrainingOutput.Read(training.Folder, training.Name, TrainedModels.IsPair(job?.Config));
+
+        // What was there is still the best that is known.
+        if (output.IsUnread && before is not null) return before with { Training = training, Problem = output.Problem, IsUnread = true };
+
+        var config = UsableOf(TrainingSettings.Read(training.Folder)) ?? UsableOf(job?.Config);
+        var facts = TrainingTemplate.WhyNot(config) is null ? TrainingTemplate.FactsOf(config!) : null;
+        List<MadePicture> made = [];
+        foreach (var prompt in output.Tests.SelectMany(t => t.Pictures).Select(p => p.Prompt).Distinct().Order())
+        {
+            var (step, picture) = output.Tests.Reverse().Select(t => (t.Step, t.Pictures.FirstOrDefault(p => p.Prompt == prompt))).First(t => t.Item2 is not null);
             if (TestPictureItem.MediaOf(picture!.Path) is not { } media) continue;
 
             var item = known.TryGetValue(media.Path, out var old) && old.Media == media ? old : new TestPictureItem(media, step, prompt, Keys, Previews, training.Name);
-            var text = facts?.Prompts.ElementAtOrDefault(prompt);
-            item.Name(text is null ? "" : TestPictureItem.AsMade(text, facts!.Trigger));
-            var key = text is null ? $"{training.Id} {prompt}" : TrainingTemplate.WithTrigger([TestPictureItem.AsMade(text, "[trigger]")], facts!.Trigger, "[trigger]")[0].ToUpperInvariant();
-            items[new PromptKey(key, items.Keys.Count(k => k.Text == key))] = item;
+            var text = facts?.Prompts.ElementAtOrDefault(prompt) is { } words ? TestPictureItem.AsMade(words, facts.Trigger) : "";
+            made.Add(new MadePicture(item, text, text.Length == 0 ? "" : TrainingTemplate.WithTrigger([text], facts!.Trigger, "[trigger]")[0]));
         }
 
-        return new Column(training, config, items);
+        int?[] steps = [job?.Step > 0 ? job.Step : null, output.Tests.Count > 0 ? output.Tests[^1].Step : null, .. output.Steps.Select(s => s.Step)];
+        return new Column(training, config, facts?.Steps, steps.Max(), facts is null ? null : CountOf(config!), made, output.IsUnread ? output.Problem : null, output.IsUnread);
+    }
+
+    // Nobody waits for the number.
+    private static int? CountOf(JsonObject config)
+    {
+        try
+        {
+            return TrainingTemplate.CountAllPictures(config);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
     }
 }

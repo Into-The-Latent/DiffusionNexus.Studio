@@ -180,11 +180,14 @@ Built with the recommended answers to the questions below, as far as they can be
 
 ## As built: the trainings beside each other (issue 159)
 
-"Compare" stands beside "Trainings" as soon as a version has two of them. It shows a column for each training: its newest test picture for each prompt with the step below it, and under the pictures the settings that differ. Everything is read from the trainings' own folders, so it also works while AI-Toolkit is off and for jobs that were deleted there.
+"Compare" stands beside "Trainings" as soon as a version has two of them. It shows a column for each training: how far it got when that was not to its end, how many pictures it learned from when the numbers differ, the settings that differ, and below them its newest test picture for each prompt with the step below it. Everything is read from the trainings' own folders, so it also works while AI-Toolkit is off and for jobs that were deleted there.
 
 Known and left as it is:
 
 - The newest pictures of two trainings may be of different steps. The step stands below each.
 - What one test picture was made with besides its prompt (its own size or seed) is not compared.
 - Trainings of two versions cannot be compared.
-- How the pictures and captions of the version were at the time of each training is not known: only the settings are.
+- Of the pictures and captions each training learned from only the number of pictures is compared, as long as AI-Toolkit's copy of them is there. When the settings are the same, a sentence says that the set may not be.
+- The settings are those of a training's last start: AI-Toolkit writes them anew when it goes on, so one that went on with another learning rate shows only the new one.
+- The prompts are those of the last start too. When they were changed there, an older picture stands beside a prompt it was not made from, and with the test pictures switched off the old ones are only called "Prompt 1", "Prompt 2".
+- "Not given" means that AI-Toolkit takes its own value, which may be the one another training names. For a LoKr of full rank the rank means nothing.

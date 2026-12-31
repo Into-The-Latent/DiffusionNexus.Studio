@@ -83,11 +83,14 @@ public static class TrainingTemplate
     /// Null also for a batch size from 4 on: a batch holds pictures of one shape and is not filled up, so in a small set the steps say little of how often each is seen.
     /// Only for one that can be a template. Throws what Windows says of a folder that is there and cannot be read.
     /// </summary>
-    public static int? CountPictures(JsonObject config, CancellationToken ct = default)
+    public static int? CountPictures(JsonObject config, CancellationToken ct = default) =>
+        Process(config)["train"]!["batch_size"] is JsonValue size && size.TryGetValue<int>(out var batch) && batch >= 4 ? null : CountAllPictures(config, ct);
+
+    /// <summary>The same, whatever the batch size is.</summary>
+    public static int? CountAllPictures(JsonObject config, CancellationToken ct = default)
     {
         var process = Process(config);
-        if (Own(process)!.Select(FolderOf).Distinct(StringComparer.OrdinalIgnoreCase).ToList() is not [var folder] || Mine(process).Exists(IsForVideos) || !Path.IsPathFullyQualified(folder)
-            || process["train"]!["batch_size"] is JsonValue size && size.TryGetValue<int>(out var batch) && batch >= 4) return null;
+        if (Own(process)!.Select(FolderOf).Distinct(StringComparer.OrdinalIgnoreCase).ToList() is not [var folder] || Mine(process).Exists(IsForVideos) || !Path.IsPathFullyQualified(folder)) return null;
 
         try
         {

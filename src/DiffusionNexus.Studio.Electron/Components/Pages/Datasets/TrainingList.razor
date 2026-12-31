@@ -156,6 +156,9 @@
 
         (_fileProblem, _isUnread) = (kept.Problem, kept.IsUnread);
         if (!kept.IsUnread) _all = [.. kept.Trainings.Reverse()];
+
+        // Else it would open by itself with the next training.
+        if (_all.Count < 2) _isComparing = false;
         return true;
     }
 

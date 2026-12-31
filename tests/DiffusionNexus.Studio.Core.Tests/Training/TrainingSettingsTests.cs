@@ -32,6 +32,11 @@ public class TrainingSettingsTests
     [Theory]
     [InlineData("""{"train":{"lr":0.0001}}""", """{"train":{"lr":1e-4}}""")]
     [InlineData("""{"train":{"steps":3000}}""", """{"train":{"steps":3000.0}}""")]
+    [InlineData("""{"train":{"lr":0.0001}}""", """{"train":{"lr":"1e-4"}}""")]
+    [InlineData("""{"model":{"name_or_path":"D:/a/m"}}""", """{"model":{"name_or_path":"D:\\a\\m"}}""")]
+    [InlineData("""{"network":{"rank":16,"linear":4,"alpha":8}}""", """{"network":{"linear":16,"linear_alpha":8}}""")]
+    [InlineData("""{"network":{"linear_alpha":16,"alpha":8}}""", """{"network":{"linear_alpha":16}}""")]
+    [InlineData("""{"datasets":[{"resolution":[512,1024]}]}""", """{"datasets":[{"resolution":[1024,512]}]}""")]
     [InlineData("""{"trigger_word":null,"network":{"a":{}},"datasets":[{"controls":[],"mask_path":""}]}""", """{"datasets":[{}]}""")]
     public void TheSameWrittenInAnotherWay_IsTheSame(string one, string other) => Rows(one, other).Should().BeEmpty();
 
@@ -57,7 +62,7 @@ public class TrainingSettingsTests
         string[] both = ["""{"network":{"pretrained_lora_path":"D:\\loras\\one.safetensors"}}""", """{"network":{"pretrained_lora_path":"D:\\loras\\two.safetensors"}}"""];
 
         Rows(both).Should().Equal("Goes on from the LoRA: one.safetensors | two.safetensors");
-        Rows(true, both).Should().Equal("Goes on from the LoRA: A file on this PC | Another file on this PC");
+        Rows(true, both).Should().Equal("Goes on from the LoRA: File 1 on this PC | File 2 on this PC");
     }
 
     // Else a row would say that nothing is different.
@@ -68,6 +73,37 @@ public class TrainingSettingsTests
     [Fact]
     public void AModelsNameOnHuggingFace_IsNoPath() =>
         Rows(true, """{"model":{"name_or_path":"maker/one"}}""", """{"model":{"name_or_path":"maker/two"}}""").Should().Equal("Model: maker/one | maker/two");
+
+    // A trigger word is a word, whatever it looks like.
+    [Fact]
+    public void AWordThatLooksLikeANumber_StaysAsItIs() => Rows("""{"trigger_word":"1e4"}""", """{"trigger_word":"10000"}""").Should().Equal("Trigger word: 1e4 | 10000");
+
+    [Theory]
+    [InlineData("output/secret/a.pt")]
+    [InlineData("./secret")]
+    [InlineData("uint3|D:/x/secret")]
+    [InlineData(@"loras\secret")]
+    [InlineData("secret.safetensors")]
+    public void WhateverMayNameAFile_IsNotShownInSfwMode(string value) =>
+        TrainingSettings.Compare([Config($$$"""{"a":{{{System.Text.Json.JsonSerializer.Serialize(value)}}}}"""), Config("{}")], hidePaths: true).Should().ContainSingle().Which.Values.Should().Equal("A file on this PC", null);
+
+    // Two that are not the same must not look so.
+    [Fact]
+    public void ListsInsideAnEntryOfPictures_KeepAllTheyHold() => Rows(
+            """{"datasets":[{"a":[{"b":1},{"b":2}]},{"a":[{"b":3}]}]}""",
+            """{"datasets":[{"a":[{"b":1},{"b":9}]},{"a":[{"b":3}]}]}""")
+        .Should().Equal("datasets.a.2.b: 2 | 9");
+
+    [Fact]
+    public void HalfACharacter_BreaksNothing()
+    {
+        var inName = JsonNode.Parse("""{"config":{"process":[{"\ud83d":1}]}}""")!.AsObject();
+
+        Rows("""{"trigger_word":"a\ud83d"}""", "{}").Should().Equal("Trigger word: A text that cannot be read | -");
+        TrainingSettings.IsUsable(inName).Should().BeFalse();
+        TrainingSettings.IsUsable(Config("{}")).Should().BeTrue();
+        TrainingSettings.Compare([inName, Config("""{"a":1}"""), Config("""{"a":2}""")]).Should().ContainSingle().Which.Values.Should().Equal(null, "1", "2");
+    }
 
     [Fact]
     public void OneNobodyKnows_IsNotCompared()
@@ -102,7 +138,7 @@ public class TrainingSettingsTests
         File.WriteAllText(file, """{"config":{"name":"a"}}""");
         TrainingSettings.Read(temp.Root)!["config"]!["name"]!.GetValue<string>().Should().Be("a");
 
-        foreach (var broken in new[] { "", "{", "[1]", "null", """{"config":{"process":[{"a":1,"a":2}]}}""" })
+        foreach (var broken in new[] { "", "{", "[1]", "null", """{"config":{"process":[{"a":1,"a":2}]}}""", """{"config":{"process":[{"\ud83d":1}]}}""" })
         {
             File.WriteAllText(file, broken);
             TrainingSettings.Read(temp.Root).Should().BeNull(broken);

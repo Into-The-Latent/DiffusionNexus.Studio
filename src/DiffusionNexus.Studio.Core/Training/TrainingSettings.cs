@@ -64,18 +64,21 @@ public static class TrainingSettings
             // One with the same key twice would be found unusable only later, where nobody expects it.
             return AtomicFile.Parse(Path.Combine(folder, FileName), text => JsonNode.Parse(text, documentOptions: new JsonDocumentOptions { AllowDuplicateProperties = false })) as JsonObject;
         }
-        catch (Exception ex) when (ex is JsonException or ArgumentException or IOException or UnauthorizedAccessException or NotSupportedException)
+        catch (Exception ex) when (ex is JsonException or ArgumentException or InvalidOperationException or IOException or UnauthorizedAccessException or NotSupportedException)
         {
             return null;
         }
     }
+
+    /// <summary>Its settings can be read at all. Half a character in the name of one breaks them (a text that was cut in the middle of one), and nobody hears of that before they are asked for.</summary>
+    public static bool IsUsable(JsonObject config) => ValuesOrNone(config) is not null;
 
     /// <param name="configs">Null: nobody knows it. It is not compared.</param>
     /// <param name="hidePaths">Say that it is a path, and not which.</param>
     public static IReadOnlyList<SettingRow> Compare(IReadOnlyList<JsonObject?> configs, bool hidePaths = false)
     {
         ArgumentNullException.ThrowIfNull(configs);
-        var all = configs.Select(c => c is null ? null : ValuesOf(c)).ToList();
+        var all = configs.Select(c => c is null ? null : ValuesOrNone(c)).ToList();
         return
         [
             .. all.OfType<Dictionary<Setting, string>>().SelectMany(v => v.Keys).Distinct()
@@ -96,21 +99,42 @@ public static class TrainingSettings
 
     private static IReadOnlyList<string?> Shown(Setting setting, IReadOnlyList<string?> values, bool hidePaths)
     {
-        var paths = values.OfType<string>().Where(IsPath).Distinct(StringComparer.Ordinal).ToList();
+        Func<string, bool> isPath = hidePaths ? MayNameAFile : IsPath;
+        var paths = values.OfType<string>().Where(isPath).Distinct(StringComparer.Ordinal).ToList();
         if (paths.Count == 0) return values;
 
         var isTold = paths.Select(LastPart).Distinct(StringComparer.OrdinalIgnoreCase).Count() == paths.Count;
-        return [.. values.Select(v => v is null || !IsPath(v) ? v : hidePaths ? (v == paths[0] ? "A file on this PC" : "Another file on this PC") : isTold ? LastPart(v) : v)];
+        return [.. values.Select(v => v is null || !isPath(v) ? v : hidePaths ? (paths.Count == 1 ? "A file on this PC" : $"File {paths.IndexOf(v) + 1} on this PC") : isTold ? LastPart(v) : v)];
     }
 
     private static bool IsPath(string value) => Path.IsPathFullyQualified(value);
 
+    // Also one below AI-Toolkit's own folder, and one with something before it ("uint3|D:/…"). A model on Hugging Face ("maker/name") is none.
+    private static bool MayNameAFile(string value) =>
+        IsPath(value) || value.Contains('\\') || value.Contains(":/", StringComparison.Ordinal) || value.StartsWith('.') || value.Split('/').Length > 2 || value.EndsWith(".safetensors", StringComparison.OrdinalIgnoreCase);
+
     private static string LastPart(string path) => Path.GetFileName(Path.TrimEndingDirectorySeparator(path)) is { Length: > 0 } last ? last : path;
+
+    private static Dictionary<Setting, string>? ValuesOrNone(JsonObject config)
+    {
+        try
+        {
+            return ValuesOf(config);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
+        {
+            return null;
+        }
+    }
 
     private static Dictionary<Setting, string> ValuesOf(JsonObject config)
     {
         var values = new Dictionary<Setting, string>();
         if (((config["config"] as JsonObject)?["process"] as JsonArray)?.FirstOrDefault() is JsonObject process) Collect(process, "", 0);
+
+        // The names from before, which AI-Toolkit still takes: "rank" wins over "linear", and "linear_alpha" over "alpha".
+        if (values.Remove(new Setting("network.rank", 0), out var rank)) values[new Setting("network.linear", 0)] = rank;
+        if (values.Remove(new Setting("network.alpha", 0), out var alpha)) values.TryAdd(new Setting("network.linear_alpha", 0), alpha);
         return values;
 
         void Collect(JsonNode? node, string path, int entry)
@@ -123,10 +147,10 @@ public static class TrainingSettings
                     foreach (var (key, value) in group) Collect(value, path.Length == 0 ? key : $"{path}.{key}", entry);
                     break;
                 case JsonArray several when several.Any(s => s is JsonObject or JsonArray):
-                    for (var i = 0; i < several.Count; i++) Collect(several[i], path, i);
+                    for (var i = 0; i < several.Count; i++) Collect(several[i], path == "datasets" ? path : $"{path}.{i + 1}", path == "datasets" ? i : entry);
                     break;
                 case JsonArray several:
-                    Put(string.Join(", ", several.Select(s => TextOf(s, path)).OfType<string>()));
+                    Put(string.Join(", ", (path == "datasets.resolution" ? several.OrderBy(SizeOf) : several.AsEnumerable()).Select(s => TextOf(s, path)).OfType<string>()));
                     break;
                 default:
                     Put(TextOf(node, path));
@@ -149,10 +173,25 @@ public static class TrainingSettings
         {
             JsonValueKind.True => "On",
             JsonValueKind.False => "Off",
-            JsonValueKind.String => value.GetValue<string>().Trim(),
+            JsonValueKind.String => WordsOf(value) is var words && path.StartsWith("train.", StringComparison.Ordinal) && double.TryParse(words, NumberStyles.Float, CultureInfo.InvariantCulture, out var written) && double.IsFinite(written)
+                ? NumberOf(written, path) : IsPath(words) ? words.Replace('/', '\\') : words,
             JsonValueKind.Number when value.TryGetValue<double>(out var number) => NumberOf(number, path),
             _ => value.ToJsonString()
         };
+    }
+
+    private static double SizeOf(JsonNode? node) => node is JsonValue value && value.GetValueKind() == JsonValueKind.Number && value.TryGetValue<double>(out var number) ? number : double.MaxValue;
+
+    private static string WordsOf(JsonValue value)
+    {
+        try
+        {
+            return value.GetValue<string>().Trim();
+        }
+        catch (InvalidOperationException)
+        {
+            return "A text that cannot be read";
+        }
     }
 
     // 1E-05 is what .NET would write, and nobody reads that.

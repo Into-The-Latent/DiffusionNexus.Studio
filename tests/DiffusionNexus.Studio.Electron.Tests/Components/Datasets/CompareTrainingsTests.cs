@@ -23,16 +23,18 @@ public class CompareTrainingsTests : DatasetPagesContext
     private string Output(string name) => Path.Combine(Toolkit.Folders.Output, name);
 
     // As AI-Toolkit leaves it: its settings in its folder, and the job when it is still there.
-    private void Training(string name, int steps = 3000, string trigger = "sks", string[]? prompts = null, bool isInToolkit = true, bool hasFile = true, Action<JsonNode>? change = null)
+    private void Training(string name, int steps = 3000, string trigger = "sks", string[]? prompts = null, bool isInToolkit = true, bool hasFile = true, Action<JsonNode>? change = null, int? reached = null, string? id = null, Action<JsonNode>? told = null)
     {
         var config = FakeAiToolkit.Config(name, trigger, steps);
         var process = config["config"]!["process"]![0]!;
         process["sample"]!["samples"] = new JsonArray([.. (prompts ?? [$"{trigger} in a cafe", $"{trigger} in the rain"]).Select(p => new JsonObject { ["prompt"] = p })]);
         change?.Invoke(process);
-        TrainingFile.Add(Fixture.PathOf("Robot", "V1"), new StartedTraining("id " + name, name, DateTime.UtcNow, "old", Output(name)));
+        TrainingFile.Add(Fixture.PathOf("Robot", "V1"), new StartedTraining(id ?? "id " + name, name, DateTime.UtcNow, "old", Output(name)));
         Directory.CreateDirectory(Output(name));
         if (hasFile) File.WriteAllText(Path.Combine(Output(name), ".job_config.json"), config.ToJsonString());
-        if (isInToolkit) Toolkit.Jobs.Insert(0, FakeAiToolkit.Job("id " + name, name, config: config, step: steps));
+        var last = config.DeepClone().AsObject();
+        told?.Invoke(last["config"]!["process"]![0]!);
+        if (isInToolkit) Toolkit.Jobs.Insert(0, FakeAiToolkit.Job(id ?? "id " + name, name, config: last, step: reached ?? steps));
     }
 
     private IRenderedComponent<IComponent> Page()
@@ -76,6 +78,7 @@ public class CompareTrainingsTests : DatasetPagesContext
         Rows(cut, ".tc-pics").Should().Equal("sks in a cafe: Step 3,000 | Step 2,000", "sks in the rain: - | Step 2,000");
         Rows(cut, ".tc-sets").Should().Equal("Steps: 3,000 | 2,000");
         cut.Find(".tr-compare").GetAttribute("aria-expanded").Should().Be("true");
+        cut.FindAll(".tc tbody").Select(b => b.ClassName).Should().Equal(["tc-sets", "tc-pics"], "below many pictures nobody would find what differs");
 
         Do(cut, () => cut.Find(".tr-compare").Click());
         cut.FindAll(".tc").Should().BeEmpty();
@@ -120,7 +123,7 @@ public class CompareTrainingsTests : DatasetPagesContext
         var cut = Compared();
 
         Rows(cut, ".tc-pics").Should().Equal("a cat: Step 500 | Step 500", "a cat: Step 500 | Step 500");
-        Text(cut.Find(".tc-sets")).Should().Be("Their settings are the same.");
+        Text(cut.Find(".tc-sets")).Should().Be("Their settings are the same. Their pictures and captions may not be: Studio does not compare these.");
     }
 
     [Fact]
@@ -149,7 +152,7 @@ public class CompareTrainingsTests : DatasetPagesContext
         Training("two", change: p => p["train"]!["x"] = 5);
         Training("three");
 
-        Rows(Compared(), ".tc-sets").Should().Equal("train.x: Not set | 5 | Not known");
+        Rows(Compared(), ".tc-sets").Should().Equal("train.x: Not given | 5 | Not known");
     }
 
     [Fact]
@@ -190,7 +193,139 @@ public class CompareTrainingsTests : DatasetPagesContext
         Do(cut, () => Services.GetRequiredService<WindowFocus>().RaiseReturned());
 
         cut.WaitForAssertion(() => Rows(cut, ".tc-pics").Should().Equal("sks in a cafe: Step 750 | Step 500"), PatientWaits.Guard);
+        cut.WaitForAssertion(() => Viewer!.Items.Select(i => i.Title).Should().Contain(t => t.Contains("Step 750")), PatientWaits.Guard);
         Viewer!.Current.Should().BeSameAs(open);
+    }
+
+    // The user deleted a bad one in AI-Toolkit, folder and all, and took its name again. The row of the old one is still in the list.
+    [Fact]
+    public void TwoOfOneFolder_AreNotTakenForEachOther()
+    {
+        Training("one", steps: 2000, id: "old");
+        Toolkit.Jobs.Clear();
+        Training("one", steps: 3000, id: "new");
+        MadeLora.Sample(Output("one"), 3000, 0);
+        var cut = Compared();
+
+        Do(cut, () => Services.GetRequiredService<WindowFocus>().RaiseReturned());
+        Do(cut, () => cut.Find(".tc .tp-pic").Click());
+
+        Viewer!.Items.Should().ContainSingle();
+        Rows(cut, ".tc-pics").Should().Equal("sks in a cafe: Step 3,000 | -");
+        cut.FindAll(".tc .tp-none").Select(Text).Should().Equal("one: Its folder was deleted, and a newer training of that name has it now.");
+        Text(cut.Find(".tc-sets")).Should().Contain("the settings of only one of them are known");
+    }
+
+    // A job in AI-Toolkit may have been changed since.
+    [Fact]
+    public void WhatItRanWith_CountsBeforeWhatTheJobSaysNow()
+    {
+        Training("one", steps: 2000, told: p => p["train"]!["steps"] = 9000, reached: 2000);
+        Training("two");
+
+        Rows(Compared(), ".tc-sets").Should().Equal("Steps: 3,000 | 2,000");
+    }
+
+    // Else it looks like one that was finished with the same settings.
+    [Fact]
+    public void OneThatWasStoppedEarly_SaysHowFarItGot()
+    {
+        Training("one", reached: 700);
+        Training("two");
+        Training("three", isInToolkit: false);
+
+        Rows(Compared(), ".tc-sets").Should().Equal("Trained until: Not known | Step 3,000 | Step 700");
+    }
+
+    [Fact]
+    public void AnotherNumberOfPictures_IsSaid()
+    {
+        foreach (var (name, count) in new[] { ("one", 1), ("two", 3) })
+        {
+            for (var i = 0; i < count; i++) Fixture.Picture($@"copy {name}\{i}.png");
+            Training(name, change: p => p["datasets"]![0]!["folder_path"] = Fixture.PathOf("copy " + name));
+        }
+
+        var cut = Compared();
+
+        Rows(cut, ".tc-sets").Should().Equal("Pictures: 3 | 1");
+        Text(cut.Find(".tc-sets")).Should().Contain("Their settings are the same.");
+    }
+
+    // AI-Toolkit's own example prompts begin with "woman".
+    [Fact]
+    public void ATriggerWordThatIsACommonOne_DoesNotKeepTheSamePromptApart()
+    {
+        Training("one", trigger: "woman", prompts: ["woman with red hair", "a woman in a cafe"]);
+        Training("two", trigger: "sks", prompts: ["woman with red hair", "a sks in a cafe"]);
+        foreach (var name in new[] { "one", "two" })
+        {
+            MadeLora.Sample(Output(name), 500, 0);
+            MadeLora.Sample(Output(name), 500, 1);
+        }
+
+        Rows(Compared(), ".tc-pics").Should().Equal("woman with red hair: Step 500 | Step 500", "a sks in a cafe: Step 500 | Step 500");
+    }
+
+    // Half a character: a text that was cut in the middle of one.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ASettingThatCannotBeRead_BreaksNothing(bool isInItsName)
+    {
+        Training("one", isInToolkit: false);
+        Training("two");
+        var file = Path.Combine(Output("one"), ".job_config.json");
+        File.WriteAllText(file, File.ReadAllText(file).Replace("\"train\":{", isInItsName ? "\"\\ud83d\":1,\"train\":{" : "\"train\":{\"x\":\"\\ud83d\",", StringComparison.Ordinal));
+
+        var cut = Compared();
+
+        if (isInItsName) Text(cut.Find(".tc-sets")).Should().Contain("only one of them are known");
+        else Rows(cut, ".tc-sets").Should().Equal("train.x: Not given | A text that cannot be read");
+    }
+
+    // A drive that sleeps, or a program that keeps the folder for itself.
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    [Fact]
+    public void AFolderThatCannotBeRead_KeepsWhatWasKnown()
+    {
+        Training("one", steps: 2000);
+        Training("two");
+        MadeLora.Sample(Output("one"), 500, 0);
+        MadeLora.Sample(Output("two"), 500, 0);
+        var cut = Compared();
+        Do(cut, () => cut.FindAll(".tc .tp-pic")[1].Click());
+        var open = Viewer!.Current;
+
+        using (var denied = DiffusionNexus.Studio.Core.Tests.Support.DeniedFolder.Create(Path.Combine(Output("one"), "samples")))
+        {
+            if (denied is null) return; // this account may read everything
+
+            Do(cut, () => Services.GetRequiredService<WindowFocus>().RaiseReturned());
+            cut.WaitForAssertion(() => cut.FindAll(".tc .tp-none").Select(Text).Should().ContainSingle().Which.Should().StartWith("one: The folder of the training cannot be read right now"), PatientWaits.Guard);
+            Rows(cut, ".tc-pics").Should().Equal("sks in a cafe: Step 500 | Step 500");
+            Viewer!.Current.Should().BeSameAs(open);
+        }
+
+        Do(cut, () => Services.GetRequiredService<WindowFocus>().RaiseReturned());
+        cut.WaitForAssertion(() => cut.FindAll(".tc .tp-none").Should().BeEmpty(), PatientWaits.Guard);
+    }
+
+    [Fact]
+    public void TheOneThatIsLookedAt_IsMarked_AndItsViewerGoesWithTheTable()
+    {
+        Training("one");
+        Training("two");
+        MadeLora.Sample(Output("one"), 500, 0);
+        MadeLora.Sample(Output("two"), 500, 0);
+        var cut = Compared();
+
+        Do(cut, () => cut.FindAll(".tc .tp-pic")[0].Click());
+        Do(cut, () => Viewer!.Next());
+
+        cut.WaitForAssertion(() => cut.FindAll(".tc .tp-pic").Select(p => p.ClassList.Contains("on")).Should().Equal(false, true), PatientWaits.Guard);
+        Do(cut, () => cut.Find(".tr-compare").Click());
+        Viewer.Should().BeNull();
     }
 
     [Fact]
@@ -199,11 +334,11 @@ public class CompareTrainingsTests : DatasetPagesContext
         Training("one", change: p => p["network"]!["pretrained_lora_path"] = @"D:\loras\secret.safetensors");
         Training("two");
         var cut = Compared();
-        Rows(cut, ".tc-sets").Should().Equal("Goes on from the LoRA: Not set | secret.safetensors");
+        Rows(cut, ".tc-sets").Should().Equal("Goes on from the LoRA: Not given | secret.safetensors");
 
         Do(cut, () => Mode.SetModeAsync(ContentMode.Sfw).GetAwaiter().GetResult());
 
-        cut.WaitForAssertion(() => Rows(cut, ".tc-sets").Should().Equal("Goes on from the LoRA: Not set | A file on this PC"), PatientWaits.Guard);
+        cut.WaitForAssertion(() => Rows(cut, ".tc-sets").Should().Equal("Goes on from the LoRA: Not given | A file on this PC"), PatientWaits.Guard);
         cut.Markup.Should().NotContain("secret");
     }
 
