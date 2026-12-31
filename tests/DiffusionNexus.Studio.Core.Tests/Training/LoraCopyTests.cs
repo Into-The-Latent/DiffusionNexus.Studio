@@ -12,7 +12,8 @@ namespace DiffusionNexus.Studio.Core.Tests.Training;
 /// <summary>A saved step of a training on its way into a LoRA folder.</summary>
 public sealed class LoraCopyTests : IDisposable
 {
-    private static readonly DateTime Now = new(2026, 12, 31, 12, 0, 0, DateTimeKind.Utc);
+    // The files get the PC's own time, and what is an hour old counts as forgotten: another day here would have one copy clear another one away.
+    private static readonly DateTime Now = DateTime.UtcNow;
 
     private readonly DirectoryInfo _folder = Directory.CreateTempSubdirectory("studio-loras-");
     private readonly string _from;
