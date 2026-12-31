@@ -740,7 +740,7 @@ It copies one of his jobs there with the pictures, the name, the trigger word, t
   - Whatever starts the engine shows `TrainingRunsNote` first (`TrainWords.Runs`): both want the graphics card. Where the click itself starts it ("Write", "Write a better caption") it is a question. It forbids nothing.
 - **The test pictures** (#153, plan `docs/superpowers/plans/2026-12-31-test-pictures.md`): "Test pictures" on a training opens `TestPictures`, a table in the page (steps across, the newest first; prompts down), read from the folder alone (`TrainingOutput.Tests`), so
   also of steps whose file AI-Toolkit has deleted. It looks again whenever `TrainingList` draws itself. **A `TestPictureItem` stays the same instance while its file is the same,** or an open viewer would lose its picture at every look; a picture that was not whole yet is another one then.
-  - It is no dialog, because the viewer lies below dialogs, and it marks, rates and deletes nothing.
+  - It is no dialog, because the viewer lies below dialogs, and it rates and deletes nothing; the one mark is the picture that was looked at last.
 - Tests use `FakeAiToolkit` and `MadeLora`; a page's tests have `FakeTrainingWatch`. A real training is a hand test and needs the owner's word.
 
 ## Gallery
