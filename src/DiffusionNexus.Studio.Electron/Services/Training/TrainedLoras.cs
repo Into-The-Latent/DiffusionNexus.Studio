@@ -21,7 +21,9 @@ namespace DiffusionNexus.Studio.Electron.Services.Training;
 public sealed record HomeOrder(
     string VersionFolder, StartedTraining Training, SavedStep Step, string? Picture, string Name, string Trigger, string BaseModel, string LoraFolder, bool ByBaseModel, bool IsNsfw)
 {
-    public string FileName => Step.Step is { } step ? string.Create(CultureInfo.InvariantCulture, $"{Name}_{step}") : Name;
+    public string FileName => FileNameOf(Name, Step.Step);
+
+    public static string FileNameOf(string name, int? step) => step is { } number ? string.Create(CultureInfo.InvariantCulture, $"{name}_{number}") : name;
 
     public string Folder => LoraFolderRule.TargetDirectory(LoraFolder, BaseModel, category: null, ByBaseModel, byCategory: false);
 }
@@ -50,10 +52,14 @@ public sealed class TrainedLoras(ILoraLibrary library, IStudioDatabase database,
             if (status.IsOpening()) return Not("Studio's library is still opening. Try again in a moment.");
             if (status != DatabaseStatus.Ready) return Not("Studio's library could not be opened, so it cannot take the LoRA.");
 
-            var copy = await LoraCopy.MakeAsync(order.Step, order.Picture, order.Folder, order.FileName, clock.GetUtcNow().UtcDateTime, progress, ct);
+            // Off the page's thread: gigabytes are hashed, and the library may wait for its lock.
+            var copy = await Task.Run(() => LoraCopy.MakeAsync(order.Step, order.Picture, order.Folder, order.FileName, clock.GetUtcNow().UtcDateTime, progress, ct), ct);
+            var (picture, pictureProblem) = PictureOf(copy.Picture);
+            pictureProblem ??= copy.PictureProblem;
             try
             {
-                await library.AddOwnAsync(new OwnLora(order.Name, VersionName(order.Step.Step), order.BaseModel, order.Trigger.Length > 0 ? [order.Trigger] : [], copy.Files, PictureOf(copy.Picture), order.IsNsfw), CancellationToken.None);
+                var lora = new OwnLora(order.Name, VersionName(order.Step.Step), order.BaseModel, order.Trigger.Length > 0 ? [order.Trigger] : [], copy.Files, picture, order.IsNsfw);
+                await Task.Run(() => library.AddOwnAsync(lora, CancellationToken.None), CancellationToken.None);
             }
             catch (Exception ex)
             {
@@ -64,7 +70,9 @@ public sealed class TrainedLoras(ILoraLibrary library, IStudioDatabase database,
 
             var file = copy.Files[0].Path;
             step.Done(detail: file);
-            return new HomeOutcome(file, await NoteAsync(order, file));
+            if (pictureProblem is not null) _log.Warning("The picture of a trained LoRA could not be taken", $"{order.Picture}: {pictureProblem}");
+            string?[] problems = [pictureProblem is null ? null : "The LoRA was added without its picture. The Console says why.", await NoteAsync(order, file)];
+            return new HomeOutcome(file, problems.Any(p => p is not null) ? string.Join(" ", problems.OfType<string>()) : null);
         }
         catch (DatasetFileException ex)
         {
@@ -107,19 +115,19 @@ public sealed class TrainedLoras(ILoraLibrary library, IStudioDatabase database,
     }
 
     // One nobody can read is no picture.
-    private static OwnLoraPicture? PictureOf(string? path)
+    private static (OwnLoraPicture? Picture, string? Problem) PictureOf(string? path)
     {
-        if (path is null) return null;
+        if (path is null) return (null, null);
 
         try
         {
             using var stream = File.OpenRead(path);
             using var codec = SKCodec.Create(stream);
-            return codec is null ? null : new OwnLoraPicture(path, codec.Info.Width, codec.Info.Height);
+            return codec is null ? (null, "This is no picture.") : (new OwnLoraPicture(path, codec.Info.Width, codec.Info.Height), null);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            return null;
+            return (null, ex.Message);
         }
     }
 }

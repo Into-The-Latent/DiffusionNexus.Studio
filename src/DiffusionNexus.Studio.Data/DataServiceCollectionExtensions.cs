@@ -41,7 +41,8 @@ public static class DataServiceCollectionExtensions
             sp.GetRequiredService<IDbContextFactory<StudioDbContext>>(),
             options,
             sp.GetRequiredService<IStudioSettingsStore>(),
-            sp.GetRequiredService<IStudioDatabase>()));
+            sp.GetRequiredService<IStudioDatabase>(),
+            userWrites: sp.GetRequiredService<UserWrites>()));
 
         // The gallery's ratings and marks (#75). One instance under both types: the import raises its event.
         services.AddSingleton(sp => new GalleryMarks(

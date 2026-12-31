@@ -150,7 +150,8 @@
     private string? _busy;
     private string? _error;
 
-    private string? WhyNot => DatasetNames.WhyNot(_name.Trim(), []);
+    // Its file has the step behind the name.
+    private string? WhyNot => DatasetNames.WhyNot(_name.Trim(), []) ?? (_chosen is null ? null : DatasetNames.WhyNot(HomeOrder.FileNameOf(_name.Trim(), _chosen.Saved.Step), []));
 
     private bool CanAdd => _chosen is not null && _folder is not null && _baseModel.Length > 0 && WhyNot is null;
 
@@ -182,10 +183,11 @@
     {
         var (output, steps) = await Task.Run(() =>
         {
-            var read = TrainingOutput.Read(Training.Folder, Training.Name);
+            var read = TrainingOutput.Read(Training.Folder, Training.Name, TrainedModels.IsPair(Job?.Config));
             return (read, (IReadOnlyList<Shown>)[.. read.Steps.Reverse().Select(s => new Shown(s, [.. s.Pictures.Select(p => MediaOf(p.Path)).OfType<DatasetMedia>()]))]);
         });
         (_steps, _problem) = (steps, output.Problem);
+        if (output.IsUnread) Logger.Warning("What a training has saved cannot be read", $"{Training.Name}, {Training.Folder}: {output.Problem}");
         if (steps.Count > 0) Choose(steps[0], null);
     }
 

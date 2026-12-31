@@ -1,3 +1,4 @@
+using DiffusionNexus.Studio.Core.Datasets;
 using DiffusionNexus.Studio.Core.Library;
 using DiffusionNexus.Studio.Core.Training;
 using DiffusionNexus.Studio.Data.Library;
@@ -129,6 +130,73 @@ public sealed class TrainedLorasTests : IDisposable
 
         There().Should().BeEmpty();
         _library.Own.Should().BeEmpty();
+    }
+
+    // Once the files are there the library is asked, whatever is clicked meanwhile.
+    [Fact]
+    public async Task ACancelThatComesTooLate_ChangesNothing()
+    {
+        using var cancel = new CancellationTokenSource();
+        var gate = new TaskCompletionSource();
+        _library.BeforeOwn = gate.Task;
+        var add = Service().AddAsync(Order(), null, cancel.Token);
+        await Wait.Until(() => _library.Own.Count == 1, "the library to be asked");
+
+        cancel.Cancel();
+        gate.SetResult();
+
+        (await add).File.Should().NotBeNull();
+        _library.OwnTokens.Should().OnlyContain(t => !t.CanBeCanceled);
+    }
+
+    // A page asks for it, and gigabytes are hashed.
+    [Fact]
+    public async Task NothingOfIt_RunsOnTheCallersThread()
+    {
+        var onThePage = new System.Collections.Concurrent.ConcurrentBag<bool>();
+        void Note() => onThePage.Add(SynchronizationContext.Current is APage);
+        _library.OnOwn = Note;
+        var (order, service, page) = (Order(), Service(), new APage());
+        var done = new TaskCompletionSource<HomeOutcome>();
+
+        page.Post(async _ => done.SetResult(await service.AddAsync(order, new Told(Note))), null);
+
+        (await done.Task).File.Should().NotBeNull();
+        onThePage.Should().HaveCountGreaterThan(1).And.NotContain(true);
+    }
+
+    // What awaits on it goes on with it, as in a window.
+    private sealed class APage : SynchronizationContext
+    {
+        public override void Post(SendOrPostCallback d, object? state) => ThreadPool.QueueUserWorkItem(_ =>
+        {
+            SetSynchronizationContext(this);
+            d(state);
+            SetSynchronizationContext(null);
+        });
+    }
+
+    private sealed class Told(Action tell) : IProgress<FileProgress>
+    {
+        public void Report(FileProgress value) => tell();
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task APictureThatCannotBeTaken_IsSaid(bool isGone)
+    {
+        var order = Order();
+        if (isGone) File.Delete(order.Picture!);
+        else File.WriteAllText(order.Picture!, "no picture");
+
+        var outcome = await Service().AddAsync(order, null);
+
+        outcome.File.Should().NotBeNull();
+        outcome.Problem.Should().Be("The LoRA was added without its picture. The Console says why.");
+        _library.Own.Single().Picture.Should().BeNull();
+        _log.Line("The picture of a trained LoRA could not be taken").Detail.Should().Contain(Path.GetFileName(order.Picture!));
+        _log.NoMessageHolds("Robot", _loras);
     }
 
     // Two windows, or an impatient hand.

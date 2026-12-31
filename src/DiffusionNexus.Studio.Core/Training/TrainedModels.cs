@@ -45,16 +45,30 @@ public static class TrainedModels
     /// <summary>Every word that may be proposed.</summary>
     internal static IEnumerable<string> All => ByName.Values.Concat(ByKind.Values).Distinct();
 
+    /// <summary>Whether each step of it is saved as two files, for high and for low noise (Wan 2.2 14B). Each half can be trained alone. Null: nobody can say.</summary>
+    /// <inheritdoc cref="BaseModelOf"/>
+    public static bool? IsPair(JsonObject? config)
+    {
+        if (ModelOf(config) is not { } model) return null;
+
+        // AI-Toolkit's own answer when nothing is said.
+        var kwargs = model["model_kwargs"] as JsonObject;
+        return Is(kwargs?["train_high_noise"]) && Is(kwargs?["train_low_noise"]);
+
+        static bool Is(JsonNode? node) => node is not JsonValue value || !value.TryGetValue<bool>(out var said) || said;
+    }
+
     /// <summary>Null: the user has to say it.</summary>
     /// <param name="config">A job of AI-Toolkit's, whatever its shape.</param>
     public static string? BaseModelOf(JsonObject? config)
     {
-        var process = ((config?["config"] as JsonObject)?["process"] as JsonArray)?.FirstOrDefault() as JsonObject;
-        var model = process?["model"] as JsonObject;
+        var model = ModelOf(config);
         if (Text(model?["name_or_path"]) is { } name && ByName.TryGetValue(name.Trim(), out var known)) return known;
 
         return Text(model?["arch"]) is { } kind ? ByKind.GetValueOrDefault(kind.Split(':')[0]) : null;
     }
+
+    private static JsonObject? ModelOf(JsonObject? config) => (((config?["config"] as JsonObject)?["process"] as JsonArray)?.FirstOrDefault() as JsonObject)?["model"] as JsonObject;
 
     private static string? Text(JsonNode? node) => node is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;
 }

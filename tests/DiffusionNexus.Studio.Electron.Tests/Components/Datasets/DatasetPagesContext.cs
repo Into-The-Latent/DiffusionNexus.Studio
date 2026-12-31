@@ -48,6 +48,9 @@ public abstract class DatasetPagesContext : BunitContext
     /// <summary>Where a trained LoRA goes.</summary>
     internal FakeLoraLibrary Loras { get; } = new();
 
+    /// <summary>What "Add to my LoRAs…" writes into the log.</summary>
+    internal DiffusionNexus.Studio.Tests.Support.TestLog DialogLog { get; } = new();
+
     internal Mock<DiffusionNexus.Studio.Civitai.ICivitaiBaseModelCatalog> BaseModels { get; } = new();
 
     /// <summary>What the pages tell the time by. A test's own one is a field with an initializer: it is asked for before the test's constructor runs.</summary>
@@ -69,6 +72,7 @@ public abstract class DatasetPagesContext : BunitContext
         Services.AddSingleton<DiffusionNexus.Studio.Electron.Services.Training.TrainedLoras>();
         BaseModels.Setup(c => c.GetBaseModelsAsync(It.IsAny<bool>(), It.IsAny<CancellationToken>())).ReturnsAsync(["Flux.1 D", "Illustrious", "SDXL 1.0"]);
         Services.AddSingleton(BaseModels.Object);
+        Services.AddSingleton<Microsoft.Extensions.Logging.ILogger<DiffusionNexus.Studio.Electron.Components.Pages.Datasets.TrainedDialog>>(DialogLog.For<DiffusionNexus.Studio.Electron.Components.Pages.Datasets.TrainedDialog>());
 
         Services.AddSingleton<IStudioSettingsStore>(Settings);
         Services.AddSingleton<IContentModeService>(Mode);

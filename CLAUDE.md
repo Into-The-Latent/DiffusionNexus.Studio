@@ -718,6 +718,9 @@ It copies one of his jobs there with the pictures, the name, the trigger word, t
   - **`LoraCopy` is the only way a file gets from AI-Toolkit into a LoRA folder.** AI-Toolkit writes in place and deletes old steps while it trains: a file has to be whole by its own header, older than 10 seconds and the same after the copy. It is
     never moved, and never replaces another file.
   - `ILoraLibrary.AddOwnAsync` is the second way into the library, for LoRAs without a Civitai page: `DataSource.Manual`, one card for each name, a version for each step.
+    Under the same name and path it is the same version, renewed: trigger words, base model, picture. **A row of another LoRA that had this place loses it** (review round 1), unless the bytes are the same: else the user's LoRA would get a page of Civitai's.
+  - `TrainingOutput.Read` needs `TrainedModels.IsPair`: of Wan 2.2 14B one half can be trained alone, and half a pair is otherwise no step. The step of the last file, whose name has none, stands in its header.
+  - Copying, hashing and the library call run off the page's thread, and the write goes through `UserWrites`.
   - `TrainedModels` proposes a base model only where the job leaves no doubt. A wrong one puts the file into the wrong folder.
 - Tests use `FakeAiToolkit` and `MadeLora`. A real training is a hand test and needs the owner's word.
 

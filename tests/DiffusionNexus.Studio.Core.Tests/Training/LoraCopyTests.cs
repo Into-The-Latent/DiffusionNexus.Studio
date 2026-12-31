@@ -23,9 +23,9 @@ public sealed class LoraCopyTests : IDisposable
     public void Dispose() => _folder.Delete(recursive: true);
 
     /// <summary>A file as AI-Toolkit saves it: a header that says how long it is, and the numbers.</summary>
-    internal static byte[] Safetensors(byte fill = 1, int numbers = 64, int missing = 0)
+    internal static byte[] Safetensors(byte fill = 1, int numbers = 64, int missing = 0, string metadata = """{"name":"x"}""")
     {
-        var header = Encoding.UTF8.GetBytes($$$"""{"__metadata__":{"name":"x"},"a":{"dtype":"U8","shape":[8],"data_offsets":[0,8]},"b":{"dtype":"U8","shape":[{{{numbers - 8}}}],"data_offsets":[8,{{{numbers}}}]}}""");
+        var header = Encoding.UTF8.GetBytes($$$"""{"__metadata__":{{{metadata}}},"a":{"dtype":"U8","shape":[8],"data_offsets":[0,8]},"b":{"dtype":"U8","shape":[{{{numbers - 8}}}],"data_offsets":[8,{{{numbers}}}]}}""");
         var bytes = new byte[8 + header.Length + numbers - missing];
         BinaryPrimitives.WriteInt64LittleEndian(bytes, header.Length);
         header.CopyTo(bytes, 8);
@@ -173,8 +173,35 @@ public sealed class LoraCopyTests : IDisposable
     {
         var copy = await CopyAsync(Step(Source("j.safetensors", Safetensors())), picture: Path.Combine(_from, "gone.png"));
 
-        copy.Picture.Should().BeNull();
+        (copy.Picture, copy.PictureProblem).Should().Match<(string?, string?)>(c => c.Item1 == null && !string.IsNullOrEmpty(c.Item2));
         There().Should().Equal("robot.safetensors");
+    }
+
+    // Studio is killed when its window closes: the copy it was making is left then, and it is gigabytes at times.
+    [Fact]
+    public async Task WhatAnEarlierStudioLeftBehind_IsClearedAway()
+    {
+        Directory.CreateDirectory(_to);
+        foreach (var (name, minutes) in new[] { (".studio-old.part", 61), (".studio-running.part", 59), ("their.part", 600), (".studio-note.txt", 600) })
+        {
+            File.WriteAllText(Path.Combine(_to, name), "x");
+            File.SetLastWriteTimeUtc(Path.Combine(_to, name), Now.AddMinutes(-minutes));
+        }
+
+        await CopyAsync(Step(Source("j.safetensors", Safetensors())));
+
+        There().Should().BeEquivalentTo(".studio-running.part", "their.part", ".studio-note.txt", "robot.safetensors");
+    }
+
+    // The second name is a folder's: nobody expects that, and half a pair must not stay.
+    [Fact]
+    public async Task APairThatCannotBePutInPlace_LeavesNothing()
+    {
+        Directory.CreateDirectory(Path.Combine(_to, "robot_low_noise.safetensors"));
+
+        await FluentActions.Invoking(() => CopyAsync(Step(Source("j_high_noise.safetensors", Safetensors(1)), Source("j_low_noise.safetensors", Safetensors(2))))).Should().ThrowAsync<DatasetFileException>();
+
+        There().Should().Equal("robot_low_noise.safetensors");
     }
 
     [Theory]

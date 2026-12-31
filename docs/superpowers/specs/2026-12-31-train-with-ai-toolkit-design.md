@@ -146,6 +146,8 @@ Built with the recommended answers to the questions below, as far as they can be
 - The base model is proposed where the job's settings leave no doubt. Otherwise it has to be chosen: the subfolder and the filter of the LoRA Viewer follow from it.
 - The file is called after the LoRA, a step with its number behind it. Another file of that name is never replaced. The very same file is taken as it is.
 - In the LoRA Viewer it is one card for each name, with a version for each step.
+- **Review round 1:** the same step added again renews its version. A LoRA whose file was deleted, and whose place the new one takes, keeps its card data but has no file any more. A training of Wan 2.2 14B with one half only can be added.
+  The last file is shown with its step, which it says itself. A picture that cannot be taken is said. What a Studio that was closed while it copied left behind goes with the next copy into that folder.
 - A LoRA from an NSFW version is NSFW, and the dialog says so.
 - It was looked at in a browser with made-up files, at 1,400 and 1,000 px, up to the card in the LoRA Viewer. **No file of a real training was ever added.**
 

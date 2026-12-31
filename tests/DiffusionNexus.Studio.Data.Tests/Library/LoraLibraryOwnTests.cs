@@ -19,6 +19,7 @@ public class LoraLibraryOwnTests : IAsyncLifetime
     private readonly TempDir _dir = new();
     private StudioTestDb _studio = null!;
     private DatabaseStatus _status = DatabaseStatus.Ready;
+    private readonly UserWrites _writes = new();
 
     public async Task InitializeAsync() => _studio = await StudioTestDb.CreateAsync(_dir.File("studio.db"));
 
@@ -35,7 +36,7 @@ public class LoraLibraryOwnTests : IAsyncLifetime
             .ReturnsAsync(() => new SettingsLoad(new StudioSettings(UpdateChannel.Stable, Imported: ImportedSettings.None with { LoraFolders = [new(Loras, true)] }), WasReset: false));
         var database = new Mock<IStudioDatabase>();
         database.SetupGet(d => d.Status).Returns(() => _status);
-        return new LoraLibrary(_studio, new StudioDataOptions(_studio.File, _dir.File("thumbnails")), settings.Object, database.Object, new LibraryDisk { RootReachable = _ => false });
+        return new LoraLibrary(_studio, new StudioDataOptions(_studio.File, _dir.File("thumbnails")), settings.Object, database.Object, new LibraryDisk { RootReachable = _ => false }, _writes);
     }
 
     private static OwnLora Made(string file = "robot.safetensors", string name = "Robot", string version = "Step 2,500", string? picture = "robot.preview.jpg", bool isNsfw = false, string sha256 = "AB12") => new(
@@ -145,15 +146,137 @@ public class LoraLibraryOwnTests : IAsyncLifetime
         (await library.GetCardsAsync()).Should().HaveCount(2);
     }
 
+    private Task<(int Models, int Versions, int Files, int Pictures)> CountsAsync() =>
+        ReadAsync(async ctx => (await ctx.Models.CountAsync(), await ctx.ModelVersions.CountAsync(), await ctx.ModelFiles.CountAsync(), await ctx.ModelImages.CountAsync()));
+
+    private async Task AddRowAsync(Model model)
+    {
+        await using var ctx = _studio.CreateDbContext();
+        ctx.Models.Add(model);
+        await ctx.SaveChangesAsync();
+    }
+
+    private static Model Theirs(int? civitaiId, string? sha256, string file = "robot.safetensors", string name = "Somebody's") => new()
+    {
+        CivitaiId = civitaiId, CivitaiModelPageId = civitaiId, Name = name, Type = ModelType.LORA, Source = civitaiId is null ? DataSource.LocalFile : DataSource.CivitaiApi,
+        Versions = [new ModelVersion { CivitaiId = civitaiId + 1, Name = "v1", BaseModelRaw = "Pony", Files = [new ModelFile { FileName = file, LocalPath = Path.Combine(Loras, file), HashSHA256 = sha256, IsLocalFileValid = true }] }]
+    };
+
+    // The same step once more, with a better trigger word or another test picture.
     [Fact]
-    public async Task TheSameFileAgain_ChangesNothing()
+    public async Task TheSameFileAgain_IsTheSameVersion_AsItIsNow()
     {
         var library = Library();
         await library.AddOwnAsync(Made());
 
-        await library.AddOwnAsync(Made("ROBOT.safetensors", version: "again", picture: "other.jpg"));
+        await library.AddOwnAsync(Made("ROBOT.safetensors", name: "ROBOT", version: "again", picture: "other.jpg") with { TriggerWords = ["r2"], BaseModel = "SDXL 1.0" });
 
-        (await ReadAsync(async ctx => (await ctx.Models.CountAsync(), await ctx.ModelVersions.CountAsync(), await ctx.ModelFiles.CountAsync(), await ctx.ModelImages.CountAsync()))).Should().Be((1, 1, 1, 1));
+        (await CountsAsync()).Should().Be((1, 1, 1, 1));
+        var card = (await library.GetCardsAsync()).Single();
+        card.TriggerWords.Should().Equal("r2");
+        card.BaseModels.Should().Equal("SDXL 1.0");
+        (await library.GetDetailAsync(card))!.Versions.Single().Name.Should().Be("again");
+        (await library.GetPictureSourceAsync(card.PictureId!.Value))!.LocalFilePath.Should().EndWith("other.jpg");
+    }
+
+    // The old file was deleted on the disk, the training made again: another LoRA has its name now.
+    [Fact]
+    public async Task AnotherFileOfThatName_IsJudgedByWhatItIsNow()
+    {
+        var library = Library();
+        await library.AddOwnAsync(Made());
+
+        await library.AddOwnAsync(Made(picture: null, isNsfw: true, sha256: "cd"));
+
+        (await CountsAsync()).Should().Be((1, 1, 1, 0), "the old picture shows the old LoRA");
+        (await library.GetCardsAsync()).Single().Verdict.IsHidden.Should().BeTrue();
+        (await library.GetInstalledAsync()).Sha256.Should().Equal("cd");
+    }
+
+    [Fact]
+    public async Task TheSameFileWithoutAPicture_KeepsTheOneItHas()
+    {
+        var library = Library();
+        await library.AddOwnAsync(Made());
+
+        await library.AddOwnAsync(Made(picture: null));
+
+        (await library.GetCardsAsync()).Single().PictureId.Should().NotBeNull();
+    }
+
+    // Its file was deleted, and the user's own LoRA came to its place.
+    [Theory]
+    [InlineData(7, "ee")]
+    [InlineData(7, null)]
+    [InlineData(null, "ee")]
+    public async Task ThePlaceOfAnotherLora_DoesNotMakeItThatOne(int? civitaiId, string? sha256)
+    {
+        await AddRowAsync(Theirs(civitaiId, sha256));
+        var library = Library();
+
+        await library.AddOwnAsync(Made());
+
+        var card = (await library.GetCardsAsync()).Should().ContainSingle().Subject;
+        (card.Name, card.CivitaiPageId).Should().Be(("Robot", null));
+        card.TriggerWords.Should().Equal("rob0t");
+        var theirs = await ReadAsync(ctx => ctx.ModelFiles.Include(f => f.ModelVersion).ThenInclude(v => v!.Model).SingleAsync(f => f.ModelVersion!.Name == "v1"));
+        (theirs.LocalPath, theirs.IsLocalFileValid, theirs.ModelVersion!.Model!.Name).Should().Be((null, false, "Somebody's"));
+    }
+
+    // The very same bytes, or a file that is only known by its place: that is the LoRA that is there already.
+    [Theory]
+    [InlineData(7, "AB12")]
+    [InlineData(null, "ab12")]
+    [InlineData(null, null)]
+    public async Task AFileTheLibraryHasAlready_StaysWhatItIs(int? civitaiId, string? sha256)
+    {
+        await AddRowAsync(Theirs(civitaiId, sha256));
+        var library = Library();
+
+        await library.AddOwnAsync(Made(isNsfw: true));
+
+        var card = (await library.GetCardsAsync()).Should().ContainSingle().Subject;
+        (card.Name, card.Verdict.IsHidden).Should().Be(("Somebody's", true));
+        (await library.GetInstalledAsync()).Sha256.Should().Equal("ab12");
+    }
+
+    // One that was found on the disk by its file alone is nobody's work.
+    [Fact]
+    public async Task ALoraFromTheDisk_WithTheSameName_StaysApart()
+    {
+        await AddRowAsync(Theirs(null, "ee", file: "x.safetensors", name: "Robot"));
+        var library = Library();
+
+        await library.AddOwnAsync(Made());
+
+        (await library.GetCardsAsync()).Should().HaveCount(2);
+    }
+
+    [Fact]
+    public async Task TheName_IsTheSameInLettersOfAnySize()
+    {
+        var library = Library();
+        await library.AddOwnAsync(Made(name: "Über Robot"));
+
+        await library.AddOwnAsync(Made("r2.safetensors", name: "über robot", version: "Step 3,000", sha256: "cd"));
+
+        (await library.GetCardsAsync()).Should().ContainSingle();
+    }
+
+    // An import takes the database's lock again and again.
+    [Fact]
+    public async Task AnImport_LetsItGoFirst()
+    {
+        var waiting = 0;
+        await using var first = _studio.CreateDbContext();
+        await using var transaction = await first.Database.BeginTransactionAsync();
+        var add = Task.Run(() => Library().AddOwnAsync(Made()));
+        while (_writes.Waiting == 0 && !add.IsCompleted) await Task.Delay(5);
+        waiting = _writes.Waiting;
+        await transaction.RollbackAsync();
+        await add;
+
+        (waiting, _writes.Waiting).Should().Be((1, 0));
     }
 
     // It was deleted on the disk, found missing, and is there again now.
@@ -169,6 +292,7 @@ public class LoraLibraryOwnTests : IAsyncLifetime
         await library.AddOwnAsync(Made(sha256: "EF"));
 
         (await library.GetCardsAsync()).Should().ContainSingle();
+        (await CountsAsync()).Versions.Should().Be(1);
         (await library.GetInstalledAsync()).Sha256.Should().Equal("ef");
     }
 
@@ -183,6 +307,20 @@ public class LoraLibraryOwnTests : IAsyncLifetime
         var card = (await library.GetCardsAsync()).Should().ContainSingle().Subject;
         (await library.GetDetailAsync(card))!.Versions.Single().Files.Select(f => f.Name).Should().Equal("r_high_noise.safetensors", "r_low_noise.safetensors");
         (await ReadAsync(ctx => ctx.ModelFiles.CountAsync(f => f.IsPrimary))).Should().Be(1);
+    }
+
+    // The low half was deleted, and its row with it.
+    [Fact]
+    public async Task ThePairAgain_BringsBackTheHalfThatWasGone()
+    {
+        var library = Library();
+        OwnLoraFile[] pair = [new(Path.Combine(Loras, "r_high_noise.safetensors"), "01", 1), new(Path.Combine(Loras, "r_low_noise.safetensors"), "02", 2)];
+        await library.AddOwnAsync(Made() with { Files = pair });
+        await using (var ctx = _studio.CreateDbContext()) await ctx.ModelFiles.Where(f => f.HashSHA256 == "02").ExecuteDeleteAsync();
+
+        await library.AddOwnAsync(Made() with { Files = pair });
+
+        (await CountsAsync()).Should().Be((1, 1, 2, 1));
     }
 
     [Fact]

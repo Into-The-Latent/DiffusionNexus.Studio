@@ -21,7 +21,9 @@ public sealed class TrainingOutputTests : IDisposable
         }
     }
 
-    private TrainingOutput Read(string name = "bot_V1") => TrainingOutput.Read(_folder, name);
+    private TrainingOutput Read(string name = "bot_V1", bool? isPair = null) => TrainingOutput.Read(_folder, name, isPair);
+
+    private void Last(int step, string name = "bot_V1") => File.WriteAllBytes(Path.Combine(_folder, name + ".safetensors"), LoraCopyTests.Safetensors(metadata: $$"""{"training_info":"{\"step\": {{step}}, \"epoch\": 3}"}"""));
 
     private static string[] Names(SavedStep step) => [.. step.Files.Select(f => Path.GetFileName(f)!)];
 
@@ -47,6 +49,69 @@ public sealed class TrainingOutputTests : IDisposable
 
         steps.Select(s => s.Step).Should().Equal(250, null);
         Names(steps[0]).Should().Equal("bot_V1_000000250_high_noise.safetensors", "bot_V1_000000250_low_noise.safetensors");
+    }
+
+    // Both can be trained alone.
+    [Theory]
+    [InlineData("high")]
+    [InlineData("low")]
+    public void ATrainingOfOneHalf_HasOneFile(string half)
+    {
+        Saved($"bot_V1_000000250_{half}_noise.safetensors", $"bot_V1_{half}_noise.safetensors");
+
+        Read(isPair: false).Steps.Select(s => s.Files.Count).Should().Equal(1, 1);
+        Read(isPair: null).Steps.Should().HaveCount(2, "there is no other half anywhere");
+        var both = Read(isPair: true);
+        both.Steps.Should().BeEmpty();
+        (both.Problem, both.IsUnread).Should().Be(("AI-Toolkit saves two files for each step of this model, and only one of them is there yet. Look again in a moment.", false));
+    }
+
+    // Nobody knows the job any more, but the other steps have both.
+    [Fact]
+    public void HalfAStep_AmongWholeOnes_IsNone()
+    {
+        Saved("bot_V1_000000250_high_noise.safetensors", "bot_V1_000000250_low_noise.safetensors", "bot_V1_000000500_low_noise.safetensors");
+
+        var output = Read();
+
+        (output.Steps.Single().Step, output.Problem).Should().Be((250, null));
+    }
+
+    // Its name does not say it, but the file itself does. A training may have gone on since then.
+    [Fact]
+    public void TheLastFile_SaysItsStepInItsHeader()
+    {
+        Saved("bot_V1_000000250.safetensors", "bot_V1_000003250.safetensors", @"samples\1735600000000__000003000_0.jpg", @"samples\1735600000001__000003250_0.jpg");
+        Last(3000);
+
+        var steps = Read().Steps;
+
+        steps.Select(s => s.Step).Should().Equal(250, 3000, 3250);
+        steps[1].Pictures.Single().Path.Should().Contain("000003000");
+    }
+
+    [Fact]
+    public void TheLastFile_OfAStepThatIsThereWithItsNumber_IsNoSecondOne()
+    {
+        Saved("bot_V1_000003000.safetensors");
+        Last(3000);
+
+        Names(Read().Steps.Should().ContainSingle().Subject).Should().Equal("bot_V1_000003000.safetensors");
+    }
+
+    [Theory]
+    [InlineData("""{"training_info":"no json"}""")]
+    [InlineData("""{"training_info":"{\"step\":\"x\"}"}""")]
+    [InlineData("""{"training_info":"[]"}""")]
+    [InlineData("""{"training_info":7}""")]
+    [InlineData("""{"training_info":"{\"step\":-1}"}""")]
+    [InlineData("7")]
+    [InlineData("{}")]
+    public void AHeaderThatDoesNotSay_LeavesTheLastOneWithoutANumber(string metadata)
+    {
+        File.WriteAllBytes(Path.Combine(_folder, "bot_V1.safetensors"), LoraCopyTests.Safetensors(metadata: metadata));
+
+        Read().Steps.Single().Step.Should().BeNull();
     }
 
     [Fact]
@@ -114,6 +179,7 @@ public sealed class TrainingOutputTests : IDisposable
         // A drive that is away has saved nothing that anybody could know of.
         var free = Enumerable.Range('D', 23).Select(c => $@"{(char)c}:\").First(d => !Directory.Exists(d));
         TrainingOutput.Read(free + "x", "x").Problem.Should().Contain(free);
+        TrainingOutput.Read(free + "x", "x").IsUnread.Should().BeTrue();
         TrainingOutput.Read("\0", "x").Problem.Should().NotBeNullOrEmpty();
     }
 }

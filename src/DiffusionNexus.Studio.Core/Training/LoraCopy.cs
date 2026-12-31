@@ -1,6 +1,4 @@
-using System.Buffers.Binary;
 using System.Security.Cryptography;
-using System.Text.Json;
 using DiffusionNexus.Studio.Core.Datasets;
 using DiffusionNexus.Studio.Core.Library;
 
@@ -16,7 +14,13 @@ public sealed record LoraCopy(IReadOnlyList<OwnLoraFile> Files, string? Picture)
     // Whoever writes a file may not have begun with the next part of it. AI-Toolkit writes in place.
     private static readonly TimeSpan Settled = TimeSpan.FromSeconds(10);
 
+    // Of an earlier Studio, which ended while it copied. One that is still being written is younger.
+    private static readonly TimeSpan Forgotten = TimeSpan.FromHours(1);
+
     private IReadOnlyList<string> Made { get; init; } = [];
+
+    /// <summary>Why the picture that was asked for is not there; null: it is, or none was.</summary>
+    public string? PictureProblem { get; private init; }
 
     /// <summary>
     /// Copies the files under this name, with a number when another file has it. The very same file that is there already is taken as the copy. Throws <see cref="DatasetFileException"/> or the
@@ -35,6 +39,7 @@ public sealed record LoraCopy(IReadOnlyList<OwnLoraFile> Files, string? Picture)
         try
         {
             Directory.CreateDirectory(folder);
+            ClearAway(folder, nowUtc);
             var files = new List<(string Part, string End, string Sha256, long Size)>();
             var all = step.Files.Sum(f => Source(f, nowUtc).Length);
             var done = 0L;
@@ -73,6 +78,11 @@ public sealed record LoraCopy(IReadOnlyList<OwnLoraFile> Files, string? Picture)
         return new[] { "_high_noise", "_low_noise" }.FirstOrDefault(e => name.EndsWith(e, StringComparison.OrdinalIgnoreCase)) ?? "";
     }
 
+    private static void ClearAway(string folder, DateTime nowUtc)
+    {
+        foreach (var part in new DirectoryInfo(folder).EnumerateFiles(".studio-*.part").Where(f => nowUtc - f.LastWriteTimeUtc > Forgotten).ToList()) AtomicFile.TryDelete(part.FullName);
+    }
+
     private static FileInfo Source(string path, DateTime nowUtc)
     {
         var file = new FileInfo(path);
@@ -88,7 +98,7 @@ public sealed record LoraCopy(IReadOnlyList<OwnLoraFile> Files, string? Picture)
         var size = 0L;
         using (var from = AtomicFile.OpenRead(source))
         {
-            if (!await IsWholeAsync(from, ct).ConfigureAwait(false)) throw new DatasetFileException($"{before.Name} is not whole. AI-Toolkit may still be writing it: try again in a moment.");
+            if (!SafetensorsHeader.IsWhole(from)) throw new DatasetFileException($"{before.Name} is not whole. AI-Toolkit may still be writing it: try again in a moment.");
 
             from.Position = 0;
             await using var to = new FileStream(part, FileMode.CreateNew, FileAccess.Write, FileShare.None);
@@ -112,29 +122,6 @@ public sealed record LoraCopy(IReadOnlyList<OwnLoraFile> Files, string? Picture)
         return (Convert.ToHexStringLower(hash.GetHashAndReset()), size);
     }
 
-    // The format begins with the length of its header, and that says where the last number ends.
-    private static async Task<bool> IsWholeAsync(FileStream file, CancellationToken ct)
-    {
-        var (all, length) = (file.Length, new byte[8]);
-        if (await file.ReadAtLeastAsync(length, 8, throwOnEndOfStream: false, ct).ConfigureAwait(false) < 8) return false;
-
-        var header = BinaryPrimitives.ReadInt64LittleEndian(length);
-        if (header is <= 0 or > 100_000_000 || header > all - 8) return false;
-
-        var text = new byte[header];
-        await file.ReadExactlyAsync(text, ct).ConfigureAwait(false);
-        try
-        {
-            using var json = JsonDocument.Parse(text);
-            var end = json.RootElement.EnumerateObject().Where(p => p.Name != "__metadata__").Max(p => p.Value.GetProperty("data_offsets")[1].GetInt64());
-            return all == 8 + header + end;
-        }
-        catch (Exception ex) when (ex is JsonException or InvalidOperationException or KeyNotFoundException or FormatException or IndexOutOfRangeException)
-        {
-            return false;
-        }
-    }
-
     private static LoraCopy Place(List<(string Part, string End, string Sha256, long Size)> files, string? picture, string folder, string name)
     {
         for (var n = 1; ; n++)
@@ -147,8 +134,8 @@ public sealed record LoraCopy(IReadOnlyList<OwnLoraFile> Files, string? Picture)
             if (targets.Exists(t => File.Exists(t.Path)) || PictureOf(stem) is not null) continue;
             if (!TryMove(files.ConvertAll(f => f.Part), targets.ConvertAll(t => t.Path))) continue;
 
-            var copied = CopyPicture(picture, stem);
-            return new LoraCopy(targets, copied) { Made = [.. targets.Select(t => t.Path), .. copied is null ? Array.Empty<string>() : [copied]] };
+            var (copied, pictureProblem) = CopyPicture(picture, stem);
+            return new LoraCopy(targets, copied) { PictureProblem = pictureProblem, Made = [.. targets.Select(t => t.Path), .. copied is null ? Array.Empty<string>() : [copied]] };
         }
     }
 
@@ -179,7 +166,7 @@ public sealed record LoraCopy(IReadOnlyList<OwnLoraFile> Files, string? Picture)
             }
             catch (Exception ex) when (AtomicFile.IsIo(ex))
             {
-                for (var back = 0; back < i; back++) File.Move(to[back], from[back]);
+                for (var back = 0; back < i; back++) TakeBack(to[back], from[back]);
                 if (File.Exists(to[i])) return false;
                 throw;
             }
@@ -188,22 +175,35 @@ public sealed record LoraCopy(IReadOnlyList<OwnLoraFile> Files, string? Picture)
         return true;
     }
 
+    // Half a pair must not stay under its name: it looks like a LoRA. What goes is only a copy.
+    private static void TakeBack(string from, string to)
+    {
+        try
+        {
+            File.Move(from, to);
+        }
+        catch (Exception ex) when (AtomicFile.IsIo(ex))
+        {
+            AtomicFile.TryDelete(from);
+        }
+    }
+
     private static string? PictureOf(string stem) =>
         Directory.EnumerateFiles(Path.GetDirectoryName(stem)!, Path.GetFileName(stem) + ".preview.*").FirstOrDefault(DatasetFiles.IsImage);
 
-    private static string? CopyPicture(string? picture, string stem)
+    private static (string? Path, string? Problem) CopyPicture(string? picture, string stem)
     {
-        if (picture is null) return null;
+        if (picture is null) return (null, null);
 
         var target = stem + ".preview" + Path.GetExtension(picture).ToLowerInvariant();
         try
         {
             AtomicFile.Copy(picture, target);
-            return target;
+            return (target, null);
         }
         catch (Exception ex) when (AtomicFile.IsIo(ex))
         {
-            return null;
+            return (null, ex.Message);
         }
     }
 }

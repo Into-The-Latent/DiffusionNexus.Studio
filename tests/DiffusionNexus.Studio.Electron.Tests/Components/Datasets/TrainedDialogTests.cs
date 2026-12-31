@@ -2,9 +2,11 @@ using System.Text.Json.Nodes;
 using AngleSharp.Dom;
 using Bunit;
 using DiffusionNexus.Studio.Core.Content;
+using DiffusionNexus.Studio.Core.Datasets;
 using DiffusionNexus.Studio.Core.Datasets.Checking;
 using DiffusionNexus.Studio.Core.Settings;
 using DiffusionNexus.Studio.Core.Training;
+using DiffusionNexus.Studio.Electron.Services.Training;
 using DiffusionNexus.Studio.Electron.Tests.Support;
 using FluentAssertions;
 using Microsoft.AspNetCore.Components;
@@ -226,6 +228,98 @@ public class TrainedDialogTests : DatasetPagesContext
 
         Text(cut.Find(".dlg-error")).Should().StartWith("A name");
         Go(cut).HasAttribute("disabled").Should().BeTrue();
+    }
+
+    // The file has the step behind the name, and a path has an end.
+    [Fact]
+    public void ANameThatIsTooLongWithItsStep_IsSaid()
+    {
+        var cut = OpenDialog();
+        Do(cut, () => cut.FindAll(".td-step input[type=radio]")[1].Change("on"));
+        var longest = new string('x', 100);
+        DatasetNames.WhyNot(longest, []).Should().BeNull();
+
+        Do(cut, () => cut.Find(".td-lora").Input(longest));
+
+        Text(cut.Find(".dlg-error")).Should().StartWith("A name");
+        Go(cut).HasAttribute("disabled").Should().BeTrue();
+    }
+
+    // Another window's LoRA is being added, so this one waits.
+    private async Task<(IRenderedComponent<IComponent> Cut, TaskCompletionSource Other)> WaitingAsync()
+    {
+        var cut = OpenDialog();
+        var gate = new TaskCompletionSource();
+        Loras.BeforeOwn = gate.Task;
+        var output = Path.Combine(Fixture.Other, "other");
+        var other = new HomeOrder(Folder, new StartedTraining("other", "other", DateTime.UtcNow, "old", output), new SavedStep(1, [MadeLora.Save(output, "other")], []), null, "other", "", "Flux.1 D", _loras, false, false);
+        _ = Services.GetRequiredService<TrainedLoras>().AddAsync(other, null);
+        await Wait.Until(() => Loras.Own.Count == 1, "the other one to be at the library");
+        cut.Find(".dlg-go").Click();
+        cut.WaitForAssertion(() => cut.Find(".dlg").TextContent.Should().Contain("Copying"), PatientWaits.Guard);
+        return (cut, gate);
+    }
+
+    [Fact]
+    public async Task Cancel_StopsIt_AndClosesTheDialog()
+    {
+        var (cut, other) = await WaitingAsync();
+
+        Press(cut, "Cancel");
+        cut.WaitForAssertion(() => cut.FindAll(".dlg").Should().BeEmpty(), PatientWaits.Guard);
+        other.SetResult();
+
+        await Wait.Until(() => Directory.GetFiles(_loras).Length == 1 && TrainingFile.Read(Folder).Trainings.All(t => t.Added.Count == 0), "the other one to be done");
+        Loras.Own.Should().ContainSingle().Which.Name.Should().Be("other");
+    }
+
+    [Fact]
+    public async Task WhoLeavesThePage_StopsItToo()
+    {
+        var (cut, other) = await WaitingAsync();
+
+        Do(cut, () => Services.GetRequiredService<NavigationManager>().NavigateTo("datasets/Robot?v=1&step=images"));
+        cut.WaitForAssertion(() => cut.FindAll(".dlg").Should().BeEmpty(), PatientWaits.Guard);
+        other.SetResult();
+
+        // The next one gets its turn only when that one is over.
+        await Services.GetRequiredService<TrainedLoras>().AddAsync(new HomeOrder(Folder, new StartedTraining("x", "x", DateTime.UtcNow, "old", _output), new SavedStep(1, [MadeLora.Save(_output, "x")], []), null, "x", "", "Flux.1 D", _loras, false, false), null);
+        Loras.Own.Select(l => l.Name).Should().Equal("other", "x");
+    }
+
+    // Only one half of the model was trained, and the job says so.
+    [Theory]
+    [InlineData(true, false, true)]
+    [InlineData(false, true, true)]
+    [InlineData(true, null, false)]
+    public void ATrainingOfOneHalf_CanBeAdded(bool? high, bool? low, bool isThere)
+    {
+        Directory.Delete(_output, recursive: true);
+        MadeLora.Save(_output, "Robot_V1_high_noise");
+        var config = FluxJob();
+        var kwargs = new JsonObject();
+        if (high is not null) kwargs["train_high_noise"] = high;
+        if (low is not null) kwargs["train_low_noise"] = low;
+        var model = config["config"]!["process"]![0]!["model"]!;
+        (model["arch"], model["model_kwargs"]) = ("wan22_14b:t2v", kwargs);
+        Job(ToolkitStatus.Completed, config);
+
+        var cut = OpenDialog();
+
+        cut.FindAll(".td-step").Count.Should().Be(isThere ? 1 : 0);
+        if (!isThere) Text(cut.Find(".dlg-error")).Should().StartWith("AI-Toolkit saves two files");
+    }
+
+    [Fact]
+    public void AFolderThatCannotBeRead_IsInTheLog()
+    {
+        TrainingFile.Remove(Folder, "new");
+        TrainingFile.Add(Folder, new StartedTraining("new", "Robot_V1", DateTime.UtcNow, "old", "\0"));
+
+        var cut = OpenDialog();
+
+        Text(cut.Find(".dlg-error")).Should().StartWith("The folder of the training cannot be read right now");
+        DialogLog.Line("What a training has saved cannot be read").Detail.Should().Contain("Robot_V1");
     }
 
     [Fact]
