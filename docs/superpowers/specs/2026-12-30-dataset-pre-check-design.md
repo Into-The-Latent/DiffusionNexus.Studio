@@ -366,3 +366,32 @@ Measured with the shipped code on 13 real sets (441 pictures; every third one al
 hundreds of pictures take minutes to compare, and after a restart of Studio all are looked at again.
 
 A set of 28 pictures takes under 4 seconds, 160 pictures are compared with each other in 4 (a debug build: 74).
+
+### Part 2 (#141, 2026-12-31)
+
+Built as planned in `docs/superpowers/plans/2026-12-31-dataset-check-captions.md`, whose decisions stand where they differ from the text above.
+
+**Measured with the shipped code** (`CheckRealCaptionsTests`; 20 sets, 797 pictures, 786 captions, 0.37 s per picture on the processor):
+
+| | Result |
+|---|---|
+| Good captions named wrongly | 6 as Look (0.9 %), 28 as Note (4.0 %) of the 704 that can be judged |
+| Cannot be judged | 82 of 786, most of them in two sets |
+| The caption of the neighbour in the set | 65 % found, 40 % as Look |
+| The caption of a picture further away | 81 % found, 56 % as Look |
+| A changed colour | 70 % found; 2 good captions named |
+| Writing drawn into a picture | 28 % found; 3 pictures named as they are |
+| Judging a set of 60 | 28 ms, so a caption that is edited is judged at once |
+
+**Known limits**
+
+- Writing is found only when it looks like a watermark, a signature or a logo. Most plain text is missed, so the page never says that there is none.
+- In a set of one person in one place, two captions swapped with each other are mostly Notes: the words that differ are few. The second opinion (part 4) is for these.
+- Other languages than English, and sets of only trigger words, cannot be judged. The page says how many captions were left out.
+- With fewer than 10 captions the tagger is not offered. Writing and wrong colours are looked for all the same when it is there already.
+
+**Different from the design**
+
+- The quick result stands on the page while the tagger works, and the same check gets its captions' findings at the end: one line in the history, no second check.
+- The scores stay in `cache\checks`, so only new and changed pictures are looked at again.
+- The Gallery's run and this one share one loaded model.
