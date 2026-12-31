@@ -10,6 +10,7 @@
 @using DiffusionNexus.Studio.Electron.Services.Datasets
 @using DiffusionNexus.Studio.Electron.Services.Datasets.Checking
 @using DiffusionNexus.Studio.Electron.Services.Engine
+@using DiffusionNexus.Studio.Electron.Services.Training
 @using DiffusionNexus.Studio.Engine
 @using DiffusionNexus.Studio.Engine.Captions
 @inject DatasetReader Reader
@@ -64,7 +65,7 @@ else
                            OnOpen="Open" OnCommitted="SaveCaptionAsync" OnRate="RateAsync" OnMore="OpenMenu" />
                 break;
             case "train":
-                <TrainStep Dataset="Dataset" Version="Version" Items="_items" Check="CheckNow()" OnExport="() => _exporting = true" />
+                <TrainStep Dataset="Dataset" Version="Version" Items="_items" Check="CheckNow()" OnExport="() => _exporting = true" OnTrain="() => _isTraining = true" Started="_started" />
                 break;
             default:
                 <ImagesStep Items="_items" Selection="_selection" OnOpen="Open" OnRate="RateAsync" OnDelete="StartDelete" OnMore="OpenMenu" OnCompare="SendToComparer"
@@ -96,6 +97,10 @@ else
 @if (_exporting && _items is not null)
 {
     <ExportDialog Dataset="Dataset" Version="Version" Items="_items" OnDone="Exported" OnCancel="() => _exporting = false" />
+}
+@if (_isTraining && _items is not null && CheckNow() is { } known)
+{
+    <TrainDialog Dataset="Dataset" Version="Version" Items="_items" Trigger="@(known.Record.Settings.Trigger ?? known.ProposedTrigger ?? "")" OnStarted="TrainingStarted" OnCancel="() => _isTraining = false" />
 }
 @if (_deleting is not null)
 {
@@ -141,6 +146,8 @@ else
     private IReadOnlyList<DatasetPictureItem>? _deleting;
     private Adding? _adding;
     private bool _exporting;
+    private bool _isTraining;
+    private int _started;
 
     // What went wrong with the last action: stays until one works. And what is wrong with the folder: until the next look.
     private string? _problem;
@@ -811,6 +818,21 @@ else
         });
         await LookAsync();
         await List.RefreshAsync();
+    }
+
+    private void TrainingStarted(TrainingOutcome outcome)
+    {
+        // SFW mode hides the version meanwhile, and its name.
+        if (_disposed)
+        {
+            Say(outcome.Problem is null ? "The training was started in AI-Toolkit." : "A training is in AI-Toolkit, but not everything went well after that. The Console says what.");
+            return;
+        }
+
+        _isTraining = false;
+        _started++;
+        _problem = outcome.Problem;
+        if (outcome.Problem is null) Say($"The training {outcome.Training!.Name} was started in AI-Toolkit.");
     }
 
     private void Exported(string what)

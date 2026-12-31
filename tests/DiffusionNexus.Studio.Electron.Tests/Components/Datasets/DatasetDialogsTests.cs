@@ -344,7 +344,7 @@ public class DatasetDialogsTests : DatasetPagesContext
     {
         Seed();
         var cut = RenderPage("datasets/Robot?step=train");
-        Do(cut, () => cut.Find(".train .primary").Click());
+        Do(cut, () => cut.Find(".train-export").Click());
         Sum(cut).Should().Be(sum);
         return cut;
     }

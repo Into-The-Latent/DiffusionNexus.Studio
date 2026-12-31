@@ -2,6 +2,7 @@ using DiffusionNexus.Studio.Core.Datasets;
 using DiffusionNexus.Studio.Core.Datasets.Checking;
 using DiffusionNexus.Studio.Core.Selection;
 using DiffusionNexus.Studio.Core.Tests.Support;
+using DiffusionNexus.Studio.Core.Training;
 using FluentAssertions;
 using Xunit;
 
@@ -755,6 +756,33 @@ public sealed class DatasetEditorTests : IDisposable
         _folder.Names("old").Should().NotContain(CheckFile.FileName);
         CheckFile.Read(_folder.PathOf("old", "V1")).Record.Fine.Should().Equal("abc");
     }
+
+    // ---------- its trainings (#147) ----------
+
+    [Fact]
+    public async Task ACopiedVersion_WasNotTrained()
+    {
+        Seed();
+        TrainingFile.Add(_folder.PathOf("set", "V1"), Training);
+
+        await _editor.AddVersionAsync(Read(), Version(1), All(Version(1)), null);
+
+        _folder.Names(@"set\V2").Should().NotContain(TrainingFile.FileName);
+    }
+
+    [Fact]
+    public async Task AnOldDatasetsTrainings_GoIntoItsVersionOne()
+    {
+        _folder.Write(@"old\a.png");
+        TrainingFile.Add(_folder.PathOf("old"), Training);
+
+        await _editor.AddVersionAsync(Read("old"), Version(1, "old"), null, null);
+
+        _folder.Names("old").Should().NotContain(TrainingFile.FileName);
+        TrainingFile.Read(_folder.PathOf("old", "V1")).Trainings.Should().Equal(Training);
+    }
+
+    private static StartedTraining Training { get; } = new("1", "a", new DateTime(2026, 1, 2, 3, 4, 5, DateTimeKind.Utc), "t", "f");
 
     private sealed class Progress(Action<FileProgress> seen) : IProgress<FileProgress>
     {

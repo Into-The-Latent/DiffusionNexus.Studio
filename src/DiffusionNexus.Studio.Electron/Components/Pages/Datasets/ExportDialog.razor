@@ -166,7 +166,7 @@
                     if (await Desktop.PickFolderAsync("Export into which folder?") is not { } parent) return;
                     Begin(chosen);
                     await Desktop.OpenFolderAsync(await Export.ToFolderAsync(
-                        chosen, parent, DatasetExport.FolderName(Dataset.Name, Version.Number), progress, _cancel.Token));
+                        chosen, parent, DatasetExport.FolderName(Dataset.Name, Version.Number), progress, _cancel.Token, Version.IsNsfw));
                     break;
 
                 case Target.Zip:
@@ -179,7 +179,7 @@
                 default:
                     Begin(chosen);
                     await Desktop.OpenFolderAsync(await Export.ToToolkitAsync(
-                        chosen, _datasets!, _name.Trim(), _emptyFirst && _there > 0, progress, _cancel.Token));
+                        chosen, _datasets!, _name.Trim(), _emptyFirst && _there > 0, progress, _cancel.Token, Version.IsNsfw));
                     break;
             }
 

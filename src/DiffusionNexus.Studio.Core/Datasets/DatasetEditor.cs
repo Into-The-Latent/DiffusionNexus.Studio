@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using DiffusionNexus.Studio.Core.Datasets.Checking;
 using DiffusionNexus.Studio.Core.Files;
 using DiffusionNexus.Studio.Core.Selection;
+using DiffusionNexus.Studio.Core.Training;
 
 namespace DiffusionNexus.Studio.Core.Datasets;
 
@@ -504,6 +505,7 @@ public sealed class DatasetEditor(DatasetReader reader, IRecycleBin bin)
             .Where(f => DatasetFiles.IsImage(f.Name) || DatasetFiles.IsVideo(f.Name) || DatasetFiles.IsCaption(f.Name)
                         || string.Equals(f.Name, DatasetRatings.FileName, StringComparison.OrdinalIgnoreCase)
                         || string.Equals(f.Name, CheckFile.FileName, StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(f.Name, TrainingFile.FileName, StringComparison.OrdinalIgnoreCase)
                         || string.Equals(f.Extension, DatasetRatings.OldExtension, StringComparison.OrdinalIgnoreCase))
             .Select(f => f.Name);
         var folders = folder.EnumerateDirectories().Select(d => d.Name).Where(n => VersionSubfolders.Contains(n, StringComparer.OrdinalIgnoreCase));

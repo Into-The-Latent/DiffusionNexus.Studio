@@ -1,0 +1,366 @@
+@implements IDisposable
+@using DiffusionNexus.Studio.Core.Content
+@using DiffusionNexus.Studio.Core.Datasets
+@using DiffusionNexus.Studio.Core.Logging
+@using DiffusionNexus.Studio.Core.Settings
+@using DiffusionNexus.Studio.Core.Training
+@using DiffusionNexus.Studio.Electron.Components.Pages.LoraViewer
+@using DiffusionNexus.Studio.Electron.Services
+@using DiffusionNexus.Studio.Electron.Services.Datasets
+@using DiffusionNexus.Studio.Electron.Services.Training
+@using DiffusionNexus.Studio.Engine
+@using DiffusionNexus.Studio.Engine.Running
+@inject ITrainings Trainings
+@inject IEngine Engine
+@inject IDatasetList List
+@inject IContentModeService Mode
+@inject IStudioSettingsStore Settings
+@inject IDesktopShell Desktop
+@inject WindowFocus Focus
+@inject ILogger<TrainDialog> Logger
+
+@* A training in the user's AI-Toolkit (#147), made from one of the jobs there. Whatever stands in the boxes stays while it is asked again. *@
+<Dialog Title="@($"Train {Dataset.Name}, V{Version.Number}")" ConfirmLabel="Start" Summary="@Summary" Busy="@_busy" ConfirmDisabled="@(!CanStart)" OnConfirm="StartAsync" OnCancel="Cancel">
+    @if (_offer is null)
+    {
+        if (_problem is null)
+        {
+            <p class="tr-asking" role="status">Asking AI-Toolkit…</p>
+        }
+        else
+        {
+            <p class="dlg-error" role="alert">@_problem.Message</p>
+            @if (_problem.Problem == ToolkitProblem.NotThere)
+            {
+                <p class="tr-start">Start it, then come back here. @if (_folder is not null)
+                    {
+                        <button type="button" class="text-button" @onclick="() => Desktop.OpenFolderAsync(_folder)">Open its folder</button>
+                    }</p>
+            }
+            <button type="button" class="text-button" @onclick="AskAsync">Try again</button>
+        }
+    }
+    else if (_template is null)
+    {
+        <p class="tr-none">@if (_offer.Jobs.Any(j => TrainingTemplate.WhyNot(j.Config) is null))
+            {
+                @:SFW mode hides every job that Studio could copy. Switch to NSFW mode, or make another one in AI-Toolkit.
+            }
+            else
+            {
+                @:AI-Toolkit has no training yet that Studio can copy. Make one there once, with the settings you like: from then on Studio copies it, and changes only the pictures, the name, the trigger word, the steps and the test prompts.
+            }</p>
+        @foreach (var job in Jobs)
+        {
+            <p class="tr-reason">@TrainWords.Template(job, TrainingTemplate.WhyNot(job.Config))</p>
+        }
+    }
+    else
+    {
+        var jobs = Jobs;
+        <label class="dlg-field">Like this job
+            <select class="tr-like" @key="@string.Join('|', jobs.Select(j => j.Id))" value="@_template.Id" @onchange="ChooseTemplate">
+                @foreach (var job in jobs)
+                {
+                    var whyNot = TrainingTemplate.WhyNot(job.Config);
+                    <option @key="job.Id" value="@job.Id" disabled="@(whyNot is not null)">@TrainWords.Template(job, whyNot)</option>
+                }
+            </select>
+        </label>
+        <div class="dlg-cols">
+            <label class="dlg-field">Name in AI-Toolkit
+                <input type="text" class="tr-name" value="@_name" @oninput="e => (_name, _error) = (Of(e), null)" />
+            </label>
+            <label class="dlg-field">Trigger word
+                <input type="text" class="tr-trigger" value="@_trigger" @oninput="e => (_trigger, _error) = (Of(e), null)" />
+            </label>
+            <label class="dlg-field">Steps
+                <input type="text" inputmode="numeric" class="tr-steps" value="@StepsText" @oninput="e => (_steps, _error) = (Of(e), null)" />
+            </label>
+            @if (Facts!.ProtectedClass is { } there)
+            {
+                @* AI-Toolkit's "Differential Output Preservation". *@
+                <label class="dlg-field" title="While it learns the trigger word, the model must not forget what this is.">What the trigger word is one of
+                    <input type="text" class="tr-class" value="@(_class ?? there)" @oninput="e => (_class, _error) = (Of(e), null)" />
+                </label>
+            }
+        </div>
+        @if (Facts!.HasSampling)
+        {
+            <label class="dlg-field">Test prompts, one per line: AI-Toolkit makes a picture of each while it trains
+                <textarea class="tr-prompts" rows="3" value="@PromptsText" @oninput="e => (_prompts, _error) = (Of(e), null)"></textarea>
+            </label>
+            @if (Prompts.Count == 0)
+            {
+                <p class="tr-no-prompts">No test pictures are made.</p>
+            }
+        }
+        else
+        {
+            <p class="tr-no-prompts">The job does not say how test pictures are made, so none are.</p>
+        }
+        <h4>Which pictures</h4>
+        <RatingChoice @bind-Ready="_ready" @bind-Unrated="_unrated" @bind-Trash="_trash" Count="r => Items.Count(i => i.Rating == r)" />
+        @foreach (var note in Notes)
+        {
+            <p class="tr-note">@note</p>
+        }
+        <p class="dlg-error" role="alert">@string.Join(" ", new[] { _error, WhyNot }.OfType<string>())</p>
+    }
+    @if (_offer is not null && _offer.Jobs.Count - Jobs.Count is > 0 and var hidden)
+    {
+        <p class="dv-hidden tr-hidden">@LibraryText.Count(hidden, "job", "jobs") hidden by SFW mode@(_isUnsure ? ". What was trained from an NSFW version cannot be read right now, so every job Studio is not sure of is among them." : null)</p>
+    }
+</Dialog>
+
+@code {
+    private const int MostSteps = 1_000_000;
+
+    [Parameter, EditorRequired] public Dataset Dataset { get; set; } = default!;
+
+    [Parameter, EditorRequired] public DatasetVersion Version { get; set; } = default!;
+
+    [Parameter, EditorRequired] public IReadOnlyList<DatasetPictureItem> Items { get; set; } = [];
+
+    /// <summary>What the check knows of the trigger word; empty: nothing, or that there is none.</summary>
+    [Parameter, EditorRequired] public string Trigger { get; set; } = "";
+
+    /// <summary>The training is in AI-Toolkit. When it could not be started there, its problem says so.</summary>
+    [Parameter, EditorRequired] public EventCallback<TrainingOutcome> OnStarted { get; set; }
+
+    [Parameter, EditorRequired] public EventCallback OnCancel { get; set; }
+
+    private readonly CancellationTokenSource _cancel = new();
+
+    // Of the start that runs: a Cancel that came too late for one must not end the next.
+    private CancellationTokenSource? _start;
+    private TrainingOffer? _offer;
+    private ToolkitException? _problem;
+    private bool _asking;
+    private string? _folder;
+
+    // The jobs of versions SFW mode hides.
+    private IReadOnlySet<string> _nsfw = new HashSet<string>();
+    private bool _isUnsure;
+    private ToolkitJob? _template;
+    private string? _name;
+    private string _trigger = "";
+
+    // Null: the template's.
+    private string? _steps;
+    private string? _prompts;
+    private string? _class;
+    private bool _ready = true;
+    private bool _unrated = true;
+    private bool _trash;
+    private string? _busy;
+    private string? _error;
+
+    private IReadOnlyList<ToolkitJob> Jobs => ContentRules.Filter(_offer?.Jobs ?? [], j => _nsfw.Contains(j.Id), Mode.Mode).Items;
+
+    private TemplateFacts? Facts => _template is null ? null : TrainingTemplate.FactsOf(_template.Config!);
+
+    private string StepsText => _steps ?? Facts?.Steps.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "";
+
+    private int? Steps => int.TryParse(StepsText.Trim(), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var steps) && steps is > 0 and <= MostSteps ? steps : null;
+
+    // A prompt is a line here, whatever it was there.
+    private string PromptsText => _prompts ?? (Facts is null ? "" : string.Join('\n', TrainingTemplate.WithTrigger(Facts.Prompts, Facts.Trigger, _trigger.Trim()).Select(TrainingTemplate.AsLine)));
+
+    private IReadOnlyList<string> Prompts => PromptsText.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
+    private string? WhyNot =>
+        TrainingTemplate.WhyNotName((_name ?? "").Trim(), _offer!.Taken) ?? (Steps is null ? $"The steps are a whole number from 1 to {LibraryText.Number(MostSteps)}."
+            : _template is null ? null : TrainingTemplate.WhyNotWith(_template.Config!, _trigger.Trim(), Prompts, _class?.Trim()));
+
+    private bool CanStart => _offer is not null && _template is not null && WhyNot is null && Chosen.Count > 0;
+
+    private IReadOnlyList<DatasetItem> Chosen =>
+    [
+        .. Items.Where(i => i.Rating switch { ImageRating.Ready => _ready, ImageRating.Trash => _trash, _ => _unrated })
+            .Select(i => new DatasetItem(i.Media, i.SavedCaption, i.Rating))
+    ];
+
+    private string? Summary
+    {
+        get
+        {
+            if (_template is null) return null;
+
+            var chosen = Chosen;
+            return chosen.Count == 0 ? "No pictures" : $"{DatasetText.Media(chosen)}, {DatasetText.Captions(chosen.Count(HasCaption))}";
+        }
+    }
+
+    // In the order in which it matters: what is learned first, then what the card is doing.
+    private IEnumerable<string> Notes
+    {
+        get
+        {
+            var (chosen, trigger, card) = (Chosen, _trigger.Trim(), _template!.Card);
+            var without = chosen.Where(i => !HasCaption(i)).ToList();
+            if (without.Count > 0)
+                yield return $"{DatasetText.Media(without)} {(without.Count == 1 ? "has" : "have")} no caption."
+                    + (TrainingTemplate.DefaultCaption(_template.Config!, trigger) is { } caption ? $" The job has one for such pictures: “{caption}”." : "");
+
+            // AI-Toolkit looks for exactly these letters.
+            var other = trigger.Length == 0 ? [] : chosen.Select(i => i.Caption ?? "").Where(c => !c.Contains(trigger, StringComparison.Ordinal) && c.Contains(trigger, StringComparison.OrdinalIgnoreCase)).ToList();
+            if (other.Count > 0)
+            {
+                var asThere = other[0].Substring(other[0].IndexOf(trigger, StringComparison.OrdinalIgnoreCase), trigger.Length);
+                yield return $"{DatasetText.Captions(other.Count)} {(other.Count == 1 ? "has" : "have")} the trigger word in other letters (“{asThere}”): AI-Toolkit puts “{trigger}” in front of {(other.Count == 1 ? "it" : "them")} as well.";
+            }
+
+            if (chosen.Count(i => DatasetExport.BecomesPng(i.Media.Name)) is > 0 and var pngs)
+                yield return $"{(pngs == 1 ? "1 BMP or GIF picture becomes a PNG file" : $"{pngs} BMP or GIF pictures become PNG files")}, because trainers do not read {(pngs == 1 ? "it" : "them")}.";
+            var facts = Facts!;
+            if (!facts.IsForVideos && !facts.IsForBoth && chosen.Count(i => i.Media.IsVideo) is > 0 and var videos)
+                yield return videos == chosen.Count
+                    ? $"There {(videos == 1 ? "is" : "are")} only {DatasetText.Videos(videos)} here, and the job learns from pictures: AI-Toolkit stops without one."
+                    : $"{DatasetText.Videos(videos)} {(videos == 1 ? "goes" : "go")} along. Only a model for videos learns from {(videos == 1 ? "it" : "them")}.";
+
+            foreach (var note in TrainWords.OfTemplate(facts, chosen.Any(i => i.Media.IsVideo), chosen.Any(i => !i.Media.IsVideo))) yield return note;
+            if (!facts.Trigger.Equals(trigger, StringComparison.OrdinalIgnoreCase) && Prompts.Any(p => TrainingTemplate.Holds(p, facts.Trigger)))
+                yield return $"The test prompts still have “{facts.Trigger}” in them, the trigger word of the job.";
+
+            // One whose program was killed still counts as running there.
+            if (_offer!.On(card) is not null) yield return "AI-Toolkit is training on this card right now. This one waits until that is done, or marked as stopped there.";
+            if (_offer.Beside(card) is not null) yield return "AI-Toolkit is training on one of the same cards right now, from another queue. This one does not wait for that: both would share the card.";
+            if (_offer.IsBlocked(card)) yield return "A job was put back when this card's queue was stopped, and AI-Toolkit does not get past it. Start that one in AI-Toolkit first, or this one never begins.";
+            if (_offer.StartsToo(card) is > 0 and var too)
+                yield return $"The queue of this card is stopped, and {(too == 1 ? "1 job waits in it. It starts" : $"{too} jobs wait in it. They start")} too, before this one.";
+            else if (_offer.Jobs.Count(j => j.Card == card && j.Status == ToolkitStatus.Queued) is > 0 and var before)
+                yield return $"{(before == 1 ? "1 job waits" : $"{before} jobs wait")} for this card before it.";
+
+            if (Trainings.WhyNotNow is { } reason) yield return reason;
+            else if (Engine.Current.Power != EnginePower.Off) yield return "Studio's engine is stopped first: a training needs the graphics card for itself.";
+        }
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        _trigger = Trigger;
+        Mode.Changed += OnMode;
+        Focus.Returned += OnReturned;
+        await AskAsync();
+    }
+
+    public void Dispose()
+    {
+        Mode.Changed -= OnMode;
+        Focus.Returned -= OnReturned;
+        _cancel.Cancel();
+    }
+
+    private static string Of(ChangeEventArgs e) => e.Value?.ToString() ?? "";
+
+    private static bool HasCaption(DatasetItem item) => !string.IsNullOrWhiteSpace(item.Caption);
+
+    private async Task AskAsync()
+    {
+        if (_asking) return;
+
+        var before = _problem;
+        (_asking, _problem) = (true, null);
+        try
+        {
+            _folder ??= (await Settings.LoadAsync(_cancel.Token)).Settings.AiToolkitFolder;
+            var offer = await Trainings.OfferAsync(_cancel.Token);
+            var state = List.Current;
+            (_nsfw, _isUnsure) = await Task.Run(() => TrainingJobs.OfNsfwVersions(offer.Jobs, state.Datasets ?? []), _cancel.Token);
+            _offer = offer;
+
+            // "It is not running" is over, whoever said it.
+            if (_error is not null && _error == before?.Message) _error = null;
+            _name ??= TrainingTemplate.FreeName(Dataset.Name, Version.Number, offer.Taken);
+            ChooseVisible();
+        }
+        catch (ToolkitException ex)
+        {
+            _problem = ex;
+        }
+        catch (OperationCanceledException)
+        {
+            // The dialog was closed.
+        }
+        catch (Exception ex)
+        {
+            // Settings of a job may hold anything. The window has to outlive it.
+            Logger.Warning("What AI-Toolkit answered cannot be read", exception: ex);
+            _problem = new ToolkitException(ToolkitProblem.Refused, "What AI-Toolkit answered cannot be read. The Console says why.");
+        }
+        finally
+        {
+            _asking = false;
+        }
+    }
+
+    // The newest one that is shown, unless the chosen one still is.
+    private void ChooseVisible()
+    {
+        var usable = Jobs.Where(j => TrainingTemplate.WhyNot(j.Config) is null).ToList();
+        var chosen = usable.Find(j => j.Id == _template?.Id) ?? usable.FirstOrDefault();
+        if (chosen?.Id != _template?.Id) (_steps, _class) = (null, null);
+        _template = chosen;
+    }
+
+    private void ChooseTemplate(ChangeEventArgs e)
+    {
+        if (Jobs.FirstOrDefault(j => j.Id == Of(e)) is not { } job || TrainingTemplate.WhyNot(job.Config) is not null) return;
+
+        (_template, _steps, _class, _error) = (job, null, null, null);
+    }
+
+    private void OnMode() => _ = InvokeAsync(() =>
+    {
+        ChooseVisible();
+        StateHasChanged();
+    });
+
+    // Whoever looked something up in AI-Toolkit, or stopped something there, finds the boxes as they were and the rest as it is now.
+    private void OnReturned() => _ = InvokeAsync(async () =>
+    {
+        if (_busy is not null || _asking) return;
+
+        await AskAsync();
+        StateHasChanged();
+    });
+
+    private async Task StartAsync()
+    {
+        if (!CanStart) return;
+
+        (_error, _busy) = (null, "Getting ready");
+        StateHasChanged();
+        using var start = _start = CancellationTokenSource.CreateLinkedTokenSource(_cancel.Token);
+        var progress = new WorkProgress(InvokeAsync, text => { if (_busy is null) return; _busy = text; StateHasChanged(); }, p => p.Done < p.Total ? $"Copying {p.Done} of {p.Total}" : "Starting it in AI-Toolkit");
+        try
+        {
+            var outcome = await Trainings.StartAsync(new TrainingOrder(Version.Folder, Chosen, _template!.Id, _name!.Trim(), _trigger.Trim(), Steps!.Value, Prompts, _class?.Trim(), Version.IsNsfw), progress, start.Token);
+            if (outcome.Training is null)
+            {
+                // The job, or the free name, may be gone by now.
+                _error = outcome.Problem;
+                await AskAsync();
+            }
+            else await OnStarted.InvokeAsync(outcome);
+        }
+        catch (OperationCanceledException)
+        {
+            await OnCancel.InvokeAsync();
+        }
+        finally
+        {
+            (_busy, _start) = (null, null);
+        }
+    }
+
+    // While it starts, the start is stopped first; it cleans up and then closes the dialog itself.
+    private Task Cancel()
+    {
+        if (_busy is null) return OnCancel.InvokeAsync();
+
+        _start?.Cancel();
+        return Task.CompletedTask;
+    }
+}

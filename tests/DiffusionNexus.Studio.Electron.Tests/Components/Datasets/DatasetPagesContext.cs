@@ -41,6 +41,9 @@ public abstract class DatasetPagesContext : BunitContext
     /// <summary>What the tagger saw (#141): nothing, unless a test puts it there.</summary>
     internal DiffusionNexus.Studio.Electron.Services.Datasets.Checking.TaggerScores Scores { get; }
 
+    /// <summary>AI-Toolkit (#147), with one job that can be a template.</summary>
+    internal FakeAiToolkit Toolkit { get; }
+
     /// <summary>What the pages tell the time by. A test's own one is a field with an initializer: it is asked for before the test's constructor runs.</summary>
     protected virtual TimeProvider Clock => TimeProvider.System;
 
@@ -51,6 +54,10 @@ public abstract class DatasetPagesContext : BunitContext
     {
         JSInterop.Mode = JSRuntimeMode.Loose;
         Settings.Settings = Fixture.StudioSettings();
+
+        Toolkit = new FakeAiToolkit(new(Path.Combine(Fixture.Other, "toolkit", "output"), Path.Combine(Fixture.Other, "toolkit", "datasets")));
+        Services.AddSingleton<DiffusionNexus.Studio.Core.Training.IAiToolkit>(Toolkit);
+        Services.AddSingleton<DiffusionNexus.Studio.Electron.Services.Training.ITrainings, DiffusionNexus.Studio.Electron.Services.Training.Trainings>();
 
         Services.AddSingleton<IStudioSettingsStore>(Settings);
         Services.AddSingleton<IContentModeService>(Mode);

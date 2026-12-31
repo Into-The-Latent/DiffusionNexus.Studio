@@ -60,7 +60,7 @@ public sealed class DatasetExport(IRecycleBin bin, IPngMaker pngs)
 
     /// <summary>Into a new folder <paramref name="name"/> below <paramref name="parent"/>, "name (2)" when that is there. Returns its path.</summary>
     public Task<string> ToFolderAsync(
-        IReadOnlyList<DatasetItem> items, string parent, string name, IProgress<FileProgress>? progress, CancellationToken ct = default) =>
+        IReadOnlyList<DatasetItem> items, string parent, string name, IProgress<FileProgress>? progress, CancellationToken ct = default, bool isNsfw = false) =>
         RunAsync(async () =>
         {
             // Studio ends with its window: what is not whole must not have the name of what is.
@@ -70,6 +70,8 @@ public sealed class DatasetExport(IRecycleBin bin, IPngMaker pngs)
             {
                 Directory.CreateDirectory(temp);
                 Copy(pictures, temp, progress, ct);
+                var mark = isNsfw && IsAmongDatasets(items, parent);
+                if (mark) Mark(temp);
 
                 try
                 {
@@ -83,6 +85,7 @@ public sealed class DatasetExport(IRecycleBin bin, IPngMaker pngs)
                 var folder = TakeName(Directory.CreateDirectory(TempIn(parent)).FullName, parent, name);
                 try
                 {
+                    if (mark) Mark(folder);
                     await MoveInAsync(pictures, temp, folder, replaced: null);
                     return folder;
                 }
@@ -147,9 +150,10 @@ public sealed class DatasetExport(IRecycleBin bin, IPngMaker pngs)
     /// Move what is there under that name to the Recycle Bin first. Otherwise it stays, and only pictures of the same
     /// name are replaced.
     /// </param>
+    /// <param name="isNsfw">The version is. Its copy is too, when it goes among Studio's own datasets.</param>
     public Task<string> ToToolkitAsync(
         IReadOnlyList<DatasetItem> items, string datasetsFolder, string name, bool emptyFirst, IProgress<FileProgress>? progress,
-        CancellationToken ct = default) =>
+        CancellationToken ct = default, bool isNsfw = false) =>
         RunAsync(async () =>
         {
             // Before the name becomes part of a path that may be emptied.
@@ -176,7 +180,7 @@ public sealed class DatasetExport(IRecycleBin bin, IPngMaker pngs)
 
                 try
                 {
-                    await PutInPlaceAsync(pictures, temp, folder, replaced);
+                    await PutInPlaceAsync(pictures, temp, folder, replaced, isNsfw && IsAmongDatasets(items, datasetsFolder));
                 }
                 catch (DatasetFileException ex) when (emptied)
                 {
@@ -194,6 +198,36 @@ public sealed class DatasetExport(IRecycleBin bin, IPngMaker pngs)
             }
 
             return folder;
+        }, ct);
+
+    /// <summary>The same into a folder that is not there yet, for a training: AI-Toolkit learns from everything in it, so it is never mixed with something else.</summary>
+    public Task<string> ToNewToolkitFolderAsync(
+        IReadOnlyList<DatasetItem> items, string datasetsFolder, string name, IProgress<FileProgress>? progress, CancellationToken ct = default, bool isNsfw = false) =>
+        RunAsync(() =>
+        {
+            if (WhyNotTo(items, datasetsFolder, name) is { } reason) throw new DatasetFileException(reason);
+
+            var pictures = Handover(items);
+            var folder = Path.Combine(datasetsFolder, name);
+            var temp = TempIn(datasetsFolder);
+            try
+            {
+                Directory.CreateDirectory(temp);
+                Copy(pictures, temp, progress, ct);
+                if (isNsfw && IsAmongDatasets(items, datasetsFolder)) Mark(temp);
+
+                // Windows gives a folder no name that is taken: so whatever came meanwhile stays, and stays alone.
+                AtomicFile.Patiently(() =>
+                {
+                    if (Directory.Exists(folder) || File.Exists(folder)) throw new DatasetFileException($"{folder} is there already. Choose another name.");
+                    Directory.Move(temp, folder);
+                });
+                return folder;
+            }
+            finally
+            {
+                DatasetImport.TryDeleteFolder(temp);
+            }
         }, ct);
 
     // Gives a folder of Studio's its name, or "name (2)", …: only now, because while the copies were made somebody else may have taken it. Windows gives no name twice, so whatever
@@ -311,10 +345,11 @@ public sealed class DatasetExport(IRecycleBin bin, IPngMaker pngs)
     }
 
     // A new folder comes as a whole. While one of the copies is open, Windows does not rename it: then file by file.
-    private async Task PutInPlaceAsync(IReadOnlyList<Handed> pictures, string from, string folder, string replaced)
+    private async Task PutInPlaceAsync(IReadOnlyList<Handed> pictures, string from, string folder, string replaced, bool mark)
     {
         if (!Directory.Exists(folder))
         {
+            if (mark) Mark(from);
             try
             {
                 AtomicFile.Patiently(() => Directory.Move(from, folder));
@@ -326,8 +361,19 @@ public sealed class DatasetExport(IRecycleBin bin, IPngMaker pngs)
             }
         }
 
+        // Before the first picture: SFW mode would show it.
+        if (mark) Mark(folder);
         await MoveInAsync(pictures, from, folder, replaced);
     }
+
+    // Whether what is put into the folder is one of Studio's datasets from then on: both apps may use one folder.
+    private static bool IsAmongDatasets(IReadOnlyList<DatasetItem> items, string folder) =>
+        items.Select(i => Path.GetDirectoryName(i.Media.Path)!).Distinct(StringComparer.OrdinalIgnoreCase)
+            .Select(version => DatasetReader.VersionNumber(Path.GetFileName(version)) is null ? version : Path.GetDirectoryName(version))
+            .Any(dataset => Path.GetDirectoryName(dataset) is { } root && FileIdentity.HoldsFolder(root, folder) == true);
+
+    // What is made from NSFW pictures is NSFW. Without folders for versions it is version 1.
+    private static void Mark(string folder) => DatasetSettingsFile.Update(folder, c => c.SetNsfw(1, true));
 
     // One picture after the other with its caption, so that each is whole when one of them cannot be replaced.
     /// <param name="replaced">Where the files go whose place is taken. Null: the folder is Studio's own and goes again when it cannot be filled.</param>

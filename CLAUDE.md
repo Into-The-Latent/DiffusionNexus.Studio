@@ -696,6 +696,26 @@ The step "Check" says whether a version is ready to train, and lists what to loo
   - The first line of "left out" is always about the captions, also when all is well, and the progress line stays when the tagger is done: the rows under them must not move after a minute of work on them.
   - The download is started by the user alone (`GetTaggerDialog`), is asked for once per start of Studio, and never when there are fewer than 10 captions.
 
+### A training in AI-Toolkit
+
+#147 (design `docs/superpowers/specs/2026-12-31-train-with-ai-toolkit-design.md`, plan `docs/superpowers/plans/2026-12-31-train-start.md`). "Train with AI-Toolkit…" on the Train step starts a training in the AI-Toolkit the user has.
+It copies one of his jobs there with the pictures, the name, the trigger word, the steps and the test prompts of the new one.
+- **What is copied unseen can hurt** (review round 1): the job's own `name` in its process made the new training write into the old one's folder, `push_to_hub` would have put a private LoRA on Hugging Face, `dataset_path` trained the old
+  pictures, and `use_wandb` would have sent the test pictures to a cloud (round 2). `TrainingTemplate.Fill` takes out what AI-Toolkit prefers to what Studio sets, and what belongs to the old training alone. A key that is found later goes there, and what the user would not guess goes into
+  `TemplateFacts` and `TrainWords.OfTemplate`. All else stays as it is, also what Studio does not know.
+
+- **One door:** `IAiToolkit` (Core, `Training/`) is the only class that asks AI-Toolkit, and only on this PC. `ITrainings` is the pages' door to it. Neither starts AI-Toolkit nor a training by itself.
+- **Never** a POST with an `id` (it would change a job of the user's) and never `/delete` (it removes the folder with the checkpoints). The answer of its settings call holds a Hugging Face token: only the two folders are read out of it, and it
+  never reaches a log or an error.
+- **The copy of an NSFW version that lands among Studio's own datasets is marked NSFW there** (review round 3; `DatasetExport.Mark`, every export into a folder): both apps may use one folder, and SFW mode would else show it as another dataset. It has settings of its own then, so a later export does not go into it.
+- **What would end the training at its first line is refused before the start** (`WhyNotName`, `WhyNotWith`): `${` anywhere, also without its bracket, and letters Windows' code page does not have (`LogLetters`): AI-Toolkit prints the name into a log it opens without an encoding.
+- **A name is used once.** AI-Toolkit goes on from what it finds in the folder of that name, also when the job was deleted.
+- `StartAsync` has an order that must stay: the pictures first, then the job, the version's file, the queue. Whatever goes wrong before the job exists leaves nothing behind.
+- What Studio remembers is in the version's `.studio-trainings.json` (`TrainingFile` alone reads and writes it), never in the old app's `config.json`. The state is AI-Toolkit's and is not stored.
+- **"Not reachable" is never "failed":** the list keeps what was last known and says so once.
+- **SFW mode:** `TrainingJobs.OfNsfwVersions` says which of the user's jobs belong to an NSFW version. Whoever lists AI-Toolkit's jobs filters through it, and no sentence names another job. When a file of an NSFW version cannot be read it is unsure, and then hides every job that is not known to be a safe version's. The job a training was made from (`StartedTraining.Template`) is left out in SFW mode always.
+- Tests use `FakeAiToolkit`. A real training is a hand test and needs the owner's word.
+
 ## Gallery
 
 #74 (plan `docs/superpowers/plans/2026-12-22-gallery-page.md`, design `docs/superpowers/specs/2026-12-22-gallery-milestone-design.md`).

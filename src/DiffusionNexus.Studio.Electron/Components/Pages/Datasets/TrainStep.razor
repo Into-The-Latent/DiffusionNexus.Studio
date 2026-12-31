@@ -9,16 +9,21 @@
         <div class="row" data-train="contents"><span>Contents</span><span class="n">@Contents</span></div>
         <div class="row" data-train="captions"><span>With a caption</span><span class="n">@Items.Count(i => i.HasCaption) of @Items.Count</span></div>
         <div class="row" data-train="ratings"><span>Ready / Trash / not rated</span><span class="n">@Rated(ImageRating.Ready) / @Rated(ImageRating.Trash) / @Rated(ImageRating.None)</span></div>
-        <div class="row" data-train="runs"><span>Training runs</span><span class="n">@Version.TrainingRuns</span></div>
+        @if (Version.TrainingRuns > 0)
+        {
+            <div class="row" data-train="runs"><span>Training runs kept in its folder</span><span class="n">@Version.TrainingRuns</span></div>
+        }
     </div>
     <p class="train-check" data-train="check">
         <span>Check: @(Check.WasChecked && Check.Summary.Number is { } number ? $"{number} · " : null)@(Check.WasChecked ? CheckWords.Verdict(Check.Summary) : CheckWords.NotChecked)</span>
         <a href="@DatasetLinks.Page(Dataset.Name, Version.Number, "check")">Open the check</a>
     </p>
-    <button type="button" class="primary" disabled="@(Items.Count == 0)" @onclick="OnExport">Export for training…</button>
+    <button type="button" class="primary" disabled="@(Items.Count == 0)" @onclick="OnTrain">Train with AI-Toolkit…</button>
+    <button type="button" class="train-export" disabled="@(Items.Count == 0)" @onclick="OnExport">Export for training…</button>
+    <TrainingList Folder="@Version.Folder" Started="Started" />
     @if (Version.TrainingRuns > 0)
     {
-        <p class="train-later">Studio does not show the training runs themselves yet. They are in the version's folder, under TrainingRuns.</p>
+        <p class="train-later">Studio does not show the training runs that DiffusionNexus kept yet. They are in the version's folder, under TrainingRuns.</p>
     }
 </div>
 
@@ -33,6 +38,11 @@
     [Parameter, EditorRequired] public CheckView Check { get; set; } = default!;
 
     [Parameter] public EventCallback OnExport { get; set; }
+
+    [Parameter] public EventCallback OnTrain { get; set; }
+
+    /// <summary>How many were started on this page: the list of them is read again when it is another number.</summary>
+    [Parameter] public int Started { get; set; }
 
     private int Videos => Items.Count(i => i.Media.IsVideo);
 

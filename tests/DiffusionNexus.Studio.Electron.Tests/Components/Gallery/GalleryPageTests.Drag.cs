@@ -16,6 +16,8 @@ namespace DiffusionNexus.Studio.Electron.Tests.Components.Gallery;
 /// <summary>Dragging files out of the grid (#81), up to the call that asks for the drag. <b>No test starts one.</b></summary>
 public partial class GalleryPageTests
 {
+    private readonly DiffusionNexus.Studio.Tests.Support.TestLog _pageLog = new();
+
     private static AngleSharp.Dom.IElement Tile(IRenderedComponent<IComponent> cut, string title) =>
         cut.FindAll(".sgrid-tile").Single(t => t.GetAttribute("aria-label") == title);
 
@@ -25,6 +27,13 @@ public partial class GalleryPageTests
         var before = _drag.Started.Count;
         await cut.InvokeAsync(() => Tile(cut, title).DragStart());
         await Wait.Until(() => _drag.Started.Count > before, "the drag");
+    }
+
+    /// <summary>The page has given the drag up. Until then it takes no other one.</summary>
+    private async Task GivenUp(IRenderedComponent<IComponent> cut)
+    {
+        await Wait.Until(() => _pageLog.Messages.Any(m => m.StartsWith("Files were not dragged out", StringComparison.Ordinal)), "the end of the drag");
+        await cut.InvokeAsync(() => { });
     }
 
     private IEnumerable<string> Dragged => _drag.Started[^1].Paths.Select(p => Path.GetFileName(p));
@@ -290,8 +299,7 @@ public partial class GalleryPageTests
         await Switch(cut, ContentMode.Sfw);
         Eventually(cut, () => cut.FindAll(".sgrid-tile").Should().HaveCount(3));
         preview.SetResult(await Services.GetRequiredService<DatasetPreviews>().GetAsync(Item("sensitive.png").File.Media));
-        await Task.Delay(100);
-        await cut.InvokeAsync(() => { });
+        await GivenUp(cut);
 
         _drag.Started.Should().BeEmpty();
         await Drag(cut, "sensitive.png");
@@ -313,8 +321,7 @@ public partial class GalleryPageTests
         _mode.Mode = ContentMode.Sfw;
         item.IsBlurred.Should().BeFalse("nobody has asked for the view since");
         preview.SetResult(sharp);
-        await Task.Delay(200);
-        await cut.InvokeAsync(() => { });
+        await GivenUp(cut);
 
         _drag.Started.Should().BeEmpty();
         item.IsBlurred.Should().BeTrue();

@@ -159,7 +159,7 @@ public class CheckStepTests : DatasetPagesContext
         var cut = Page("datasets/Robot?v=1&step=train");
 
         cut.Find("[data-train='check']").TextContent.Should().Contain("Not checked yet");
-        cut.Find(".train button.primary").HasAttribute("disabled").Should().BeFalse();
+        cut.Find(".train-export").HasAttribute("disabled").Should().BeFalse();
     }
 
     [Fact]
@@ -465,6 +465,7 @@ public class CheckStepTests : DatasetPagesContext
         WasChecked();
         var cut = Page();
         Press(cut, "Check again");
+        cut.WaitForAssertion(() => Checks.Started.Should().ContainSingle(), PatientWaits.Guard);
         Do(cut, () => Rows(cut)[0].QuerySelector("textarea")!.FocusIn());
 
         // Another program has mended the caption meanwhile.
@@ -483,6 +484,7 @@ public class CheckStepTests : DatasetPagesContext
         WasChecked(Small);
         var cut = Page();
         Press(cut, "Check again");
+        cut.WaitForAssertion(() => Checks.Started.Should().ContainSingle(), PatientWaits.Guard);
         var result = Result((name, good) => name is "01.png" or "03.png" ? good with { Width = 300, Height = 300 } : good);
         CheckFile.Change(Folder, _ => result);
         Checks.End(result);

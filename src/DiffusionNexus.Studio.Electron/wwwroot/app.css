@@ -3249,6 +3249,36 @@ html, body {
     padding: 6px 8px;
 }
 
+.dlg-body textarea.tr-prompts {
+    display: block;
+    box-sizing: border-box;
+    width: 100%;
+    margin-top: 4px;
+    padding: 6px 9px;
+    resize: vertical;
+    background: #1a1a1b;
+    border: 1px solid #444;
+    border-radius: 6px;
+    color: var(--text);
+    font: inherit;
+    font-size: 12.5px;
+    line-height: 1.45;
+}
+
+.dlg-body p.tr-note {
+    padding-left: 11px;
+    border-left: 2px solid #a8853d;
+    color: #ffd68a;
+    font-size: 12.5px;
+}
+
+.dlg-body p.tr-no-prompts,
+.dlg-body p.tr-reason {
+    color: var(--muted);
+    font-size: 12px;
+    overflow-wrap: anywhere;
+}
+
 .dlg-field input[type=text],
 .dlg-field select {
     display: block;
@@ -4254,9 +4284,71 @@ html, body {
     font-weight: 600;
 }
 
-.train button.primary:disabled {
+.train button.train-export {
+    width: 100%;
+    margin-top: 8px;
+}
+
+.train button:hover:not(:disabled, .primary) {
+    border-color: #777;
+}
+
+.train button:disabled {
     opacity: .4;
     cursor: default;
+}
+
+/* The trainings of this version (#147): the name and what it is doing, below them when it was started and what can be done */
+.tr-list {
+    margin-top: 26px;
+}
+
+.tr-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 4px 12px;
+    padding: 10px 0;
+    border-top: 1px solid var(--border);
+    font-size: 13px;
+}
+
+.tr-title {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.tr-state {
+    grid-row: 2;
+    overflow-wrap: anywhere;
+    color: var(--accent);
+}
+
+.tr-state.bad {
+    color: #ff9b9b;
+}
+
+.tr-when {
+    grid-column: 1 / -1;
+    grid-row: 3;
+    color: var(--muted);
+    font-size: 12px;
+    overflow-wrap: anywhere;
+}
+
+.tr-tools {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+    display: flex;
+    gap: 6px;
+    align-self: center;
+}
+
+.train p.tr-problem {
+    margin: 10px 0 0;
+    color: #ffd68a;
+    font-size: 12.5px;
+    line-height: 1.45;
 }
 
 .train .train-later {
