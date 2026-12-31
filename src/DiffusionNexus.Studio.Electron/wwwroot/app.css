@@ -4344,6 +4344,93 @@ html, body {
     align-self: center;
 }
 
+.tr-added {
+    grid-column: 1 / -1;
+    grid-row: 4;
+    color: #8fd8a8;
+    font-size: 12px;
+}
+
+/* Which step becomes a LoRA: each a column of its test pictures, the same prompt in the same row, and the chosen picture large beside them */
+.td-look {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 236px;
+    gap: 14px;
+}
+
+.td-look.alone {
+    grid-template-columns: minmax(0, 1fr);
+}
+
+.td-steps {
+    display: flex;
+    gap: 8px;
+    max-height: 316px;
+    overflow: auto;
+}
+
+.td-step {
+    flex: none;
+    width: 118px;
+    padding: 6px;
+    align-self: flex-start;
+    border: 1px solid var(--border);
+    border-radius: 7px;
+}
+
+.td-step.on {
+    border-color: var(--accent);
+}
+
+.td-name {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.td-has,
+.td-gap {
+    display: block;
+    height: 16px;
+    line-height: 16px;
+    margin-top: 3px;
+    color: #8fd8a8;
+    font-size: 11px;
+}
+
+.td-step .td-pic { /* stronger than the Train step's own buttons */
+    display: block;
+    width: 104px;
+    height: 104px;
+    margin-top: 6px;
+    padding: 0;
+    overflow: hidden;
+    border: 2px solid transparent;
+    border-radius: 6px;
+    background: #111;
+    cursor: pointer;
+}
+
+.td-steps .td-step .td-pic[aria-pressed=true] {
+    border-color: var(--accent);
+}
+
+.td-pic .ds-thumb {
+    width: 100%;
+    height: 100%;
+}
+
+.td-big {
+    width: 100%;
+    max-height: 316px;
+    object-fit: contain;
+    object-position: top;
+    border-radius: 7px;
+}
+
 .train p.tr-problem {
     margin: 10px 0 0;
     color: #ffd68a;

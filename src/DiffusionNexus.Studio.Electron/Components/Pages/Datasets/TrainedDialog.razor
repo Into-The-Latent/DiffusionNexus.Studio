@@ -1,0 +1,268 @@
+@implements IDisposable
+@using DiffusionNexus.Studio.Civitai
+@using DiffusionNexus.Studio.Core.Datasets
+@using DiffusionNexus.Studio.Core.Library
+@using DiffusionNexus.Studio.Core.Logging
+@using DiffusionNexus.Studio.Core.Settings
+@using DiffusionNexus.Studio.Core.Training
+@using DiffusionNexus.Studio.Electron.Services.Datasets
+@using DiffusionNexus.Studio.Electron.Services.Training
+@inject TrainedLoras Loras
+@inject IStudioSettingsStore Settings
+@inject ICivitaiBaseModelCatalog Catalog
+@inject DatasetMediaKeys Keys
+@inject NavigationManager Navigation
+@inject ILogger<TrainedDialog> Logger
+
+@* Which saved step of a training becomes one of the user's LoRAs. The last one is not always the best, so the test pictures of all of them stand side by side. *@
+<Dialog Title="@($"Add {Training.Name} to my LoRAs")" Wide="true" ConfirmLabel="Add" Summary="@Summary" Busy="@_busy" ConfirmDisabled="@(!CanAdd)" OnConfirm="AddAsync" OnCancel="Cancel">
+    @if (_steps is null)
+    {
+        <p class="td-asking" role="status">Looking at what AI-Toolkit has saved…</p>
+    }
+    else if (_steps.Count == 0)
+    {
+        @if (_problem is null)
+        {
+            <p class="td-none">AI-Toolkit has saved nothing of this training yet, or its folder was deleted.</p>
+        }
+        else
+        {
+            <p class="dlg-error" role="alert">@_problem</p>
+        }
+        <button type="button" class="text-button" @onclick="LookAsync">Look again</button>
+    }
+    else
+    {
+        <div class="td-look @(_picture is null ? "alone" : null)">
+            <div class="td-steps" role="radiogroup" aria-label="Which step">
+                @foreach (var step in _steps)
+                {
+                    var isChosen = step == _chosen;
+                    <div class="td-step @(isChosen ? "on" : null)" @key="step">
+                        <label class="td-name">
+                            <input type="radio" name="@_group" checked="@isChosen" @onchange="() => Choose(step, null)" />
+                            @TrainedLoras.VersionName(step.Saved.Step)
+                        </label>
+                        @if (Training.Added.Any(a => a.Step == step.Saved.Step))
+                        {
+                            <span class="td-has">In your LoRAs</span>
+                        }
+                        else if (Training.Added.Count > 0)
+                        {
+                            @* As high: the same prompt stays in one row. *@
+                            <span class="td-gap" aria-hidden="true"></span>
+                        }
+                        @foreach (var picture in step.Pictures)
+                        {
+                            <button type="button" class="td-pic" @key="picture.Path" aria-pressed="@(picture == _picture ? "true" : "false")" aria-label="@($"A test picture of {TrainedLoras.VersionName(step.Saved.Step)}")"
+                                    @onclick="() => Choose(step, picture)"><DatasetThumb Media="picture" /></button>
+                        }
+                    </div>
+                }
+            </div>
+            @if (_picture is { } big)
+            {
+                <img class="td-big" @key="big.Path" alt="The chosen test picture. It becomes the LoRA's." draggable="false" src="@Keys.Url(big, MediaSize.Full)" />
+            }
+        </div>
+        <div class="dlg-cols">
+            <label class="dlg-field">Name
+                <input type="text" class="td-lora" value="@_name" @oninput="e => _name = Of(e)" />
+            </label>
+            <label class="dlg-field">Trigger word
+                <input type="text" class="td-trigger" value="@_trigger" @oninput="e => _trigger = Of(e)" />
+            </label>
+            <label class="dlg-field">Base model
+                <select class="td-base" @key="_models" value="@_baseModel" @onchange="e => _baseModel = Of(e)">
+                    <option value="">Choose…</option>
+                    @foreach (var model in _models)
+                    {
+                        <option @key="model" value="@model">@model</option>
+                    }
+                </select>
+            </label>
+            @if (_folders.Count > 0)
+            {
+                <label class="dlg-field">Goes to
+                    <select class="td-folder" @key="_folders" title="@_folder" value="@_folder" @onchange="e => _folder = Of(e)">
+                        @foreach (var folder in _folders)
+                        {
+                            <option @key="folder" value="@folder">@folder</option>
+                        }
+                    </select>
+                </label>
+            }
+        </div>
+        @if (_folders.Count == 0)
+        {
+            <p class="td-no-folder">No LoRA folder is set. <button type="button" class="text-button" @onclick="@(() => Navigation.NavigateTo("settings"))">Open Settings</button></p>
+        }
+        else
+        {
+            <label class="dlg-check"><input type="checkbox" class="td-by-base" checked="@_byBaseModel" @onchange="e => _byBaseModel = e.Value is true" /> <span>In a subfolder named after the base model</span></label>
+        }
+        @if (IsNsfw)
+        {
+            <p class="tr-note">The LoRA is marked NSFW, because this version is.</p>
+        }
+        <p class="dlg-error" role="alert">@(WhyNot ?? _error)</p>
+    }
+</Dialog>
+
+@code {
+    /// <summary>What was saved at a step, with its test pictures as the page shows them.</summary>
+    private sealed record Shown(SavedStep Saved, IReadOnlyList<DatasetMedia> Pictures);
+
+    /// <summary>The version's folder.</summary>
+    [Parameter, EditorRequired] public string Folder { get; set; } = "";
+
+    [Parameter, EditorRequired] public bool IsNsfw { get; set; }
+
+    [Parameter, EditorRequired] public StartedTraining Training { get; set; } = default!;
+
+    /// <summary>As AI-Toolkit told it last; null: it did not.</summary>
+    [Parameter, EditorRequired] public ToolkitJob? Job { get; set; }
+
+    /// <summary>What the check knows, for a job that cannot be asked.</summary>
+    [Parameter, EditorRequired] public string Trigger { get; set; } = "";
+
+    /// <summary>It is one of the user's LoRAs now, as a sentence. A problem says what went wrong after that.</summary>
+    [Parameter, EditorRequired] public EventCallback<(string Said, string? Problem)> OnAdded { get; set; }
+
+    [Parameter, EditorRequired] public EventCallback OnCancel { get; set; }
+
+    private readonly string _group = $"td-{Guid.NewGuid():N}";
+    private readonly CancellationTokenSource _cancel = new();
+
+    // Of the one that goes on. A click that comes too late must not end the next one.
+    private CancellationTokenSource? _adding;
+
+    // The newest first. Null: not known yet.
+    private IReadOnlyList<Shown>? _steps;
+    private Shown? _chosen;
+    private DatasetMedia? _picture;
+    private string? _problem;
+    private string _name = "";
+    private string _trigger = "";
+    private string _baseModel = "";
+    private IReadOnlyList<string> _models = [];
+    private IReadOnlyList<string> _folders = [];
+    private string? _folder;
+    private bool _byBaseModel;
+    private string? _busy;
+    private string? _error;
+
+    // Its file has the step behind the name.
+    private string? WhyNot => DatasetNames.WhyNot(_name.Trim(), []) ?? (_chosen is null ? null : DatasetNames.WhyNot(HomeOrder.FileNameOf(_name.Trim(), _chosen.Saved.Step), []));
+
+    private bool CanAdd => _chosen is not null && _folder is not null && _baseModel.Length > 0 && WhyNot is null;
+
+    private HomeOrder? Order => CanAdd ? new HomeOrder(Folder, Training, _chosen!.Saved, _picture?.Path, _name.Trim(), _trigger.Trim(), _baseModel, _folder!, _byBaseModel, IsNsfw) : null;
+
+    // Where it will be, below the folder that stands above it.
+    private string? Summary => Order is { } order
+        ? string.Join(" and ", order.Step.Files.Select(f => Path.Combine(Path.GetRelativePath(order.LoraFolder, order.Folder), order.FileName + LoraCopy.EndOf(f)))).Replace(@".\", "") + ".safetensors"
+        : _steps is { Count: > 0 } && _baseModel.Length == 0 ? "Choose the base model" : null;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _name = Training.Name;
+        _trigger = TrainingTemplate.WhyNot(Job?.Config) is null ? TrainingTemplate.FactsOf(Job!.Config!).Trigger : Trigger;
+        if (TrainedModels.BaseModelOf(Job?.Config) is { } model) (_baseModel, _models) = (model, [model]);
+
+        var settings = (await Settings.LoadAsync()).Settings;
+        _folders = [.. (settings.Imported.LoraFolders ?? []).Where(f => f.Enabled && !string.IsNullOrWhiteSpace(f.Path)).Select(f => f.Path).DistinctBy(p => Path.TrimEndingDirectorySeparator(p).ToUpperInvariant())];
+        (_folder, _byBaseModel) = (_folders.FirstOrDefault(f => DownloadFolders.ForLoras(settings) is { } chosen && FolderPaths.Same(f, chosen)), settings.LoraSortByBaseModel);
+        await LookAsync();
+        await NameModelsAsync();
+    }
+
+    public void Dispose() => _cancel.Cancel();
+
+    private static string Of(ChangeEventArgs e) => e.Value?.ToString() ?? "";
+
+    private async Task LookAsync()
+    {
+        var (output, steps) = await Task.Run(() =>
+        {
+            var read = TrainingOutput.Read(Training.Folder, Training.Name, TrainedModels.IsPair(Job?.Config));
+            return (read, (IReadOnlyList<Shown>)[.. read.Steps.Reverse().Select(s => new Shown(s, [.. s.Pictures.Select(p => MediaOf(p.Path)).OfType<DatasetMedia>()]))]);
+        });
+        (_steps, _problem) = (steps, output.Problem);
+        if (output.IsUnread) Logger.Warning("What a training has saved cannot be read", $"{Training.Name}, {Training.Folder}: {output.Problem}");
+        if (steps.Count > 0) Choose(steps[0], null);
+    }
+
+    // The list may have to come over the net. Nothing waits for it.
+    private async Task NameModelsAsync()
+    {
+        try
+        {
+            var all = await Catalog.GetBaseModelsAsync(cancellationToken: _cancel.Token);
+            _models = [.. _models.Concat(all).Distinct(StringComparer.Ordinal).Order(StringComparer.OrdinalIgnoreCase)];
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Logger.Warning("The list of base models could not be read", exception: ex);
+        }
+        catch (OperationCanceledException)
+        {
+            // The dialog was closed.
+        }
+    }
+
+    private void Choose(Shown step, DatasetMedia? picture) => (_chosen, _picture, _error) = (step, picture ?? step.Pictures.FirstOrDefault(), null);
+
+    private async Task AddAsync()
+    {
+        if (Order is not { } order) return;
+
+        (_error, _busy) = (null, "Copying");
+        StateHasChanged();
+        using var adding = _adding = CancellationTokenSource.CreateLinkedTokenSource(_cancel.Token);
+        var progress = new WorkProgress(InvokeAsync, text => { if (_busy is null) return; _busy = text; StateHasChanged(); }, p => $"Copying, {p.Done} %");
+        try
+        {
+            var outcome = await Loras.AddAsync(order, progress, adding.Token);
+            if (outcome.File is null) _error = outcome.Problem;
+            else await OnAdded.InvokeAsync((Said(order, Path.GetFileName(outcome.File)), outcome.Problem));
+        }
+        catch (OperationCanceledException)
+        {
+            await OnCancel.InvokeAsync();
+        }
+        finally
+        {
+            (_busy, _adding) = (null, null);
+        }
+    }
+
+    private static string Said(HomeOrder order, string file)
+    {
+        var said = $"{order.Name}, {TrainedLoras.VersionName(order.Step.Step)} is in your LoRAs";
+        return file == order.FileName + LoraCopy.EndOf(order.Step.Files[0]) + ".safetensors" ? said + "." : $"{said}, as {file}: another file has its name.";
+    }
+
+    // While it copies, the copy is stopped first; that takes it away and then closes the dialog itself.
+    private Task Cancel()
+    {
+        if (_busy is null) return OnCancel.InvokeAsync();
+
+        _adding?.Cancel();
+        return Task.CompletedTask;
+    }
+
+    private static DatasetMedia? MediaOf(string path)
+    {
+        try
+        {
+            var file = new FileInfo(path);
+            return file.Exists ? new DatasetMedia(file.Name, file.FullName, IsVideo: false, file.Length, file.LastWriteTimeUtc, null) : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+}

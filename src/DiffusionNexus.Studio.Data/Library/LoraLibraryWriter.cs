@@ -345,7 +345,7 @@ internal static class LoraLibraryWriter
     private static ModelType ParseType(string type) => LegacyMapper.Parse(type, ModelType.LORA);
 
     /// <summary>The old app's <c>FileFormatMapper.FromExtension</c>.</summary>
-    private static FileFormat FileFormatOf(string path) => Path.GetExtension(path).ToLowerInvariant() switch
+    internal static FileFormat FileFormatOf(string path) => Path.GetExtension(path).ToLowerInvariant() switch
     {
         ".safetensors" => FileFormat.SafeTensor,
         ".pt" => FileFormat.PickleTensor,

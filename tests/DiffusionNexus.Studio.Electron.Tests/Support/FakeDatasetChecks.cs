@@ -49,10 +49,22 @@ internal sealed class FakeDatasetChecks : IDatasetChecks
     public void Stop() => Stops++;
 
     /// <summary>The run ends, with this known.</summary>
-    public void End(CheckRecord? result, CheckEnd end = CheckEnd.Done, string? problem = null, WordScores? scores = null, string? notCompared = null) =>
+    public void End(CheckRecord? result, CheckEnd end = CheckEnd.Done, string? problem = null, WordScores? scores = null, string? notCompared = null)
+    {
+        Keep(result, problem);
         Current = _current! with { End = end, Problem = problem, Result = result, Scores = scores ?? _current.Scores, NotCompared = notCompared };
+    }
 
     /// <summary>The quick part is over, and the tagger works.</summary>
-    public void Quick(CheckRecord result, CheckPhase phase = CheckPhase.Reading, WordScores? scores = null, string? problem = null) =>
+    public void Quick(CheckRecord result, CheckPhase phase = CheckPhase.Reading, WordScores? scores = null, string? problem = null)
+    {
+        Keep(result, problem);
         Current = _current! with { Phase = phase, Result = result, Scores = scores, Problem = problem };
+    }
+
+    // In the file before anybody hears of it, as the real one: the page reads the file again right after, and would find that nothing was ever checked.
+    private void Keep(CheckRecord? result, string? problem)
+    {
+        if (result is not null && problem is null && Directory.Exists(_current!.Folder)) CheckFile.Change(_current.Folder, result.Into);
+    }
 }

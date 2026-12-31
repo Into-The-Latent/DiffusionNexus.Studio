@@ -54,6 +54,12 @@ public interface ILoraLibrary
     Task AddDownloadedAsync(LoraToAdd lora, CancellationToken ct = default);
 
     /// <summary>
+    /// Stores a LoRA the user has made himself, whose files are in place, and raises <see cref="CardsChanged"/> after the commit. Made again under the same
+    /// name and path it is the same version, as it is now; a file the library has already as another LoRA, byte for byte, stays that one. Throws like <see cref="AddDownloadedAsync"/> while the library is not open.
+    /// </summary>
+    Task AddOwnAsync(OwnLora lora, CancellationToken ct = default);
+
+    /// <summary>
     /// The Civitai version ids and SHA-256 of the LoRA files the LoRA Viewer counts as installed: a row that is not
     /// verified missing, in an enabled LoRA folder. Throws like <see cref="AddDownloadedAsync"/> while the library is not open.
     /// </summary>
@@ -92,9 +98,10 @@ internal sealed class LoraLibrary(
     StudioDataOptions options,
     IStudioSettingsStore settings,
     IStudioDatabase database,
-    LibraryDisk? disk = null) : ILoraLibrary
+    LibraryDisk? disk = null,
+    UserWrites? userWrites = null) : ILoraLibrary
 {
-    // disk: tests only; null is the real disk (MissingLoraFiles).
+    // disk: tests only; null is the real disk (MissingLoraFiles). userWrites: null in a test without an import.
     private readonly MissingLoraFiles _missing = new(factory, options, disk);
 
     public event Action? CardsChanged;
@@ -108,6 +115,18 @@ internal sealed class LoraLibrary(
         LibraryNotOpenException.ThrowUnlessReady(database);
 
         await LoraLibraryWriter.AddAsync(factory, lora, ct);
+        CardsChanged?.Invoke();
+    }
+
+    public async Task AddOwnAsync(OwnLora lora, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(lora);
+        if (lora.Files.Count == 0)
+            throw new ArgumentException("A LoRA needs a file.", nameof(lora));
+
+        LibraryNotOpenException.ThrowUnlessReady(database);
+
+        using (userWrites?.Begin()) await OwnLoraWriter.AddAsync(factory, lora, ct);
         CardsChanged?.Invoke();
     }
 

@@ -55,6 +55,24 @@ public sealed class TrainingFileTests : IDisposable
         TrainingFile.Read(_version).Trainings.Should().Equal(Made("2"));
     }
 
+    // Which steps are in the LoRA folder by now.
+    [Fact]
+    public void WhatWasTakenHome_IsKeptWithItsTraining()
+    {
+        TrainingFile.Add(_version, Made("1"));
+        TrainingFile.Add(_version, Made("2"));
+        var (first, last) = (new AddedLora(2500, @"D:\loras\a.safetensors"), new AddedLora(null, @"D:\loras\b.safetensors"));
+
+        TrainingFile.NoteAdded(_version, "1", first);
+        TrainingFile.NoteAdded(_version, "1", last);
+        TrainingFile.NoteAdded(_version, "1", first with { File = @"d:\LORAS\a.safetensors" });
+        TrainingFile.NoteAdded(_version, "not there", first);
+
+        var read = TrainingFile.Read(_version).Trainings;
+        read[0].Added.Should().Equal(first, last);
+        read[1].Should().Be(Made("2"));
+    }
+
     [Fact]
     public void Reading_MakesNoFile()
     {

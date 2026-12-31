@@ -783,7 +783,7 @@ public class TrainStepTests : DatasetPagesContext
 
         cut.WaitForAssertion(() => Rows(cut).Should().Equal(state), PatientWaits.Guard);
         cut.Find(".tr-row .tr-title").TextContent.Should().Be("Robot_V1");
-        cut.FindAll(".tr-row button").Select(Text).Where(t => t != "Open folder").Should().Equal(button.Length > 0 ? [button] : []);
+        cut.FindAll(".tr-row button").Select(Text).Where(t => t is not ("Open folder" or "Add to my LoRAs…")).Should().Equal(button.Length > 0 ? [button] : []);
     }
 
     [Fact]
@@ -914,7 +914,7 @@ public class TrainStepTests : DatasetPagesContext
 
         cut.WaitForAssertion(() => cut.FindAll(".tr-problem").Select(Text).Should().Equal("AI-Toolkit is not running."), PatientWaits.Guard);
         Rows(cut).Should().Equal("Not known right now");
-        cut.FindAll(".tr-row button").Select(Text).Should().Equal("Open folder");
+        cut.FindAll(".tr-row button").Select(Text).Should().Equal("Add to my LoRAs…", "Open folder");
     }
 
     [Fact]

@@ -138,6 +138,21 @@ Built with the recommended answers to the questions below, as far as they can be
 - The number of the old app's training runs is shown only when there are any.
 - On screen it was looked at in a browser with a made-up AI-Toolkit, at 1,400 and 1,000 px. **No real AI-Toolkit was asked and nothing was trained:** that needs the owner's word.
 
+## As built: bringing it home (issue 149)
+
+- "Add to my LoRAs…" stands on each training of the list. The dialog shows the saved steps as columns with their test pictures, the newest first and chosen. A click on a picture chooses the step, and that picture for the card.
+- **AI-Toolkit is not asked for it,** only for the job's settings: the files are read from the folder that was noted at the start. So it also works when AI-Toolkit is off, and when the job was deleted there.
+- **It also works while the training runs.** The copy refuses a file that is not whole, was written in the last 10 seconds, or changes meanwhile, and leaves nothing behind.
+- The base model is proposed where the job's settings leave no doubt. Otherwise it has to be chosen: the subfolder and the filter of the LoRA Viewer follow from it.
+- The file is called after the LoRA, a step with its number behind it. Another file of that name is never replaced. The very same file is taken as it is.
+- In the LoRA Viewer it is one card for each name, with a version for each step.
+- **Review round 1:** the same step added again renews its version. A LoRA whose file was deleted, and whose place the new one takes, keeps its card data but has no file any more. A training of Wan 2.2 14B with one half only can be added.
+  The last file is shown with its step, which it says itself. A picture that cannot be taken is said. What a Studio that was closed while it copied left behind goes with the next copy into that folder.
+- **Review round 2:** a step that is added again takes the picture that is chosen now, beside the one it has. Of a pair only the missing half is put back. When another file has the name, the page says which name the new one got. A version that is
+  marked NSFW while the copy runs makes an NSFW LoRA. A cancel that came too late does not end the next try.
+- A LoRA from an NSFW version is NSFW, and the dialog says so.
+- It was looked at in a browser with made-up files, at 1,400 and 1,000 px, up to the card in the LoRA Viewer. **No file of a real training was ever added.**
+
 ## Questions for the owner
 
 1. **Is the template the right way?** It needs one job per kind of model that was made in AI-Toolkit once. Recommended: yes.

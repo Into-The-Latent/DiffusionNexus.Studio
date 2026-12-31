@@ -24,6 +24,10 @@
                 @* That job may be of a version SFW mode hides, and nobody knows it any more once it is gone from AI-Toolkit. *@
                 <span class="tr-when">@LibraryText.Moment(training.StartedUtc)@(Mode.Mode == ContentMode.Sfw ? null : $" · like {training.Template}")</span>
                 <span class="tr-state @(job?.Status == ToolkitStatus.Error ? "bad" : null)">@(isKnown ? TrainWords.State(job) : TrainWords.NotKnown)</span>
+                @if (training.Added.Count > 0)
+                {
+                    <span class="tr-added">In your LoRAs: @string.Join(", ", training.Added.Select(a => TrainedLoras.VersionName(a.Step).ToLowerInvariant()))</span>
+                }
                 <span class="tr-tools">
                     @if (job?.Status is ToolkitStatus.Queued or ToolkitStatus.Running)
                     {
@@ -32,6 +36,10 @@
                     @if (isKnown && job is null)
                     {
                         <button type="button" @onclick="() => RemoveAsync(training)">Remove from this list</button>
+                    }
+                    @if (job is not { Step: 0, Status: not ToolkitStatus.Completed })
+                    {
+                        <button type="button" @onclick="() => _adding = training">Add to my LoRAs…</button>
                     }
                     <button type="button" @onclick="() => OpenAsync(training)">Open folder</button>
                 </span>
@@ -42,6 +50,10 @@
 @foreach (var problem in new[] { _fileProblem, _lookProblem, _problem }.OfType<string>())
 {
     <p class="tr-problem" role="status">@problem</p>
+}
+@if (_adding is { } trained)
+{
+    <TrainedDialog Folder="@Folder" IsNsfw="IsNsfw" Training="trained" Job="_known.GetValueOrDefault(trained.Id)" Trigger="@Trigger" OnAdded="AddedAsync" OnCancel="() => _adding = null" />
 }
 @if (_stopping is { } asked)
 {
@@ -56,6 +68,15 @@
     /// <summary>The version's folder.</summary>
     [Parameter, EditorRequired] public string Folder { get; set; } = "";
 
+    /// <summary>The version's mark. A LoRA of it is NSFW then.</summary>
+    [Parameter, EditorRequired] public bool IsNsfw { get; set; }
+
+    /// <summary>What the check knows of the trigger word; empty: nothing.</summary>
+    [Parameter, EditorRequired] public string Trigger { get; set; } = "";
+
+    /// <summary>What was just done, as a sentence.</summary>
+    [Parameter] public EventCallback<string> OnSay { get; set; }
+
     /// <summary>Another number: a training was started, so the version's file is read again.</summary>
     [Parameter] public int Started { get; set; }
 
@@ -67,6 +88,7 @@
     // What AI-Toolkit said last. Null: it does not have it any more.
     private Dictionary<string, ToolkitJob?> _known = [];
     private ToolkitJob? _stopping;
+    private StartedTraining? _adding;
     private bool _looking;
     private bool _lookAgain;
     private bool _lookAtAll;
@@ -85,7 +107,7 @@
     {
         if (_read == (Folder, Started)) return;
 
-        if (_read?.Folder != Folder) (_all, _known, _stopping, _lookProblem, _problem) = ([], [], null, null, null);
+        if (_read?.Folder != Folder) (_all, _known, _stopping, _adding, _lookProblem, _problem) = ([], [], null, null, null, null);
         _read = (Folder, Started);
         if (!await ReadAsync()) return;
 
@@ -164,6 +186,18 @@
         {
             _looking = false;
         }
+    }
+
+    private async Task AddedAsync((string Said, string? Problem) added)
+    {
+        // SFW mode hides the version meanwhile, and its name. The LoRA is in the library all the same.
+        if (_cancel.IsCancellationRequested) return;
+
+        (_adding, _problem) = (null, added.Problem);
+        var folder = Folder;
+        var kept = await Task.Run(() => TrainingFile.Read(folder));
+        if (folder == Folder && !kept.IsUnread) _all = [.. kept.Trainings.Reverse()];
+        if (added.Problem is null) await OnSay.InvokeAsync(added.Said);
     }
 
     private async Task StopAsync(ToolkitJob job)

@@ -11,6 +11,7 @@ using DiffusionNexus.Studio.Engine.Tests.Support;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Sections;
 using Microsoft.Extensions.DependencyInjection;
+using Moq;
 
 namespace DiffusionNexus.Studio.Electron.Tests.Components.Datasets;
 
@@ -44,6 +45,14 @@ public abstract class DatasetPagesContext : BunitContext
     /// <summary>AI-Toolkit (#147), with one job that can be a template.</summary>
     internal FakeAiToolkit Toolkit { get; }
 
+    /// <summary>Where a trained LoRA goes.</summary>
+    internal FakeLoraLibrary Loras { get; } = new();
+
+    /// <summary>What "Add to my LoRAs…" writes into the log.</summary>
+    internal DiffusionNexus.Studio.Tests.Support.TestLog DialogLog { get; } = new();
+
+    internal Mock<DiffusionNexus.Studio.Civitai.ICivitaiBaseModelCatalog> BaseModels { get; } = new();
+
     /// <summary>What the pages tell the time by. A test's own one is a field with an initializer: it is asked for before the test's constructor runs.</summary>
     protected virtual TimeProvider Clock => TimeProvider.System;
 
@@ -58,6 +67,12 @@ public abstract class DatasetPagesContext : BunitContext
         Toolkit = new FakeAiToolkit(new(Path.Combine(Fixture.Other, "toolkit", "output"), Path.Combine(Fixture.Other, "toolkit", "datasets")));
         Services.AddSingleton<DiffusionNexus.Studio.Core.Training.IAiToolkit>(Toolkit);
         Services.AddSingleton<DiffusionNexus.Studio.Electron.Services.Training.ITrainings, DiffusionNexus.Studio.Electron.Services.Training.Trainings>();
+
+        Services.AddSingleton<DiffusionNexus.Studio.Data.Library.ILoraLibrary>(Loras);
+        Services.AddSingleton<DiffusionNexus.Studio.Electron.Services.Training.TrainedLoras>();
+        BaseModels.Setup(c => c.GetBaseModelsAsync(It.IsAny<bool>(), It.IsAny<CancellationToken>())).ReturnsAsync(["Flux.1 D", "Illustrious", "SDXL 1.0"]);
+        Services.AddSingleton(BaseModels.Object);
+        Services.AddSingleton<Microsoft.Extensions.Logging.ILogger<DiffusionNexus.Studio.Electron.Components.Pages.Datasets.TrainedDialog>>(DialogLog.For<DiffusionNexus.Studio.Electron.Components.Pages.Datasets.TrainedDialog>());
 
         Services.AddSingleton<IStudioSettingsStore>(Settings);
         Services.AddSingleton<IContentModeService>(Mode);

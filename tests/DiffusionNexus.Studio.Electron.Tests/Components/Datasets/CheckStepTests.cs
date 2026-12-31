@@ -889,7 +889,7 @@ public class CheckStepTests : DatasetPagesContext
         Checks.End(Result(Small), notCompared: "The picture tagger could not be started. The console says why.");
 
         Wait(cut, () => cut.Find(".ck-left").TextContent.Should().Contain("12 captions were not compared with their pictures. The picture tagger could not be started. The console says why."));
-        Verdict(cut).Should().Be("Look at this picture first");
+        Wait(cut, () => Verdict(cut).Should().Be("Look at this picture first"));
         cut.FindAll("button").Should().Contain(b => b.TextContent.Trim() == "Compare them…");
     }
 
