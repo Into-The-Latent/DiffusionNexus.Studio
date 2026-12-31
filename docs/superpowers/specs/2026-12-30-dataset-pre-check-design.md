@@ -375,18 +375,26 @@ Built as planned in `docs/superpowers/plans/2026-12-31-dataset-check-captions.md
 
 | | Result |
 |---|---|
-| Good captions named wrongly | 8 as Look (1.0 %), 28 as Note (3.6 %) of 786 |
-| Cannot be judged | 80 of 786, most of them in two sets |
-| The caption of the neighbour in the set | 65 % found, 40 % as Look |
-| The caption of a picture further away | 81 % found, 56 % as Look |
-| The caption of another dataset, 1,560 tried | 63 % found, 49 % as Look (46 % and 32 % without the rule below) |
-| A changed colour | 70 % found; 1 good caption named |
+| Good captions named wrongly | 8 as Look (1.0 %), 16 as Note (2.0 %) of 786 |
+| Cannot be judged | 81 of 786, most of them in two sets |
+| The caption of the neighbour in the set | 60 % found, 40 % as Look |
+| The caption of a picture further away | 76 % found, 56 % as Look |
+| The caption of another dataset, 1,560 tried | 59 % found, 49 % as Look |
+| A changed colour | 69 % found; 1 good caption named |
 | Writing drawn into a picture | 28 % found; 3 pictures named as they are |
 | Judging a set of 60 | 3 ms |
 | Judging a large set (made scores) | 1,000 pictures: 0.3 s once, then 50 ms for each edited caption; 4,000: 0.9 s and 0.1 s |
 
+**"Doubtful" needs a clear difference** (review round 3). The tagger is never equally sure of two pictures of one scene, so in a set of two scenes half of the right captions were behind the others of their own and got a Note. Another picture counts against a caption
+that speaks for its own only when it fits better by 0.5 for the root of the number of its words. On the real sets that took away 12 of 28 wrong Notes and lost 5 in 100 of the captions of other pictures, all of them Notes; what is surely
+wrong is found as before. Tried from 0.25 (21 Notes, 63 %) to 2 (none, 42 %).
+
+A caption is not judged when it is in another language: two or more of the small words of German, French, Spanish, Italian, Portuguese or Dutch, and more than English ones. What it denies ("no hat") it does not say. "It says" names nothing the
+tagger sees, also not by another word for it ("2girls" beside a girl), and without the tagger's numbers.
+
 **Known limits**
 
+- "White hair ribbon" is read as white hair, because the words stand together.
 - Writing is found only when it looks like a watermark, a signature or a logo. Most plain text is missed, so the page never says that there is none.
 - In a set of one person in one place, two captions swapped with each other are mostly Notes: the words that differ are few. The second opinion (part 4) is for these.
 - Other languages than English, and sets of only trigger words, cannot be judged. The page says how many captions were left out.

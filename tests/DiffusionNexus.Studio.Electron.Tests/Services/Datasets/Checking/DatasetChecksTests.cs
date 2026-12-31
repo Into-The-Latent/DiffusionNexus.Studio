@@ -144,6 +144,25 @@ public sealed class DatasetChecksTests : IDisposable
         Record.Pictures.Should().BeEquivalentTo(before.Pictures);
     }
 
+    // Its pictures count as compared only when they were.
+    [Fact]
+    public async Task ACheckStoppedWhileItCompares_LeavesNoDoubleUnseen()
+    {
+        Picture("a.png", Small(1));
+        File.Copy(Path.Combine(Folder, "a.png"), Path.Combine(Folder, "b.png"));
+        var isFirst = true;
+        _checks.Changed += () =>
+        {
+            if (isFirst && _checks.Current is { Phase: CheckPhase.Comparing }) _checks.Stop();
+        };
+        await RunAsync();
+        (_checks.Current!.End, Record.Pairs.Count).Should().Be((CheckEnd.Stopped, 0));
+
+        isFirst = false;
+        await RunAsync();
+        Record.Pairs.Should().ContainSingle();
+    }
+
     [Fact]
     public async Task OnlyOneRunsAtATime_AndEveryStepIsTold()
     {

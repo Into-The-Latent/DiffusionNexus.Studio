@@ -28,6 +28,13 @@ public class CaptionMatchTests
 
     private static WordScores Scores(int count) => Scores(count, count, i => i);
 
+    // The first four show the same.
+    private static WordScores LessSureOfTheFirst()
+    {
+        var all = Scores(12, 12, i => i < 4 ? 0 : i);
+        return new WordScores(all.Words, Enumerable.Range(0, 12).ToDictionary(Name, i => (Half[])[.. all.Of(Name(i))!.Select(s => i == 0 && s > (Half)0.5 ? (Half)0.6 : s)]));
+    }
+
     private static IReadOnlyList<CaptionJudgement> Judge(IReadOnlyList<CheckedPicture> pictures, WordScores scores, params SamePair[] pairs) => CaptionMatch.Judge(pictures, scores, pairs, "mychar");
 
     [Fact]
@@ -136,6 +143,110 @@ public class CaptionMatchTests
         Judge(Pictures(12, i => i == 3 ? $"{Word(3, 0)}, smile, bed, dress, hat" : CaptionOf(i)), scores)[3].Fit.Should().Be(CaptionFit.CannotSay);
     }
 
+    // ---------- review round 3 ----------
+
+    private static WordScores With(WordScores known, params (string Word, Func<int, double> In)[] more) => new(
+        [.. known.Words, .. more.Select(m => m.Word)], Enumerable.Range(0, known.Count).ToDictionary(Name, i => (Half[])[.. known.Of(Name(i))!, .. more.Select(m => (Half)m.In(i))]));
+
+    // Half of a set in one room, half in another: whatever the tagger is a little less sure of was behind all pictures of its own scene.
+    [Fact]
+    public void ACaptionOfItsScene_FitsEachPictureOfIt()
+    {
+        string[] words = [.. Enumerable.Range(0, 2).SelectMany(s => Enumerable.Range(0, Own).Select(k => Word(s, k)))];
+        var scores = new WordScores(words, Enumerable.Range(0, 20).ToDictionary(Name, i => words.Select((_, w) => (Half)(w / Own == i % 2 ? 0.88 + 0.002 * i : 0.02)).ToArray()));
+
+        Judge(Pictures(20, i => CaptionOf(i % 2)), scores).Should().OnlyContain(j => j.Fit == CaptionFit.Fits);
+    }
+
+    // "It says: 2girls" under "a girl", and there she is.
+    [Fact]
+    public void WhatItSays_IsNotTheNumberOfTheTaggersWord_AndNothingThatIsThere()
+    {
+        var known = Scores(12, 12, i => i < 6 ? 0 : i);
+        var caption = $"{Word(0, 0)}, {Word(0, 1)}, a girl, a boy";
+        (string, Func<int, double>)[] boys = [("1boy", i => i < 6 ? 0.9 : 0.05), ("2boys", i => i < 6 ? 0.4 : 0.001)];
+
+        var there = Judge(Pictures(12, i => i == 6 ? caption : CaptionOf(i < 6 ? 0 : i)), With(known, [("1girl", _ => 0.9), ("2girls", i => i == 0 ? 0.4 : 0.001), .. boys]))[6];
+        var gone = Judge(Pictures(12, i => i == 6 ? caption : CaptionOf(i < 6 ? 0 : i)), With(known, [("1girl", i => i < 6 ? 0.9 : 0.01), ("2girls", i => i < 6 ? 0.4 : 0.001)]))[6];
+
+        there.Says.Should().BeEquivalentTo(Word(0, 0), Word(0, 1), "boy");
+        gone.Says.Should().BeEquivalentTo(Word(0, 0), Word(0, 1), "girl");
+    }
+
+    [Fact]
+    public void WhatItSays_IsNothingTheTaggerSees()
+    {
+        var judged = Judge(Pictures(12, i => i == 6 ? $"{Word(0, 0)}, {Word(0, 1)}, {Word(6, 0)}" : CaptionOf(i < 6 ? 0 : i)), Scores(12, 12, i => i < 6 ? 0 : i))[6];
+
+        judged.Fit.Should().Be(CaptionFit.Wrong);
+        judged.Says.Should().BeEquivalentTo(Word(0, 0), Word(0, 1));
+    }
+
+    [Theory]
+    [InlineData("no hat, a smile, on a bed, dress, long hair", "long hair, smile, bed")]
+    [InlineData("without a red hat, a smile, on a bed, dress, long hair", "long hair, smile, bed")]
+    [InlineData("a hat, a smile, on a bed, dress, not long hair", "hat, smile, bed")]
+    [InlineData("no hat, no smile, on a bed, dress, long hair", "")]
+    public void WhatACaptionDenies_ItDoesNotSay(string caption, string says)
+    {
+        var scores = With(Scores(12), [.. new[] { "hat", "long_hair", "smile", "bed", "dress" }.Select(w => (w, (Func<int, double>)(_ => 0.002)))]);
+
+        string.Join(", ", Judge(Pictures(12, i => i == 3 ? caption : CaptionOf(i)), scores)[3].Says).Should().Be(says);
+    }
+
+    // The tagger has such words of its own.
+    [Fact]
+    public void WhatTheTaggerCallsNo_IsSaid()
+    {
+        var scores = With(Scores(12, 12, i => i < 6 ? 0 : i), ("no_humans", i => i < 6 ? 0.9 : 0.01));
+
+        Judge(Pictures(12, i => i == 6 ? $"no humans, {Word(0, 0)}, {Word(0, 1)}" : CaptionOf(i < 6 ? 0 : i)), scores)[6].Says.Should().Contain("no humans");
+    }
+
+    // One of the two is hardly there, and still it is there.
+    [Fact]
+    public void AThingIsThere_WhenAnyOfItsWordsIs()
+    {
+        var scores = With(Scores(12), ("hat", _ => 0.1), ("blue_hat", _ => 0.001), ("smile", _ => 0.001), ("bed", _ => 0.001), ("dress", _ => 0.001));
+
+        Judge(Pictures(12, i => i == 3 ? "a blue hat, a smile, on a bed, dress" : CaptionOf(i)), scores)[3].Fit.Should().Be(CaptionFit.CannotSay);
+    }
+
+    [Fact]
+    public void TwoThingsOfOneColour_AreTwo_AndSaidWhole()
+    {
+        var scores = With(Scores(12), [.. new[] { "white", "white_shirt", "white_hair", "smile", "bed" }.Select(w => (w, (Func<int, double>)(_ => 0.002)))]);
+
+        var judged = Judge(Pictures(12, i => i == 3 ? "white shirt, white hair, smile, bed" : CaptionOf(i)), scores)[3];
+
+        (judged.Fit, string.Join(", ", judged.Says)).Should().Be((CaptionFit.Wrong, "white shirt, white hair, smile"));
+    }
+
+    // Among four others one alone decides.
+    [Theory]
+    [InlineData(6, CaptionFit.CannotSay)]
+    [InlineData(5, CaptionFit.Fits)]
+    public void WithFewOthersLeft_ItCannotBeTold(int same, CaptionFit fit)
+    {
+        SamePair[] pairs = [.. Enumerable.Range(1, same - 1).Select(i => new SamePair(Name(0), Name(i), SameHow.File))];
+
+        Judge(Pictures(10, i => CaptionOf(i < same ? 0 : i)), Scores(10, 10, i => i < same ? 0 : i), pairs)[0].Fit.Should().Be(fit);
+    }
+
+    // "Hat", "Arm" and "Hand" are German as well, and mean something else or do so by chance.
+    [Theory]
+    [InlineData("Eine Frau mit rotem Kleid hat den Arm auf dem Bed, die Hand am Hat, Smile, Dress", CaptionFit.CannotSay)]
+    [InlineData("Une femme avec un hat, smile, bed, dress, arm, hand", CaptionFit.CannotSay)]
+    [InlineData("Una mujer con un hat, smile, bed, dress, arm, hand", CaptionFit.CannotSay)]
+    [InlineData("a woman with a hat and a smile on the bed, dress, arm, hand, holding a sign: mit der Bahn", CaptionFit.Wrong)]
+    [InlineData("hat, smile, bed, dress, arm, hand", CaptionFit.Wrong)]
+    public void ACaptionInAnotherLanguage_CannotBeJudged(string caption, CaptionFit fit)
+    {
+        var scores = With(Scores(12), [.. new[] { "hat", "smile", "bed", "dress", "arm", "hand" }.Select(w => (w, (Func<int, double>)(_ => 0.002)))]);
+
+        Judge(Pictures(12, i => i == 3 ? caption : CaptionOf(i)), scores)[3].Fit.Should().Be(fit);
+    }
+
     [Fact]
     public void WhatIsNoCaption_OrHasNoScores_IsLeftOut()
     {
@@ -151,7 +262,8 @@ public class CaptionMatchTests
     [Fact]
     public void TheSamePictureAgain_IsNoneOfTheOthers()
     {
-        var (pictures, scores) = (Pictures(12, i => CaptionOf(i < 4 ? 0 : i)), Scores(12, 12, i => i < 4 ? 0 : i));
+        // The tagger is less sure of the first one.
+        var (pictures, scores) = (Pictures(12, i => CaptionOf(i < 4 ? 0 : i)), LessSureOfTheFirst());
 
         Judge(pictures, scores)[0].Fit.Should().NotBe(CaptionFit.Fits);
         Judge(pictures, scores, new(Name(0), Name(1), SameHow.File), new(Name(2), Name(0), SameHow.Mirrored), new(Name(3), Name(0), SameHow.Crop))[0].Fit.Should().Be(CaptionFit.Fits);
@@ -204,7 +316,7 @@ public class CaptionMatchTests
     [Fact]
     public void OtherPicturesOrPairs_AreJudgedAnew()
     {
-        var (pictures, scores) = (Pictures(12, i => CaptionOf(i < 4 ? 0 : i)), Scores(12, 12, i => i < 4 ? 0 : i));
+        var (pictures, scores) = (Pictures(12, i => CaptionOf(i < 4 ? 0 : i)), LessSureOfTheFirst());
         SamePair[] pairs = [new(Name(0), Name(1), SameHow.File), new(Name(2), Name(0), SameHow.Mirrored), new(Name(3), Name(0), SameHow.Crop)];
 
         Judge(pictures, scores)[0].Fit.Should().NotBe(CaptionFit.Fits);
