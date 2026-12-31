@@ -340,12 +340,12 @@ public class DatasetDialogsTests : DatasetPagesContext
 
     // ---------- export ----------
 
-    private IRenderedComponent<IComponent> OpenExport()
+    private IRenderedComponent<IComponent> OpenExport(string sum = "2 pictures, 1 caption")
     {
         Seed();
         var cut = RenderPage("datasets/Robot?step=train");
         Do(cut, () => cut.Find(".train .primary").Click());
-        Sum(cut).Should().Be("2 pictures, 1 caption");
+        Sum(cut).Should().Be(sum);
         return cut;
     }
 
@@ -379,6 +379,28 @@ public class DatasetDialogsTests : DatasetPagesContext
         Shell.ProposedFileNames.Single().Should().Match("Robot_V3-????-??-??.zip");
         using var zip = ZipFile.OpenRead(Shell.PickedSaveFile!);
         zip.Entries.Should().HaveCount(5);
+    }
+
+    // Trainers leave them out without a word (#142), so they arrive as PNG files, and the dialog says so.
+    [Fact]
+    public void Export_SaysWhichPicturesBecomePngFiles()
+    {
+        Fixture.Picture(@"Robot\V3\d.bmp");
+        var cut = OpenExport("3 pictures, 1 caption");
+        cut.Find(".ex-png").TextContent.Should().Be("1 BMP or GIF picture becomes a PNG file, because trainers do not read it.");
+
+        Do(cut, () => Check(cut, "unrated").Change(false));
+        cut.FindAll(".ex-png").Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Export_SaysThatAGifArrivesAsItsFirstPicture()
+    {
+        Fixture.Picture(@"Robot\V3\d.bmp");
+        Fixture.Picture(@"Robot\V3\e.gif");
+
+        OpenExport("4 pictures, 1 caption").Find(".ex-png").TextContent.Should()
+            .Be("2 BMP or GIF pictures become PNG files, because trainers do not read them. Of a GIF that is its first picture.");
     }
 
     [Fact]

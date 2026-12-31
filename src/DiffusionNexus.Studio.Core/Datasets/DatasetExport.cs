@@ -6,12 +6,20 @@ namespace DiffusionNexus.Studio.Core.Datasets;
 /// <summary>
 /// Copies chosen pictures with their captions out of a version, for training. A folder or ZIP file export is there as a
 /// whole or not at all. A failure is a <see cref="DatasetFileException"/> with a sentence for the page.
+/// <para>
+/// What arrives is what a trainer can read (#142): captions as UTF-8, and a PNG in place of a BMP or GIF. The dataset stays as it is.
+/// </para>
 /// </summary>
-public sealed class DatasetExport(IRecycleBin bin)
+public sealed class DatasetExport(IRecycleBin bin, IPngMaker pngs)
 {
     private const string ToolkitSubfolder = "AI-Toolkit";
     private const string ToolkitDatasetsFolder = "datasets";
     private const string ToolkitScript = "run.py";
+
+    // AI-Toolkit loads .jpg, .jpeg, .png and .webp, and leaves out any other picture without a word.
+    private static readonly string[] NotForTrainers = [".bmp", ".gif"];
+
+    public static bool BecomesPng(string path) => NotForTrainers.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase);
 
     public static string FolderName(string dataset, int version) => $"{dataset}_V{version}";
 
@@ -59,7 +67,7 @@ public sealed class DatasetExport(IRecycleBin bin)
             Directory.CreateDirectory(folder);
             try
             {
-                Copy(items, folder, progress, ct);
+                Copy(Handover(items), folder, progress, ct);
             }
             catch
             {
@@ -82,9 +90,23 @@ public sealed class DatasetExport(IRecycleBin bin)
                 using (var archive = ZipFile.Open(temp, ZipArchiveMode.Create))
                 {
                     // Pictures are compressed already: packing them again costs time and gains nothing.
-                    Each(items, progress, ct,
-                        media => archive.CreateEntryFromFile(media, Path.GetFileName(media), CompressionLevel.NoCompression),
-                        (caption, name) => archive.CreateEntryFromFile(caption, name));
+                    Each(Handover(items), progress, ct,
+                        picture =>
+                        {
+                            if (!picture.BecomesPng)
+                            {
+                                archive.CreateEntryFromFile(picture.Path, picture.Name, CompressionLevel.NoCompression);
+                                return;
+                            }
+
+                            using var entry = archive.CreateEntry(picture.Name, CompressionLevel.NoCompression).Open();
+                            MakePng(picture, entry);
+                        },
+                        (caption, name) =>
+                        {
+                            using var entry = archive.CreateEntry(name).Open();
+                            entry.Write(caption);
+                        });
                 }
 
                 File.Move(temp, zipPath, overwrite: true);
@@ -113,12 +135,13 @@ public sealed class DatasetExport(IRecycleBin bin)
             // Before the name becomes part of a path that may be emptied.
             if (WhyNotTo(items, datasetsFolder, name) is { } reason) throw new DatasetFileException(reason);
 
+            var pictures = Handover(items);
             var folder = Path.Combine(datasetsFolder, name);
             var temp = Path.Combine(datasetsFolder, ".export-" + Guid.NewGuid().ToString("N"));
             try
             {
                 Directory.CreateDirectory(temp);
-                Copy(items, temp, progress, ct);
+                Copy(pictures, temp, progress, ct);
 
                 var emptied = emptyFirst && Directory.Exists(folder);
                 if (emptied && !await bin.MoveAsync(folder, CancellationToken.None))
@@ -129,7 +152,7 @@ public sealed class DatasetExport(IRecycleBin bin)
 
                 try
                 {
-                    await PutInPlaceAsync(items, temp, folder);
+                    await PutInPlaceAsync(pictures, temp, folder);
                 }
                 catch (DatasetFileException ex) when (emptied)
                 {
@@ -176,7 +199,7 @@ public sealed class DatasetExport(IRecycleBin bin)
     }
 
     // A new folder comes as a whole. While one of the copies is open, Windows does not rename it: then file by file.
-    private async Task PutInPlaceAsync(IReadOnlyList<DatasetItem> items, string from, string folder)
+    private async Task PutInPlaceAsync(IReadOnlyList<Handed> pictures, string from, string folder)
     {
         if (!Directory.Exists(folder))
         {
@@ -191,20 +214,21 @@ public sealed class DatasetExport(IRecycleBin bin)
             }
         }
 
-        await MoveInAsync(items, from, folder);
+        await MoveInAsync(pictures, from, folder);
     }
 
     // One picture after the other with its caption, so that each is whole when one of them cannot be replaced.
-    private async Task MoveInAsync(IReadOnlyList<DatasetItem> items, string from, string folder)
+    private async Task MoveInAsync(IReadOnlyList<Handed> pictures, string from, string folder)
     {
         // The words of a picture that stays are not to be removed.
-        var exported = items.Select(i => i.Media.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        // A BMP an older Studio brought there itself is no such picture: its PNG has come in its place.
+        var exported = pictures.SelectMany(p => new[] { p.Name, Path.GetFileName(p.Path) }).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var staying = Directory.EnumerateFiles(folder).Select(p => Path.GetFileName(p))
             .Where(n => DatasetFiles.IsMedia(n) && !exported.Contains(n))
             .Select(DatasetFiles.BaseName).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        for (var i = 0; i < items.Count; i++)
+        for (var i = 0; i < pictures.Count; i++)
         {
-            var name = items[i].Media.Name;
+            var name = pictures[i].Name;
             var caption = DatasetFiles.CaptionPath(name);
             var old = Path.Combine(folder, caption);
             try
@@ -213,7 +237,7 @@ public sealed class DatasetExport(IRecycleBin bin)
                 var names = File.Exists(Path.Combine(from, caption)) ? new[] { caption, name } : [name];
                 MoveTogether(names, from, folder);
 
-                if (names.Length == 1 && !HasCaption(items[i]) && !staying.Contains(DatasetFiles.BaseName(name)) && File.Exists(old)
+                if (names.Length == 1 && !pictures[i].HasCaption && !staying.Contains(DatasetFiles.BaseName(name)) && File.Exists(old)
                          && !await bin.MoveAsync(old, CancellationToken.None))
                 {
                     // It replaced a picture that had words: trained with them it would learn something wrong.
@@ -222,7 +246,7 @@ public sealed class DatasetExport(IRecycleBin bin)
             }
             catch (Exception ex) when (AtomicFile.IsIo(ex))
             {
-                throw new DatasetFileException($"{i} of {items.Count} exported into {folder}, then it stopped at {name}: {ex.Message}", ex);
+                throw new DatasetFileException($"{i} of {pictures.Count} exported into {folder}, then it stopped at {name}: {ex.Message}", ex);
             }
         }
     }
@@ -255,31 +279,84 @@ public sealed class DatasetExport(IRecycleBin bin)
         }
     }
 
-    private static bool HasCaption(DatasetItem item) => DatasetCaptions.HasText(new FileInfo(DatasetFiles.CaptionPath(item.Media.Path)));
+    // A picture as it arrives.
+    private static List<Handed> Handover(IReadOnlyList<DatasetItem> items)
+    {
+        var names = items.Select(i => Path.GetDirectoryName(i.Media.Path)!).Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(folder => folder, PngNames, StringComparer.OrdinalIgnoreCase);
+        return
+        [
+            .. items.Select(i => new Handed(
+                i.Media.Path, names[Path.GetDirectoryName(i.Media.Path)!].GetValueOrDefault(i.Media.Name) ?? i.Media.Name,
+                DatasetCaptions.HasText(new FileInfo(DatasetFiles.CaptionPath(i.Media.Path)))))
+        ];
+    }
 
-    private static void Copy(IReadOnlyList<DatasetItem> items, string folder, IProgress<FileProgress>? progress, CancellationToken ct) =>
-        Each(items, progress, ct,
-            media => AtomicFile.Copy(media, Path.Combine(folder, Path.GetFileName(media)), overwrite: true),
-            (caption, name) => AtomicFile.Copy(caption, Path.Combine(folder, name), overwrite: true));
+    // What each BMP and GIF of a folder is called as a PNG: its own name, or another one beside a picture of that name. All of the folder count, not the chosen ones alone:
+    // with other ratings chosen the next time, the BMP would else take the name of the PNG it had stood beside, and replace it at the trainer.
+    private static Dictionary<string, string> PngNames(string folder)
+    {
+        string[] pictures = [.. Directory.EnumerateFiles(folder).Select(p => Path.GetFileName(p)).Where(DatasetFiles.IsMedia).Order(StringComparer.OrdinalIgnoreCase)];
+
+        // Without their endings: the caption goes by that.
+        var taken = pictures.Where(n => !BecomesPng(n)).Select(DatasetFiles.BaseName).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return pictures.Where(BecomesPng).ToDictionary(n => n, n => Free(n) + ".png", StringComparer.OrdinalIgnoreCase);
+
+        string Free(string name)
+        {
+            var plain = DatasetFiles.BaseName(name);
+            var free = plain;
+            for (var n = 1; !taken.Add(free); n++) free = $"{plain}_{Path.GetExtension(name)[1..].ToLowerInvariant()}{(n == 1 ? "" : $"_{n}")}";
+            return free;
+        }
+    }
+
+    private void Copy(IReadOnlyList<Handed> pictures, string folder, IProgress<FileProgress>? progress, CancellationToken ct) =>
+        Each(pictures, progress, ct,
+            picture =>
+            {
+                var target = Path.Combine(folder, picture.Name);
+                if (!picture.BecomesPng)
+                {
+                    AtomicFile.Copy(picture.Path, target, overwrite: true);
+                    return;
+                }
+
+                using var png = File.Create(target);
+                MakePng(picture, png);
+            },
+            (caption, name) => File.WriteAllBytes(Path.Combine(folder, name), caption));
+
+    private void MakePng(Handed picture, Stream png)
+    {
+        try
+        {
+            pngs.Make(picture.Path, png);
+        }
+        catch (InvalidDataException ex)
+        {
+            throw new DatasetFileException($"{Path.GetFileName(picture.Path)} cannot be made into a PNG file, which trainers need: {ex.Message} Nothing was exported.", ex);
+        }
+    }
 
     // Each picture, and its caption when it has one.
     private static void Each(
-        IReadOnlyList<DatasetItem> items, IProgress<FileProgress>? progress, CancellationToken ct,
-        Action<string> media, Action<string, string> caption)
+        IReadOnlyList<Handed> pictures, IProgress<FileProgress>? progress, CancellationToken ct,
+        Action<Handed> media, Action<byte[], string> caption)
     {
         var captions = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        for (var i = 0; i < items.Count; i++)
+        for (var i = 0; i < pictures.Count; i++)
         {
             ct.ThrowIfCancellationRequested();
 
-            var path = items[i].Media.Path;
-            media(path);
+            var picture = pictures[i];
+            media(picture);
 
             // Two pictures of one base name share a caption.
-            var name = DatasetFiles.CaptionPath(items[i].Media.Name);
-            if (HasCaption(items[i]) && captions.Add(name)) caption(DatasetFiles.CaptionPath(path), name);
+            var name = DatasetFiles.CaptionPath(picture.Name);
+            if (picture.HasCaption && captions.Add(name)) caption(DatasetCaptions.ReadAsUtf8(picture.Path), name);
 
-            progress?.Report(new FileProgress(i + 1, items.Count));
+            progress?.Report(new FileProgress(i + 1, pictures.Count));
         }
 
         ct.ThrowIfCancellationRequested();
@@ -297,5 +374,11 @@ public sealed class DatasetExport(IRecycleBin bin)
         {
             throw new DatasetFileException($"The export failed: {ex.Message}", ex);
         }
+    }
+
+    /// <param name="Name">What it is called where it arrives.</param>
+    private sealed record Handed(string Path, string Name, bool HasCaption)
+    {
+        public bool BecomesPng => DatasetExport.BecomesPng(Path);
     }
 }
