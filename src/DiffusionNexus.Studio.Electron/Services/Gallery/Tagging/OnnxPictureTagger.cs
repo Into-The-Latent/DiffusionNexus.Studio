@@ -7,30 +7,30 @@ namespace DiffusionNexus.Studio.Electron.Services.Gallery.Tagging;
 /// <remarks>Whatever it does runs off the caller's thread, one thing at a time, so the model never goes while a picture is being looked at.</remarks>
 internal sealed class OnnxPictureTagger : IPictureTagger, IDisposable
 {
+    // Guards all of it: the model, how many use it, and that one picture is looked at after the other.
     private readonly SemaphoreSlim _turn = new(1, 1);
     private Loaded? _loaded;
+    private int _uses;
 
-    public Task LoadAsync(string modelFile, string wordsFile, int threads, CancellationToken ct) => InTurnAsync(() =>
+    /// <summary>How often a model was opened.</summary>
+    internal int Opened { get; private set; }
+
+    internal bool IsLoaded => Volatile.Read(ref _loaded) is not null;
+
+    public Task<ITaggerUse> UseAsync(string modelFile, string wordsFile, int threads, CancellationToken ct) => InTurnAsync<ITaggerUse>(() =>
     {
-        _loaded?.Dispose();
-        _loaded = null;
+        if (_loaded is null)
+        {
+            using var words = new StreamReader(wordsFile);
+            _loaded = Loaded.From(modelFile, TaggerWords.Read(words), threads);
+            Opened++;
+        }
 
-        using var words = new StreamReader(wordsFile);
-        _loaded = Loaded.From(modelFile, TaggerWords.Read(words), threads);
-        return true;
+        _uses++;
+        return new Use(this, _loaded);
     }, ct);
 
-    public Task<PictureTags> TagAsync(string path, CancellationToken ct) => InTurnAsync(
-        () => (_loaded ?? throw new InvalidOperationException("The tagger is not loaded.")).Tag(path, ct), ct);
-
-    public Task UnloadAsync() => InTurnAsync(() =>
-    {
-        _loaded?.Dispose();
-        _loaded = null;
-        return true;
-    }, CancellationToken.None);
-
-    /// <summary>At the app's end; the run has unloaded it by then, or is cut off with the process.</summary>
+    /// <summary>At the app's end; the runs have given it back by then, or are cut off with the process.</summary>
     public void Dispose()
     {
         if (!_turn.Wait(0)) return;
@@ -38,6 +38,14 @@ internal sealed class OnnxPictureTagger : IPictureTagger, IDisposable
         _loaded = null;
         _turn.Release();
     }
+
+    private Task GiveBackAsync() => InTurnAsync(() =>
+    {
+        if (--_uses > 0) return true;
+        _loaded?.Dispose();
+        _loaded = null;
+        return true;
+    }, CancellationToken.None);
 
     private async Task<T> InTurnAsync<T>(Func<T> work, CancellationToken ct)
     {
@@ -50,6 +58,26 @@ internal sealed class OnnxPictureTagger : IPictureTagger, IDisposable
         {
             _turn.Release();
         }
+    }
+
+    private sealed class Use(OnnxPictureTagger tagger, Loaded loaded) : ITaggerUse
+    {
+        private int _isOver;
+
+        public IReadOnlyList<string> Words => loaded.Words;
+
+        public Task<PictureTags> TagAsync(string path, CancellationToken ct) => AskAsync(() => loaded.Tag(path, ct), ct);
+
+        public Task<Half[]> ScoreAsync(string path, CancellationToken ct) => AskAsync(() => loaded.Score(path, ct), ct);
+
+        public ValueTask DisposeAsync() => Interlocked.Exchange(ref _isOver, 1) == 0 ? new ValueTask(tagger.GiveBackAsync()) : ValueTask.CompletedTask;
+
+        // Asked when it is its turn: by then it may have been given back, and the model with it.
+        private Task<T> AskAsync<T>(Func<T> work, CancellationToken ct) => tagger.InTurnAsync(() =>
+        {
+            ObjectDisposedException.ThrowIf(Volatile.Read(ref _isOver) != 0, this);
+            return work();
+        }, ct);
     }
 
     private sealed class Loaded : IDisposable
@@ -81,6 +109,8 @@ internal sealed class OnnxPictureTagger : IPictureTagger, IDisposable
             _numbers = new float[_size * _size * 3];
         }
 
+        public IReadOnlyList<string> Words => _words.General;
+
         public static Loaded From(string modelFile, TaggerWords words, int threads)
         {
             var session = TaggerRuntime.Instance.Open(modelFile, threads);
@@ -95,14 +125,18 @@ internal sealed class OnnxPictureTagger : IPictureTagger, IDisposable
             }
         }
 
-        public PictureTags Tag(string path, CancellationToken ct)
+        public PictureTags Tag(string path, CancellationToken ct) => Ask(path, _words.Choose, ct);
+
+        public Half[] Score(string path, CancellationToken ct) => Ask(path, _words.GeneralScores, ct);
+
+        private T Ask<T>(string path, Func<ReadOnlySpan<float>, T> answer, CancellationToken ct)
         {
             TaggerPicture.Read(path, _size, _numbers);
             ct.ThrowIfCancellationRequested();
 
             using var picture = OrtValue.CreateTensorValueFromMemory(_numbers, [1, _size, _size, 3]);
             using var answers = _session.Run(_run, [_input], [picture], [_output]);
-            return _words.Choose(answers[0].GetTensorDataAsSpan<float>());
+            return answer(answers[0].GetTensorDataAsSpan<float>());
         }
 
         public void Dispose()

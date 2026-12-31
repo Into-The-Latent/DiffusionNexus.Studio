@@ -3,13 +3,18 @@ using DiffusionNexus.Studio.Core.Datasets;
 using DiffusionNexus.Studio.Core.Datasets.Checking;
 using DiffusionNexus.Studio.Core.Logging;
 using DiffusionNexus.Studio.Core.Selection;
+using DiffusionNexus.Studio.Electron.Services.Gallery.Tagging;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace DiffusionNexus.Studio.Electron.Services.Datasets.Checking;
 
 /// <inheritdoc cref="IDatasetChecks"/>
-public sealed class DatasetChecks(DatasetReader reader, ILogger<DatasetChecks>? logger = null) : IDatasetChecks, IDisposable
+public sealed class DatasetChecks(DatasetReader reader, ITaggerFiles files, IPictureTagger tagger, TaggerScores scores, ILogger<DatasetChecks>? logger = null) : IDatasetChecks, IDisposable
 {
+    internal const string NotLoadedText = "The picture tagger could not be started. The console says why.";
+    internal const string NoneShownText = "None of the pictures could be shown to the picture tagger. The console says why.";
+    internal const string SomeNotShownText = "Some pictures could not be shown to the picture tagger. The console says which.";
+
     // A picture of 50 megapixels takes 200 MB while it is looked at, and the PC is used for other things meanwhile.
     private static readonly int Threads = Math.Clamp(Environment.ProcessorCount / 2, 1, 8);
 
@@ -37,7 +42,11 @@ public sealed class DatasetChecks(DatasetReader reader, ILogger<DatasetChecks>? 
     /// <summary>For the tests: after a picture was looked at, and before its file is compared with the one that was listed.</summary>
     internal Action<DatasetMedia>? BeforeLastLook { get; set; }
 
-    public bool Start(DatasetVersion version, LoraKind kind)
+    public long BytesToFetch() => files.BytesToFetch();
+
+    public bool IsTaggerDeclined { get; set; }
+
+    public bool Start(DatasetVersion version, LoraKind kind, bool withTagger)
     {
         ArgumentNullException.ThrowIfNull(version);
 
@@ -53,7 +62,7 @@ public sealed class DatasetChecks(DatasetReader reader, ILogger<DatasetChecks>? 
         }
 
         Changed?.Invoke();
-        _ = Task.Run(() => Run(version, kind, ct), CancellationToken.None);
+        _ = Task.Run(() => RunAsync(version, kind, withTagger, ct), CancellationToken.None);
         return true;
     }
 
@@ -67,25 +76,39 @@ public sealed class DatasetChecks(DatasetReader reader, ILogger<DatasetChecks>? 
 
     public void Dispose() => Stop();
 
-    private void Run(DatasetVersion version, LoraKind kind, CancellationToken ct)
+    private async Task RunAsync(DatasetVersion version, LoraKind kind, bool withTagger, CancellationToken ct)
     {
         var step = _log.Step("The check of a dataset", version.Folder);
         try
         {
             // Trash is not trained with. A video is another matter altogether.
-            var pictures = reader.ReadContent(version, CancellationToken.None).Items.Where(i => !i.Media.IsVideo && i.Rating != ImageRating.Trash).ToList();
+            var pictures = PicturesOf(version);
             var seen = Look(version.Folder, [.. pictures.Select(i => i.Media)], ct);
             var pairs = Compare(version.Folder, pictures, seen, ct);
             if (!Directory.Exists(version.Folder)) throw new DirectoryNotFoundException();
 
-            var wasStopped = ct.IsCancellationRequested;
-            var (result, problem) = Keep(version.Folder, pictures, seen, pairs, kind, !wasStopped);
+            var isComplete = !ct.IsCancellationRequested;
+            var stills = pictures.Where(p => seen.TryGetValue(DatasetMediaKeys.KeyOf(p.Media), out var look) && look.Measure.State == MeasureState.Measured).ToList();
+            var known = scores.Read(stills.Select(p => p.Media));
+            var (result, problem) = Keep(version.Folder, pictures, seen, pairs, kind, known, isComplete);
             if (problem is not null) _log.Warning("The result of a dataset's check could not be saved.", problem);
 
+            // The quick part is over: whoever shows it need not wait for the tagger.
+            string? notCompared = null;
+            var isToRead = stills.Where(p => !known.Has(p.Media.Name)).Select(p => p.Media).ToList();
+            if (withTagger && isComplete && isToRead.Count > 0 && pictures.Any(p => p.CaptionError is null && !string.IsNullOrWhiteSpace(p.Caption)))
+            {
+                Set(run => run with { Phase = CheckPhase.Loading, Done = 0, Total = isToRead.Count, Problem = problem, Result = result, Scores = known });
+                notCompared = await ReadAsync(isToRead, ct);
+                known = scores.Read(stills.Select(p => p.Media));
+                (result, problem) = CountAgain(version, result, problem, kind, known);
+            }
+
             var text = $"{LogText.Count(seen.Count, "picture", "pictures")}, {result.Last!.Fixes} to fix, {result.Last.Looks} to look at, {result.Last.Notes} notes";
+            var wasStopped = ct.IsCancellationRequested;
             if (wasStopped) step.Stopped(text);
             else step.Done(text);
-            Set(run => run with { End = wasStopped ? CheckEnd.Stopped : CheckEnd.Done, Problem = problem, Result = result });
+            Set(run => run with { End = wasStopped ? CheckEnd.Stopped : CheckEnd.Done, Problem = problem, Result = result, Scores = known, NotCompared = notCompared });
         }
         catch (Exception ex)
         {
@@ -97,6 +120,9 @@ public sealed class DatasetChecks(DatasetReader reader, ILogger<DatasetChecks>? 
             });
         }
     }
+
+    private List<DatasetItem> PicturesOf(DatasetVersion version) =>
+        [.. reader.ReadContent(version, CancellationToken.None).Items.Where(i => !i.Media.IsVideo && i.Rating != ImageRating.Trash)];
 
     // ---------- each picture by itself ----------
 
@@ -189,10 +215,104 @@ public sealed class DatasetChecks(DatasetReader reader, ILogger<DatasetChecks>? 
         ];
     }
 
+    // ---------- what the tagger sees ----------
+
+    /// <returns>Why they were not read, as a sentence; null when they were, or when it was stopped. What was read by then is kept.</returns>
+    private async Task<string?> ReadAsync(List<DatasetMedia> pictures, CancellationToken ct)
+    {
+        var step = _log.Step("The comparison of captions with their pictures", LogText.Count(pictures.Count, "picture", "pictures"));
+        try
+        {
+            var paths = await files.GetAsync((there, all) => Set(run => run with { Phase = CheckPhase.Fetching, Done = (int)there, Total = (int)all }), ct);
+            Set(run => run with { Phase = CheckPhase.Loading, Done = 0, Total = pictures.Count });
+            await using var use = await tagger.UseAsync(paths.Model, paths.Words, Math.Max(1, Environment.ProcessorCount / 2), ct);
+
+            Set(run => run with { Phase = CheckPhase.Reading, Done = 0, Total = pictures.Count });
+            var unread = new List<string>();
+            foreach (var picture in pictures)
+            {
+                if (await ReadAsync(use, picture, ct) is { } why) unread.Add($"{picture.Name}: {why}");
+                Set(run => run with { Done = run.Done + 1 });
+            }
+
+            if (unread.Count > 0) _log.Warning($"{LogText.Count(unread.Count, "picture", "pictures")} could not be shown to the tagger.", LogText.List(unread));
+            step.Done(LogText.Count(pictures.Count - unread.Count, "picture", "pictures"));
+            return unread.Count == 0 ? null : unread.Count == pictures.Count ? NoneShownText : SomeNotShownText;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            step.Stopped();
+            return null;
+        }
+        catch (TaggerNotThereException ex)
+        {
+            step.Stopped(detail: ex.Message);
+            return ex.Message;
+        }
+        catch (Exception ex)
+        {
+            step.Failed(ex);
+            return NotLoadedText;
+        }
+    }
+
+    /// <returns>Why it could not be read; null when it was.</returns>
+    private async Task<string?> ReadAsync(ITaggerUse use, DatasetMedia picture, CancellationToken ct)
+    {
+        try
+        {
+            if (!DatasetMediaKeys.IsAsListed(picture)) return "it is another file by now, or gone";
+
+            var said = await use.ScoreAsync(picture.Path, ct);
+            if (!DatasetMediaKeys.IsAsListed(picture)) return "it changed while it was read";
+
+            scores.Save(picture, use.Words, said);
+            return null;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            return ex.Message;
+        }
+    }
+
     // ---------- what is kept ----------
 
+    // The tagger takes a minute or more. The numbers of this check are of the captions and ratings as they are at its end. Its time stays: it is the same check.
+    private (CheckRecord Record, string? Problem) CountAgain(DatasetVersion version, CheckRecord result, string? problem, LoraKind kind, WordScores known)
+    {
+        try
+        {
+            var pictures = PicturesOf(version);
+            return (CheckFile.Change(version.Folder, before =>
+            {
+                var now = before.Last?.AtUtc == result.Last!.AtUtc ? before : result.Into(before);
+                return now.WithLine(Count(result.Last.AtUtc, Checked(pictures, now.Pictures), now.Pairs, now, kind, known));
+            }), null);
+        }
+        catch (Exception ex) when (ex is DatasetFileException or IOException or UnauthorizedAccessException)
+        {
+            // The quick part's numbers are kept, or cannot be: that was said.
+            _log.Debug("The numbers of a dataset's check could not be counted again.", ex.Message);
+            return (result, problem);
+        }
+    }
+
+    private static List<CheckedPicture> Checked(List<DatasetItem> pictures, IReadOnlyDictionary<string, PictureMeasure> measures) =>
+    [
+        .. pictures.Select(p => new CheckedPicture(
+            p.Media.Name, p.Media.Length, p.Media.LastWriteUtc, p.CaptionError is null ? p.Caption : null,
+            measures.GetValueOrDefault(p.Media.Name) is { } m && m.Length == p.Media.Length && m.LastWriteUtc == p.Media.LastWriteUtc ? m : null))
+    ];
+
+    private static CheckedOnce Count(DateTime at, List<CheckedPicture> pictures, IReadOnlyList<SamePair> pairs, CheckRecord of, LoraKind kind, WordScores known)
+    {
+        var findings = CheckRules.JudgeAll(pictures, pairs, of.Settings, of.Settings.Kind ?? kind, known).Findings;
+        var sum = CheckSummary.Of(pictures, findings, of.Fine, everythingWasChecked: false);
+        return new CheckedOnce(at, sum.Number, sum.Fixes, findings.Count(f => f.Weight == CheckWeight.Look && !of.Fine.Contains(f.Fingerprint)), sum.Notes);
+    }
+
     private static (CheckRecord Record, string? Problem) Keep(
-        string folder, List<DatasetItem> pictures, Dictionary<string, Measured> seen, List<SamePair> pairs, LoraKind kind, bool isComplete)
+        string folder, List<DatasetItem> pictures, Dictionary<string, Measured> seen, List<SamePair> pairs, LoraKind kind, WordScores known, bool isComplete)
     {
         try
         {
@@ -215,14 +335,9 @@ public sealed class DatasetChecks(DatasetReader reader, ILogger<DatasetChecks>? 
             }
 
             var all = isComplete ? pairs : pairs.Union(before.Pairs.Where(p => IsTheSame(p.A) && IsTheSame(p.B))).ToList();
-            var checkedPictures = pictures.Select(p => new CheckedPicture(
-                p.Media.Name, p.Media.Length, p.Media.LastWriteUtc, p.CaptionError is null ? p.Caption : null, measures.GetValueOrDefault(p.Media.Name))).ToList();
-            var findings = CheckRules.Judge(checkedPictures, all, before.Settings, before.Settings.Kind ?? kind);
-            var sum = CheckSummary.Of(checkedPictures, findings, before.Fine, everythingWasChecked: false);
-            var looks = findings.Count(f => f.Weight == CheckWeight.Look && !before.Fine.Contains(f.Fingerprint));
             return before with
             {
-                Pictures = measures, Pairs = all, IsComplete = isComplete, History = [.. before.History, new CheckedOnce(DateTime.UtcNow, sum.Number, sum.Fixes, looks, sum.Notes)]
+                Pictures = measures, Pairs = all, IsComplete = isComplete, History = [.. before.History, Count(DateTime.UtcNow, Checked(pictures, measures), all, before, kind, known)]
             };
 
             bool IsTheSame(string name) => measures.TryGetValue(name, out var now) && before.Pictures.TryGetValue(name, out var then) && now == then;

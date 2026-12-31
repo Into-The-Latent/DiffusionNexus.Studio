@@ -88,6 +88,17 @@ public class TaggerWordsTests
         words.Choose([float.NaN, 0.1f, float.NaN, float.NaN, float.NaN]).RatingLabel.Should().Be("sensitive");
     }
 
+    // The dataset check (#141): what is in the picture, without who it is and without the rating.
+    [Fact]
+    public void TheGeneralScores_AreThoseOfTheGeneralWords_InTheListsOrder()
+    {
+        var words = Read(Header + Ratings + "5,dog,0,0\n6,character_a,4,0\n7,cat,0,0\n");
+
+        words.General.Should().Equal("dog", "cat");
+        words.GeneralScores([1f, 0f, 0f, 0f, 0.5f, 0.7f, 0.25f]).Should().Equal((Half)0.5, (Half)0.25);
+        ((Action)(() => words.GeneralScores([0.1f]))).Should().Throw<InvalidDataException>();
+    }
+
     // ---------- the square ----------
 
     [Theory]

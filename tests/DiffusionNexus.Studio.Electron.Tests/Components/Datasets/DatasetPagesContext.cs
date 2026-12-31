@@ -38,6 +38,9 @@ public abstract class DatasetPagesContext : BunitContext
     /// <summary>The check before a training (#139).</summary>
     internal FakeDatasetChecks Checks { get; } = new();
 
+    /// <summary>What the tagger saw (#141): nothing, unless a test puts it there.</summary>
+    internal DiffusionNexus.Studio.Electron.Services.Datasets.Checking.TaggerScores Scores { get; }
+
     /// <summary>What the pages tell the time by. A test's own one is a field with an initializer: it is asked for before the test's constructor runs.</summary>
     protected virtual TimeProvider Clock => TimeProvider.System;
 
@@ -53,6 +56,8 @@ public abstract class DatasetPagesContext : BunitContext
         Services.AddSingleton<IContentModeService>(Mode);
         Services.AddSingleton<IDesktopShell>(Shell);
         Services.AddSingleton<IRecycleBin>(Fixture.Bin);
+        Scores = new DiffusionNexus.Studio.Electron.Services.Datasets.Checking.TaggerScores(Path.Combine(Fixture.Other, "checks"), "made");
+        Services.AddSingleton(Scores);
         Services.AddSingleton<DatasetReader>();
         Services.AddSingleton<DatasetEditor>();
         Services.AddSingleton(sp => new DatasetImport(sp.GetRequiredService<DatasetEditor>(), Path.Combine(Fixture.Other, "import")));

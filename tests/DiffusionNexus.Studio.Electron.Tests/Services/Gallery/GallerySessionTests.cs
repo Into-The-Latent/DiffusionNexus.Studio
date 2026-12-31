@@ -781,14 +781,20 @@ public sealed partial class GallerySessionTests : IDisposable
         };
         _session.Changed += () => _ = _session.LoadGenerationAsync(item, OnScreen);
 
-        await _session.LoadGenerationAsync(item, OnScreen);
-        await Task.Delay(500);
+        await LoadedAndLookedAsync();
         (looks(), item.Info).Should().Be((1, null));
 
         _clock.Advance(GallerySession.NextLookForAnotherFile + TimeSpan.FromMilliseconds(1));
-        await _session.LoadGenerationAsync(item, OnScreen);
-        await Task.Delay(500);
+        await LoadedAndLookedAsync();
         (looks(), item.Info).Should().Be((2, null));
+
+        // The wait at the end is for a look too many. On a slow PC the one that is wanted takes longer, so that one is waited for.
+        async Task LoadedAndLookedAsync()
+        {
+            await _session.LoadGenerationAsync(item, OnScreen);
+            await Wait.Until(() => !_session.IsLookingForAnother, "the look for the other file");
+            await Task.Delay(300);
+        }
     }
 
     // The bound is of one picture: the next one that was saved over gets its look at once.

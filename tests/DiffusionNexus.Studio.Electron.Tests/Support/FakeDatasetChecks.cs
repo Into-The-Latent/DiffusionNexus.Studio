@@ -24,13 +24,24 @@ internal sealed class FakeDatasetChecks : IDatasetChecks
     /// <summary>What was started: the version's folder, and what the LoRA was said to learn.</summary>
     public List<(string Folder, LoraKind Kind)> Started { get; } = [];
 
+    /// <summary>Whether each start was one with the tagger.</summary>
+    public List<bool> WithTagger { get; } = [];
+
+    /// <summary>What there is to download; 0: the tagger is there.</summary>
+    public long Bytes { get; set; }
+
+    public bool IsTaggerDeclined { get; set; }
+
+    public long BytesToFetch() => Bytes;
+
     public int Stops { get; private set; }
 
-    public bool Start(DatasetVersion version, LoraKind kind)
+    public bool Start(DatasetVersion version, LoraKind kind, bool withTagger)
     {
         if (_current is { End: CheckEnd.None }) return false;
 
         Started.Add((version.Folder, kind));
+        WithTagger.Add(withTagger);
         Current = new CheckRun((_current?.Id ?? 0) + 1, version.Folder, CheckPhase.Looking, 0, version.Pictures, CheckEnd.None, null, null);
         return true;
     }
@@ -38,5 +49,10 @@ internal sealed class FakeDatasetChecks : IDatasetChecks
     public void Stop() => Stops++;
 
     /// <summary>The run ends, with this known.</summary>
-    public void End(CheckRecord? result, CheckEnd end = CheckEnd.Done, string? problem = null) => Current = _current! with { End = end, Problem = problem, Result = result };
+    public void End(CheckRecord? result, CheckEnd end = CheckEnd.Done, string? problem = null, WordScores? scores = null, string? notCompared = null) =>
+        Current = _current! with { End = end, Problem = problem, Result = result, Scores = scores ?? _current.Scores, NotCompared = notCompared };
+
+    /// <summary>The quick part is over, and the tagger works.</summary>
+    public void Quick(CheckRecord result, CheckPhase phase = CheckPhase.Reading, WordScores? scores = null, string? problem = null) =>
+        Current = _current! with { Phase = phase, Result = result, Scores = scores, Problem = problem };
 }

@@ -11,6 +11,7 @@ dotnet build DiffusionNexus.Studio.slnx
 dotnet test  DiffusionNexus.Studio.slnx --no-build
 $env:STUDIO_TESTS_CHECK_SETS = 'X:\copies'; dotnet test tests/DiffusionNexus.Studio.Electron.Tests -c Release --filter CheckRealSets  # opt-in: the dataset check's limits (#139), a folder with copies of real datasets
 $env:STUDIO_TESTS_TAGGER = 'X:\tagger'; dotnet test tests/DiffusionNexus.Studio.Electron.Tests --filter TheRealModel  # opt-in, once: the real tagger (#82), a folder with model.onnx and selected_tags.csv
+dotnet test tests/DiffusionNexus.Studio.Electron.Tests -c Release --filter CheckRealCaptions  # opt-in: captions against pictures (#141), with both variables above; the first run takes about 15 minutes
 foreach ($t in Get-ChildItem Scripts/Tests -Filter *.Tests.ps1) { pwsh -NoProfile -File $t.FullName }   # script tests, exit code = failures
 pwsh Scripts/Generate-ThirdPartyNotices.ps1 -Check                                                     # licence gate
 dotnet run --project src/DiffusionNexus.Studio.Electron                                                 # opens the Electron window itself
@@ -658,7 +659,8 @@ same format**: both apps work on them side by side. There is no database and no 
 
 ### The check before a training
 
-#139 (design `docs/superpowers/specs/2026-12-30-dataset-pre-check-design.md` with "As built" and all measurements, plan `docs/superpowers/plans/2026-12-30-dataset-check-quick.md`).
+#139, #141 (design `docs/superpowers/specs/2026-12-30-dataset-pre-check-design.md` with "As built" and all measurements, plans `docs/superpowers/plans/2026-12-30-dataset-check-quick.md` and
+`2026-12-31-dataset-check-captions.md`).
 The step "Check" says whether a version is ready to train, and lists what to look at with everything to act on it. It blocks nothing, and nothing starts by itself.
 
 - **A run measures, the rules judge.** `IDatasetChecks` (one run in the app) writes numbers per picture and the pairs of equal ones into the version's `.studio-check.json`. **Findings are never
@@ -675,9 +677,24 @@ The step "Check" says whether a version is ready to train, and lists what to loo
   that the next save applies to what the file holds by then, never as a whole record; the next look at the folder and the next check bring such a save about by themselves. A damaged file is set aside as `.bad`; one of a newer Studio is never replaced. A new version takes the settings and "It's fine" along, not the results.
 - "It's fine" is remembered by the finding's fingerprint (what it is about and its values), so it ends by itself when the picture or the caption changes.
 - **Nothing moves under the mouse** (`CheckRows.Merge`): each finding that is settled stays where it is, dimmed and with its state in its own line. Whatever a click brings up must not take a line above the rows. While somebody types in one of the boxes, a check that ends merges instead of listing anew.
+  - **What the tagger finds of a listed picture is a row of its own at the end** (review of #141): a row that grows pushes the ones under it. Only what comes of a caption the user has just edited goes into that row.
+  - A finding that is gone is "In order now" only when it could still be told (`CheckView.CanTell`); else it says "Not known any more".
 - The page has no second way for anything: captions, ratings, the menu, the viewer and the engine's caption are `VersionView`'s. "Write a better caption" shows a text and saves nothing until "Use it".
 - A caption file that cannot be read is no missing caption (`DatasetPictureItem.IsCaptionUnreadable`), and two pictures with one caption file are no "same caption".
 - Every sentence is in `CheckWords`. Outside its own page a run has no name.
+- **Captions against pictures** (#141): the Gallery's tagger scores each picture once, and Core judges from the scores. `CaptionMatch` says whether a caption fits its picture (relative to the set, from 10 pictures and 3 known words on),
+  `PictureWords` finds a wrong colour, writing in the picture and what nearly all share. The scores are never a finding: an edited caption is judged anew without the tagger.
+  - A caption of which nothing is in any picture (at least 4 **things** it says, `CaptionMatch.Things`, seen under 0.005 on average) is wrong too. A thing is what stands together in the text; one tag inside another is the same thing. What "It says" names has to stand together as well.
+  - Another picture counts against a caption that speaks for its own only by a clear margin (`Clearly`): without it half of the right captions got a Note in a set of two scenes. One in another language is not judged, and what it denies ("no hat") it does not say.
+  - **A run has two results:** `CheckRun.Result` is there as soon as the quick part is over, while the tagger still works (`IsWithTagger`), and once more at the end, with the captions as they are by then. It is **one check**: its line in the
+    history keeps its time and gets other numbers (`CheckRecord.WithLine`), so the page merges its rows and never lists them anew. Whoever takes a result compares the instance, not the run's number.
+  - What was worked out of the pictures is kept with their `WordScores` (`CaptionMatch.Sight`), so an edited caption costs one caption; and a record that says the same as before gives the same view. Without both a
+    set of 1,000 froze the window at every look.
+  - **`TaggerScores` is a cache** (`StudioPaths.CheckCacheFolder`; 16 KB per picture, by path, size, time and the tagger's revision; 90 days). What is missing or damaged there counts as "not compared", never as fine. `WordScores` goes by
+    file name: whoever keeps one across a look at the folder may hold the scores of another file. Only the steps Check and Train read it (`VersionView.NeedsScores`).
+  - **Plain "Ready"** is said only when nothing was left out: no video, no moving picture, every caption compared.
+  - The first line of "left out" is always about the captions, also when all is well, and the progress line stays when the tagger is done: the rows under them must not move after a minute of work on them.
+  - The download is started by the user alone (`GetTaggerDialog`), is asked for once per start of Studio, and never when there are fewer than 10 captions.
 
 ## Gallery
 
@@ -834,12 +851,12 @@ index file, and reading writes nothing into them.
       at once (361 MB).
     - **A file that cannot be read right now is no damaged one:** nothing is fetched, and the run ends with a sentence that says so and names the console, which has the file. Only a file of another size or hash
       is fetched again.
-    - However a run ends while it waits for the queue, what it asked for is paused; the next start continues it. An error of the pausing is a warning and never takes the place of
+    - However a run ends while it waits for the queue, what it asked for is paused, unless the check of a dataset still waits for it (#141); the next start continues it. An error of the pausing is a warning and never takes the place of
       why it ended.
     - A start tells every job to go on, not only a paused one: a transfer that is still ending after a pause says that it runs.
   - **ONNX Runtime is touched only in `OnnxPictureTagger` and `TaggerRuntime`,** behind `IPictureTagger`. **Only `TaggerRuntime.Open` makes a session,** and there is no
-    `TaggerRuntime` without the telemetry having been switched off. The processor alone, half of its threads, which do not spin; the model is unloaded
-    when the run ends. Another execution provider needs the owner's word ("Licences").
+    `TaggerRuntime` without the telemetry having been switched off. The processor alone, half of its threads, which do not spin. **The Gallery's run and
+    the check of a dataset share one model** (`UseAsync`, #141): it is unloaded when the last of them has disposed its use. Another execution provider needs the owner's word ("Licences").
     - Tests hold: the variable `ORT_DISABLE_TELEMETRY` is there before the environment is made, the number of threads, and that "no spinning" is among the settings
       a session is given. **No test can hold the rest, only the code's shape:** ONNX Runtime does not say whether its telemetry is off, nor
       what settings a session has. Read `TaggerRuntime` before changing it.

@@ -8551,6 +8551,16 @@ button.rp-title:hover {
     flex: 1;
 }
 
+.ck-run.over .eng-bar {
+    visibility: hidden;
+}
+
+/* No higher than the line it stands in: the rows below must not move when it goes. */
+.ck-left .eng-btn {
+    margin: -8px 0 -8px 8px;
+    padding-block: 2px;
+}
+
 .ck-problem {
     margin: 12px 0 0;
     padding: 7px 10px;

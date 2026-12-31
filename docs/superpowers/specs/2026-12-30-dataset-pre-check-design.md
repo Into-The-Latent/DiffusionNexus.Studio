@@ -366,3 +366,49 @@ Measured with the shipped code on 13 real sets (441 pictures; every third one al
 hundreds of pictures take minutes to compare, and after a restart of Studio all are looked at again.
 
 A set of 28 pictures takes under 4 seconds, 160 pictures are compared with each other in 4 (a debug build: 74).
+
+### Part 2 (#141, 2026-12-31)
+
+Built as planned in `docs/superpowers/plans/2026-12-31-dataset-check-captions.md`, whose decisions stand where they differ from the text above.
+
+**Measured with the shipped code** (`CheckRealCaptionsTests`; 20 sets, 797 pictures, 786 captions, 0.37 s per picture on the processor):
+
+| | Result |
+|---|---|
+| Good captions named wrongly | 8 as Look (1.0 %), 16 as Note (2.0 %) of 786 |
+| Cannot be judged | 81 of 786, most of them in two sets |
+| The caption of the neighbour in the set | 60 % found, 40 % as Look |
+| The caption of a picture further away | 76 % found, 56 % as Look |
+| The caption of another dataset, 1,560 tried | 59 % found, 49 % as Look |
+| A changed colour | 69 % found; 1 good caption named |
+| Writing drawn into a picture | 28 % found; 3 pictures named as they are |
+| Judging a set of 60 | 3 ms |
+| Judging a large set (made scores) | 1,000 pictures: 0.3 s once, then 50 ms for each edited caption; 4,000: 0.9 s and 0.1 s |
+
+**"Doubtful" needs a clear difference** (review round 3). The tagger is never equally sure of two pictures of one scene, so in a set of two scenes half of the right captions were behind the others of their own and got a Note. Another picture counts against a caption
+that speaks for its own only when it fits better by 0.5 for the root of the number of its words. On the real sets that took away 12 of 28 wrong Notes and lost 5 in 100 of the captions of other pictures, all of them Notes; what is surely
+wrong is found as before. Tried from 0.25 (21 Notes, 63 %) to 2 (none, 42 %).
+
+A caption is not judged when it is in another language: two or more of the small words of German, French, Spanish, Italian, Portuguese or Dutch, and more than English ones. What it denies ("no hat") it does not say. "It says" names nothing the
+tagger sees, also not by another word for it ("2girls" beside a girl), and without the tagger's numbers.
+
+**Known limits**
+
+- "White hair ribbon" is read as white hair, because the words stand together.
+- Writing is found only when it looks like a watermark, a signature or a logo. Most plain text is missed, so the page never says that there is none.
+- In a set of one person in one place, two captions swapped with each other are mostly Notes: the words that differ are few. The second opinion (part 4) is for these.
+- Other languages than English, and sets of only trigger words, cannot be judged. The page says how many captions were left out.
+- With fewer than 10 captions the tagger is not offered. Writing and wrong colours are looked for all the same when it is there already.
+
+**Different from the design**
+
+- **A caption whose words are in no picture of the set** could not be judged at first: there is nothing to compare it by. That is just what happens to files in the wrong folder. Such a caption is *surely wrong* when it has
+  at least 4 things the tagger knows and their average score in its picture is under 0.005. What counts is what the caption says, not how many of the tagger's words are in it: "a girl" is one thing and not the six
+  from "1girl" to "6+girls", and "blue hair" is not said by "blue eyes and white hair", because its words do not stand together there (review round 2; with words instead of things it found one point more). A caption
+  in another language is judged by it only when four of its words happen to be English ones too. The limit was set by the bar: 0.01 found 67 % and named 9 good captions as Look, one more than allowed. It was set and measured on the same 20 sets; the two
+  halves of them differ by 2 points.
+- The quick result stands on the page while the tagger works, and the same check gets its captions' findings at the end: one line in the history, no second check.
+- The scores stay in `cache\checks`, so only new and changed pictures are looked at again.
+- The Gallery's run and this one share one loaded model.
+- A finding that is gone because its caption or picture cannot be compared any more says "Not known any more", never "In order now".
+- What the tagger finds of a picture that has a row already is a row of its own at the end, until the list is made anew.

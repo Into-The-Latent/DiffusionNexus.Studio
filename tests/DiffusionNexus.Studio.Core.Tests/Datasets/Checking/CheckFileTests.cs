@@ -153,6 +153,18 @@ public sealed class CheckFileTests : IDisposable
         after.IsComplete.Should().BeFalse();
     }
 
+    // The tagger ends a minute after the quick part (#141): it is the same check, with its numbers counted again.
+    [Fact]
+    public void ALineOfTheSameTime_IsReplaced_AndNoOtherIsAdded()
+    {
+        CheckedOnce first = new(Time, 90, 0, 1, 0), last = new(Time.AddDays(1), 100, 0, 0, 0), again = last with { Number = 83, Looks = 3 };
+        var record = CheckRecord.Empty with { History = [first, last] };
+
+        record.WithLine(again).History.Should().Equal(first, again);
+        record.WithLine(last).Should().BeSameAs(record);
+        record.WithLine(again with { AtUtc = Time.AddDays(2) }).Should().BeSameAs(record);
+    }
+
     [Fact]
     public void AFolderThatIsGone_IsNotMadeAgain()
     {

@@ -10,7 +10,7 @@
 
 @* Step 3 (#139): is this version ready to train, and if not, what to look at. It blocks nothing. *@
 <div class="ck-main">
-    <CheckHead View="View" Run="Run" IsRunHere="IsRunHere" Problem="@Problem" OnStart="() => BeginOrStop(OnStart)" OnStop="() => BeginOrStop(OnStop)" OnSettings="OnSettings" />
+    <CheckHead View="View" Run="Run" IsRunHere="IsRunHere" Problem="@Problem" OnStart="() => BeginOrStop(OnStart)" OnStop="() => BeginOrStop(OnStop)" OnCompare="() => BeginOrStop(OnCompare)" OnSettings="OnSettings" />
 
     @if (View.WasChecked)
     {
@@ -28,7 +28,7 @@
             @foreach (var row in _rows.Take(_shown))
             {
                 <CheckRowView @key="row.Key" Row="row" View="View" ItemOf="name => _items.GetValueOrDefault(name)" CaptionsLink="@CaptionsLink" CanWrite="CanWrite" Better="BetterOf(row)"
-                              OnOpen="OnOpen" OnCommitted="OnCommitted" OnMore="OnMore" OnBetter="item => _better = item" OnTyping="isIn => _isTyping = isIn"
+                              OnOpen="OnOpen" OnCommitted="OnCommitted" OnMore="OnMore" OnBetter="item => (_better, _betterRow) = (item, row.Key)" OnTyping="isIn => _isTyping = isIn"
                               OnTrash="TrashAsync" OnFine="FineAsync" />
             }
             @if (_rows.Count > _shown)
@@ -66,6 +66,8 @@
 
     [Parameter] public EventCallback OnStop { get; set; }
 
+    [Parameter] public EventCallback OnCompare { get; set; }
+
     [Parameter] public EventCallback<CheckSettings> OnSettings { get; set; }
 
     [Parameter] public EventCallback<(CheckFinding Finding, bool IsFine)> OnFine { get; set; }
@@ -91,6 +93,9 @@
 
     // The picture the engine is asked about, one at a time.
     private DatasetPictureItem? _better;
+
+    // A picture can have two rows.
+    private string? _betterRow;
     private bool _hasTried;
     private Task _lastTry = Task.CompletedTask;
     private long _lastAnswer, _lastStart;
@@ -101,8 +106,8 @@
         if (_better is not null && !Items.Contains(_better)) _better = null;
         if (ReferenceEquals(_seen, View)) return;
 
-        // Another check, or other settings, is another list. But not under the hands of somebody who is typing in one of its boxes.
-        var isAnother = _seen is null || !Equals(_seen.Record.Last, View.Record.Last) || _seen.Record.Settings != View.Record.Settings;
+        // Another check, or other settings, is another list; the end of the tagger's part is the same check. But not under the hands of somebody who is typing in one of its boxes.
+        var isAnother = _seen is null || _seen.Record.Last?.AtUtc != View.Record.Last?.AtUtc || _seen.Record.Settings != View.Record.Settings;
         if (isAnother && !_isTyping)
         {
             // Another picture may be under the mouse now.
@@ -111,9 +116,10 @@
         }
         else
         {
-            _rows = CheckRows.Merge(_rows, View, Items, _filter);
+            _rows = CheckRows.Merge(_rows, View, Items, _filter, _seen);
         }
 
+        if (_better is not null && !_rows.Any(r => r.Key == _betterRow)) _betterRow = _better.Media.Name;
         _seen = View;
         _counts = Enum.GetValues<CheckFilter>().ToDictionary(f => f, f => CheckRows.Of(View, f).Count);
     }
@@ -156,7 +162,7 @@
 
     private RenderFragment? BetterOf(CheckRow row)
     {
-        if (_better is not { } item || !row.IsOfOnePicture || !string.Equals(row.Key, item.Media.Name, StringComparison.OrdinalIgnoreCase)) return null;
+        if (_better is not { } item || !row.IsOfOnePicture || !string.Equals(row.Key, _betterRow, StringComparison.OrdinalIgnoreCase)) return null;
 
         _hasTried = true;
         return @<BetterCaption Item="item" Wish="Wish" Turn="AfterTheLastAsync" OnUse="text => UseAsync(item, text)" OnClose="() => _better = null" />;

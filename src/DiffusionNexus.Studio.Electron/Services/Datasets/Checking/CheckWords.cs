@@ -1,4 +1,5 @@
 using System.Globalization;
+using DiffusionNexus.Studio.Core;
 using DiffusionNexus.Studio.Core.Datasets.Checking;
 using DiffusionNexus.Studio.Electron.Components.Pages.Datasets;
 using DiffusionNexus.Studio.Electron.Components.Pages.LoraViewer;
@@ -34,10 +35,12 @@ internal static class CheckWords
         return $"{LibraryText.Number(sum.InOrder)} of {DatasetText.Pictures(sum.Judged)} {(sum.Judged == 1 ? "is" : "are")} in order{left} · checked {day}{at.ToString("HH:mm", CultureInfo.InvariantCulture)}";
     }
 
-    /// <summary>What the verdict says nothing about, a sentence each.</summary>
-    public static IReadOnlyList<string> LeftOut(CheckView view)
+    /// <summary>What the verdict says nothing about, a sentence each. The first is always about the captions and their pictures, when there are captions: the rows below do not move when that is done.</summary>
+    /// <param name="run">The check that runs, or ran last, of this version.</param>
+    public static IReadOnlyList<string> LeftOut(CheckView view, CheckRun? run = null)
     {
         List<string> all = [];
+        if (view.Captions > 0) all.Add(Comparison(view, run));
         if (view.NotMeasured > 0)
         {
             var (were, they) = view.NotMeasured == 1 ? ("was", "it is new, was") : ("were", "they are new, were");
@@ -51,17 +54,46 @@ internal static class CheckWords
         }
 
         if (view.UnreadCaptions > 0) all.Add($"{DatasetText.Captions(view.UnreadCaptions)} cannot be read right now, so nothing is said about {(view.UnreadCaptions == 1 ? "it" : "them")}.");
-        if (view.Pictures.Any(p => !string.IsNullOrWhiteSpace(p.Caption))) all.Add("The captions were not compared with what is in the pictures. Studio cannot do that yet.");
         if (view.Animated > 0) all.Add($"{DatasetText.Pictures(view.Animated)} {(view.Animated == 1 ? "moves" : "move")}. Studio checks still pictures only.");
         if (view.Videos > 0) all.Add($"{DatasetText.Videos(view.Videos)} {(view.Videos == 1 ? "is" : "are")} not checked.");
         return all;
     }
 
-    public static string Progress(CheckRun run) =>
-        $"{(run.Phase == CheckPhase.Looking ? "Looking at the pictures" : "Comparing them with each other")}, {LibraryText.Number(run.Done)} of {LibraryText.Number(run.Total)}";
+    private static string Comparison(CheckView view, CheckRun? run)
+    {
+        if (run is { End: CheckEnd.None, IsWithTagger: true }) return "The captions are being compared with their pictures.";
+        if (!view.HasEnoughToCompare) return $"With fewer than {CaptionMatch.LeastPictures} pictures captions cannot be compared with them.";
+        if (view.NotCompared > 0)
+        {
+            var text = $"{DatasetText.Captions(view.NotCompared)} {(view.NotCompared == 1 ? "was not compared with its picture" : "were not compared with their pictures")}.";
+            if (run is { NotCompared: { } why }) return $"{text} {why}";
+
+            // For a few of them the tagger is not fetched, and nobody is asked for it.
+            return view.Captions < CaptionMatch.LeastPictures ? $"{text} Studio does that from {CaptionMatch.LeastPictures} captions on." : text;
+        }
+
+        return view.CannotSay > 0
+            ? $"{DatasetText.Captions(view.CannotSay)} {(view.CannotSay == 1 ? "has" : "have")} too few words the tagger knows to be compared."
+            : "The captions were compared with what the tagger sees in their pictures.";
+    }
+
+    public static string Progress(CheckRun run) => run.Phase switch
+    {
+        CheckPhase.Looking => $"Looking at the pictures, {Counted(run)}",
+        CheckPhase.Comparing => $"Comparing them with each other, {Counted(run)}",
+        CheckPhase.Fetching => $"Downloading the picture tagger, {SizeText.Of(run.Done)} of {SizeText.Of(run.Total)}",
+        CheckPhase.Loading => "Starting the picture tagger",
+        _ => $"The tagger looks at the pictures, {Counted(run)}"
+    };
+
+    /// <summary>In the place of the progress when the tagger's part is over.</summary>
+    public static string Ended(CheckRun run) =>
+        run.End == CheckEnd.Stopped ? "The tagger was stopped. What it has seen is kept" : run.End == CheckEnd.Failed || run.NotCompared is not (null or DatasetChecks.SomeNotShownText) ? "The tagger did not look at the pictures" : "The tagger has looked at the pictures";
 
     /// <summary>For the check of another version.</summary>
-    public static string Elsewhere(CheckRun run) => $"Another dataset is being checked, {LibraryText.Number(run.Done)} of {LibraryText.Number(run.Total)}";
+    public static string Elsewhere(CheckRun run) => $"Another dataset is being checked{(run.Phase is CheckPhase.Fetching or CheckPhase.Loading ? "" : $", {Counted(run)}")}";
+
+    private static string Counted(CheckRun run) => $"{LibraryText.Number(run.Done)} of {LibraryText.Number(run.Total)}";
 
     public static string Title(CheckFinding finding)
     {
@@ -89,6 +121,10 @@ internal static class CheckWords
             CheckKind.CutOff => "The caption may be cut off",
             CheckKind.MixedStyle => "The caption is of another style than the others",
             CheckKind.LongCaptions => $"{DatasetText.Captions(n)} {(n == 1 ? "is" : "are")} very long for this model",
+            CheckKind.WrongCaption => finding.Weight == CheckWeight.Note ? "The caption may not fit this picture" : "The caption does not seem to be about this picture",
+            CheckKind.WrongColour => "The colour may be wrong",
+            CheckKind.Writing => "There is writing in the picture",
+            CheckKind.Shared => "Nearly all pictures share something no caption says",
             _ => throw new ArgumentOutOfRangeException(nameof(finding), finding.Kind, null)
         };
     }
@@ -121,9 +157,44 @@ internal static class CheckWords
             CheckKind.CutOff => "It ends in the middle of a sentence, and the others do not.",
             CheckKind.MixedStyle => "Some captions are tags and some are sentences. One style for all is easier to use later.",
             CheckKind.LongCaptions => $"It reads about 75 tokens at a time, which is about {CheckRules.MostWords} words.",
+            CheckKind.WrongCaption => (Tags(finding.Facts.Says), Tags(finding.Facts.Sees)) switch
+            {
+                ("", "") => "What it says fits other pictures of this version better.",
+                ("", var sees) => $"The tagger sees: {sees}.",
+                (var says, "") => $"It says: {says}, and the tagger does not see that.",
+                var (says, sees) => $"It says: {says}. The tagger sees: {sees}."
+            },
+            CheckKind.WrongColour => $"The caption says {Tags(finding.Facts.Says)}, the tagger sees {Tags(finding.Facts.Sees)}.",
+            CheckKind.Writing => $"The tagger sees: {Tag(word ?? "")}. The LoRA may learn to draw it. When it belongs there, say so in the caption.",
+            CheckKind.Shared => Upper($"{string.Join(", ", (finding.Facts.Shared ?? []).Select(s => $"{InWords(s.Word)} ({LibraryText.Number(s.Pictures)} of {LibraryText.Number(finding.Facts.Of ?? 0)})"))}. The LoRA learns that as part of its subject."),
             _ => throw new ArgumentOutOfRangeException(nameof(finding), finding.Kind, null)
         };
     }
+
+    private static string Tags(IReadOnlyList<string>? words) => string.Join(", ", (words ?? []).Select(Tag));
+
+    private static string Tag(string word) => word.Replace('_', ' ');
+
+    private static string Upper(string text) => $"{char.ToUpperInvariant(text[0])}{text[1..]}";
+
+    // The tagger's words for what a set can share, as one says them.
+    private static string InWords(string word) => word switch
+    {
+        "looking_at_viewer" => "looking at the viewer",
+        "white_background" or "black_background" or "grey_background" or "simple_background" or "blurry_background" => $"a {Tag(word)}",
+        "day" => "daylight",
+        "smile" => "a smile",
+        "closed_mouth" => "a closed mouth",
+        "open_mouth" => "an open mouth",
+        "upper_body" => "only the upper body",
+        "full_body" => "the full body",
+        "cowboy_shot" => "seen from the thighs up",
+        "portrait" => "a portrait",
+        "from_side" => "seen from the side",
+        "from_behind" => "seen from behind",
+        "depth_of_field" => "a blurred background",
+        _ => Tag(word)
+    };
 
     private static string How(SameHow? how) => how switch
     {
@@ -144,6 +215,7 @@ internal static class CheckWords
     public static string? State(CheckRowState state) => state switch
     {
         CheckRowState.InOrder => "In order now",
+        CheckRowState.Unknown => "Not known any more",
         CheckRowState.Ignored => "Ignored",
         CheckRowState.CountsAgain => "It counts again",
         CheckRowState.Trash => "Rated Trash",

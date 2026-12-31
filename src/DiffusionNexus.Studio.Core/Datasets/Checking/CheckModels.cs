@@ -68,7 +68,15 @@ public enum CheckKind
     Boilerplate,
     CutOff,
     MixedStyle,
-    LongCaptions
+    LongCaptions,
+
+    /// <summary>The caption fits other pictures better than its own (#141).</summary>
+    WrongCaption,
+    WrongColour,
+    Writing,
+
+    /// <summary>Nearly all pictures have it in common, and no caption says it.</summary>
+    Shared
 }
 
 /// <summary>What the user says about a version's training.</summary>
@@ -125,9 +133,16 @@ public sealed record CheckedPicture(string Name, long Length, DateTime LastWrite
     public bool IsJudged => Measure is { State: not MeasureState.Animated };
 }
 
+/// <summary>A word of the tagger's, and how many of the pictures have it.</summary>
+public sealed record SharedWord(string Word, int Pictures);
+
 /// <summary>What the sentences about a finding need. Which are there depends on the kind.</summary>
+/// <param name="Says">What the caption says and the tagger does not see.</param>
+/// <param name="Sees">What the tagger sees and the caption does not say.</param>
+/// <param name="Of">Of how many pictures <paramref name="Shared"/> counts.</param>
 public sealed record CheckFacts(
-    int? Width = null, int? Height = null, int? Count = null, string? Word = null, SameHow? How = null, bool CaptionsDiffer = false);
+    int? Width = null, int? Height = null, int? Count = null, string? Word = null, SameHow? How = null, bool CaptionsDiffer = false,
+    IReadOnlyList<string>? Says = null, IReadOnlyList<string>? Sees = null, IReadOnlyList<SharedWord>? Shared = null, int? Of = null);
 
 /// <summary>One thing the check has found.</summary>
 /// <param name="Pictures">Their file names. Empty: the set as a whole.</param>
@@ -138,6 +153,7 @@ public sealed record CheckFinding(CheckKind Kind, CheckWeight Weight, IReadOnlyL
     public CheckGroup Group => Kind switch
     {
         CheckKind.SamePicture => CheckGroup.Twice,
+        CheckKind.Writing => CheckGroup.Picture,
         >= CheckKind.NoCaption => CheckGroup.Caption,
         _ => CheckGroup.Picture
     };

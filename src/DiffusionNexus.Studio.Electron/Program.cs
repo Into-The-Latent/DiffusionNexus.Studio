@@ -10,6 +10,7 @@ using DiffusionNexus.Studio.Electron.Mockups;
 using DiffusionNexus.Studio.Electron.Services;
 using DiffusionNexus.Studio.Electron.Services.Console;
 using DiffusionNexus.Studio.Electron.Services.Datasets;
+using DiffusionNexus.Studio.Electron.Services.Datasets.Checking;
 using DiffusionNexus.Studio.Electron.Services.Library;
 using DiffusionNexus.Studio.Electron.Services.Recipes;
 using DiffusionNexus.Studio.Electron.Updates;
@@ -155,6 +156,7 @@ app.Lifetime.ApplicationStopping.Register(() => _ = app.Services.GetRequiredServ
 
 // Previews of pictures nobody looked at for months. In the background, and it never throws.
 _ = StartUp.RunAsync(app.Services, "Tidying the datasets' previews", () => app.Services.GetRequiredService<DatasetPreviews>().SweepAsync());
+_ = StartUp.RunAsync(app.Services, "Tidying what the tagger saw", () => app.Services.GetRequiredService<TaggerScores>().SweepAsync());
 _ = StartUp.RunAsync(app.Services, "Tidying the recipes' previews", () => app.Services.GetRequiredService<RecipePreviews>().SweepAsync());
 
 app.Run();
