@@ -115,18 +115,19 @@ public sealed class CheckFileTests : IDisposable
         CheckFile.Read(_version).Record.Should().BeEquivalentTo(Full);
     }
 
+    // Five tries with 60 ms between them. Only a lower limit is asked for: a slow PC takes longer, never less.
     [Fact]
-    public async Task AFileInUseForAMoment_IsWaitedFor()
+    public void AFileInUse_IsTriedAgainBeforeItIsGivenUp()
     {
         CheckFile.Change(_version, _ => Full);
-        var held = new FileStream(FilePath, FileMode.Open, FileAccess.Read, FileShare.None);
-        var change = Task.Run(() => CheckFile.Change(_version, r => r with { IsComplete = false }));
-        await Task.Delay(20);
-        held.Dispose();
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        using (new FileStream(FilePath, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            FluentActions.Invoking(() => CheckFile.Change(_version, r => r with { IsComplete = false })).Should().Throw<DatasetFileException>();
+        }
 
-        await change;
-
-        CheckFile.Read(_version).Record.Should().BeEquivalentTo(Full with { IsComplete = false });
+        watch.ElapsedMilliseconds.Should().BeGreaterThan(150);
+        CheckFile.Change(_version, r => r with { IsComplete = false }).Should().BeEquivalentTo(Full with { IsComplete = false });
     }
 
     // A drive that drops out says the same of its folders as one that never had them.
