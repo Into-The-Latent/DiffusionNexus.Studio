@@ -53,7 +53,11 @@ public sealed record CaptionRun(
 public sealed record TakenBack(int Back, int Kept, int Failed);
 
 /// <summary>The card has less memory free than the captions need.</summary>
-public sealed record CardIsFull(long NeededBytes, CardMemory Memory);
+public sealed record CardIsFull(long NeededBytes, CardMemory Memory)
+{
+    /// <summary>All the memory the card has, when the model needs more than that: closing programs does not help then. Null: it would fit.</summary>
+    public long? TooSmallCardBytes { get; init; }
+}
 
 /// <summary>A caption could not be tried. The message is the sentence for the dialog; the log has the rest.</summary>
 public sealed class CaptionException(string message) : Exception(message);

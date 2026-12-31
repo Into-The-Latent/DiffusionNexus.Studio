@@ -55,7 +55,8 @@ internal sealed class EngineBench : IDisposable
         return new EngineHost(check, new EngineInstaller(
                 Sdk, Process, Model, check, Memory, new EngineHistory(History, new InstallRunApp("DiffusionNexus Studio", "9.8.7"), Log.Secrets, Clock), Folder.At("input"), Clock,
                 Log.For<EngineInstaller>()),
-            new EngineRemoval(Sdk, Model, Clock, Log.For<EngineRemoval>()), Process, Settings, Folder.At("input"), Clock, Log.For<EngineHost>());
+            new EngineRemoval(Sdk, Model, Clock, Log.For<EngineRemoval>()),
+            new ModelChanger(Sdk, Process, Model, check, Memory, Folder.At("input"), Clock, Log.For<ModelChanger>()), Process, Settings, Folder.At("input"), Clock, Log.For<EngineHost>());
     }
 
     public async Task<EngineOffer> InstallAsync()

@@ -480,7 +480,7 @@ else
 
     // ---------- the engine writes captions (#117) ----------
 
-    private bool CanWrite => Engine.Current is { Stage: EngineStage.Ready, Installed.ModelIsThere: true, IsRemoving: false } && !Writer.IsRunning;
+    private bool CanWrite => Engine.Current is { Stage: EngineStage.Ready, Installed.ModelIsThere: true, IsRemoving: false, IsChangingModel: false } && !Writer.IsRunning;
 
     private CaptionRun? Mine(CaptionRun? run) =>
         run is not null && string.Equals(run.Order.Version.Folder, Version.Folder, StringComparison.OrdinalIgnoreCase) ? run : null;

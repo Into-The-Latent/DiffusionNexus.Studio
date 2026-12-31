@@ -13,6 +13,23 @@ internal enum NoteEnd
     Done
 }
 
+/// <summary>A file as Studio has fetched it, or is about to.</summary>
+/// <param name="WrittenUtc">Null: it was asked for and has not arrived as far as this note knows (<see cref="FetchedFiles.SettleAsync"/>).</param>
+internal sealed record FetchedFile(string Name, long Length, DateTime? WrittenUtc)
+{
+    // What a copy to another kind of drive may change.
+    private static readonly TimeSpan Precision = TimeSpan.FromSeconds(2);
+
+    public static FetchedFile Of(FileInfo file) => new(file.Name, file.Length, file.LastWriteTimeUtc);
+
+    /// <summary>It is this one, still as it was fetched.</summary>
+    public bool Is(FileInfo file) =>
+        WrittenUtc is { } written && file.Length == Length && file.Name.Equals(Name, StringComparison.OrdinalIgnoreCase) && (file.LastWriteTimeUtc - written).Duration() < Precision;
+
+    /// <summary>It could be the one that was asked for: it has the size Hugging Face named. The queue may have given its name a number.</summary>
+    public bool IsAskedFor(FileInfo file) => WrittenUtc is null && file.Length == Length && CaptionModel.IsNameOrSuffixed(file.Name, Name);
+}
+
 /// <summary>
 /// What Studio knows of its engine, in the engine's own folder: what is installed, and the step under way. A folder without it is not Studio's and is never
 /// deleted.
@@ -54,12 +71,29 @@ internal sealed record EngineNote
 
     public string? ModelName { get; init; }
 
+    /// <summary>How the engine talks to the model; null: as to Studio's own, a Qwen3-VL.</summary>
+    public string? Handler { get; init; }
+
+    /// <summary>The user has chosen the model's files (#144): they are not Studio's, wherever they lie.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool IsOwnModel { get; init; }
+
+    /// <summary>The model thinks although it is told not to, and does not say where that begins (<see cref="Running.ComfyAnswer.HidesThoughts"/>).</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Thinks { get; init; }
+
+    /// <summary>
+    /// What Studio has fetched into the engine's model folder. <b>Only this proves that a file there is Studio's:</b> the user may have put another one under any name there.
+    /// Null: an older Studio wrote the note and has noted nothing of it. Empty: it is known that there is none.
+    /// </summary>
+    public IReadOnlyList<FetchedFile>? Fetched { get; init; }
+
     public string? ComfyVersion { get; init; }
 
     public long Bytes { get; init; }
 
     [JsonIgnore]
-    public ModelFiles? ModelFiles => Model is not null && Projector is not null ? new ModelFiles(Model, Projector) : null;
+    public ModelFiles? ModelFiles => Model is not null && Projector is not null ? new ModelFiles(Model, Projector) { Handler = Handler ?? ModelKind.Qwen3, Thinks = Thinks } : null;
 
     /// <returns>Null: there is none, or it is not Studio's.</returns>
     public static EngineNote? Read(string folder)

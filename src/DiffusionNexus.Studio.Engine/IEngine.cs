@@ -1,3 +1,5 @@
+using DiffusionNexus.Studio.Engine.Catalog;
+
 namespace DiffusionNexus.Studio.Engine;
 
 /// <summary>
@@ -35,6 +37,33 @@ public interface IEngine
 
     /// <summary>Fetches the caption model of an installed engine again, after its files were deleted.</summary>
     void FetchModel();
+
+    // ---------- another model (#144) ----------
+
+    /// <summary>What going (back) to the model Studio brings along would mean. Changes nothing.</summary>
+    Task<ModelOffer> ModelOfferAsync(CancellationToken ct = default);
+
+    /// <summary>Looks at two files the user has chosen. Changes nothing.</summary>
+    Task<OwnModel> LookAtModelAsync(string model, string projector, CancellationToken ct = default);
+
+    /// <summary>
+    /// Has the engine write a test caption with another model, and only when that has worked is it the engine's from now on. <see cref="EngineState.ModelChange"/> tells how
+    /// it goes. Whatever goes wrong, the engine keeps the one it has. Nothing happens while an installation or another change is under way.
+    /// </summary>
+    /// <param name="own">The user's files, which stay where they are; null: the model Studio brings along, fetched when it is not there.</param>
+    void ChangeModel(ModelFiles? own);
+
+    void StopChangingModel();
+
+    /// <summary>The user has read how the last change ended.</summary>
+    void DismissModelChange();
+
+    /// <summary>What Studio has fetched into the engine's folder and does not use any more; null: nothing.</summary>
+    Task<UnusedModel?> LookForUnusedModelAsync(CancellationToken ct = default);
+
+    /// <summary>Deletes it for good. It can be fetched again.</summary>
+    /// <returns>Null: it is gone. Otherwise the sentence for the page.</returns>
+    Task<string?> RemoveUnusedModelAsync(CancellationToken ct = default);
 
     /// <summary>Measures what <see cref="RemoveAsync"/> would delete.</summary>
     Task<EngineContents> LookAtContentsAsync(CancellationToken ct = default);

@@ -10,7 +10,7 @@ namespace DiffusionNexus.Studio.Engine.Captions;
 internal static class CardRoom
 {
     // What the engine needs beside the model's two files. Measured on 2026-12-28 with the largest model and the largest picture: 1.3 GB, 0.5 GB of it ComfyUI itself.
-    private const long BesideTheModel = 3L << 29;
+    internal const long BesideTheModel = 3L << 29;
 
     /// <summary>Tells the log when there is too little, with who holds it.</summary>
     /// <returns>Null: there is room, or nobody knows.</returns>
@@ -23,8 +23,15 @@ internal static class CardRoom
         }
 
         // What the engine holds since its start is a part of what it needs.
-        var needed = Length(files.Model) + Length(files.Projector) + BesideTheModel - now.EngineBytes;
+        var all = Length(files.Model) + Length(files.Projector) + BesideTheModel;
+        var needed = all - now.EngineBytes;
         if (now.FreeBytes >= needed) return null;
+
+        if (all > card.MemoryBytes)
+        {
+            log.Warning($"The model is larger than the graphics card ({SizeText.Of(card.MemoryBytes)}, about {SizeText.Of(all)} needed)");
+            return new CardIsFull(all, now) { TooSmallCardBytes = card.MemoryBytes };
+        }
 
         log.Warning($"The graphics card is nearly full ({SizeText.Of(now.FreeBytes)} free, about {SizeText.Of(needed)} needed)",
             LogText.List(now.Programs.Select(p => $"{p.Program}: {SizeText.Of(p.Bytes)}")));
