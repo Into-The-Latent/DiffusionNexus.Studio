@@ -2,6 +2,11 @@ using System.Globalization;
 
 namespace DiffusionNexus.Studio.Core.Datasets.Checking;
 
+/// <summary>What was found of a version, and what of its captions was compared with the pictures.</summary>
+/// <param name="Findings">The heaviest first, then by name.</param>
+/// <param name="Captions">One for each caption that was held against the pictures (#141). Empty: none was.</param>
+public sealed record CheckJudgement(IReadOnlyList<CheckFinding> Findings, IReadOnlyList<CaptionJudgement> Captions);
+
 /// <summary>
 /// What is wrong with a version of a dataset (#139), from what was measured of its pictures and from its captions as they are now. Works on plain data and reads
 /// nothing, so an edited caption is judged again at once. The limits and what they were tried on are in the design
@@ -26,7 +31,12 @@ public static class CheckRules
     /// <param name="settings">The user's.</param>
     /// <param name="kind">What the LoRA learns: the user's choice, or else what is proposed.</param>
     /// <returns>The heaviest first, then by name.</returns>
-    public static IReadOnlyList<CheckFinding> Judge(IReadOnlyList<CheckedPicture> pictures, IReadOnlyList<SamePair> pairs, CheckSettings settings, LoraKind kind)
+    public static IReadOnlyList<CheckFinding> Judge(IReadOnlyList<CheckedPicture> pictures, IReadOnlyList<SamePair> pairs, CheckSettings settings, LoraKind kind) =>
+        JudgeAll(pictures, pairs, settings, kind, scores: null).Findings;
+
+    /// <summary>The same, with what the tagger sees in the pictures.</summary>
+    /// <param name="scores">Null: nobody has asked the tagger, so nothing is said of what is in the pictures.</param>
+    public static CheckJudgement JudgeAll(IReadOnlyList<CheckedPicture> pictures, IReadOnlyList<SamePair> pairs, CheckSettings settings, LoraKind kind, WordScores? scores)
     {
         ArgumentNullException.ThrowIfNull(pictures);
         ArgumentNullException.ThrowIfNull(pairs);
@@ -34,9 +44,19 @@ public static class CheckRules
 
         var judged = pictures.Where(p => p.IsJudged).ToList();
         List<CheckFinding> findings = [.. Looks(judged, settings.Model), .. Twice(judged, pairs), .. Captions(judged, settings, kind)];
+
+        IReadOnlyList<CaptionJudgement> compared = [];
+        if (scores is { Count: > 0 })
+        {
+            compared = CaptionMatch.Judge(judged, scores, pairs, settings.Trigger?.Trim());
+            findings.AddRange(Seen([.. judged.Where(p => scores.Has(p.Name))], settings.Trigger?.Trim(), compared, scores));
+        }
+
         if (judged.Count is > 0 and < LeastPictures) findings.Add(About(CheckKind.FewPictures, CheckWeight.Note, "", [], new CheckFacts(Count: judged.Count)));
 
-        return [.. findings.OrderByDescending(f => f.Weight).ThenByDescending(f => f.IsAboutSet).ThenBy(f => f.Pictures.FirstOrDefault(), StringComparer.OrdinalIgnoreCase).ThenBy(f => f.Kind)];
+        return new CheckJudgement(
+            [.. findings.OrderByDescending(f => f.Weight).ThenByDescending(f => f.IsAboutSet).ThenBy(f => f.Pictures.FirstOrDefault(), StringComparer.OrdinalIgnoreCase).ThenBy(f => f.Kind)],
+            compared);
     }
 
     // ---------- how the pictures look ----------
@@ -102,6 +122,34 @@ public static class CheckRules
             ("red", 1, 0), ("orange", Half, -Half), ("yellow", 0, -1), ("green", -Half, -Half), ("turquoise", -1, 0), ("blue", -Half, Half), ("blue", 0, 1), ("pink", Half, Half)
         ];
         return colours.MaxBy(c => c.A * a + c.B * b).Name;
+    }
+
+    // ---------- what the tagger sees ----------
+
+    private static IEnumerable<CheckFinding> Seen(List<CheckedPicture> pictures, string? trigger, IReadOnlyList<CaptionJudgement> compared, WordScores scores)
+    {
+        var doubted = compared.Where(c => c.Fit is CaptionFit.Doubtful or CaptionFit.Wrong).ToDictionary(c => c.Picture, StringComparer.OrdinalIgnoreCase);
+        foreach (var picture in pictures)
+        {
+            var isCaption = CaptionMatch.IsCaption(picture.Caption, trigger);
+
+            // A caption of another picture has other colours as well: that is one thing to say.
+            if (doubted.TryGetValue(picture.Name, out var doubt))
+                yield return Of(CheckKind.WrongCaption, doubt.Fit == CaptionFit.Wrong ? CheckWeight.Look : CheckWeight.Note, new CheckFacts(Says: doubt.Says, Sees: doubt.Sees));
+            else if (isCaption && PictureWords.WrongColour(picture.Name, picture.Caption!, scores) is var (says, sees))
+                yield return Of(CheckKind.WrongColour, CheckWeight.Note, new CheckFacts(Says: [says], Sees: [sees]));
+
+            if (picture.Caption is not null && PictureWords.WritingIn(picture.Name, picture.Caption, scores) is { } writing) yield return Of(CheckKind.Writing, CheckWeight.Note, new CheckFacts(Word: writing));
+
+            CheckFinding Of(CheckKind kind, CheckWeight weight, CheckFacts facts) => new(kind, weight, [picture.Name], IsAboutSet: false, $"{Identity(picture)}|{picture.Caption}", facts);
+        }
+
+        // One caption for all of them says nothing of any picture, and that is a finding of its own.
+        var captions = pictures.Where(p => CaptionMatch.IsCaption(p.Caption, trigger)).ToList();
+        if (pictures.Count < LeastPictures || captions.Select(p => CaptionRules.Plain(p.Caption!)).Distinct().Count() < 2) yield break;
+
+        var shared = PictureWords.SharedBy(pictures, captions, scores);
+        if (shared.Count > 0) yield return About(CheckKind.Shared, CheckWeight.Note, string.Join('|', shared.Select(s => s.Word).Order(StringComparer.Ordinal)), [], new CheckFacts(Shared: shared, Of: pictures.Count));
     }
 
     // ---------- the same picture twice ----------
