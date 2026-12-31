@@ -1,6 +1,7 @@
 @implements IDisposable
 @using DiffusionNexus.Studio.Core.Content
 @using DiffusionNexus.Studio.Core.Datasets
+@using DiffusionNexus.Studio.Core.Logging
 @using DiffusionNexus.Studio.Core.Settings
 @using DiffusionNexus.Studio.Core.Training
 @using DiffusionNexus.Studio.Electron.Components.Pages.LoraViewer
@@ -16,6 +17,7 @@
 @inject IStudioSettingsStore Settings
 @inject IDesktopShell Desktop
 @inject WindowFocus Focus
+@inject ILogger<TrainDialog> Logger
 
 @* A training in the user's AI-Toolkit (#147), made from one of the jobs there. Whatever stands in the boxes stays while it is asked again. *@
 <Dialog Title="@($"Train {Dataset.Name}, V{Version.Number}")" ConfirmLabel="Start" Summary="@Summary" Busy="@_busy" ConfirmDisabled="@(!CanStart)" OnConfirm="StartAsync" OnCancel="Cancel">
@@ -69,12 +71,19 @@
                 <input type="text" inputmode="numeric" class="tr-steps" value="@StepsText" @oninput="e => _steps = Of(e)" />
             </label>
         </div>
-        <label class="dlg-field">Test prompts, one per line: AI-Toolkit makes a picture of each while it trains
-            <textarea class="tr-prompts" rows="3" value="@PromptsText" @oninput="e => _prompts = Of(e)"></textarea>
-        </label>
-        @if (Prompts.Count == 0)
+        @if (Facts!.HasSampling)
         {
-            <p class="tr-no-prompts">No test pictures are made.</p>
+            <label class="dlg-field">Test prompts, one per line: AI-Toolkit makes a picture of each while it trains
+                <textarea class="tr-prompts" rows="3" value="@PromptsText" @oninput="e => _prompts = Of(e)"></textarea>
+            </label>
+            @if (Prompts.Count == 0)
+            {
+                <p class="tr-no-prompts">No test pictures are made.</p>
+            }
+        }
+        else
+        {
+            <p class="tr-no-prompts">The job does not say how test pictures are made, so none are.</p>
         }
         <h4>Which pictures</h4>
         <RatingChoice @bind-Ready="_ready" @bind-Unrated="_unrated" @bind-Trash="_trash" Count="r => Items.Count(i => i.Rating == r)" />
@@ -82,7 +91,7 @@
         {
             <p class="tr-note">@note</p>
         }
-        <p class="dlg-error" role="alert">@(_error ?? WhyNot)</p>
+        <p class="dlg-error" role="alert">@(WhyNot ?? _error)</p>
     }
     @if (_offer is not null && _offer.Jobs.Count - Jobs.Count is > 0 and var hidden)
     {
@@ -137,7 +146,7 @@
     private int? Steps => int.TryParse(StepsText.Trim(), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var steps) && steps is > 0 and <= MostSteps ? steps : null;
 
     // A prompt is a line here, whatever it was there.
-    private string PromptsText => _prompts ?? (Facts is null ? "" : string.Join('\n', TrainingTemplate.WithTrigger(Facts.Prompts, Facts.Trigger, _trigger.Trim()).Select(p => p.ReplaceLineEndings(" "))));
+    private string PromptsText => _prompts ?? (Facts is null ? "" : string.Join('\n', TrainingTemplate.WithTrigger(Facts.Prompts, Facts.Trigger, _trigger.Trim()).Select(TrainingTemplate.AsLine)));
 
     private IReadOnlyList<string> Prompts => PromptsText.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
@@ -170,7 +179,9 @@
         {
             var (chosen, trigger, card) = (Chosen, _trigger.Trim(), _template!.Card);
             var without = chosen.Where(i => !HasCaption(i)).ToList();
-            if (without.Count > 0) yield return $"{DatasetText.Media(without)} {(without.Count == 1 ? "has" : "have")} no caption.";
+            if (without.Count > 0)
+                yield return $"{DatasetText.Media(without)} {(without.Count == 1 ? "has" : "have")} no caption."
+                    + (TrainingTemplate.DefaultCaption(_template.Config!, trigger) is { } caption ? $" The job has one for such pictures: “{caption}”." : "");
 
             // AI-Toolkit looks for exactly these letters.
             var other = trigger.Length == 0 ? [] : chosen.Select(i => i.Caption ?? "").Where(c => !c.Contains(trigger, StringComparison.Ordinal) && c.Contains(trigger, StringComparison.OrdinalIgnoreCase)).ToList();
@@ -182,10 +193,15 @@
 
             if (chosen.Count(i => DatasetExport.BecomesPng(i.Media.Name)) is > 0 and var pngs)
                 yield return $"{(pngs == 1 ? "1 BMP or GIF picture becomes a PNG file" : $"{pngs} BMP or GIF pictures become PNG files")}, because trainers do not read {(pngs == 1 ? "it" : "them")}.";
-            if (chosen.Count(i => i.Media.IsVideo) is > 0 and var videos)
+            var facts = Facts!;
+            if (!facts.IsForVideos && chosen.Count(i => i.Media.IsVideo) is > 0 and var videos)
                 yield return $"{DatasetText.Videos(videos)} {(videos == 1 ? "goes" : "go")} along. Only a model for videos learns from {(videos == 1 ? "it" : "them")}.";
 
-            if (_offer!.On(card) is not null) yield return "AI-Toolkit is training on this card right now. This one waits until that is done.";
+            foreach (var note in TrainWords.OfTemplate(facts, chosen.Any(i => i.Media.IsVideo))) yield return note;
+
+            // One whose program was killed still counts as running there.
+            if (_offer!.On(card) is not null) yield return "AI-Toolkit is training on this card right now. This one waits until that is done, or marked as stopped there.";
+            if (_offer.Beside(card) is not null) yield return "AI-Toolkit is training on one of the same cards right now, from another queue. This one does not wait for that: both would share the card.";
             if (_offer.StartsToo(card) is > 0 and var too)
                 yield return $"The queue of this card is stopped, and {(too == 1 ? "1 job waits in it. It starts" : $"{too} jobs wait in it. They start")} too, before this one.";
             else if (_offer.Jobs.Count(j => j.Card == card && j.Status == ToolkitStatus.Queued) is > 0 and var before)
@@ -238,6 +254,12 @@
         {
             // The dialog was closed.
         }
+        catch (Exception ex)
+        {
+            // Settings of a job may hold anything. The window has to outlive it.
+            Logger.Warning("What AI-Toolkit answered cannot be read", exception: ex);
+            _problem = new ToolkitException(ToolkitProblem.Refused, "What AI-Toolkit answered cannot be read. The Console says why.");
+        }
         finally
         {
             _asking = false;
@@ -266,10 +288,10 @@
         StateHasChanged();
     });
 
-    // Only when there is nothing to choose from: whoever looks something up in AI-Toolkit finds the boxes as they were.
+    // Whoever looked something up in AI-Toolkit, or stopped something there, finds the boxes as they were and the rest as it is now.
     private void OnReturned() => _ = InvokeAsync(async () =>
     {
-        if (_template is not null || _asking) return;
+        if (_busy is not null || _asking) return;
 
         await AskAsync();
         StateHasChanged();
@@ -285,7 +307,12 @@
         try
         {
             var outcome = await Trainings.StartAsync(new TrainingOrder(Version.Folder, Chosen, _template!.Id, _name!.Trim(), _trigger.Trim(), Steps!.Value, Prompts), progress, _cancel.Token);
-            if (outcome.Training is null) _error = outcome.Problem;
+            if (outcome.Training is null)
+            {
+                // The job, or the free name, may be gone by now.
+                _error = outcome.Problem;
+                await AskAsync();
+            }
             else await OnStarted.InvokeAsync(outcome);
         }
         catch (OperationCanceledException)

@@ -9,7 +9,7 @@ internal sealed class FakeAiToolkit(ToolkitFolders folders) : IAiToolkit
     /// <summary>A job that can be a template.</summary>
     public static JsonObject Config(string name = "old", string trigger = "oldie", int steps = 2000) => JsonNode.Parse($$$$"""
         {"job":"extension","config":{"name":"{{{{name}}}}","process":[{"training_folder":"D:\\old","trigger_word":"{{{{trigger}}}}","datasets":[{"folder_path":"D:\\old\\a","caption_ext":"txt"}],
-        "train":{"steps":{{{{steps}}}}},"model":{"arch":"flux"},"sample":{"samples":[{"prompt":"{{{{trigger}}}} in a cafe"}]}}]}}
+        "train":{"steps":{{{{steps}}}}},"network":{"type":"lora"},"model":{"arch":"flux"},"sample":{"samples":[{"prompt":"{{{{trigger}}}} in a cafe"}]}}]}}
         """)!.AsObject();
 
     public static ToolkitJob Job(string id, string name, ToolkitStatus status = ToolkitStatus.Completed, string card = "0", JsonObject? config = null, int step = 0, string info = "") =>

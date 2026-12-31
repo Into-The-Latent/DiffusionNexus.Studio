@@ -822,6 +822,13 @@ else
 
     private void TrainingStarted(TrainingOutcome outcome)
     {
+        // SFW mode hides the version meanwhile, and its name.
+        if (_disposed)
+        {
+            Say(outcome.Problem is null ? "The training was started in AI-Toolkit." : "A training is in AI-Toolkit, but not everything went well after that. The Console says what.");
+            return;
+        }
+
         _isTraining = false;
         _started++;
         _problem = outcome.Problem;

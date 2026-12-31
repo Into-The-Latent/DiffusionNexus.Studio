@@ -191,17 +191,126 @@ public class TrainStepTests : DatasetPagesContext
         Error(cut).Should().BeEmpty();
     }
 
-    // The user goes to AI-Toolkit to look something up: what stands in the boxes is still there then.
+    private void BackInTheWindow(IRenderedComponent<IComponent> cut) => Do(cut, () => Services.GetRequiredService<WindowFocus>().RaiseReturned());
+
+    // The user goes to AI-Toolkit to look something up: what stands in the boxes is still there then, and what is said of AI-Toolkit is true.
     [Fact]
-    public void ComingBackToTheWindow_LeavesTheBoxesAlone()
+    public void ComingBackToTheWindow_LeavesTheBoxesAlone_AndLooksAgain()
     {
         var cut = OpenDialog();
-        Do(cut, () => cut.Find(".tr-name").Input("mine"));
-        var asked = Toolkit.Calls.Count;
+        foreach (var (box, text) in new[] { (".tr-name", "mine"), (".tr-trigger", "zzz"), (".tr-steps", "7"), (".tr-prompts", "a\nb") }) Do(cut, () => cut.Find(box).Input(text));
+        Toolkit.Jobs.Insert(0, FakeAiToolkit.Job("r", "running", ToolkitStatus.Running));
 
-        Do(cut, () => Services.GetRequiredService<WindowFocus>().RaiseReturned());
+        BackInTheWindow(cut);
 
-        (Value(cut, ".tr-name"), Toolkit.Calls.Count).Should().Be(("mine", asked));
+        cut.WaitForAssertion(() => Notes(cut).Should().Contain(n => n.StartsWith("AI-Toolkit is training on this card")), PatientWaits.Guard);
+        (Value(cut, ".tr-name"), Value(cut, ".tr-trigger"), Value(cut, ".tr-steps"), Value(cut, ".tr-prompts"), Value(cut, ".tr-like")).Should().Be(("mine", "zzz", "7", "a\nb", "t"));
+
+        // One that is gone by then says nothing until it is needed.
+        Toolkit.Before = _ => throw Gone;
+        BackInTheWindow(cut);
+        Error(cut).Should().BeEmpty();
+        Go(cut).HasAttribute("disabled").Should().BeFalse();
+    }
+
+    [Fact]
+    public void AJobThatIsGoneByNow_IsNotOfferedAgain()
+    {
+        var cut = OpenDialog();
+        Toolkit.Jobs.Clear();
+        Toolkit.Jobs.Add(FakeAiToolkit.Job("u", "another"));
+
+        Press(cut, "Start");
+
+        cut.WaitForAssertion(() => Error(cut).Should().StartWith("The job to train like is not in AI-Toolkit any more."), PatientWaits.Guard);
+        cut.WaitForAssertion(() => cut.FindAll(".tr-like option").Should().ContainSingle().Which.TextContent.Should().StartWith("another"), PatientWaits.Guard);
+        Go(cut).HasAttribute("disabled").Should().BeFalse();
+    }
+
+    // Why it cannot start now, not why it did not a minute ago.
+    [Fact]
+    public void AnOldError_DoesNotHideWhatIsWrongNow()
+    {
+        var cut = OpenDialog();
+        Toolkit.Before = _ => throw Gone;
+        Press(cut, "Start");
+        cut.WaitForAssertion(() => Error(cut).Should().Be("AI-Toolkit is not running."), PatientWaits.Guard);
+
+        Do(cut, () => cut.Find(".tr-name").Input("old"));
+
+        Error(cut).Should().StartWith("AI-Toolkit has something with this name already");
+    }
+
+    // Whatever a job holds, the window outlives it.
+    [Fact]
+    public void AnAnswerNobodyExpects_IsSaid()
+    {
+        Toolkit.Before = _ => throw new InvalidOperationException("secret");
+
+        var cut = OpenDialog();
+
+        Error(cut).Should().Be("What AI-Toolkit answered cannot be read. The Console says why.");
+        Go(cut).HasAttribute("disabled").Should().BeTrue();
+    }
+
+    private void Template(Action<JsonNode> change)
+    {
+        var config = FakeAiToolkit.Config();
+        change(config["config"]!["process"]![0]!);
+        Toolkit.Jobs[0] = FakeAiToolkit.Job("t", "old", config: config);
+    }
+
+    // What the copy does otherwise than its template, and what it takes along though nobody would think of it.
+    [Fact]
+    public void WhatTheUserWouldNotGuessOfTheTemplate_IsSaid()
+    {
+        Template(p =>
+        {
+            p["save"] = new JsonObject { ["push_to_hub"] = true, ["hf_repo_id"] = "me/old" };
+            p["network"]!["pretrained_lora_path"] = "D:\\a.safetensors";
+            p["datasets"]![0]!["default_caption"] = "a photo of oldie";
+            p["datasets"]!.AsArray().Add(new JsonObject { ["folder_path"] = "D:\\old\\b" });
+        });
+
+        Notes(OpenDialog()).Should().Equal(
+            "1 picture has no caption. The job has one for such pictures: “a photo of sks”.",
+            "The job learns from 2 folders of pictures. This one learns from the pictures here alone.",
+            "The job does not begin anew, it goes on from another LoRA. So does this one.",
+            "The job puts its LoRA on Hugging Face at the end. This one does not.");
+    }
+
+    [Theory]
+    [InlineData(false, "This is a job for videos: AI-Toolkit then leaves pictures out, and a training without a video fails.")]
+    [InlineData(true, "This is a job for videos: AI-Toolkit then leaves pictures out.")]
+    public void AJobForVideos_IsSaid(bool withVideo, string says)
+    {
+        if (withVideo) Fixture.Write(@"Robot\V1\e.mp4");
+        Template(p => p["datasets"]![0]!["num_frames"] = 41);
+
+        Notes(OpenDialog()).Should().Contain(says).And.NotContain(n => n.Contains("Only a model for videos"));
+    }
+
+    [Fact]
+    public void AJobThatMakesNoTestPictures_TakesNoPrompts()
+    {
+        Template(p => p.AsObject().Remove("sample"));
+        var cut = OpenDialog();
+
+        cut.FindAll(".tr-prompts").Should().BeEmpty();
+        Text(cut.Find(".tr-no-prompts")).Should().Be("The job does not say how test pictures are made, so none are.");
+        Press(cut, "Start");
+        cut.WaitForAssertion(() => Kept.Should().ContainSingle(), PatientWaits.Guard);
+    }
+
+    // Each text of cards has its own queue there.
+    [Theory]
+    [InlineData("0,1")]
+    [InlineData("1, 0")]
+    public void ATrainingThatHoldsTheCardFromAnotherQueue_IsNotWaitedFor(string cards)
+    {
+        Toolkit.Jobs.Add(FakeAiToolkit.Job("r", "both", ToolkitStatus.Running, card: cards));
+
+        Notes(OpenDialog()).Should().Contain("AI-Toolkit is training on one of the same cards right now, from another queue. This one does not wait for that: both would share the card.");
     }
 
     [Fact]
@@ -210,7 +319,7 @@ public class TrainStepTests : DatasetPagesContext
         TheEngine.Current = EngineStates.Ready(EnginePower.On);
         Toolkit.Jobs.InsertRange(0, [FakeAiToolkit.Job("r", "secret", ToolkitStatus.Running), FakeAiToolkit.Job("q", "next", ToolkitStatus.Queued)]);
 
-        Notes(OpenDialog()).Should().Equal("1 picture has no caption.", "AI-Toolkit is training on this card right now. This one waits until that is done.",
+        Notes(OpenDialog()).Should().Equal("1 picture has no caption.", "AI-Toolkit is training on this card right now. This one waits until that is done, or marked as stopped there.",
             "The queue of this card is stopped, and 1 job waits in it. It starts too, before this one.", "Studio's engine is stopped first: a training needs the graphics card for itself.");
     }
 
@@ -307,6 +416,73 @@ public class TrainStepTests : DatasetPagesContext
         cut.WaitForAssertion(() => cut.FindAll(".tr-like option").Should().HaveCount(5), PatientWaits.Guard);
     }
 
+    // Review round 1: a job of the user's own that learns from the version's folder itself.
+    [Theory]
+    [InlineData("", true)]
+    [InlineData("sub", true)]
+    [InlineData(@"..\V12", false)]
+    public void InSfwMode_AJobThatLearnsFromAnNsfwVersionsFolder_IsNotNamed(string below, bool isHidden)
+    {
+        Fixture.Picture(@"Hidden\V1\x.png");
+        Fixture.Settings("Hidden", """{ "VersionNsfwFlags": { "1": true } }""");
+        var config = FakeAiToolkit.Config("words");
+        config["config"]!["process"]![0]!["datasets"]![0]!["folder_path"] = Path.GetFullPath(Path.Combine(Fixture.PathOf("Hidden", "V1"), below)).Replace('\\', '/').ToUpperInvariant();
+        Toolkit.Jobs.Insert(0, FakeAiToolkit.Job("k", "words", config: config));
+        Mode.Mode = ContentMode.Sfw;
+
+        var cut = OpenDialog();
+
+        cut.FindAll(".tr-like option").Should().HaveCount(isHidden ? 1 : 2);
+    }
+
+    [Fact]
+    public void InSfwMode_AJobThatLearnsFromAnExportOfAnNsfwVersion_IsNotNamed()
+    {
+        Fixture.Picture(@"Hidden\V1\x.png");
+        Fixture.Settings("Hidden", """{ "VersionNsfwFlags": { "1": true } }""");
+        var config = FakeAiToolkit.Config("words");
+        config["config"]!["process"]![0]!["datasets"]![0]!["folder_path"] = @"D:\elsewhere\hidden_v1\";
+        Toolkit.Jobs.Insert(0, FakeAiToolkit.Job("k", "words", config: config));
+        Mode.Mode = ContentMode.Sfw;
+
+        OpenDialog().FindAll(".tr-like option").Should().ContainSingle();
+    }
+
+    // It was made from a job of a version that is hidden now.
+    [Fact]
+    public void InSfwMode_TheJobATrainingWasMadeFrom_IsNotNamed()
+    {
+        Started();
+        var cut = Page();
+        cut.WaitForAssertion(() => cut.Find(".tr-when").TextContent.Should().EndWith(" · like old"), PatientWaits.Guard);
+
+        Do(cut, () => _ = Mode.SetModeAsync(ContentMode.Sfw));
+
+        cut.WaitForAssertion(() => cut.Find(".tr-when").TextContent.Should().NotContain("old"), PatientWaits.Guard);
+    }
+
+    // The job is there already when the mode is switched, so it is started all the same.
+    [Theory]
+    [InlineData(false, "The training was started in AI-Toolkit.")]
+    [InlineData(true, "A training is in AI-Toolkit, but not everything went well after that. The Console says what.")]
+    public void ATrainingThatStarts_WhileItsVersionIsHidden_IsNotNamed(bool fails, string says)
+    {
+        Fixture.Settings("Robot", """{ "VersionNsfwFlags": { "1": true } }""");
+        var cut = OpenDialog();
+        Toolkit.Before = call =>
+        {
+            if (!call.StartsWith("enqueue")) return;
+            _ = Mode.SetModeAsync(ContentMode.Sfw);
+            cut.WaitForAssertion(() => cut.FindAll(".dlg").Should().BeEmpty(), PatientWaits.Guard);
+            if (fails) throw Gone;
+        };
+
+        cut.FindAll("button").Single(b => b.TextContent.Trim() == "Start").Click();
+
+        cut.WaitForAssertion(() => cut.Find(".toast").TextContent.Should().Be(says), PatientWaits.Guard);
+        cut.Markup.Should().NotContain("Robot_V1");
+    }
+
     // ---------- the trainings ----------
 
     [Theory]
@@ -353,6 +529,21 @@ public class TrainStepTests : DatasetPagesContext
         for (var i = 0; i < 5; i++) _clock.Advance(TimeSpan.FromSeconds(5));
         Do(cut, () => { });
         Toolkit.Calls.Should().HaveCount(asked);
+    }
+
+    // AI-Toolkit goes on with a finished one when it gets more steps.
+    [Fact]
+    public void AFinishedTraining_IsLookedAtAgain_WhenTheUserComesBack()
+    {
+        Started();
+        Toolkit.Jobs.Insert(0, FakeAiToolkit.Job("new", "Robot_V1", ToolkitStatus.Completed, step: 2000));
+        var cut = Page();
+        cut.WaitForAssertion(() => Rows(cut).Should().Equal("Finished · 2,000 steps"), PatientWaits.Guard);
+
+        Toolkit.Jobs[0] = Toolkit.Jobs[0] with { Status = ToolkitStatus.Running, Step = 2100 };
+        BackInTheWindow(cut);
+
+        cut.WaitForAssertion(() => Rows(cut).Should().Equal("Training · 2,100 of 2,000"), PatientWaits.Guard);
     }
 
     [Fact]
@@ -467,7 +658,7 @@ public class TrainStepTests : DatasetPagesContext
         cut.WaitForAssertion(() => Rows(cut).Should().ContainSingle(), PatientWaits.Guard);
 
         Press(cut, "Open folder");
-        cut.WaitForAssertion(() => cut.FindAll(".tr-problem").Select(Text).Should().Equal("AI-Toolkit has saved nothing of it yet."), PatientWaits.Guard);
+        cut.WaitForAssertion(() => cut.FindAll(".tr-problem").Select(Text).Should().Equal("There is no folder of it: AI-Toolkit has saved nothing yet, or it was deleted."), PatientWaits.Guard);
         Shell.OpenedFolders.Should().BeEmpty();
 
         var folder = Directory.CreateDirectory(Path.Combine(Toolkit.Folders.Output, "Robot_V1")).FullName;
