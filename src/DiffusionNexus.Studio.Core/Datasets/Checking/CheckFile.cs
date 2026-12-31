@@ -23,10 +23,19 @@ public sealed record CheckRecord(
 
     /// <summary>Null: never checked.</summary>
     public CheckedOnce? Last => History.Count > 0 ? History[^1] : null;
+
+    /// <summary>This result of a run that could not be saved, put into what is kept by now. What the user has said is there, and a check that ended later counts more.</summary>
+    public CheckRecord Into(CheckRecord kept)
+    {
+        ArgumentNullException.ThrowIfNull(kept);
+
+        return Last is not { } mine || kept.Last?.AtUtc >= mine.AtUtc ? kept : this with { Settings = kept.Settings, Fine = kept.Fine, History = [.. kept.History, mine] };
+    }
 }
 
 /// <param name="Problem">Why the file cannot be used, as a sentence; the record is then empty.</param>
-public sealed record CheckRead(CheckRecord Record, string? Problem);
+/// <param name="IsUnread">Something is kept, and what it is cannot be told: the file is in use, or a newer Studio's. That is not the same as nothing.</param>
+public sealed record CheckRead(CheckRecord Record, string? Problem, bool IsUnread = false);
 
 /// <summary>
 /// The check of a version (#139): <c>.studio-check.json</c> in its folder. It is Studio's own file. The old app knows nothing of it and leaves it alone, which is
@@ -54,8 +63,8 @@ public static class CheckFile
 
     public static CheckRead Read(string versionFolder)
     {
-        var (_, record, problem) = Load(Path.Combine(versionFolder, FileName));
-        return new CheckRead(record, problem);
+        var (state, record, problem) = Load(Path.Combine(versionFolder, FileName));
+        return new CheckRead(record, problem, state == FileState.Untouchable);
     }
 
     /// <summary>

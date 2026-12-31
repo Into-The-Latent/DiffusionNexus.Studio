@@ -25,6 +25,24 @@ public class CheckRulesTests
     [Fact]
     public void AGoodSet_HasNoFinding() => Judge(Set()).Should().BeEmpty();
 
+    // The page works them out at every change. In processor cycles, because the PC does other things too: four times the pictures are 16 times the pairs.
+    [Fact]
+    public void ManyPicturesThatAreAllTheSame_AreNotSlow()
+    {
+        Work(20);
+        Work(400).Should().BeLessThan(32 * Work(100));
+
+        static long Work(int count)
+        {
+            var set = Set(count);
+            List<SamePair> pairs = [.. set.SelectMany((a, i) => set.Skip(i + 1).Select(b => new SamePair(a.Name, b.Name, SameHow.Picture)))];
+            IReadOnlyList<CheckFinding> found = [];
+            var work = Enumerable.Range(0, 3).Min(_ => Logging.ThreadWork.Of(() => found = Judge(set, pairs: pairs)));
+            found.Single(f => f.Kind == CheckKind.SamePicture).Pictures.Should().HaveCount(count);
+            return work;
+        }
+    }
+
     [Fact]
     public void NoPicture_Works() => Judge([]).Should().BeEmpty();
 

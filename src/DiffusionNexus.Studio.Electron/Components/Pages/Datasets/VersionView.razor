@@ -167,8 +167,12 @@ else
     // What is known of the version's check (#139), as this page has it: what the user says counts here also when it cannot be saved.
     private CheckRecord _check = CheckRecord.Empty;
     private CheckView? _checkView;
-    private bool _isCheckKept = true;
+    private bool _isCheckRead;
     private int _checkChanges;
+
+    // What is not in the version's folder yet: the result of a run, and what the user has said since. It goes with the next save.
+    private CheckRecord? _checkResult;
+    private readonly List<Func<CheckRecord, CheckRecord>> _checkSaid = [];
     private Task _checkSave = Task.CompletedTask;
     private string? _checkProblem;
     private int _checkTaken;
@@ -243,7 +247,7 @@ else
                 }
                 else
                 {
-                    if (_isCheckKept && checks == _checkChanges) (_check, _checkProblem) = (check.Record, check.Problem);
+                    if (checks == _checkChanges) TakeKept(check);
                     Take(content);
                 }
             }
@@ -614,14 +618,32 @@ else
         if (run.Result is not { } result) return;
 
         // What the user has said meanwhile is newer than what the run found in the file.
-        _check = _check.Last is null && _checkChanges == 0 ? result : result with { Settings = _check.Settings, Fine = _check.Fine };
+        if (run.Problem is not null) _checkResult = result;
+        _check = _isCheckRead ? result with { Settings = _check.Settings, Fine = _check.Fine } : _checkSaid.Aggregate(result, (r, say) => say(r));
         _checkChanges++;
-        (_isCheckKept, _checkProblem) = (run.Problem is null, run.Problem);
+        _checkProblem = run.Problem;
 
         // It has looked at the folder as it was then.
         _ = LookAsync();
         StateHasChanged();
     }
+
+    private void TakeKept(CheckRead read)
+    {
+        if (read.IsUnread)
+        {
+            // Not to be told right now. What this page knows, and what the user has said on it, stays.
+            _checkProblem = read.Problem;
+            return;
+        }
+
+        // Another view, or a later run, may have brought it there.
+        if (_checkResult?.Into(read.Record) is { } with && ReferenceEquals(with, read.Record)) _checkResult = null;
+        if (_checkResult is null && _checkSaid.Count == 0) _checkProblem = read.Problem;
+        (_check, _isCheckRead) = (WithUnsaved(read.Record), true);
+    }
+
+    private CheckRecord WithUnsaved(CheckRecord kept) => _checkSaid.Aggregate(_checkResult?.Into(kept) ?? kept, (r, say) => say(r));
 
     private async Task StartCheckAsync()
     {
@@ -631,10 +653,21 @@ else
         if (_disposed) return;
 
         _checkProblem = null;
-        if (!Checks.Start(Version, CheckNow().Kind)) Say("Another dataset is being checked.");
+        if (!Checks.Start(Version, CheckNow().Kind) && !IsOfThis(Checks.Current)) Say("Another dataset is being checked.");
     }
 
-    private Task SetCheckAsync(CheckSettings settings) => ChangeCheckAsync(r => r with { Settings = settings });
+    // Only what was changed: the others may be known to the file alone.
+    private Task SetCheckAsync(CheckSettings settings)
+    {
+        var before = _check.Settings;
+        return ChangeCheckAsync(r => r with
+        {
+            Settings = new CheckSettings(
+                settings.Kind != before.Kind ? settings.Kind : r.Settings.Kind,
+                settings.Model != before.Model ? settings.Model : r.Settings.Model,
+                settings.Trigger != before.Trigger ? settings.Trigger : r.Settings.Trigger)
+        });
+    }
 
     private Task SetFineAsync((CheckFinding Finding, bool IsFine) answer) => ChangeCheckAsync(r => r with
     {
@@ -645,20 +678,30 @@ else
     private Task ChangeCheckAsync(Func<CheckRecord, CheckRecord> change)
     {
         _check = change(_check);
+        _checkSaid.Add(change);
         _checkChanges++;
         var before = _checkSave;
         return _checkSave = WriteAsync(async () =>
         {
             await before;
-            var (folder, mine) = (Version.Folder, _check);
+            var (folder, result, said) = (Version.Folder, _checkResult, _checkSaid.ToArray());
+
+            // The save before has taken it along.
+            if (result is null && said.Length == 0) return;
+
             try
             {
-                await Task.Run(() => CheckFile.Change(folder, kept => _isCheckKept ? kept with { Settings = mine.Settings, Fine = mine.Fine } : mine));
-                (_isCheckKept, _checkProblem) = (true, null);
+                var kept = await Task.Run(() => CheckFile.Change(folder, kept => said.Aggregate(result?.Into(kept) ?? kept, (r, say) => say(r))));
+                if (ReferenceEquals(_checkResult, result)) _checkResult = null;
+                _checkSaid.RemoveRange(0, said.Length);
+                _checkProblem = null;
+
+                // The file could not be read before: now it is known what was in it.
+                if (!_isCheckRead) (_check, _isCheckRead) = (WithUnsaved(kept), true);
             }
             catch (DatasetFileException ex)
             {
-                (_isCheckKept, _checkProblem) = (false, ex.Message);
+                _checkProblem = ex.Message;
             }
         });
     }

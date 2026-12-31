@@ -8665,16 +8665,8 @@ button.rp-title:hover {
     border-style: dashed;
 }
 
-.ck-row.done :is(.cap-pic, .ck-finding) {
-    opacity: .5;
-}
-
-/* What can be taken back is not faded. */
-.ck-row.done .ck-finding:has(.eng-btn) {
-    opacity: 1;
-}
-
-.ck-row.done .ck-finding:has(.eng-btn) .ck-what {
+.ck-row.done .cap-pic,
+.ck-finding.done :is(.ck-weight, .ck-what b, .ck-what p) {
     opacity: .5;
 }
 
@@ -8689,10 +8681,6 @@ button.rp-title:hover {
     border-radius: 9px;
     background: #2f3a38;
     color: #9fe3d9;
-}
-
-.ck-row .cap-name .ck-state:first-child {
-    margin-left: 0;
 }
 
 .ck-finding {

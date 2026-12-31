@@ -96,15 +96,19 @@ public static class PictureMath
 
     /// <summary>
     /// How much the steps at every eighth column and row stand out against the others, wherever the first one is: 1 is not at all. In the picture's full size only,
-    /// because any other size mixes the blocks.
+    /// because any other size mixes the blocks. Pixel art that was enlarged has none of its own accord: there every change is at a block's edge, which no JPEG does.
     /// </summary>
     public static double Grid(ReadOnlySpan<byte> grey, int width, int height) =>
         width < 32 || height < 32 ? 1 : Math.Sqrt(Steps(grey, width, height, columns: true) * Steps(grey, width, height, columns: false));
+
+    // Of all changes from one pixel to the next. The worst JPEG that is still a picture has about 60 % of them there.
+    private const double MostAtTheEdges = 0.95;
 
     private static double Steps(ReadOnlySpan<byte> grey, int width, int height, bool columns)
     {
         Span<double> sums = stackalloc double[8];
         Span<long> counts = stackalloc long[8];
+        Span<long> changes = stackalloc long[8];
         var step = columns ? 1 : width;
         for (var y = 2; y < height - 2; y++)
         {
@@ -117,8 +121,18 @@ public static class PictureMath
                 var place = (columns ? x : y) & 7;
                 sums[place] += Math.Clamp(jump, -8, 8) + 8;
                 counts[place]++;
+                changes[place] += Math.Abs(here - before);
             }
         }
+
+        long all = 0, mostChange = 0;
+        foreach (var change in changes)
+        {
+            all += change;
+            mostChange = Math.Max(mostChange, change);
+        }
+
+        if (mostChange > MostAtTheEdges * all) return 1;
 
         double most = 0, second = 0;
         for (var i = 0; i < 8; i++)

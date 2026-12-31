@@ -25,11 +25,13 @@ internal static class CheckWords
         _ => "Ready, as far as it was checked"
     };
 
-    /// <summary>"31 of 37 pictures are in order · checked today at 14:02". Both times are the PC's own.</summary>
-    public static string Line(CheckSummary sum, DateTime at, DateTime now)
+    /// <summary>"31 of 37 pictures are in order, 1 rated Trash is left out · checked today at 14:02". Both times are the PC's own.</summary>
+    public static string Line(CheckSummary sum, int trash, DateTime at, DateTime now)
     {
+        // Here and not below: a line more would push the rows down at the click on "Trash".
+        var left = trash == 0 ? "" : $", {LibraryText.Number(trash)} rated Trash {(trash == 1 ? "is" : "are")} left out";
         var day = at.Date == now.Date ? "today at " : at.Date == now.Date.AddDays(-1) ? "yesterday at " : at.ToString("yyyy-MM-dd ", CultureInfo.InvariantCulture);
-        return $"{LibraryText.Number(sum.InOrder)} of {DatasetText.Pictures(sum.Judged)} {(sum.Judged == 1 ? "is" : "are")} in order · checked {day}{at.ToString("HH:mm", CultureInfo.InvariantCulture)}";
+        return $"{LibraryText.Number(sum.InOrder)} of {DatasetText.Pictures(sum.Judged)} {(sum.Judged == 1 ? "is" : "are")} in order{left} · checked {day}{at.ToString("HH:mm", CultureInfo.InvariantCulture)}";
     }
 
     /// <summary>What the verdict says nothing about, a sentence each.</summary>
@@ -52,7 +54,6 @@ internal static class CheckWords
         if (view.Pictures.Any(p => !string.IsNullOrWhiteSpace(p.Caption))) all.Add("The captions were not compared with what is in the pictures. Studio cannot do that yet.");
         if (view.Animated > 0) all.Add($"{DatasetText.Pictures(view.Animated)} {(view.Animated == 1 ? "moves" : "move")}. Studio checks still pictures only.");
         if (view.Videos > 0) all.Add($"{DatasetText.Videos(view.Videos)} {(view.Videos == 1 ? "is" : "are")} not checked.");
-        if (view.Trash > 0) all.Add($"{DatasetText.Pictures(view.Trash)} rated Trash {(view.Trash == 1 ? "is" : "are")} left out.");
         return all;
     }
 

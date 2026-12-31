@@ -34,11 +34,17 @@ public enum CheckRowState
 
 /// <summary>A row of the Check step (#139): one picture with all its findings, or one finding about several pictures or the set.</summary>
 /// <param name="Pictures">By file name. Also those that a finding named when it was listed and does not any more.</param>
-/// <param name="Findings">What still holds.</param>
-/// <param name="Last">What held last: when nothing does any more, what the row was about.</param>
+/// <param name="Findings">With those that do not hold any more, in their places: nothing below the row moves when one is settled.</param>
 /// <param name="HasCaptionBox">It had a finding about its picture's caption. The box stays when that is gone, because Undo is in it.</param>
 public sealed record CheckRow(
-    string Key, bool IsOfOnePicture, IReadOnlyList<string> Pictures, IReadOnlyList<CheckFinding> Findings, IReadOnlyList<CheckFinding> Last, CheckRowState State, bool HasCaptionBox);
+    string Key, bool IsOfOnePicture, IReadOnlyList<string> Pictures, IReadOnlyList<CheckRowFinding> Findings, bool HasCaptionBox)
+{
+    /// <summary>Open as long as one of its findings is.</summary>
+    public CheckRowState State => Findings.Any(f => f.State == CheckRowState.Open) ? CheckRowState.Open : Findings[0].State;
+}
+
+/// <param name="Finding">As it held last.</param>
+public sealed record CheckRowFinding(CheckFinding Finding, CheckRowState State);
 
 public static class CheckRows
 {
@@ -52,7 +58,7 @@ public static class CheckRows
         {
             CheckFinding[] findings = [.. g];
             var isOfOne = IsOfOne(findings[0]);
-            return new CheckRow(g.Key, isOfOne, findings[0].Pictures, findings, findings, CheckRowState.Open, isOfOne && findings.Any(f => f.Group == CheckGroup.Caption));
+            return new CheckRow(g.Key, isOfOne, findings[0].Pictures, [.. findings.Select(f => new CheckRowFinding(f, CheckRowState.Open))], isOfOne && findings.Any(f => f.Group == CheckGroup.Caption));
         })];
     }
 
@@ -72,18 +78,17 @@ public static class CheckRows
         for (var i = 0; i < before.Count; i++)
         {
             var row = before[i];
-            if (!row.IsOfOnePicture) taken[i] ??= Take(r => !r.IsOfOnePicture && r.Findings[0].Kind == row.Last[0].Kind && r.Pictures.Intersect(row.Pictures, StringComparer.OrdinalIgnoreCase).Any());
+            if (!row.IsOfOnePicture) taken[i] ??= Take(r => !r.IsOfOnePicture && r.Findings[0].Finding.Kind == row.Findings[0].Finding.Kind && r.Pictures.Intersect(row.Pictures, StringComparer.OrdinalIgnoreCase).Any());
         }
 
         return
         [
-            .. before.Select((row, i) => taken[i] is { } now
-                ? row with
-                {
-                    Pictures = [.. row.Pictures.Union(now.Pictures, StringComparer.OrdinalIgnoreCase)], Findings = now.Findings, Last = now.Findings, State = CheckRowState.Open,
-                    HasCaptionBox = row.HasCaptionBox || now.HasCaptionBox
-                }
-                : row with { Findings = [], State = StateOf(row, view, items) }),
+            .. before.Select((row, i) => row with
+            {
+                Pictures = [.. row.Pictures.Union(taken[i]?.Pictures ?? [], StringComparer.OrdinalIgnoreCase)],
+                Findings = FindingsOf(row, taken[i]?.Findings ?? [], view, items),
+                HasCaptionBox = row.HasCaptionBox || taken[i] is { HasCaptionBox: true }
+            }),
             .. fresh
         ];
 
@@ -98,10 +103,23 @@ public static class CheckRows
         }
     }
 
-    private static CheckRowState StateOf(CheckRow row, CheckView view, IReadOnlyList<DatasetPictureItem> items)
+    private static IReadOnlyList<CheckRowFinding> FindingsOf(CheckRow row, IReadOnlyList<CheckRowFinding> now, CheckView view, IReadOnlyList<DatasetPictureItem> items)
     {
-        var last = row.Last.Select(f => f.Fingerprint).ToHashSet();
-        if (view.Findings.FirstOrDefault(f => last.Contains(f.Fingerprint)) is { } still) return view.IsFine(still) ? CheckRowState.Ignored : CheckRowState.CountsAgain;
+        // The one about several pictures is the same also when it names fewer of them.
+        if (!row.IsOfOnePicture && now.Count > 0) return now;
+
+        return
+        [
+            .. row.Findings.Select(f => now.FirstOrDefault(n => IsTheSame(n, f)) ?? f with { State = StateOf(f.Finding, row, view, items) }),
+            .. now.Where(n => !row.Findings.Any(f => IsTheSame(n, f)))
+        ];
+
+        static bool IsTheSame(CheckRowFinding a, CheckRowFinding b) => string.Equals(a.Finding.Id, b.Finding.Id, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static CheckRowState StateOf(CheckFinding finding, CheckRow row, CheckView view, IReadOnlyList<DatasetPictureItem> items)
+    {
+        if (view.Findings.Any(f => f.Fingerprint == finding.Fingerprint)) return view.IsFine(finding) ? CheckRowState.Ignored : CheckRowState.CountsAgain;
 
         if (row.IsOfOnePicture)
         {

@@ -10,7 +10,7 @@
 
 @* Step 3 (#139): is this version ready to train, and if not, what to look at. It blocks nothing. *@
 <div class="ck-main">
-    <CheckHead View="View" Run="Run" IsRunHere="IsRunHere" Problem="@Problem" OnStart="OnStart" OnStop="OnStop" OnSettings="OnSettings" />
+    <CheckHead View="View" Run="Run" IsRunHere="IsRunHere" Problem="@Problem" OnStart="() => BeginOrStop(OnStart)" OnStop="() => BeginOrStop(OnStop)" OnSettings="OnSettings" />
 
     @if (View.WasChecked)
     {
@@ -91,7 +91,8 @@
     // The picture the engine is asked about, one at a time.
     private DatasetPictureItem? _better;
     private bool _hasTried;
-    private long _lastAnswer;
+    private Task _lastTry = Task.CompletedTask;
+    private long _lastAnswer, _lastStart;
 
     protected override void OnParametersSet()
     {
@@ -121,6 +122,15 @@
         return true;
     }
 
+    // "Check" and "Stop" are one place.
+    private Task BeginOrStop(EventCallback what)
+    {
+        if (_lastStart != 0 && Clock.GetElapsedTime(_lastStart) < ViewerSession.MeantForTheOneBefore) return Task.CompletedTask;
+
+        _lastStart = Clock.GetTimestamp();
+        return what.InvokeAsync();
+    }
+
     private Task FineAsync((CheckFinding Finding, bool IsFine) answer) => IsMeant() ? OnFine.InvokeAsync(answer) : Task.CompletedTask;
 
     private Task TrashAsync(DatasetPictureItem item) =>
@@ -131,7 +141,23 @@
         if (_better is not { } item || !row.IsOfOnePicture || !string.Equals(row.Key, item.Media.Name, StringComparison.OrdinalIgnoreCase)) return null;
 
         _hasTried = true;
-        return @<BetterCaption Item="item" Wish="Wish" OnUse="text => UseAsync(item, text)" OnClose="() => _better = null" />;
+        return @<BetterCaption Item="item" Wish="Wish" Turn="AfterTheLastAsync" OnUse="text => UseAsync(item, text)" OnClose="() => _better = null" />;
+    }
+
+    // One that is not wanted any more takes a moment to end, and the engine refuses another until then.
+    private async Task<string> AfterTheLastAsync(Func<Task<string>> ask)
+    {
+        var (before, ended) = (_lastTry, new TaskCompletionSource());
+        _lastTry = ended.Task;
+        try
+        {
+            await before;
+            return await ask();
+        }
+        finally
+        {
+            ended.SetResult();
+        }
     }
 
     // The same way as the box: it can be undone there.

@@ -10,7 +10,7 @@
         var item = ItemOf(Row.Pictures[0]);
         @Picture(item, Row.Pictures[0])
         <div class="cap-text">
-            <div class="cap-name"><span title="@Row.Pictures[0]">@Row.Pictures[0]</span>@State</div>
+            <div class="cap-name"><span title="@Row.Pictures[0]">@Row.Pictures[0]</span></div>
             @Findings
             @if (item is not null)
             {
@@ -37,12 +37,8 @@
     else
     {
         <div class="cap-text">
-            @if (Row.State != CheckRowState.Open)
-            {
-                <div class="cap-name">@State</div>
-            }
             @Findings
-            @if (Row.Last[0].Kind == CheckKind.NoCaptions)
+            @if (Row.Findings[0].Finding.Kind == CheckKind.NoCaptions)
             {
                 <a class="eng-btn" href="@CaptionsLink">Go to the captions</a>
             }
@@ -106,20 +102,18 @@
     /// <summary>The cursor is in the row's caption box, or left it.</summary>
     [Parameter] public EventCallback<bool> OnTyping { get; set; }
 
-    private RenderFragment State => @<text>@if (CheckWords.State(Row.State) is { } state) { <span class="ck-state" role="status">@state</span> }</text>;
-
-    // When nothing holds any more, what the row was about stays to be read, and nothing below it moves.
+    // What does not hold any more stays to be read, and says so in its own line: nothing below it moves.
     private RenderFragment Findings => @<text>
-        @foreach (var finding in Row.State == CheckRowState.Open ? Row.Findings : Row.Last)
+        @foreach (var (finding, state) in Row.Findings)
         {
-            <div class="ck-finding @finding.Weight.ToString().ToLowerInvariant()" @key="finding.Id">
+            <div class="ck-finding @finding.Weight.ToString().ToLowerInvariant() @(state == CheckRowState.Open ? null : "done")" @key="finding.Id">
                 <span class="ck-weight">@CheckWords.Weight(finding.Weight)</span>
-                <div class="ck-what"><b>@CheckWords.Title(finding)</b><p>@CheckWords.Why(finding)</p></div>
+                <div class="ck-what"><b>@CheckWords.Title(finding)</b>@if (CheckWords.State(state) is { } text) { <span class="ck-state" role="status">@text</span> }<p>@CheckWords.Why(finding)</p></div>
                 @if (View.IsFine(finding))
                 {
                     <button type="button" class="eng-btn" @onclick="() => OnFine.InvokeAsync((finding, false))">Take it back</button>
                 }
-                else if (Row.State is CheckRowState.Open or CheckRowState.CountsAgain)
+                else if (state is CheckRowState.Open or CheckRowState.CountsAgain)
                 {
                     <button type="button" class="eng-btn" title="It does not count any more, until the picture or its caption changes" @onclick="() => OnFine.InvokeAsync((finding, true))">It's fine</button>
                 }

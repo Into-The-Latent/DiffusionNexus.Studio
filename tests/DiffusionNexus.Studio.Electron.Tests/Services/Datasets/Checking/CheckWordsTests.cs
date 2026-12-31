@@ -30,11 +30,14 @@ public class CheckWordsTests
     [InlineData("2026-12-29 09:05", "31 of 37 pictures are in order · checked yesterday at 09:05")]
     [InlineData("2026-12-01 09:05", "31 of 37 pictures are in order · checked 2026-12-01 09:05")]
     public void TheLine_SaysWhen(string at, string text) =>
-        CheckWords.Line(Sum(CheckVerdict.LookFirst), At(at), At("2026-12-30 23:00")).Should().Be(text);
+        CheckWords.Line(Sum(CheckVerdict.LookFirst), 0, At(at), At("2026-12-30 23:00")).Should().Be(text);
 
     [Fact]
-    public void TheLine_OfOnePicture() =>
-        CheckWords.Line(Sum(CheckVerdict.ReadyAsFar, judged: 1, inOrder: 1), At("2026-12-30 14:02"), At("2026-12-30 23:00")).Should().StartWith("1 of 1 picture is in order");
+    public void TheLine_OfOnePicture()
+    {
+        CheckWords.Line(Sum(CheckVerdict.ReadyAsFar, judged: 1, inOrder: 1), 0, At("2026-12-30 14:02"), At("2026-12-30 23:00")).Should().StartWith("1 of 1 picture is in order");
+        CheckWords.Line(Sum(CheckVerdict.ReadyAsFar, judged: 1, inOrder: 1), 2, At("2026-12-30 14:02"), At("2026-12-30 23:00")).Should().Be("1 of 1 picture is in order, 2 rated Trash are left out · checked today at 14:02");
+    }
 
     private static DateTime At(string text) => DateTime.Parse(text, System.Globalization.CultureInfo.InvariantCulture);
 

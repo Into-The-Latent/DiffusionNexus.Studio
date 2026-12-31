@@ -48,6 +48,26 @@ public sealed class PictureMeasurerTests : IDisposable
         Measure(MadePictures.ThroughJpeg(scene, 30)).Grid.Should().BeGreaterThan(CheckRules.JpegNoteGrid);
     }
 
+    // Blocks too, but drawn that way: nothing at all changes inside them.
+    [Theory]
+    [InlineData(8)]
+    [InlineData(16)]
+    public void PixelArt_IsNoJpegDamage(int times)
+    {
+        using var small = MadePictures.Scene(1, 96, 80);
+        var large = small.Resize(small.Info.WithSize(96 * times, 80 * times), new SKSamplingOptions(SKFilterMode.Nearest));
+
+        Measure(large).Grid.Should().BeLessThan(CheckRules.JpegNoteGrid);
+    }
+
+    // A quality that leaves whole blocks plain is damage all the same.
+    [Fact]
+    public void TheWorstJpeg_IsStillDamage()
+    {
+        using var scene = MadePictures.Scene(1);
+        Measure(MadePictures.ThroughJpeg(scene, 8)).Grid.Should().BeGreaterThan(CheckRules.JpegLookGrid);
+    }
+
     [Theory]
     [InlineData(50)]
     [InlineData(92)]

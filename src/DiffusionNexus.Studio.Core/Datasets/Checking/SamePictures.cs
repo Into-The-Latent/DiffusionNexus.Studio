@@ -33,9 +33,14 @@ public static class SamePictures
         ArgumentNullException.ThrowIfNull(b);
 
         if (a.Content.AsSpan().SequenceEqual(b.Content)) return SameHow.File;
-        if (PictureMath.Distance(a.Hash, b.Hash) <= MostDistance) return SameHow.Picture;
-        if (PictureMath.Distance(a.MirrorHash, b.Hash) <= MostDistance) return SameHow.Mirrored;
-        return LiesIn(a.Grey, b.Grey) || LiesIn(b.Grey, a.Grey) ? SameHow.Crop : null;
+
+        // The hash sees a picture from far away: two figures on white are one to it, however they stand. So a closer look has to agree.
+        var fits = LiesIn(a.Grey, b.Grey) || LiesIn(b.Grey, a.Grey);
+        if (fits) return PictureMath.Distance(a.Hash, b.Hash) <= MostDistance ? SameHow.Picture : SameHow.Crop;
+        if (PictureMath.Distance(a.MirrorHash, b.Hash) > MostDistance) return null;
+
+        var mirrored = a.Grey.Mirrored();
+        return LiesIn(mirrored, b.Grey) || LiesIn(b.Grey, mirrored) ? SameHow.Mirrored : null;
     }
 
     public static bool LiesIn(GreyPicture part, GreyPicture whole) => LiesIn(new PreparedPicture(part), new PreparedPicture(whole));
@@ -211,6 +216,8 @@ public sealed class PreparedPicture
     }
 
     internal static int Sizes => Parts.Length;
+
+    internal PreparedPicture Mirrored() => new(_picture.Mirrored());
 
     internal SamePictures.Whole SmallWhole { get; }
 

@@ -258,6 +258,71 @@ public class CheckStepTests : DatasetPagesContext
         File.ReadAllText(Path.Combine(Folder, CheckFile.FileName)).Should().Be(newer);
     }
 
+    // A virus scanner or a backup holds the file for a moment: what the user has said is not to be taken for never said.
+    [Fact]
+    public void AFileInUse_IsNoFileThatIsEmpty()
+    {
+        WasChecked(Small, settings: new CheckSettings(LoraKind.Character, TrainingModel.Sdxl, "sks"));
+        var cut = Page();
+        Press(cut, "It's fine", row: 0);
+        cut.WaitForAssertion(() => Kept.Fine.Should().ContainSingle(), PatientWaits.Guard);
+
+        using (File.Open(Path.Combine(Folder, CheckFile.FileName), FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            Do(cut, () => Services.GetRequiredService<DiffusionNexus.Studio.Electron.Services.WindowFocus>().RaiseReturned());
+            cut.WaitForAssertion(() => cut.Find(".ck-problem").TextContent.Should().Contain("cannot be read"), PatientWaits.Guard);
+            (Verdict(cut), Number(cut)).Should().Be(("Ready, as far as it was checked", "100"));
+        }
+
+        Do(cut, () => cut.Find(".ck-model").Change("Sd15"));
+
+        cut.WaitForAssertion(() => Kept.Settings.Should().Be(new CheckSettings(LoraKind.Character, TrainingModel.Sd15, "sks")), PatientWaits.Guard);
+        Kept.Fine.Should().ContainSingle();
+        cut.FindAll(".ck-problem").Should().BeEmpty();
+    }
+
+    [Fact]
+    public void AFileInUse_AtTheFirstLook_KeepsAllButWhatTheUserChanges()
+    {
+        WasChecked(Small, settings: new CheckSettings(LoraKind.Style, TrainingModel.Sdxl, "sks"));
+        CheckFile.Change(Folder, r => r with { Fine = new HashSet<string> { "0123456789abcdef" } });
+        IRenderedComponent<IComponent> cut;
+        using (File.Open(Path.Combine(Folder, CheckFile.FileName), FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            cut = Page();
+            cut.WaitForAssertion(() => cut.Find(".ck-problem").TextContent.Should().Contain("cannot be read"), PatientWaits.Guard);
+        }
+
+        Do(cut, () => cut.Find(".ck-trigger").Change("zzz"));
+
+        cut.WaitForAssertion(() => Kept.Settings.Should().Be(new CheckSettings(LoraKind.Style, TrainingModel.Sdxl, "zzz")), PatientWaits.Guard);
+        Kept.Fine.Should().Equal("0123456789abcdef");
+        Kept.Pictures.Should().HaveCount(12);
+        cut.WaitForAssertion(() => Verdict(cut).Should().NotBe("Not checked yet"), PatientWaits.Guard);
+    }
+
+    // The run is still the last one of the app when the page is opened again.
+    [Fact]
+    public void AResultThatWasSavedLater_IsNotTakenAgain()
+    {
+        var cut = Page();
+        Press(cut, "Check");
+        Checks.End(Result(Small), problem: "The check could not be saved: the disk is full.");
+        Wait(cut, () => cut.Find(".ck-problem").TextContent.Should().Contain("the disk is full"));
+        Do(cut, () => cut.Find(".ck-model").Change("Sd15"));
+        cut.WaitForAssertion(() => (Kept.Pictures.Count, Kept.Settings.Model).Should().Be((12, TrainingModel.Sd15)), PatientWaits.Guard);
+
+        GoTo(cut, "datasets");
+        GoTo(cut, Address);
+
+        cut.WaitForAssertion(() => Chosen(cut, ".ck-model").Should().Be(CheckWords.Model(TrainingModel.Sd15)), PatientWaits.Guard);
+        cut.WaitForAssertion(() => cut.FindAll(".ck-problem").Should().BeEmpty(), PatientWaits.Guard);
+        Press(cut, "It's fine", row: 0);
+        cut.WaitForAssertion(() => Kept.Fine.Should().ContainSingle(), PatientWaits.Guard);
+        Kept.Settings.Model.Should().Be(TrainingModel.Sd15);
+        Kept.History.Should().ContainSingle();
+    }
+
     // ---------- the findings ----------
 
     [Fact]
@@ -303,6 +368,44 @@ public class CheckStepTests : DatasetPagesContext
         cut.WaitForAssertion(() => State(Rows(cut)[0]).Should().Be("In order now"), PatientWaits.Guard);
         Pick(cut, "Captions");
         Rows(cut).Should().ContainSingle();
+    }
+
+    // What is below it must not move up under the mouse.
+    [Fact]
+    public void AFindingThatIsSettled_StaysInItsRow()
+    {
+        WasChecked(Small);
+        File.WriteAllText(Path.Combine(Folder, "03.txt"), "");
+        var cut = Page();
+        Titles(Rows(cut)[0]).Should().Be("There is no caption / The picture is small for this model");
+
+        Do(cut, () => Rows(cut)[0].QuerySelector("textarea")!.Change("sks, a robot"));
+
+        cut.WaitForAssertion(() => States().Should().Equal("In order now", ""), PatientWaits.Guard);
+        Titles(Rows(cut)[0]).Should().Be("There is no caption / The picture is small for this model");
+        Rows(cut)[0].ClassList.Should().NotContain("done");
+
+        Press(cut, "It's fine", row: 0);
+        States().Should().Equal("In order now", "Ignored");
+        Rows(cut)[0].ClassList.Should().Contain("done");
+
+        Press(cut, "Take it back", row: 0);
+        States().Should().Equal("In order now", "");
+
+        string[] States() => [.. Rows(cut)[0].QuerySelectorAll(".ck-finding").Select(f => f.QuerySelector(".ck-state")?.TextContent.Trim() ?? "")];
+    }
+
+    [Fact]
+    public void WhatBecameOfAFindingAboutSeveral_TakesNoLineOfItsOwn()
+    {
+        WasChecked(pairs: [new("01.png", "02.png", SameHow.File)]);
+        var cut = Page();
+        var before = Rows(cut)[0].QuerySelector(".cap-text")!.Children.Length;
+
+        Press(cut, "It's fine", row: 0);
+
+        Rows(cut)[0].QuerySelector(".ck-finding .ck-state")!.TextContent.Trim().Should().Be("Ignored");
+        Rows(cut)[0].QuerySelector(".cap-text")!.Children.Length.Should().Be(before);
     }
 
     // A box that goes takes along what was typed into it and not saved yet.
@@ -375,6 +478,21 @@ public class CheckStepTests : DatasetPagesContext
     }
 
     [Fact]
+    public void ADoubleClickOnCheck_StopsNothing()
+    {
+        var cut = Page();
+
+        Press(cut, "Check");
+        Do(cut, () => cut.FindAll("button").Single(b => b.TextContent.Trim() == "Stop").Click());
+        Checks.Stops.Should().Be(0);
+
+        Press(cut, "Stop");
+        Checks.Stops.Should().Be(1);
+        Checks.End(Result(), CheckEnd.Stopped);
+        Wait(cut, () => cut.FindAll("button").Should().Contain(b => b.TextContent.Trim() == "Check again"));
+    }
+
+    [Fact]
     public void Trash_IsARatingLikeAnyOther()
     {
         WasChecked(Small);
@@ -384,7 +502,8 @@ public class CheckStepTests : DatasetPagesContext
 
         cut.WaitForAssertion(() => Fixture.Content("Robot", 1).Items[3].Rating.Should().Be(ImageRating.Trash), PatientWaits.Guard);
         (Verdict(cut), State(Rows(cut)[0])).Should().Be(("Ready, as far as it was checked", "Rated Trash"));
-        cut.Find(".ck-left").TextContent.Should().Contain("1 picture rated Trash is left out.");
+        cut.Find(".ck-verdict p").TextContent.Should().StartWith("11 of 11 pictures are in order, 1 rated Trash is left out · checked today at ");
+        cut.FindAll(".ck-left li").Should().ContainSingle("a line more would push the rows down under the mouse");
 
         Press(cut, "👎 Trash", row: 0);
         cut.WaitForAssertion(() => Fixture.Content("Robot", 1).Items[3].Rating.Should().Be(ImageRating.None), PatientWaits.Guard);

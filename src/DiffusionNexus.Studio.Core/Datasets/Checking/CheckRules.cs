@@ -111,22 +111,27 @@ public static class CheckRules
     {
         var byName = pictures.ToDictionary(p => p.Name, StringComparer.OrdinalIgnoreCase);
         var there = pairs.Where(p => byName.ContainsKey(p.A) && byName.ContainsKey(p.B)).ToList();
-        var groups = new List<(HashSet<string> Names, HashSet<SameHow> How)>();
-        foreach (var pair in there)
-        {
-            var touched = groups.Where(g => g.Names.Contains(pair.A) || g.Names.Contains(pair.B)).ToList();
-            var joined = (Names: new HashSet<string>([pair.A, pair.B, .. touched.SelectMany(g => g.Names)], StringComparer.OrdinalIgnoreCase),
-                How: new HashSet<SameHow>([pair.How, .. touched.SelectMany(g => g.How)]));
-            groups.RemoveAll(touched.Contains);
-            groups.Add(joined);
-        }
 
-        foreach (var (names, how) in groups)
+        // Each picture points to another one of its group, and the last one to itself. There can be a pair of each with each.
+        var next = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var pair in there) next[LastOf(pair.A)] = LastOf(pair.B);
+        var hows = there.GroupBy(p => LastOf(p.A), StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.Select(p => p.How).Distinct().ToList(), StringComparer.OrdinalIgnoreCase);
+
+        foreach (var group in pictures.Where(p => next.ContainsKey(p.Name)).GroupBy(p => LastOf(p.Name), StringComparer.OrdinalIgnoreCase))
         {
-            var same = pictures.Where(p => names.Contains(p.Name)).ToList();
+            var (same, how) = (group.ToList(), hows[group.Key]);
             yield return new CheckFinding(CheckKind.SamePicture, CheckWeight.Look, [.. same.Select(p => p.Name)], IsAboutSet: false, string.Join('|', same.Select(Identity)),
                 new CheckFacts(Count: same.Count, How: how.Count == 1 ? how.Single() : SameHow.Picture,
                     CaptionsDiffer: same.Where(p => p.Caption is not null).Select(p => CaptionRules.Plain(p.Caption!)).Distinct().Count() > 1));
+        }
+
+        string LastOf(string name)
+        {
+            if (!next.TryGetValue(name, out var to)) return next[name] = name;
+
+            // The way is made shorter for the next one that asks.
+            while (next[to] != to) (next[name], name, to) = (next[to], to, next[to]);
+            return to;
         }
     }
 

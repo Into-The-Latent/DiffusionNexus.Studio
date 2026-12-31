@@ -146,6 +146,34 @@ public class BetterCaptionTests : DatasetPagesContext
         _tries.Single().Picture.Should().Be("1.png");
     }
 
+    // The engine takes a moment to end what it is at, and refuses a second one until then.
+    [Fact]
+    public void AnotherPicture_WaitsUntilTheTryBeforeHasEnded()
+    {
+        var ending = new TaskCompletionSource<string>();
+        var works = Writer.Try;
+        var busy = false;
+        Writer.Try = (media, wish, ct) =>
+        {
+            if (busy) return Task.FromException<string>(new CaptionException("Studio is writing captions now."));
+            if (media.Name != "0.png") return works(media, wish, ct);
+
+            busy = true;
+            return ending.Task;
+        };
+        var cut = Page();
+        Press(cut, "Write a better caption");
+        cut.WaitForAssertion(() => busy.Should().BeTrue(), PatientWaits.Guard);
+
+        Press(cut, "Write a better caption");
+        cut.Find(".ck-better").TextContent.Should().Contain("The engine looks at the picture");
+        busy = false;
+        ending.SetCanceled();
+
+        cut.WaitForAssertion(() => cut.Find(".ck-new").TextContent.Should().Contain("better"), PatientWaits.Guard);
+        _tries.Single().Picture.Should().Be("1.png");
+    }
+
     [Fact]
     public void WithoutAnEngine_ThereIsNoButton()
     {

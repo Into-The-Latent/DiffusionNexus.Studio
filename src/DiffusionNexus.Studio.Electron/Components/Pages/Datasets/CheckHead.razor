@@ -108,8 +108,8 @@
         _ => "ok"
     };
 
-    private string Line => View.Record.Last is { } last ? CheckWords.Line(View.Summary, Local(new DateTimeOffset(last.AtUtc)), Local(Clock.GetUtcNow()))
-        : HasPictures ? "Studio looks at every picture and caption for what spoils a training. It takes seconds and changes nothing."
+    private string Line => View.Record.Last is { } last ? CheckWords.Line(View.Summary, View.Trash, Local(new DateTimeOffset(last.AtUtc)), Local(Clock.GetUtcNow()))
+        : HasPictures ? "Studio looks at every picture and caption for what spoils a training. It takes seconds, or minutes for many hundreds of pictures, and changes nothing."
         : "There is no picture to check in this version.";
 
     private DateTime Local(DateTimeOffset at) => TimeZoneInfo.ConvertTime(at, Clock.LocalTimeZone).DateTime;

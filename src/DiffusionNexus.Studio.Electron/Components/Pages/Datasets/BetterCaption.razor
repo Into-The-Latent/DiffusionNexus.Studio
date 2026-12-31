@@ -47,6 +47,9 @@
     /// <summary>How the text is to be: as the dialog of "Write captions…" was left.</summary>
     [Parameter, EditorRequired] public Func<Task<CaptionWish>> Wish { get; set; } = null!;
 
+    /// <summary>Does what it is given as soon as the try before, of another picture, has ended.</summary>
+    [Parameter, EditorRequired] public Func<Func<Task<string>>, Task<string>> Turn { get; set; } = null!;
+
     [Parameter] public EventCallback<string> OnUse { get; set; }
 
     [Parameter] public EventCallback OnClose { get; set; }
@@ -77,10 +80,12 @@
             }
 
             var wish = await Wish();
-
-            // Closed meanwhile: the engine is not to begin.
-            mine.Token.ThrowIfCancellationRequested();
-            _text = await Writer.TryAsync(Item.Media, wish, mine.Token);
+            _text = await Turn(() =>
+            {
+                // Closed meanwhile: the engine is not to begin.
+                mine.Token.ThrowIfCancellationRequested();
+                return Writer.TryAsync(Item.Media, wish, mine.Token);
+            });
         }
         catch (OperationCanceledException) when (mine.IsCancellationRequested)
         {

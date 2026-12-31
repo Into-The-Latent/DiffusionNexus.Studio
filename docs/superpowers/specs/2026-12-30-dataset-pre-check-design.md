@@ -335,12 +335,17 @@ The step "Check" with the rules that need no AI. Differences from the text above
 
 - **The findings are not stored.** `.studio-check.json` holds what was measured, the settings, what the user called fine and the history; the findings are worked out
   from that and from the captions whenever they are shown. So an edit counts at once, also after a restart.
-- A finding that is settled keeps its row, dimmed, with "In order now", "Ignored" or "Rated Trash"; new ones are added at the end. The list is made anew by a filter, a
+- A finding that is settled keeps its place in its row, dimmed, with "In order now", "Ignored" or "Rated Trash" in its own line; new rows are added at the end. What was rated Trash is said
+  in the line under the verdict, because a line more in the list below it would push the rows down. The list is made anew by a filter, a
   setting or another check, but not while somebody types in one of its boxes.
 - "What was checked" is only the list of what was **not** checked. Without part 2 the best verdict is "Ready, as far as it was checked".
 - Beside "Use it" for a proposed trigger word stands "There is none". A trigger word may be followed by a comma, a colon or a full stop: real sets have all of them.
 - "Write a better caption" is there when the engine is installed and has its caption model. It saves nothing; "Use it" does.
 - The colour of the set is that of the pictures that are not Trash. Rating one Trash can therefore bring up a finding that was just under the limit.
+- A check file that is in use is not an empty one: the page keeps what it knows, and a later save changes only what the user has changed.
+- Two pictures count as the same only when a closer look agrees with the hash. The hash alone took figures on white for one, however they stood.
+- Pixel art that was enlarged without smoothing has blocks of its own accord. When (nearly) all changes are at the blocks' edges, it is no JPEG: the worst real JPEG had 60 % of them there at
+  quality 10.
 - The side panel is not shown in this step. The Train step says the verdict and never stops anybody.
 
 Measured with the shipped code on 13 real sets (441 pictures; every third one also damaged on purpose, 150 of each kind; `CheckRealSetsTests`):
@@ -354,5 +359,8 @@ Measured with the shipped code on 13 real sets (441 pictures; every third one al
 | Strong orange / blue cast | 93 / 76 of 150; nearly all in sets with one light, few in sets with many | 4 of 441 |
 | Cut-off caption, mixed styles (Notes) | not measured | 5 and 3 of 441 |
 | The same picture twice | 1 of 7,830 pairs, and it was one | none |
+
+**Known limits.** Stick figures with hair-thin limbs on a solid body still count as the same picture. A cast in a set with many lights is mostly missed. Transparent parts count as white. Many
+hundreds of pictures take minutes to compare, and after a restart of Studio all are looked at again.
 
 A set of 28 pictures takes under 4 seconds, 160 pictures are compared with each other in 4 (a debug build: 74).

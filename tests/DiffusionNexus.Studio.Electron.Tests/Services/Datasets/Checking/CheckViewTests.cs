@@ -51,8 +51,7 @@ public sealed class CheckViewTests : IDisposable
             "1 caption cannot be read right now, so nothing is said about it.",
             "The captions were not compared with what is in the pictures. Studio cannot do that yet.",
             "1 picture moves. Studio checks still pictures only.",
-            "1 video is not checked.",
-            "1 picture rated Trash is left out.");
+            "1 video is not checked.");
     }
 
     [Theory]
@@ -127,8 +126,8 @@ public sealed class CheckViewTests : IDisposable
         var view = CheckView.Of(record, items, LoraKind.Character);
 
         CheckRows.Of(view, CheckFilter.All).Select(r => (r.Key, r.Findings.Count)).Should().Equal(("a.png", 2), ("SamePicture|b.png|c.png", 1));
-        CheckRows.Of(view, CheckFilter.Caption).Select(r => (r.Key, r.Findings.Single().Kind)).Should().Equal(("a.png", CheckKind.NoCaption));
-        CheckRows.Of(view, CheckFilter.Picture).Select(r => (r.Key, r.Findings.Single().Kind)).Should().Equal(("a.png", CheckKind.TooSmall));
+        CheckRows.Of(view, CheckFilter.Caption).Select(r => (r.Key, r.Findings.Single().Finding.Kind)).Should().Equal(("a.png", CheckKind.NoCaption));
+        CheckRows.Of(view, CheckFilter.Picture).Select(r => (r.Key, r.Findings.Single().Finding.Kind)).Should().Equal(("a.png", CheckKind.TooSmall));
         CheckRows.Of(view, CheckFilter.Twice).Should().ContainSingle();
         CheckRows.Of(view, CheckFilter.Notes).Select(r => r.Key).Should().Equal("d.png");
         CheckRows.Of(view, CheckFilter.Ignored).Should().BeEmpty();
@@ -155,7 +154,8 @@ public sealed class CheckViewTests : IDisposable
 
         items[0].TakeCaption("a text");
         rows = Merged(rows, record, items);
-        rows.Select(r => (r.Key, r.State, r.Findings.Count)).Should().Equal(("a.png", CheckRowState.Open, 1), ("SamePicture|b.png|c.png", CheckRowState.Open, 1));
+        rows.Select(r => (r.Key, r.State)).Should().Equal(("a.png", CheckRowState.Open), ("SamePicture|b.png|c.png", CheckRowState.Open));
+        rows[0].Findings.Select(f => (f.Finding.Kind, f.State)).Should().Equal((CheckKind.NoCaption, CheckRowState.InOrder), (CheckKind.TooSmall, CheckRowState.Open));
         rows[0].HasCaptionBox.Should().BeTrue("Undo is in it");
 
         items[0].Rating = ImageRating.Trash;
@@ -182,7 +182,7 @@ public sealed class CheckViewTests : IDisposable
         var fine = record with { Fine = new HashSet<string> { twice.Fingerprint } };
 
         var rows = Merged(Merged(null, record, items), fine, items);
-        (rows[1].State, rows[1].Last.Single().Fingerprint).Should().Be((CheckRowState.Ignored, twice.Fingerprint));
+        (rows[1].State, rows[1].Findings.Single().Finding.Fingerprint).Should().Be((CheckRowState.Ignored, twice.Fingerprint));
 
         rows = Merged(Merged(null, fine, items, CheckFilter.Ignored), record, items, CheckFilter.Ignored);
         rows.Single().State.Should().Be(CheckRowState.CountsAgain);
@@ -203,7 +203,7 @@ public sealed class CheckViewTests : IDisposable
 
         rows.Select(r => r.Key).Should().Equal("a.png", "SamePicture|b.png|c.png|e.png", "c.png");
         rows[1].Pictures.Should().Equal("b.png", "c.png", "e.png");
-        rows[1].Findings.Single().Pictures.Should().Equal("c.png", "e.png");
+        rows[1].Findings.Single().Finding.Pictures.Should().Equal("c.png", "e.png");
     }
 
     private static IReadOnlyList<CheckRow> Merged(IReadOnlyList<CheckRow>? before, CheckRecord record, IReadOnlyList<DatasetPictureItem> items, CheckFilter filter = CheckFilter.All)
