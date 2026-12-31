@@ -84,8 +84,16 @@ public class TrainingSettingsTests
     [InlineData("uint3|D:/x/secret")]
     [InlineData(@"loras\secret")]
     [InlineData("secret.safetensors")]
+    [InlineData("secret.gguf")]
     public void WhateverMayNameAFile_IsNotShownInSfwMode(string value) =>
         TrainingSettings.Compare([Config($$$"""{"a":{{{System.Text.Json.JsonSerializer.Serialize(value)}}}}"""), Config("{}")], hidePaths: true).Should().ContainSingle().Which.Values.Should().Equal("A file on this PC", null);
+
+    [Theory]
+    [InlineData("""{"datasets":[{"default_caption":"a man/woman/child in a park"}]}""", "a man/woman/child in a park")]
+    [InlineData("""{"trigger_word":"a/b/c"}""", "a/b/c")]
+    [InlineData("""{"model":{"name_or_path":"https://huggingface.co/maker/one"}}""", "https://huggingface.co/maker/one")]
+    public void WhatNamesNoFile_IsShownInSfwModeToo(string process, string shown) =>
+        TrainingSettings.Compare([Config(process), Config("{}")], hidePaths: true).Should().ContainSingle().Which.Values.Should().Equal(shown, null);
 
     // Two that are not the same must not look so.
     [Fact]

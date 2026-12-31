@@ -279,6 +279,7 @@
             _reads++;
             if (folder == Folder) (_all, _problem) = ([.. left.Reverse()], null);
             if (_all.Count == 0) _lookProblem = null;
+            if (_all.Count < 2) _isComparing = false;
         }
         catch (DatasetFileException ex)
         {

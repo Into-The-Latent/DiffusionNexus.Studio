@@ -74,7 +74,7 @@
                     }
                     else
                     {
-                        <tr><td colspan="@(_columns.Count + 1)">Their settings are the same. Their pictures and captions may not be: Studio does not compare these.</td></tr>
+                        <tr><td colspan="@(_columns.Count + 1)">@Same</td></tr>
                     }
                 </tbody>
                 <tbody class="tc-pics">
@@ -129,13 +129,26 @@
     private bool _lookAgain;
     private bool _isGone;
 
+    // Never of one whose settings nobody knows, and not that the set may be another one when the row above says so.
+    private string Same
+    {
+        get
+        {
+            List<string> unknown = [.. _columns!.Where(c => c.Config is null).Select(c => c.Training.Name)];
+            return (unknown.Count == 0 ? "Their settings are the same." : $"The settings that are known are the same. Those of {string.Join(" and ", unknown)} are not known.")
+                + (HaveOtherPictures ? "" : " Their pictures and captions may not be: Studio does not compare these.");
+        }
+    }
+
+    private bool HaveOtherPictures => _columns!.Select(c => c.Pictures).OfType<int>().Distinct().Count() > 1;
+
     // What came of it, before what it was told: a training that was stopped early has the same settings as one that was not.
     private IEnumerable<SettingRow> Results
     {
         get
         {
-            if (_columns!.Any(c => c.Reached < c.Asked)) yield return new SettingRow("Trained until", [.. _columns!.Select(c => c.Reached is { } step ? TestPictureItem.StepName(step) : null)]);
-            if (_columns!.Select(c => c.Pictures).OfType<int>().Distinct().Count() > 1) yield return new SettingRow("Pictures", [.. _columns!.Select(c => c.Pictures is { } count ? LibraryText.Number(count) : null)]);
+            if (_columns!.Any(c => c.Reached < c.Asked)) yield return new SettingRow("Trained until", [.. _columns!.Select(c => c.Reached is { } step ? step == 0 ? "Step 0" : TestPictureItem.StepName(step) : null)]);
+            if (HaveOtherPictures) yield return new SettingRow("Pictures", [.. _columns!.Select(c => c.Pictures is { } count ? LibraryText.Number(count) : null)]);
         }
     }
 
@@ -178,7 +191,7 @@
             {
                 _lookAgain = false;
                 var asked = Trainings.Select((t, i) => (Training: t, Job: Jobs.GetValueOrDefault(t.Id), IsReplaced: Trainings.Take(i).Any(n => FolderPaths.Same(n.Folder, t.Folder)))).ToList();
-                var known = _selection.Items.ToDictionary(i => i.Media.Path);
+                var known = _selection.Items.DistinctBy(i => i.Media.Path).ToDictionary(i => i.Media.Path);
                 var before = _columns ?? [];
                 var columns = await Task.Run(() => asked.ConvertAll(a => a.IsReplaced
                     ? new Column(a.Training, UsableOf(a.Job?.Config), null, null, null, [], "Its folder was deleted, and a newer training of that name has it now.")
@@ -262,7 +275,7 @@
             made.Add(new MadePicture(item, text, text.Length == 0 ? "" : TrainingTemplate.WithTrigger([text], facts!.Trigger, "[trigger]")[0]));
         }
 
-        int?[] steps = [job?.Step > 0 ? job.Step : null, output.Tests.Count > 0 ? output.Tests[^1].Step : null, .. output.Steps.Select(s => s.Step)];
+        int?[] steps = [job?.Step, output.Tests.Count > 0 ? output.Tests[^1].Step : null, .. output.Steps.Select(s => s.Step)];
         return new Column(training, config, facts?.Steps, steps.Max(), facts is null ? null : CountOf(config!), made, output.IsUnread ? output.Problem : null, output.IsUnread);
     }
 

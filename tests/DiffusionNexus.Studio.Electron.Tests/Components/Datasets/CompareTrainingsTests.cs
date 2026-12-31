@@ -249,7 +249,44 @@ public class CompareTrainingsTests : DatasetPagesContext
         var cut = Compared();
 
         Rows(cut, ".tc-sets").Should().Equal("Pictures: 3 | 1");
-        Text(cut.Find(".tc-sets")).Should().Contain("Their settings are the same.");
+        Text(cut.Find(".tc-sets")).Should().EndWith("Their settings are the same.", "the row above says that the set was another one");
+    }
+
+    // From 4 on the "steps that fit" say nothing, but here it is only a number.
+    [Fact]
+    public void TheNumberOfPictures_IsSaid_WhateverTheBatchSizeIs()
+    {
+        foreach (var (name, count) in new[] { ("one", 1), ("two", 3) })
+        {
+            for (var i = 0; i < count; i++) Fixture.Picture($@"copy {name}\{i}.png");
+            Training(name, change: p => (p["datasets"]![0]!["folder_path"], p["train"]!["batch_size"]) = (Fixture.PathOf("copy " + name), 8));
+        }
+
+        Rows(Compared(), ".tc-sets").Should().Equal("Pictures: 3 | 1");
+    }
+
+    [Fact]
+    public void TheSameSettings_AreNotSaidOfOneNobodyKnows()
+    {
+        Training("one", isInToolkit: false, hasFile: false);
+        Training("two");
+        Training("three");
+
+        Text(Compared().Find(".tc-sets")).Should().Be("The settings that are known are the same. Those of one are not known. Their pictures and captions may not be: Studio does not compare these.");
+    }
+
+    // It is gone from AI-Toolkit, and what it left tells how far it got.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void OneThatAiToolkitHasForgotten_StillSaysHowFarItGot(bool byItsPictures)
+    {
+        Training("one", isInToolkit: false);
+        Training("two", reached: 0);
+        if (byItsPictures) MadeLora.Sample(Output("one"), 700, 0);
+        else MadeLora.Save(Output("one"), "one_000000700");
+
+        Rows(Compared(), ".tc-sets").Should().Equal("Trained until: Step 0 | Step 700");
     }
 
     // AI-Toolkit's own example prompts begin with "woman".
@@ -305,10 +342,15 @@ public class CompareTrainingsTests : DatasetPagesContext
             cut.WaitForAssertion(() => cut.FindAll(".tc .tp-none").Select(Text).Should().ContainSingle().Which.Should().StartWith("one: The folder of the training cannot be read right now"), PatientWaits.Guard);
             Rows(cut, ".tc-pics").Should().Equal("sks in a cafe: Step 500 | Step 500");
             Viewer!.Current.Should().BeSameAs(open);
+
+            // The next looks find the same, and say nothing new.
+            for (var i = 0; i < 20; i++) Do(cut, () => Services.GetRequiredService<WindowFocus>().RaiseReturned());
         }
 
         Do(cut, () => Services.GetRequiredService<WindowFocus>().RaiseReturned());
         cut.WaitForAssertion(() => cut.FindAll(".tc .tp-none").Should().BeEmpty(), PatientWaits.Guard);
+        CompareLog.Messages.Should().ContainSingle().Which.Should().Be("The folder of a training that is compared cannot be read");
+        CompareLog.NoMessageHolds("one");
     }
 
     [Fact]
@@ -353,5 +395,11 @@ public class CompareTrainingsTests : DatasetPagesContext
 
         cut.WaitForAssertion(() => cut.FindAll(".tr-row").Should().ContainSingle(), PatientWaits.Guard);
         cut.FindAll(".tc, .tr-compare").Should().BeEmpty();
+
+        // Nor does it open by itself with the next one.
+        Training("three");
+        Do(cut, () => Services.GetRequiredService<WindowFocus>().RaiseReturned());
+        cut.WaitForAssertion(() => cut.FindAll(".tr-compare").Should().ContainSingle(), PatientWaits.Guard);
+        cut.FindAll(".tc").Should().BeEmpty();
     }
 }

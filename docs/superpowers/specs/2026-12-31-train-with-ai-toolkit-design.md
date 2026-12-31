@@ -187,7 +187,7 @@ Known and left as it is:
 - The newest pictures of two trainings may be of different steps. The step stands below each.
 - What one test picture was made with besides its prompt (its own size or seed) is not compared.
 - Trainings of two versions cannot be compared.
-- Of the pictures and captions each training learned from only the number of pictures is compared, as long as AI-Toolkit's copy of them is there. When the settings are the same, a sentence says that the set may not be.
+- Of the pictures and captions each training learned from only the number of pictures is compared, as long as AI-Toolkit's copy of them is there. When the settings are the same, a sentence says that the set may not be. One whose settings nobody knows is named there.
 - The settings are those of a training's last start: AI-Toolkit writes them anew when it goes on, so one that went on with another learning rate shows only the new one.
 - The prompts are those of the last start too. When they were changed there, an older picture stands beside a prompt it was not made from, and with the test pictures switched off the old ones are only called "Prompt 1", "Prompt 2".
 - "Not given" means that AI-Toolkit takes its own value, which may be the one another training names. For a LoKr of full rank the rank means nothing.

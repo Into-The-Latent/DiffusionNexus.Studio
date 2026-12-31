@@ -99,6 +99,8 @@ public static class TrainingSettings
 
     private static IReadOnlyList<string?> Shown(Setting setting, IReadOnlyList<string?> values, bool hidePaths)
     {
+        if (setting.Path is "trigger_word" or "datasets.default_caption") return values;
+
         Func<string, bool> isPath = hidePaths ? MayNameAFile : IsPath;
         var paths = values.OfType<string>().Where(isPath).Distinct(StringComparer.Ordinal).ToList();
         if (paths.Count == 0) return values;
@@ -110,8 +112,10 @@ public static class TrainingSettings
     private static bool IsPath(string value) => Path.IsPathFullyQualified(value);
 
     // Also one below AI-Toolkit's own folder, and one with something before it ("uint3|D:/…"). A model on Hugging Face ("maker/name") is none.
-    private static bool MayNameAFile(string value) =>
-        IsPath(value) || value.Contains('\\') || value.Contains(":/", StringComparison.Ordinal) || value.StartsWith('.') || value.Split('/').Length > 2 || value.EndsWith(".safetensors", StringComparison.OrdinalIgnoreCase);
+    private static bool MayNameAFile(string value) => !value.StartsWith("https://", StringComparison.OrdinalIgnoreCase) && (
+        IsPath(value) || value.Contains('\\') || value.Contains(":/", StringComparison.Ordinal) || value.StartsWith('.') || value.Split('/').Length > 2 || ModelFiles.Contains(Path.GetExtension(value)));
+
+    private static readonly HashSet<string> ModelFiles = new(StringComparer.OrdinalIgnoreCase) { ".safetensors", ".sft", ".gguf", ".ckpt", ".pt", ".pth", ".bin" };
 
     private static string LastPart(string path) => Path.GetFileName(Path.TrimEndingDirectorySeparator(path)) is { Length: > 0 } last ? last : path;
 
