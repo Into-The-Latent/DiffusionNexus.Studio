@@ -4395,6 +4395,10 @@ html, body {
     max-width: none;
 }
 
+.tp-table .tc-pics tr:first-child > * {
+    padding-top: 16px;
+}
+
 /* The test pictures of a training (#153): as wide as the page, while everything around them stays as narrow as it was */
 .train:has(.tp) {
     width: 100%;
