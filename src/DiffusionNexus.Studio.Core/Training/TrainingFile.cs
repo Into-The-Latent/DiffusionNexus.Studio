@@ -11,7 +11,15 @@ namespace DiffusionNexus.Studio.Core.Training;
 /// <param name="Id">AI-Toolkit's own word for the job.</param>
 /// <param name="Template">The name of the job it was made from.</param>
 /// <param name="Folder">Where AI-Toolkit puts what it saves.</param>
-public sealed record StartedTraining(string Id, string Name, DateTime StartedUtc, string Template, string Folder);
+public sealed record StartedTraining(string Id, string Name, DateTime StartedUtc, string Template, string Folder)
+{
+    /// <summary>What of it is in a LoRA folder by now, the oldest first.</summary>
+    public IReadOnlyList<AddedLora> Added { get; init; } = [];
+}
+
+/// <param name="Step">Null: the last one.</param>
+/// <param name="File">Where it was put; of two files the first.</param>
+public sealed record AddedLora(int? Step, string File);
 
 /// <param name="Trainings">The oldest first.</param>
 /// <param name="Problem">Why the file cannot be used, as a sentence.</param>
@@ -63,6 +71,16 @@ public static class TrainingFile
     public static IReadOnlyList<StartedTraining> Remove(string versionFolder, string id) =>
         Change(versionFolder, all => all.Any(t => t.Id == id) ? [.. all.Where(t => t.Id != id)] : all);
 
+    /// <summary>Remembers what was put into a LoRA folder. The same file again changes nothing.</summary>
+    /// <inheritdoc cref="Add"/>
+    public static IReadOnlyList<StartedTraining> NoteAdded(string versionFolder, string id, AddedLora lora)
+    {
+        ArgumentNullException.ThrowIfNull(lora);
+        return Change(versionFolder, all => all.Any(IsNew) ? [.. all.Select(t => IsNew(t) ? t with { Added = [.. t.Added, lora] } : t)] : all);
+
+        bool IsNew(StartedTraining t) => t.Id == id && !t.Added.Any(a => string.Equals(a.File, lora.File, StringComparison.OrdinalIgnoreCase));
+    }
+
     // The file is read again first, one change after the other, so nothing another change wrote is lost.
     private static IReadOnlyList<StartedTraining> Change(string versionFolder, Func<IReadOnlyList<StartedTraining>, IReadOnlyList<StartedTraining>> change)
     {
@@ -93,7 +111,8 @@ public static class TrainingFile
         ["version"] = Format,
         ["trainings"] = new JsonArray([.. trainings.Select(t => new JsonObject
         {
-            ["id"] = t.Id, ["name"] = t.Name, ["started"] = t.StartedUtc, ["template"] = t.Template, ["folder"] = t.Folder
+            ["id"] = t.Id, ["name"] = t.Name, ["started"] = t.StartedUtc, ["template"] = t.Template, ["folder"] = t.Folder,
+            ["added"] = new JsonArray([.. t.Added.Select(a => new JsonObject { ["step"] = a.Step, ["file"] = a.File })])
         })])
     };
 
@@ -136,8 +155,13 @@ public static class TrainingFile
     private static StartedTraining? TrainingOf(JsonNode? node) =>
         node is JsonObject json && Text(json["id"]) is { Length: > 0 } id && Text(json["name"]) is { Length: > 0 } name
         && DateTime.TryParse(Text(json["started"]), CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var started)
-            ? new StartedTraining(id, name, started, Text(json["template"]) ?? "", Text(json["folder"]) ?? "")
+            ? new StartedTraining(id, name, started, Text(json["template"]) ?? "", Text(json["folder"]) ?? "") { Added = AddedOf(json["added"]) }
             : null;
+
+    private static IReadOnlyList<AddedLora> AddedOf(JsonNode? node) =>
+        node is JsonArray { Count: > 0 } all
+            ? [.. all.OfType<JsonObject>().Where(a => Text(a["file"]) is { Length: > 0 }).Select(a => new AddedLora(a["step"] is JsonValue step && step.TryGetValue<int>(out var number) ? number : null, Text(a["file"])!))]
+            : [];
 
     private static string? Text(JsonNode? node) => node is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;
 }
