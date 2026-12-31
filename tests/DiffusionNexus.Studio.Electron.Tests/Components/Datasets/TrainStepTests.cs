@@ -785,7 +785,7 @@ public class TrainStepTests : DatasetPagesContext
 
         cut.WaitForAssertion(() => Rows(cut).Should().Equal(state), PatientWaits.Guard);
         cut.Find(".tr-row .tr-title").TextContent.Should().Be("Robot_V1");
-        cut.FindAll(".tr-row button").Select(Text).Where(t => t is not ("Open folder" or "Add to my LoRAs…")).Should().Equal(button.Length > 0 ? [button] : []);
+        cut.FindAll(".tr-row button").Select(Text).Where(t => t is not ("Open folder" or "Add to my LoRAs…" or "Test pictures")).Should().Equal(button.Length > 0 ? [button] : []);
     }
 
     [Fact]
@@ -901,6 +901,56 @@ public class TrainStepTests : DatasetPagesContext
         await watch.Settled;
         watch.Current.Ended.Should().BeEmpty();
         watch.Dispose();
+    }
+
+    // The footer says "finished", and he has given it more steps before the click.
+    [Fact]
+    public async Task AFinishedOneThatGoesOn_IsAskedForWhenTheStepOpens()
+    {
+        var (watch, cut) = WithTheRealWatch();
+        await Wait.Until(() => watch.Current.Open is [{ Job: not null }], "the footer to follow it");
+        Do(cut, () => Services.GetRequiredService<NavigationManager>().NavigateTo("datasets/Robot?v=1&step=images"));
+        Toolkit.Jobs[0] = Toolkit.Jobs[0] with { Status = ToolkitStatus.Completed, Step = 2000 };
+        watch.LookAgain();
+        await Wait.Until(() => watch.Current.Ended.Count == 1, "the end");
+        Toolkit.Jobs[0] = Toolkit.Jobs[0] with { Status = ToolkitStatus.Running, Step = 2100 };
+
+        Do(cut, () => Services.GetRequiredService<NavigationManager>().NavigateTo("datasets/Robot?v=1&step=train"));
+
+        cut.WaitForAssertion(() => Rows(cut).Should().ContainSingle().Which.Should().StartWith("Training · 2,100"), PatientWaits.Guard);
+        await Wait.Until(() => watch.Current.Open.Count == 1, "the footer to follow it again");
+        watch.Dispose();
+    }
+
+    // Or the footer would forget every training as soon as AI-Toolkit is turned off with this step open.
+    [Fact]
+    public void WhenAiToolkitDoesNotAnswer_NothingIsTold()
+    {
+        Started();
+        Toolkit.Before = _ => throw Gone;
+
+        var cut = Page();
+
+        cut.WaitForAssertion(() => cut.FindAll(".tr-problem").Should().NotBeEmpty(), PatientWaits.Guard);
+        Do(cut, () => Watch.Calls.Should().NotContain(c => c.StartsWith("tell")));
+    }
+
+    // It was taken off the list, or its notes are damaged: nothing here can show it. While the file is in use nobody can say that.
+    [Theory]
+    [InlineData("""{ "version": 1, "trainings": [] }""", false, true)]
+    [InlineData("damaged", false, true)]
+    [InlineData("""{ "version": 1, "trainings": [] }""", true, false)]
+    public void AnEndThisListDoesNotHave_IsTakenFromTheFooter_WhenTheListIsKnown(string notes, bool isInUse, bool isSeen)
+    {
+        Watch.Set(new WatchState([], [new Watched(Folder, new StartedTraining("x", "Robot_V1", DateTime.UtcNow, "old", ""), FakeAiToolkit.Job("x", "Robot_V1"))], false));
+        var file = Path.Combine(Folder, TrainingFile.FileName);
+        File.WriteAllText(file, notes);
+        using var held = isInUse ? new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.None) : null;
+
+        var cut = Page();
+
+        cut.WaitForAssertion(() => cut.FindAll(".tr-problem").Should().HaveCount(isInUse || notes == "damaged" ? 1 : 0), PatientWaits.Guard);
+        cut.WaitForAssertion(() => Watch.Calls.Contains("seen " + Folder).Should().Be(isSeen), PatientWaits.Guard);
     }
 
     // The morning after: Studio knows how it ended, and AI-Toolkit is off by now.
@@ -1022,7 +1072,7 @@ public class TrainStepTests : DatasetPagesContext
 
         cut.WaitForAssertion(() => cut.FindAll(".tr-problem").Select(Text).Should().Equal("AI-Toolkit is not running."), PatientWaits.Guard);
         Rows(cut).Should().Equal("Not known right now");
-        cut.FindAll(".tr-row button").Select(Text).Should().Equal("Add to my LoRAs…", "Open folder");
+        cut.FindAll(".tr-row button").Select(Text).Should().Equal("Add to my LoRAs…", "Test pictures", "Open folder");
     }
 
     [Fact]

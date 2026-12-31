@@ -4337,11 +4337,12 @@ html, body {
 }
 
 .tr-tools {
-    grid-column: 2;
-    grid-row: 1 / span 2;
+    grid-column: 1 / -1;
+    grid-row: 5;
     display: flex;
+    flex-wrap: wrap;
     gap: 6px;
-    align-self: center;
+    margin-top: 4px;
 }
 
 .tr-added {
@@ -4349,6 +4350,126 @@ html, body {
     grid-row: 4;
     color: #8fd8a8;
     font-size: 12px;
+}
+
+/* The test pictures of a training (#153): as wide as the page, while everything around them stays as narrow as it was */
+.train:has(.tp) {
+    width: 100%;
+}
+
+.train:has(.tp) > :not(.tr-list, .dlg-back), /* a dialog is as wide as it always is */
+.train:has(.tp) .tr-row {
+    max-width: 422px;
+}
+
+.train > button { /* one below the other, however wide the step is */
+    display: block;
+}
+
+.tp {
+    padding: 2px 0 14px;
+}
+
+.tp-none {
+    margin: 0 0 8px;
+    color: var(--muted);
+    font-size: 12.5px;
+    line-height: 1.45;
+}
+
+.tp-scroll {
+    max-height: 70vh;
+    overflow: auto;
+}
+
+.tp-table {
+    border-spacing: 0;
+    font-size: 12px;
+}
+
+.tp-table thead > tr > * {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    background: var(--bg);
+}
+
+.tp-table tr > :first-child {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    width: 150px;
+    min-width: 150px;
+    padding-right: 12px;
+    background: var(--bg);
+}
+
+.tp-table thead > tr > :first-child {
+    z-index: 2;
+}
+
+.tp-table th {
+    padding: 4px 6px 6px 0;
+    text-align: left;
+    font-weight: 400;
+}
+
+.tp-table td {
+    padding: 0 6px 6px 0;
+}
+
+.tp-table tbody th > span {
+    display: -webkit-box;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 6;
+    line-height: 1.4;
+    color: #bdbdbd;
+    overflow-wrap: anywhere;
+}
+
+.tp-step {
+    display: block;
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.tp-file {
+    color: var(--muted);
+    font-size: 11px;
+    white-space: nowrap;
+}
+
+.tp-file.in {
+    color: #8fd8a8;
+}
+
+.train .tp-table button.tp-add { /* stronger than the Train step's own buttons */
+    padding: 0;
+    border: 0;
+    color: var(--accent);
+    font-size: 11px;
+}
+
+.train .tp-table button.tp-pic {
+    display: block;
+    width: 128px;
+    height: 128px;
+    padding: 0;
+    overflow: hidden;
+    border: 1px solid transparent;
+}
+
+.train .tp-table button.tp-pic.on {
+    border-color: var(--accent);
+}
+
+.tp-pic:focus-visible {
+    outline-offset: -3px; /* outside it, the head and the prompts would cover it */
+}
+
+.tp-pic .ds-thumb img {
+    object-fit: contain;
 }
 
 /* Which step becomes a LoRA: each a column of its test pictures, the same prompt in the same row, and the chosen picture large beside them */
@@ -8464,7 +8585,8 @@ button.rp-title:hover {
     cursor: pointer;
 }
 
-.tr-runs {
+.tr-runs,
+.dlg-body p.tr-runs {
     margin: 0 0 10px;
     color: #f0b35e;
 }
