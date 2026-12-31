@@ -4362,6 +4362,10 @@ html, body {
     max-width: 422px;
 }
 
+.train > button { /* one below the other, however wide the step is */
+    display: block;
+}
+
 .tp {
     padding: 2px 0 14px;
 }

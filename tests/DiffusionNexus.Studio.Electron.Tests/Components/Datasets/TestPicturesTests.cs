@@ -99,6 +99,7 @@ public class TestPicturesTests : DatasetPagesContext
 
         Viewer!.Current!.Title.Should().Be("Step 500 · sks in the rain");
         Viewer.Items.Select(i => i.Title).Should().Equal("Step 500 · sks in a cafe", "Step 250 · sks in a cafe", "Step 500 · sks in the rain", "Step 250 · sks in the rain");
+        Viewer.Current.Should().BeAssignableTo<IGenerationInfoItem>().Which.Info!.Prompt.Should().Be("sks in the rain");
         Viewer.Current.AspectRatio.Should().BeApproximately(8 / 12.0, .001);
     }
 

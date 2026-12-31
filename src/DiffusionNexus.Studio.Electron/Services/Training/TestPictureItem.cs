@@ -7,7 +7,7 @@ namespace DiffusionNexus.Studio.Electron.Services.Training;
 
 /// <summary>A test picture of a training (#153), as its table and the viewer share it. The instance stays the same from one look at the folder to the next while the file does.</summary>
 /// <param name="prompt">What it was made from; empty: not known.</param>
-public sealed class TestPictureItem(DatasetMedia media, int step, string prompt, DatasetMediaKeys keys, DatasetPreviews previews) : IViewerItem
+public sealed class TestPictureItem(DatasetMedia media, int step, string prompt, DatasetMediaKeys keys, DatasetPreviews previews) : IViewerItem, IGenerationInfoItem
 {
     public DatasetMedia Media => media;
 
@@ -21,6 +21,9 @@ public sealed class TestPictureItem(DatasetMedia media, int step, string prompt,
     public double AspectRatio => previews.Dimensions(media) is { Height: > 0 } size ? (double)size.Width / size.Height : 1;
 
     public ViewerPicture Picture => new(keys.Url(media, MediaSize.Full), null);
+
+    /// <summary>The title is cut when it is long, and this is not.</summary>
+    public GenerationInfo? Info { get; } = prompt.Length == 0 ? null : new GenerationInfo(prompt, null, null, [], null, null, null);
 
     /// <summary>Step 0 is the model as it was.</summary>
     public static string StepName(int step) => step == 0 ? "Before" : TrainedLoras.VersionName(step);
