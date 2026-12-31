@@ -59,6 +59,9 @@ public readonly record struct FileIdentity(uint Volume, ulong Index)
         return false;
     }
 
+    /// <summary>A folder's path without links and drives that are none. Null: it is not there, or Windows does not say.</summary>
+    internal static string? RealFolder(string path) => OfFolder(path, out var real) is null ? null : real;
+
     /// <param name="real">Its path without links and drives that are none.</param>
     private static FileIdentity? OfFolder(string path, out string? real)
     {

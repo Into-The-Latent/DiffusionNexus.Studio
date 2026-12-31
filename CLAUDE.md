@@ -598,7 +598,8 @@ same format**: both apps work on them side by side. There is no database and no 
     without version folders is moved into `V1` only after that.
   - **The export hands over what a trainer reads** (#142): every caption as UTF-8 without a mark (AI-Toolkit stops at any other encoding, and a mark becomes part of the words), and a PNG in place of a BMP or GIF (it leaves
     them out without a word). Only the copy is changed, never the dataset. A new picture type in `DatasetFiles.ImageExtensions` needs an answer in `DatasetExport.BecomesPng`.
-    - **An export never goes into the dataset it comes from, whatever the path looks like** (`DatasetExport.WhyNotTo`): a junction, a `subst` drive or a share may lead there. `FileIdentity.HoldsFolder` decides, before the copies are
+    - **An export never goes into a dataset, its own or any other, whatever the path looks like** (`DatasetExport.WhyNotTo`): a junction, a `subst` drive or a share may lead there. What it replaces goes to the bin as one folder, "{name}, replaced".
+      A caption nobody can read as text (UTF-16 without a mark in a script Studio cannot tell) stops the export with the file's name. `FileIdentity.HoldsFolder` decides, before the copies are
       made and once more right before anything at the target is touched. A new folder gets its name only when it is whole.
   - Failures are a `DatasetFileException` whose message is a sentence for the page.
   - **Whether two paths are one file is `FileIdentity.IsSameFile`'s answer** (`Core/Files`, #80: Windows' volume and file number), never a comparison of the
