@@ -74,6 +74,8 @@ public class CaptionMatchTests
     // The caption of quite another dataset: no picture here has any of its words, so there is nothing to compare, and it is wrong all the same.
     [Theory]
     [InlineData(4, 0.002, CaptionFit.Wrong)]
+    [InlineData(4, 0.004, CaptionFit.Wrong)]
+    [InlineData(4, 0.007, CaptionFit.CannotSay)]
     [InlineData(4, 0.05, CaptionFit.CannotSay)]
     [InlineData(3, 0.002, CaptionFit.CannotSay)]
     public void OneWhoseWordsAreInNoPicture_IsWrong_WhenThereAreEnoughOfThem(int words, double score, CaptionFit fit)
@@ -88,6 +90,39 @@ public class CaptionMatchTests
         judged[3].Says.Should().Equal(fit == CaptionFit.Wrong ? ["long hair", "smile", "bed"] : []);
         judged[3].Sees.Should().HaveCount(fit == CaptionFit.Wrong ? 3 : 0);
         judged.Where((_, i) => i != 3).Should().OnlyContain(j => j.Fit == CaptionFit.Fits);
+    }
+
+    // Review round 2: what counts is what the caption says, not how many of the tagger's words are in it.
+    [Theory]
+    [InlineData("a girl", CaptionFit.CannotSay)]
+    [InlineData("a girl with blue eyes and white hair", CaptionFit.CannotSay)]
+    [InlineData("a girl with blue eyes and white hair on a bed", CaptionFit.Wrong)]
+    [InlineData("1girl, blue eyes, white hair, holding a hat", CaptionFit.Wrong)]
+    [InlineData("The hat is blue. Eyes of a girl; white, hair", CaptionFit.CannotSay)]
+    public void OnlyWhatStandsTogether_IsOneThingSaid(string caption, CaptionFit fit)
+    {
+        var known = Scores(12);
+        string[] others = ["1girl", "2girls", "3girls", "4girls", "5girls", "6+girls", "blue_eyes", "white_hair", "blue_hair", "white_eyes", "bed", "holding_hat"];
+        var scores = new WordScores([.. known.Words, .. others], Enumerable.Range(0, 12).ToDictionary(Name, i => (Half[])[.. known.Of(Name(i))!, .. others.Select(_ => (Half)0.002)]));
+
+        var judged = Judge(Pictures(12, i => i == 3 ? caption : CaptionOf(i)), scores)[3];
+
+        judged.Fit.Should().Be(fit);
+        judged.Says.Should().NotContain("blue hair").And.NotContain("white eyes").And.HaveCount(fit == CaptionFit.Wrong ? 3 : 0);
+    }
+
+    [Fact]
+    public void ACaptionThatFitsOthersBetter_IsNotSaidToSayWhatItDoesNot()
+    {
+        var known = Scores(12);
+        string[] others = ["blue_eyes", "white_hair", "blue_hair"];
+        var scores = new WordScores([.. known.Words, .. others], Enumerable.Range(0, 12).ToDictionary(Name, i => (Half[])
+            [.. known.Of(Name(i))!, (Half)(i == 0 ? 0.9 : 0.02), (Half)(i == 0 ? 0.9 : 0.02), (Half)(i == 0 ? 0.3 : 0.001)]));
+
+        var judged = Judge(Pictures(12, i => i == 1 ? $"{Word(0, 0)}, {Word(0, 1)}, {Word(0, 2)}, blue eyes and white hair" : CaptionOf(i)), scores)[1];
+
+        judged.Fit.Should().Be(CaptionFit.Wrong);
+        judged.Says.Should().NotBeEmpty().And.NotContain("blue hair");
     }
 
     // One of them is in the picture: it may well be about it.

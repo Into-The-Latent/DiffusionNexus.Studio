@@ -325,12 +325,13 @@ public sealed class DatasetChecks(DatasetReader reader, ITaggerFiles files, IPic
 
         CheckRecord With(CheckRecord before)
         {
-            // What was not reached this time is known from the time before, as long as it is the same file.
+            // What a stopped run did not reach is known from the time before, as long as it is the same file. What a whole one could not open is not: it was compared with
+            // nothing, and its old measure would let it pass for a picture without a double.
             var measures = new Dictionary<string, PictureMeasure>(StringComparer.OrdinalIgnoreCase);
             foreach (var media in pictures.Select(p => p.Media))
             {
                 if (seen.TryGetValue(DatasetMediaKeys.KeyOf(media), out var now)) measures[media.Name] = now.Measure;
-                else if (before.Pictures.TryGetValue(media.Name, out var then) && then.Length == media.Length && then.LastWriteUtc == media.LastWriteUtc) measures[media.Name] = then;
+                else if (!isComplete && before.Pictures.TryGetValue(media.Name, out var then) && then.Length == media.Length && then.LastWriteUtc == media.LastWriteUtc) measures[media.Name] = then;
             }
 
             var all = isComplete ? pairs : pairs.Union(before.Pairs.Where(p => IsTheSame(p.A) && IsTheSame(p.B))).ToList();
