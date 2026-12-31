@@ -143,6 +143,71 @@ public sealed class PictureMeasurerTests : IDisposable
         Of(_fixture.PathOf("a.png")).Measure.State.Should().Be(MeasureState.Unreadable);
     }
 
+    // The length of a chunk that leads behind the end of the file, or behind what a stream can hold.
+    [Theory]
+    [InlineData(0x1000u)]
+    [InlineData(0x7FFFFFFFu)]
+    [InlineData(0xC7C7C7C7u)]
+    public void APngThatIsDamagedBehindItsHead_IsUnreadable(uint length)
+    {
+        using var scene = MadePictures.Scene(1, 320, 200);
+        var file = MadePictures.Encoded(scene);
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(file.AsSpan(33), length);
+        file.AsSpan(37, 200).Fill(0xC7);
+        File.WriteAllBytes(_fixture.PathOf("a.png"), file);
+
+        Of(_fixture.PathOf("a.png")).Measure.State.Should().Be(MeasureState.Unreadable);
+    }
+
+    // It would take 14 GB. A trainer refuses it too.
+    [Fact]
+    public void APictureNoProgramCanHold_IsUnreadable()
+    {
+        using var scene = MadePictures.Scene(1, 320, 200);
+        var file = MadePictures.Encoded(scene);
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(file.AsSpan(16), 60_000);
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(file.AsSpan(20), 60_000);
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(file.AsSpan(29), Crc(file.AsSpan(12, 17)));
+        File.WriteAllBytes(_fixture.PathOf("a.png"), file);
+
+        Of(_fixture.PathOf("a.png")).Measure.State.Should().Be(MeasureState.Unreadable);
+    }
+
+    private static uint Crc(ReadOnlySpan<byte> bytes)
+    {
+        var crc = uint.MaxValue;
+        foreach (var b in bytes)
+        {
+            crc ^= b;
+            for (var bit = 0; bit < 8; bit++) crc = (crc & 1) == 1 ? (crc >> 1) ^ 0xEDB88320u : crc >> 1;
+        }
+
+        return ~crc;
+    }
+
+    // An error is taken for a file that is in use: nobody would hear that it is damaged.
+    [Theory]
+    [InlineData(SKEncodedImageFormat.Png)]
+    [InlineData(SKEncodedImageFormat.Jpeg)]
+    [InlineData(SKEncodedImageFormat.Webp)]
+    public void WhateverIsBrokenInAFile_IsNeverAnError(SKEncodedImageFormat format)
+    {
+        using var scene = MadePictures.Scene(1, 96, 80);
+        var whole = File.ReadAllBytes(scene.Save(_fixture.PathOf("whole"), format, 90));
+        var random = new Random(139);
+        for (var i = 0; i < 400; i++)
+        {
+            var broken = whole.ToArray();
+            var at = random.Next(i % 2 == 0 ? 80 : broken.Length);
+            random.NextBytes(broken.AsSpan(at, Math.Min(random.Next(1, 32), broken.Length - at)));
+            File.WriteAllBytes(_fixture.PathOf("a.png"), broken);
+
+            var measure = () => Of(_fixture.PathOf("a.png"));
+
+            measure.Should().NotThrow($"of number {i}, broken at {at}");
+        }
+    }
+
     [Fact]
     public void AMovingPicture_IsOnlySaidToMove()
     {

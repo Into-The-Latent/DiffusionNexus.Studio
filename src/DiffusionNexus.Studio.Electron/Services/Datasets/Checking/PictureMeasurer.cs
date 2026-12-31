@@ -70,6 +70,10 @@ internal static class PictureMeasurer
 
         var isOpaque = codec.Info.AlphaType == SKAlphaType.Opaque;
         var info = codec.Info.WithColorType(SKColorType.Rgba8888).WithAlphaType(isOpaque ? SKAlphaType.Opaque : SKAlphaType.Premul);
+
+        // Four bytes for each of its points: what does not fit into one piece of memory is refused by a trainer too, and mostly a broken head.
+        if (info.BytesSize64 > int.MaxValue) return null;
+
         var decoded = new SKBitmap(info);
         try
         {
