@@ -1,6 +1,6 @@
 # Train with AI-Toolkit, from Studio
 
-**Status: a proposal, written on 2026-12-31. Not approved, nothing is built.** It takes up issues
+**Status: a proposal, written on 2026-12-31. The owner has not approved it, but has asked to go on without him.** So its first issue is built with the recommended answers, except that Studio does not start AI-Toolkit (question 2). All three questions are still open. It takes up issues
 [697](https://github.com/Little-God1983/DiffusionNexus/issues/697), [698](https://github.com/Little-God1983/DiffusionNexus/issues/698) and
 [699](https://github.com/Little-God1983/DiffusionNexus/issues/699) of the old app for Studio.
 
