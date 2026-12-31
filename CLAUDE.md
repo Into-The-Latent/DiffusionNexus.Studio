@@ -9,6 +9,7 @@ The Electron.NET + Blazor rebuild of DiffusionNexus. It runs alongside the old A
 ```powershell
 dotnet build DiffusionNexus.Studio.slnx
 dotnet test  DiffusionNexus.Studio.slnx --no-build
+$env:STUDIO_TESTS_CHECK_SETS = 'X:\copies'; dotnet test tests/DiffusionNexus.Studio.Electron.Tests -c Release --filter CheckRealSets  # opt-in: the dataset check's limits (#139), a folder with copies of real datasets
 $env:STUDIO_TESTS_TAGGER = 'X:\tagger'; dotnet test tests/DiffusionNexus.Studio.Electron.Tests --filter TheRealModel  # opt-in, once: the real tagger (#82), a folder with model.onnx and selected_tags.csv
 foreach ($t in Get-ChildItem Scripts/Tests -Filter *.Tests.ps1) { pwsh -NoProfile -File $t.FullName }   # script tests, exit code = failures
 pwsh Scripts/Generate-ThirdPartyNotices.ps1 -Check                                                     # licence gate
@@ -649,6 +650,29 @@ same format**: both apps work on them side by side. There is no database and no 
   copied or offered.
 - `VersionView` owns the open version's pictures for all steps, so a selection, the undo steps and an unsaved text survive a
   change of the step. Its reads are thrown away when they overlap with a write.
+
+### The check before a training
+
+#139 (design `docs/superpowers/specs/2026-12-30-dataset-pre-check-design.md` with "As built" and all measurements, plan `docs/superpowers/plans/2026-12-30-dataset-check-quick.md`).
+The step "Check" says whether a version is ready to train, and lists what to look at with everything to act on it. It blocks nothing, and nothing starts by itself.
+
+- **A run measures, the rules judge.** `IDatasetChecks` (one run in the app) writes numbers per picture and the pairs of equal ones into the version's `.studio-check.json`. **Findings are never
+  stored:** `CheckRules.Judge` (Core, pure) makes them from the numbers, the captions as they are and the three settings, so an edit counts at once. A number belongs to a file by its size and time.
+- **A limit changes only with a measurement on real sets** (`CheckRealSetsTests`; copies, `-c Release`; the numbers go into the design). What was never measured there is a Note, not a Look. **No picture, caption or name of a
+  real set gets into this repository.** Tests make their pictures (`MadePictures`).
+- **Weights:** Fix (the training suffers for certain), Look (very likely a fault), Note (counts for nothing). While something was not checked, the verdict is never plain "Ready" and the page says what is missing.
+  - **What is wrong with a file is a finding, never an error:** `PictureMeasurer` throws only when the file cannot be read right now, because an error counts as "not looked at", and that names nobody. So a damaged head, or a size no program can
+    hold (more than 2 GB of points), is "cannot be read". `WhateverIsBrokenInAFile_IsNeverAnError` breaks 1,200 files at random.
+  - Right after a check has ended its rows take no answer for 400 ms: another picture may be under the mouse.
+  - A picture that a whole run could not open counts as not looked at, also when an older run had seen it: it was compared with nothing. Only a stopped run takes over what was known.
+- `.studio-check.json` is Studio's own file: the old app never sees it, the export and the counts neither. `CheckFile` is its only reader and writer, one read-change-write under a lock: the page's settings and "It's fine"
+  win over a run that ends meanwhile. **In use is not empty** (`CheckRead.IsUnread`): `VersionView` keeps what it knows then, and what is not saved yet (a run's result, what the user said) is kept as changes
+  that the next save applies to what the file holds by then, never as a whole record; the next look at the folder and the next check bring such a save about by themselves. A damaged file is set aside as `.bad`; one of a newer Studio is never replaced. A new version takes the settings and "It's fine" along, not the results.
+- "It's fine" is remembered by the finding's fingerprint (what it is about and its values), so it ends by itself when the picture or the caption changes.
+- **Nothing moves under the mouse** (`CheckRows.Merge`): each finding that is settled stays where it is, dimmed and with its state in its own line. Whatever a click brings up must not take a line above the rows. While somebody types in one of the boxes, a check that ends merges instead of listing anew.
+- The page has no second way for anything: captions, ratings, the menu, the viewer and the engine's caption are `VersionView`'s. "Write a better caption" shows a text and saves nothing until "Use it".
+- A caption file that cannot be read is no missing caption (`DatasetPictureItem.IsCaptionUnreadable`), and two pictures with one caption file are no "same caption".
+- Every sentence is in `CheckWords`. Outside its own page a run has no name.
 
 ## Gallery
 

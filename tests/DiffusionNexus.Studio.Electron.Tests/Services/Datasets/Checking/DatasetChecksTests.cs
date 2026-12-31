@@ -1,0 +1,283 @@
+using DiffusionNexus.Studio.Core.Datasets;
+using DiffusionNexus.Studio.Core.Datasets.Checking;
+using DiffusionNexus.Studio.Tests.Support;
+using DiffusionNexus.Studio.Electron.Services.Datasets.Checking;
+using DiffusionNexus.Studio.Electron.Tests.Support;
+using FluentAssertions;
+using SkiaSharp;
+using Xunit;
+
+namespace DiffusionNexus.Studio.Electron.Tests.Services.Datasets.Checking;
+
+/// <summary>The run that looks at a version's pictures (#139).</summary>
+public sealed class DatasetChecksTests : IDisposable
+{
+    private readonly DatasetFixture _fixture = new();
+    private readonly TestLog _log = new();
+    private readonly DatasetChecks _checks;
+
+    public DatasetChecksTests() => _checks = new DatasetChecks(new DatasetReader(), _log.For<DatasetChecks>());
+
+    public void Dispose()
+    {
+        _checks.Dispose();
+        _fixture.Dispose();
+    }
+
+    private string Folder => _fixture.PathOf("set", "V1");
+
+    private DatasetVersion Version => _fixture.Read("set").Versions.Single(v => v.Number == 1);
+
+    private CheckRecord Record => CheckFile.Read(Folder).Record;
+
+    private string Picture(string name, SKBitmap picture) => picture.Save(Path.Combine(Folder, name));
+
+    private static SKBitmap Small(int seed) => MadePictures.Scene(seed, 256, 200);
+
+    private async Task<CheckRun> RunAsync()
+    {
+        _checks.Start(Version, LoraKind.Character).Should().BeTrue();
+        await Wait.Until(() => _checks.Current!.End != CheckEnd.None, "the end of the check");
+        return _checks.Current!;
+    }
+
+    [Fact]
+    public async Task ACheck_FindsWhatIsThere_AndKeepsIt()
+    {
+        using var scene = MadePictures.Scene(1);
+        using var other = MadePictures.Scene(2);
+        Picture("a.png", scene.Copy());
+        Picture("b.png", MadePictures.Mirrored(scene));
+        Picture("c.png", MadePictures.Cropped(other, 0.3));
+        Picture("d.png", other.Copy());
+        File.Copy(Path.Combine(Folder, "d.png"), Path.Combine(Folder, "e.png"));
+        Picture("f.png", MadePictures.Blurred(MadePictures.Scene(3), 2));
+        _fixture.Write(@"set\V1\g.png", "no picture");
+
+        var run = await RunAsync();
+
+        (run.End, run.Problem, run.Folder).Should().Be((CheckEnd.Done, null, Folder));
+        run.Result.Should().BeEquivalentTo(Record);
+        Record.IsComplete.Should().BeTrue();
+        Record.Pictures.Keys.Should().BeEquivalentTo("a.png", "b.png", "c.png", "d.png", "e.png", "f.png", "g.png");
+        Record.Pairs.Should().BeEquivalentTo(
+            [new SamePair("a.png", "b.png", SameHow.Mirrored), new SamePair("c.png", "d.png", SameHow.Crop), new SamePair("c.png", "e.png", SameHow.Crop), new SamePair("d.png", "e.png", SameHow.File)]);
+        Record.Pictures["f.png"].Sharpness.Should().BeLessThan(CheckRules.LeastSharpness);
+        Record.Pictures["g.png"].State.Should().Be(MeasureState.Unreadable);
+        Record.Last.Should().BeEquivalentTo(new { Fixes = 1, Number = 0 }, "every one of the seven is the same as another, soft or damaged");
+    }
+
+    [Fact]
+    public async Task VideosAndTrash_AreLeftOut_AndMovingPicturesAreOnlyCounted()
+    {
+        Picture("a.png", Small(1));
+        Picture("b.png", Small(2));
+        _fixture.Write(@"set\V1\clip.mp4");
+        _fixture.Write(@"set\V1\.ratings.json", """{ "version": 1, "ratings": { "b.png": "Rejected" } }""");
+        byte[] frame = [0x21, 0xF9, 4, 0, 10, 0, 0, 0, 0x2C, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 2, 0x44, 1, 0];
+        File.WriteAllBytes(Path.Combine(Folder, "m.gif"), [.. "GIF89a"u8, 1, 0, 1, 0, 0x80, 0, 0, 0, 0, 0, 255, 255, 255, .. frame, .. frame, 0x3B]);
+
+        await RunAsync();
+
+        Record.Pictures.Select(p => (p.Key, p.Value.State)).Should().BeEquivalentTo([("a.png", MeasureState.Measured), ("m.gif", MeasureState.Animated)]);
+    }
+
+    [Fact]
+    public async Task CheckedAgain_OnlyWhatChangedIsLookedAt()
+    {
+        using var scene = Small(1);
+        Picture("a.png", scene.Copy());
+        Picture("b.png", Small(2));
+        Picture("c.png", Small(3));
+        await RunAsync();
+        _checks.Measures.Should().Be(3);
+
+        Picture("c.png", MadePictures.Mirrored(scene));
+        File.SetLastWriteTimeUtc(Path.Combine(Folder, "c.png"), DateTime.UtcNow.AddMinutes(1));
+        File.Delete(Path.Combine(Folder, "b.png"));
+        await RunAsync();
+
+        _checks.Measures.Should().Be(4);
+        Record.Pairs.Should().Equal(new SamePair("a.png", "c.png", SameHow.Mirrored));
+        Record.Pictures.Keys.Should().BeEquivalentTo("a.png", "c.png");
+        Record.History.Should().HaveCount(2);
+
+        await RunAsync();
+        _checks.Measures.Should().Be(4);
+        Record.Pairs.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task WhatTheUserDecided_Stays()
+    {
+        Picture("a.png", Small(1));
+        var settings = new CheckSettings(LoraKind.Style, TrainingModel.Sd15, "mychar");
+        CheckFile.Change(Folder, r => r with { Settings = settings, Fine = new HashSet<string> { "abc" } });
+
+        await RunAsync();
+
+        Record.Settings.Should().Be(settings);
+        Record.Fine.Should().Equal("abc");
+    }
+
+    [Fact]
+    public async Task AStoppedCheck_KeepsWhatItSaw_AndWhatWasKnown()
+    {
+        for (var i = 1; i <= 4; i++) Picture($"{i}.png", Small(i));
+        await RunAsync();
+        var before = Record;
+
+        // A new Studio: it knows only what is in the file. It is stopped at its first picture.
+        using var again = new DatasetChecks(new DatasetReader(), _log.For<DatasetChecks>());
+        again.BeforeLastLook = _ => again.Stop();
+        again.Start(Version, LoraKind.Character).Should().BeTrue();
+        await Wait.Until(() => again.Current!.End != CheckEnd.None, "the end of the check");
+
+        again.Current!.End.Should().Be(CheckEnd.Stopped);
+        Record.IsComplete.Should().BeFalse();
+        Record.Pictures.Should().BeEquivalentTo(before.Pictures);
+    }
+
+    [Fact]
+    public async Task OnlyOneRunsAtATime_AndEveryStepIsTold()
+    {
+        Picture("a.png", Small(1));
+        Picture("b.png", Small(2));
+        using var gate = new ManualResetEventSlim();
+        _checks.BeforeLastLook = _ => gate.Wait(PatientWaits.Guard);
+        var seen = new System.Collections.Concurrent.ConcurrentQueue<CheckRun>();
+        _checks.Changed += () => seen.Enqueue(_checks.Current!);
+
+        _checks.Start(Version, LoraKind.Character).Should().BeTrue();
+        _checks.Start(Version, LoraKind.Character).Should().BeFalse();
+        gate.Set();
+        await Wait.Until(() => _checks.Current!.End == CheckEnd.Done, "the end of the check");
+
+        seen.Should().Contain(r => r.Phase == CheckPhase.Looking && r.Done == 2 && r.Total == 2).And.Contain(r => r.Phase == CheckPhase.Comparing);
+        _checks.Start(Version, LoraKind.Character).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task AFileThatIsReplacedMeanwhile_IsNotMeasured()
+    {
+        Picture("a.png", Small(1));
+        Picture("b.png", Small(2));
+        _checks.BeforeLastLook = media =>
+        {
+            if (media.Name == "b.png") File.SetLastWriteTimeUtc(media.Path, DateTime.UtcNow.AddMinutes(1));
+        };
+
+        (await RunAsync()).End.Should().Be(CheckEnd.Done);
+
+        Record.Pictures.Keys.Should().Equal("a.png");
+    }
+
+    [Fact]
+    public async Task AFileInUse_IsNoFaultOfIts_AndOneNoProgramCanHoldIs()
+    {
+        Picture("a.png", Small(1));
+        var held = Picture("held.png", Small(2));
+        File.WriteAllBytes(Path.Combine(Folder, "huge.png"), DatasetFixture.HugePicture());
+        using (new FileStream(held, FileMode.Open, FileAccess.Read, FileShare.None)) await RunAsync();
+
+        Record.Pictures.Select(p => (p.Key, p.Value.State)).Should().BeEquivalentTo([("a.png", MeasureState.Measured), ("huge.png", MeasureState.Unreadable)]);
+        _log.Line("1 picture could not be read*").Detail.Should().Contain("held.png").And.NotContain("huge.png");
+        _log.NoMessageHolds("held", "huge", "V1");
+    }
+
+    // Review round 2: after a restart nothing is remembered. Its old measure stood for it, while it was compared with nothing: a set with a known double was "ready, 100".
+    [Fact]
+    public async Task APictureInUse_CountsAsNotLookedAt_AlsoWhenItWasSeenBefore()
+    {
+        Picture("a.png", Small(1));
+        Picture("b.png", Small(2));
+        File.Copy(Path.Combine(Folder, "a.png"), Path.Combine(Folder, "c.png"));
+        await RunAsync();
+        Record.Pairs.Should().ContainSingle();
+
+        using var restarted = new DatasetChecks(new DatasetReader());
+        using (new FileStream(Path.Combine(Folder, "c.png"), FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            restarted.Start(Version, LoraKind.Character).Should().BeTrue();
+            await Wait.Until(() => restarted.Current!.End != CheckEnd.None, "the end of the check");
+        }
+
+        restarted.Current!.End.Should().Be(CheckEnd.Done);
+        Record.Pictures.Keys.Should().BeEquivalentTo("a.png", "b.png");
+        Record.Pairs.Should().BeEmpty();
+
+        restarted.Start(Version, LoraKind.Character).Should().BeTrue();
+        await Wait.Until(() => restarted.Current!.End != CheckEnd.None, "the end of the next check");
+        Record.Pictures.Should().HaveCount(3);
+        Record.Pairs.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task AFolderThatGoesAway_EndsTheRunWithASentence()
+    {
+        Picture("a.png", Small(1));
+        _checks.BeforeLastLook = _ => Directory.Move(_fixture.PathOf("set"), _fixture.PathOf("elsewhere"));
+
+        var run = await RunAsync();
+
+        (run.End, run.Result).Should().Be((CheckEnd.Failed, null));
+        run.Problem.Should().NotBeNullOrEmpty();
+        Directory.Exists(Folder).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task AFolderThatIsGoneAlready_EndsItToo()
+    {
+        Picture("a.png", Small(1));
+        var version = Version;
+        Directory.Delete(_fixture.PathOf("set"), recursive: true);
+
+        _checks.Start(version, LoraKind.Character);
+        await Wait.Until(() => _checks.Current!.End == CheckEnd.Failed, "the end of the check");
+        _checks.Current!.Problem.Should().NotBeNullOrEmpty();
+    }
+
+    [Fact]
+    public async Task AResultThatCannotBeKept_IsThereAllTheSame()
+    {
+        Picture("a.png", Small(1));
+        File.WriteAllText(Path.Combine(Folder, CheckFile.FileName), """{ "version": 9 }""");
+
+        var run = await RunAsync();
+
+        run.End.Should().Be(CheckEnd.Done);
+        run.Problem.Should().Contain("newer");
+        run.Result!.Pictures.Keys.Should().Equal("a.png");
+    }
+
+    // Two pictures of nothing are no copy of each other: that they are empty is said of each.
+    [Fact]
+    public async Task EmptyPictures_AreNotTheSameOne()
+    {
+        Picture("a.png", MadePictures.Plain(SKColors.White, 200, 200));
+        Picture("b.png", MadePictures.Plain(SKColors.Black, 200, 200));
+
+        await RunAsync();
+
+        Record.Pairs.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task AnEmptyVersion_IsChecked()
+    {
+        Directory.CreateDirectory(Folder);
+
+        (await RunAsync()).End.Should().Be(CheckEnd.Done);
+        Record.Last!.Number.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task TheLog_HasTheStep_WithoutAName()
+    {
+        Picture("a.png", Small(1));
+        await RunAsync();
+
+        _log.Line("The check of a dataset: done in * (1 picture*").Should().NotBeNull();
+        _log.NoMessageHolds("a.png", "V1");
+    }
+}

@@ -35,6 +35,12 @@ public abstract class DatasetPagesContext : BunitContext
 
     internal FakeCaptionWriter Writer { get; } = new();
 
+    /// <summary>The check before a training (#139).</summary>
+    internal FakeDatasetChecks Checks { get; } = new();
+
+    /// <summary>What the pages tell the time by. A test's own one is a field with an initializer: it is asked for before the test's constructor runs.</summary>
+    protected virtual TimeProvider Clock => TimeProvider.System;
+
     /// <summary>Set before the first page: what the pages get instead of the list that reads the folders.</summary>
     internal IDatasetList? ListInstead { get; set; }
 
@@ -59,7 +65,8 @@ public abstract class DatasetPagesContext : BunitContext
         Services.AddScoped<DiffusionNexus.Studio.Electron.Services.Comparing.ComparerSession>();
         Services.AddSingleton<DiffusionNexus.Studio.Engine.IEngine>(TheEngine);
         Services.AddSingleton<DiffusionNexus.Studio.Engine.Captions.ICaptionWriter>(Writer);
-        Services.AddSingleton(TimeProvider.System);
+        Services.AddSingleton<DiffusionNexus.Studio.Electron.Services.Datasets.Checking.IDatasetChecks>(Checks);
+        Services.AddSingleton(Clock);
         Services.AddScoped<PageSearch>();
         Services.AddScoped<WindowFocus>();
         Services.AddScoped<DockedViewerHost>();

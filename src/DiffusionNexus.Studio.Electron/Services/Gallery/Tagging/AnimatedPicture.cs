@@ -39,6 +39,12 @@ internal static class AnimatedPicture
     public static PictureKind Of(string path)
     {
         using var stream = DatasetPreviews.Open(path);
+        return Of(stream);
+    }
+
+    /// <summary><see cref="Of(string)"/> for a file that is open, or in memory, at its beginning.</summary>
+    public static PictureKind Of(Stream stream)
+    {
         Span<byte> head = stackalloc byte[8];
         var start = head[..stream.ReadAtLeast(head, head.Length, throwOnEndOfStream: false)];
         if (start.StartsWith(JpegStart) || start.StartsWith("BM"u8)) return PictureKind.Still;
@@ -55,14 +61,19 @@ internal static class AnimatedPicture
     /// </summary>
     private static bool SaysItIsAnimated(Stream stream)
     {
-        // Each chunk: length, name, that many bytes, a checksum.
+        // Each chunk: length, name, that many bytes, a checksum. The length is asked for once: for a shared file it is a call to Windows each time.
+        var end = stream.Length;
         Span<byte> head = stackalloc byte[8];
         while (stream.ReadAtLeast(head, head.Length, throwOnEndOfStream: false) == head.Length)
         {
             if (head[4..].SequenceEqual("acTL"u8)) return true;
             if (head[4..].SequenceEqual("IDAT"u8)) return false;
 
-            stream.Seek(BinaryPrimitives.ReadUInt32BigEndian(head) + 4L, SeekOrigin.Current);
+            // Damaged, and no stream in memory takes such a jump. The decoder says it of the file.
+            var next = stream.Position + BinaryPrimitives.ReadUInt32BigEndian(head) + 4L;
+            if (next > end) return false;
+
+            stream.Position = next;
         }
 
         return false;

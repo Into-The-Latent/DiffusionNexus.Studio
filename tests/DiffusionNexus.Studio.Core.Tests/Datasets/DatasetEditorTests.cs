@@ -1,4 +1,5 @@
 using DiffusionNexus.Studio.Core.Datasets;
+using DiffusionNexus.Studio.Core.Datasets.Checking;
 using DiffusionNexus.Studio.Core.Selection;
 using DiffusionNexus.Studio.Core.Tests.Support;
 using FluentAssertions;
@@ -702,6 +703,57 @@ public sealed class DatasetEditorTests : IDisposable
         (await _editor.DeleteVersionsAsync(Read(), [1], forGood: true)).Versions.Should().Equal(1);
 
         _folder.Names("set").Should().Equal(".dataset", "V2");
+    }
+
+    // ---------- the check of a dataset (#139) ----------
+
+    [Fact]
+    public async Task ACopiedVersion_TakesWhatTheUserDecidedAboutTheCheck_ButNoResult()
+    {
+        Seed();
+        var measure = new PictureMeasure(1, DateTime.UtcNow, MeasureState.Measured, 10, 10, null, 1, null, 0, 0, false);
+        var settings = new CheckSettings(LoraKind.Style, TrainingModel.Sdxl, "mychar");
+        CheckFile.Change(_folder.PathOf("set", "V1"), _ => new CheckRecord(settings, new Dictionary<string, PictureMeasure> { ["a.png"] = measure },
+            [new SamePair("a.png", "b.png", SameHow.File)], true, new HashSet<string> { "abc" }, [new CheckedOnce(DateTime.UtcNow, 100, 0, 0, 0)]));
+
+        await _editor.AddVersionAsync(Read(), Version(1), All(Version(1)), null);
+        await _editor.AddVersionAsync(Read(), Version(1), null, null);
+
+        CheckFile.Read(_folder.PathOf("set", "V2")).Record.Should().BeEquivalentTo(CheckRecord.Empty with { Settings = settings, Fine = new HashSet<string> { "abc" } });
+        _folder.Names(@"set\V3").Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task AVersionThatWasNeverChecked_IsCopiedWithoutAFile()
+    {
+        Seed();
+        await _editor.AddVersionAsync(Read(), Version(1), All(Version(1)), null);
+
+        _folder.Names(@"set\V2").Should().NotContain(CheckFile.FileName);
+    }
+
+    // What cannot be read is no reason not to make a version: the settings are asked for again.
+    [Fact]
+    public async Task ACheckThatCannotBeUsed_DoesNotStopTheCopy()
+    {
+        Seed();
+        _folder.Write(@"set\V1\.studio-check.json", "{ half");
+
+        await _editor.AddVersionAsync(Read(), Version(1), All(Version(1)), null);
+
+        _folder.Names(@"set\V2").Should().Contain("a.png").And.NotContain(CheckFile.FileName);
+    }
+
+    [Fact]
+    public async Task AnOldDatasetsCheck_GoesIntoItsVersionOne()
+    {
+        _folder.Write(@"old\a.png");
+        CheckFile.Change(_folder.PathOf("old"), r => r with { Fine = new HashSet<string> { "abc" } });
+
+        await _editor.AddVersionAsync(Read("old"), Version(1, "old"), null, null);
+
+        _folder.Names("old").Should().NotContain(CheckFile.FileName);
+        CheckFile.Read(_folder.PathOf("old", "V1")).Record.Fine.Should().Equal("abc");
     }
 
     private sealed class Progress(Action<FileProgress> seen) : IProgress<FileProgress>

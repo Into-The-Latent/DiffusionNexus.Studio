@@ -1,0 +1,193 @@
+@implements IDisposable
+@using DiffusionNexus.Studio.Core.Datasets.Checking
+@using DiffusionNexus.Studio.Electron.Components.Pages.LoraViewer
+@using DiffusionNexus.Studio.Electron.Services.Datasets
+@using DiffusionNexus.Studio.Electron.Services.Datasets.Checking
+@using DiffusionNexus.Studio.Electron.Services.Viewer
+@using DiffusionNexus.Studio.Engine.Captions
+@inject ICaptionWriter Writer
+@inject TimeProvider Clock
+
+@* Step 3 (#139): is this version ready to train, and if not, what to look at. It blocks nothing. *@
+<div class="ck-main">
+    <CheckHead View="View" Run="Run" IsRunHere="IsRunHere" Problem="@Problem" OnStart="() => BeginOrStop(OnStart)" OnStop="() => BeginOrStop(OnStop)" OnSettings="OnSettings" />
+
+    @if (View.WasChecked)
+    {
+        <div class="ck-filters" role="group" aria-label="Which findings">
+            @foreach (var filter in Enum.GetValues<CheckFilter>())
+            {
+                <button type="button" class="@(filter == _filter ? "on" : null)" aria-pressed="@(filter == _filter ? "true" : "false")" @onclick="() => Pick(filter)">@CheckWords.Filter(filter) @LibraryText.Number(_counts[filter])</button>
+            }
+        </div>
+        <div class="ck-rows">
+            @if (_rows.Count == 0)
+            {
+                <p class="ck-none">@(_filter == CheckFilter.All ? "Nothing to fix and nothing to look at." : "Nothing here.")</p>
+            }
+            @foreach (var row in _rows.Take(_shown))
+            {
+                <CheckRowView @key="row.Key" Row="row" View="View" ItemOf="name => _items.GetValueOrDefault(name)" CaptionsLink="@CaptionsLink" CanWrite="CanWrite" Better="BetterOf(row)"
+                              OnOpen="OnOpen" OnCommitted="OnCommitted" OnMore="OnMore" OnBetter="item => _better = item" OnTyping="isIn => _isTyping = isIn"
+                              OnTrash="TrashAsync" OnFine="FineAsync" />
+            }
+            @if (_rows.Count > _shown)
+            {
+                <button type="button" class="eng-btn ck-rest" @onclick="() => _shown += Part">Show more</button>
+            }
+        </div>
+    }
+</div>
+
+@code {
+    private const int Part = 200;
+
+    [Parameter, EditorRequired] public CheckView View { get; set; } = null!;
+
+    [Parameter, EditorRequired] public IReadOnlyList<DatasetPictureItem> Items { get; set; } = [];
+
+    /// <summary>The check that runs, or ran last, of this version or of another.</summary>
+    [Parameter] public CheckRun? Run { get; set; }
+
+    [Parameter] public bool IsRunHere { get; set; }
+
+    /// <summary>What went wrong with the check, or with saving something of it.</summary>
+    [Parameter] public string? Problem { get; set; }
+
+    [Parameter, EditorRequired] public string CaptionsLink { get; set; } = "";
+
+    /// <summary>The engine can write a caption right now.</summary>
+    [Parameter] public bool CanWrite { get; set; }
+
+    /// <summary>How the engine is to write one.</summary>
+    [Parameter, EditorRequired] public Func<Task<CaptionWish>> Wish { get; set; } = null!;
+
+    [Parameter] public EventCallback OnStart { get; set; }
+
+    [Parameter] public EventCallback OnStop { get; set; }
+
+    [Parameter] public EventCallback<CheckSettings> OnSettings { get; set; }
+
+    [Parameter] public EventCallback<(CheckFinding Finding, bool IsFine)> OnFine { get; set; }
+
+    [Parameter] public EventCallback<DatasetPictureItem> OnOpen { get; set; }
+
+    [Parameter] public EventCallback<DatasetPictureItem> OnCommitted { get; set; }
+
+    [Parameter] public EventCallback<(IReadOnlyList<DatasetPictureItem> Items, ImageRating Rating)> OnRate { get; set; }
+
+    [Parameter] public EventCallback<(MouseEventArgs At, DatasetPictureItem Item)> OnMore { get; set; }
+
+    private CheckFilter _filter;
+    private Dictionary<CheckFilter, int> _counts = [];
+    private IReadOnlyDictionary<string, DatasetPictureItem> _items = new Dictionary<string, DatasetPictureItem>();
+    private int _shown = Part;
+
+    // As they were listed, with what became of each since: a row must not go, or move, while the user is at it.
+    private IReadOnlyList<CheckRow> _rows = [];
+    private CheckView? _seen;
+    private bool _isTyping;
+    private readonly Dictionary<string, ImageRating> _ratedBefore = new(StringComparer.OrdinalIgnoreCase);
+
+    // The picture the engine is asked about, one at a time.
+    private DatasetPictureItem? _better;
+    private bool _hasTried;
+    private Task _lastTry = Task.CompletedTask;
+    private long _lastAnswer, _lastStart;
+
+    protected override void OnParametersSet()
+    {
+        _items = Items.ToDictionary(i => i.Media.Name, StringComparer.OrdinalIgnoreCase);
+        if (_better is not null && !Items.Contains(_better)) _better = null;
+        if (ReferenceEquals(_seen, View)) return;
+
+        // Another check, or other settings, is another list. But not under the hands of somebody who is typing in one of its boxes.
+        var isAnother = _seen is null || !Equals(_seen.Record.Last, View.Record.Last) || _seen.Record.Settings != View.Record.Settings;
+        if (isAnother && !_isTyping)
+        {
+            // Another picture may be under the mouse now.
+            if (_seen is not null) _lastAnswer = Clock.GetTimestamp();
+            _rows = CheckRows.Of(View, _filter);
+        }
+        else
+        {
+            _rows = CheckRows.Merge(_rows, View, Items, _filter);
+        }
+
+        _seen = View;
+        _counts = Enum.GetValues<CheckFilter>().ToDictionary(f => f, f => CheckRows.Of(View, f).Count);
+    }
+
+    private void Pick(CheckFilter filter)
+    {
+        (_filter, _shown, _isTyping, _better) = (filter, Part, false, null);
+        _rows = CheckRows.Of(View, filter);
+    }
+
+    // The second click of a double-click meets another button, or another row, and so does the first one right after a list came: it is not an answer.
+    private bool IsMeant()
+    {
+        if (_lastAnswer != 0 && Clock.GetElapsedTime(_lastAnswer) < ViewerSession.MeantForTheOneBefore) return false;
+
+        _lastAnswer = Clock.GetTimestamp();
+        return true;
+    }
+
+    // "Check" and "Stop" are one place.
+    private Task BeginOrStop(EventCallback what)
+    {
+        if (_lastStart != 0 && Clock.GetElapsedTime(_lastStart) < ViewerSession.MeantForTheOneBefore) return Task.CompletedTask;
+
+        _lastStart = Clock.GetTimestamp();
+        return what.InvokeAsync();
+    }
+
+    private Task FineAsync((CheckFinding Finding, bool IsFine) answer) => IsMeant() ? OnFine.InvokeAsync(answer) : Task.CompletedTask;
+
+    // A second click takes the first one back, and with it what the picture was rated before.
+    private Task TrashAsync(DatasetPictureItem item)
+    {
+        if (!IsMeant()) return Task.CompletedTask;
+        if (item.Rating == ImageRating.Trash) return OnRate.InvokeAsync(([item], _ratedBefore.GetValueOrDefault(item.Media.Name)));
+
+        _ratedBefore[item.Media.Name] = item.Rating;
+        return OnRate.InvokeAsync(([item], ImageRating.Trash));
+    }
+
+    private RenderFragment? BetterOf(CheckRow row)
+    {
+        if (_better is not { } item || !row.IsOfOnePicture || !string.Equals(row.Key, item.Media.Name, StringComparison.OrdinalIgnoreCase)) return null;
+
+        _hasTried = true;
+        return @<BetterCaption Item="item" Wish="Wish" Turn="AfterTheLastAsync" OnUse="text => UseAsync(item, text)" OnClose="() => _better = null" />;
+    }
+
+    // One that is not wanted any more takes a moment to end, and the engine refuses another until then.
+    private async Task<string> AfterTheLastAsync(Func<Task<string>> ask)
+    {
+        var (before, ended) = (_lastTry, new TaskCompletionSource());
+        _lastTry = ended.Task;
+        try
+        {
+            await before;
+            return await ask();
+        }
+        finally
+        {
+            ended.SetResult();
+        }
+    }
+
+    // The same way as the box: it can be undone there.
+    private Task UseAsync(DatasetPictureItem item, string text)
+    {
+        _better = null;
+        return item.Caption.Commit(text) ? OnCommitted.InvokeAsync(item) : Task.CompletedTask;
+    }
+
+    public void Dispose()
+    {
+        // The model stays in the card's memory from one try to the next.
+        if (_hasTried) Writer.DoneTrying();
+    }
+}

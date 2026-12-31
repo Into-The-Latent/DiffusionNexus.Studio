@@ -56,6 +56,9 @@ public static class HostServiceCollectionExtensions
             sp.GetRequiredService<DatasetEditor>(), StudioPaths.DatasetImportFolder, sp.GetRequiredService<ILogger<DatasetImport>>()));
         services.AddSingleton<DatasetExport>();
 
+        // The check before a training (#139): one run in the whole app, which goes on whatever page is open.
+        services.AddSingleton<Datasets.Checking.IDatasetChecks, Datasets.Checking.DatasetChecks>();
+
         // The engine asks for small copies of the pictures it describes (#117); the library that can make them is here.
         services.AddSingleton<DiffusionNexus.Studio.Engine.Captions.IEnginePictures, Engine.EnginePictures>();
         services.AddSingleton<IDatasetList, DatasetList>();
