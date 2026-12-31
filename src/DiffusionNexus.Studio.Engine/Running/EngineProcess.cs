@@ -206,8 +206,9 @@ internal sealed class EngineProcess : IEngineProcess, IDisposable
             var main = Path.Combine(run.Start.ComfyFolder, "main.py");
             if (!File.Exists(run.Start.Python) || !File.Exists(main))
             {
-                Fail(run, FolderGone);
+                // The line first, here and below: whoever waits goes on with the next one.
                 step.Failed(detail: run.Start.ComfyFolder, result: "its folder is gone");
+                Fail(run, FolderGone);
                 return;
             }
 
@@ -227,16 +228,16 @@ internal sealed class EngineProcess : IEngineProcess, IDisposable
                 if (program.Exited.IsCompleted)
                 {
                     var code = await program.Exited.ConfigureAwait(false);
-                    Fail(run, "The engine did not start: it ended by itself.", $"Its process ended with code {code}.");
                     step.Failed(detail: run.Output.Last, result: $"it ended by itself, code {code}");
+                    Fail(run, "The engine did not start: it ended by itself.", $"Its process ended with code {code}.");
                     return;
                 }
 
                 if (waited >= MostToStart)
                 {
                     program.End();
-                    Fail(run, "The engine did not start: it gave no answer for 2 minutes.");
                     step.Failed(detail: run.Output.Last, result: "it did not answer");
+                    Fail(run, "The engine did not start: it gave no answer for 2 minutes.");
                     return;
                 }
 
@@ -276,8 +277,8 @@ internal sealed class EngineProcess : IEngineProcess, IDisposable
         catch (Exception ex)
         {
             run.Program?.End();
-            Fail(run, "The engine did not start. The Console says why.", ex.Message);
             step.Failed(ex);
+            Fail(run, "The engine did not start. The Console says why.", ex.Message);
         }
     }
 

@@ -134,6 +134,8 @@
                 var look = await Trainings.LookAsync(open, _cancel.Token);
                 if (folder != Folder) continue;
 
+                // Finished ones are asked for only now and then: a look that failed is made again.
+                if (look.Problem is not null) _lookAtAll |= all;
                 foreach (var (id, job) in look.Jobs) _known[id] = job;
                 _lookProblem = look.Problem is null || _known.Count == 0 ? look.Problem : $"{look.Problem} This is how it was when Studio last asked.";
                 StateHasChanged();
@@ -163,6 +165,7 @@
         {
             var left = await Task.Run(() => TrainingFile.Remove(folder, training.Id));
             if (folder == Folder) (_all, _problem) = ([.. left.Reverse()], null);
+            if (_all.Count == 0) _lookProblem = null;
         }
         catch (DatasetFileException ex)
         {

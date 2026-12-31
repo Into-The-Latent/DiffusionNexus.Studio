@@ -42,7 +42,14 @@
     }
     else if (_template is null)
     {
-        <p class="tr-none">AI-Toolkit has no training yet that Studio can copy. Make one there once, with the settings you like: from then on Studio copies it, and changes only the pictures, the name, the trigger word, the steps and the test prompts.</p>
+        <p class="tr-none">@if (_offer.Jobs.Any(j => TrainingTemplate.WhyNot(j.Config) is null))
+            {
+                @:SFW mode hides every job that Studio could copy. Switch to NSFW mode, or make another one in AI-Toolkit.
+            }
+            else
+            {
+                @:AI-Toolkit has no training yet that Studio can copy. Make one there once, with the settings you like: from then on Studio copies it, and changes only the pictures, the name, the trigger word, the steps and the test prompts.
+            }</p>
         @foreach (var job in Jobs)
         {
             <p class="tr-reason">@TrainWords.Template(job, TrainingTemplate.WhyNot(job.Config))</p>
@@ -62,19 +69,26 @@
         </label>
         <div class="dlg-cols">
             <label class="dlg-field">Name in AI-Toolkit
-                <input type="text" class="tr-name" value="@_name" @oninput="e => _name = Of(e)" />
+                <input type="text" class="tr-name" value="@_name" @oninput="e => (_name, _error) = (Of(e), null)" />
             </label>
             <label class="dlg-field">Trigger word
-                <input type="text" class="tr-trigger" value="@_trigger" @oninput="e => _trigger = Of(e)" />
+                <input type="text" class="tr-trigger" value="@_trigger" @oninput="e => (_trigger, _error) = (Of(e), null)" />
             </label>
             <label class="dlg-field">Steps
-                <input type="text" inputmode="numeric" class="tr-steps" value="@StepsText" @oninput="e => _steps = Of(e)" />
+                <input type="text" inputmode="numeric" class="tr-steps" value="@StepsText" @oninput="e => (_steps, _error) = (Of(e), null)" />
             </label>
+            @if (Facts!.ProtectedClass is { } there)
+            {
+                @* AI-Toolkit's "Differential Output Preservation". *@
+                <label class="dlg-field" title="While it learns the trigger word, the model must not forget what this is.">What the trigger word is one of
+                    <input type="text" class="tr-class" value="@(_class ?? there)" @oninput="e => (_class, _error) = (Of(e), null)" />
+                </label>
+            }
         </div>
         @if (Facts!.HasSampling)
         {
             <label class="dlg-field">Test prompts, one per line: AI-Toolkit makes a picture of each while it trains
-                <textarea class="tr-prompts" rows="3" value="@PromptsText" @oninput="e => _prompts = Of(e)"></textarea>
+                <textarea class="tr-prompts" rows="3" value="@PromptsText" @oninput="e => (_prompts, _error) = (Of(e), null)"></textarea>
             </label>
             @if (Prompts.Count == 0)
             {
@@ -91,11 +105,11 @@
         {
             <p class="tr-note">@note</p>
         }
-        <p class="dlg-error" role="alert">@(WhyNot ?? _error)</p>
+        <p class="dlg-error" role="alert">@string.Join(" ", new[] { _error, WhyNot }.OfType<string>())</p>
     }
     @if (_offer is not null && _offer.Jobs.Count - Jobs.Count is > 0 and var hidden)
     {
-        <p class="dv-hidden tr-hidden">@LibraryText.Count(hidden, "job", "jobs") hidden by SFW mode</p>
+        <p class="dv-hidden tr-hidden">@LibraryText.Count(hidden, "job", "jobs") hidden by SFW mode@(_isUnsure ? ". What was trained from an NSFW version cannot be read right now, so every job Studio is not sure of is among them." : null)</p>
     }
 </Dialog>
 
@@ -124,6 +138,7 @@
 
     // The jobs of versions SFW mode hides.
     private IReadOnlySet<string> _nsfw = new HashSet<string>();
+    private bool _isUnsure;
     private ToolkitJob? _template;
     private string? _name;
     private string _trigger = "";
@@ -131,6 +146,7 @@
     // Null: the template's.
     private string? _steps;
     private string? _prompts;
+    private string? _class;
     private bool _ready = true;
     private bool _unrated = true;
     private bool _trash;
@@ -151,7 +167,8 @@
     private IReadOnlyList<string> Prompts => PromptsText.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
     private string? WhyNot =>
-        TrainingTemplate.WhyNotName((_name ?? "").Trim(), _offer!.Taken) ?? (Steps is null ? $"The steps are a whole number from 1 to {LibraryText.Number(MostSteps)}." : null);
+        TrainingTemplate.WhyNotName((_name ?? "").Trim(), _offer!.Taken) ?? (Steps is null ? $"The steps are a whole number from 1 to {LibraryText.Number(MostSteps)}."
+            : _template is null ? null : TrainingTemplate.WhyNotWith(_template.Config!, _trigger.Trim(), Prompts));
 
     private bool CanStart => _offer is not null && _template is not null && WhyNot is null && Chosen.Count > 0;
 
@@ -194,14 +211,17 @@
             if (chosen.Count(i => DatasetExport.BecomesPng(i.Media.Name)) is > 0 and var pngs)
                 yield return $"{(pngs == 1 ? "1 BMP or GIF picture becomes a PNG file" : $"{pngs} BMP or GIF pictures become PNG files")}, because trainers do not read {(pngs == 1 ? "it" : "them")}.";
             var facts = Facts!;
-            if (!facts.IsForVideos && chosen.Count(i => i.Media.IsVideo) is > 0 and var videos)
+            if (!facts.IsForVideos && !facts.IsForBoth && chosen.Count(i => i.Media.IsVideo) is > 0 and var videos)
                 yield return $"{DatasetText.Videos(videos)} {(videos == 1 ? "goes" : "go")} along. Only a model for videos learns from {(videos == 1 ? "it" : "them")}.";
 
-            foreach (var note in TrainWords.OfTemplate(facts, chosen.Any(i => i.Media.IsVideo))) yield return note;
+            foreach (var note in TrainWords.OfTemplate(facts, chosen.Any(i => i.Media.IsVideo), chosen.Any(i => !i.Media.IsVideo))) yield return note;
+            if (!facts.Trigger.Equals(trigger, StringComparison.OrdinalIgnoreCase) && Prompts.Any(p => TrainingTemplate.Holds(p, facts.Trigger)))
+                yield return $"The test prompts still have “{facts.Trigger}” in them, the trigger word of the job.";
 
             // One whose program was killed still counts as running there.
             if (_offer!.On(card) is not null) yield return "AI-Toolkit is training on this card right now. This one waits until that is done, or marked as stopped there.";
             if (_offer.Beside(card) is not null) yield return "AI-Toolkit is training on one of the same cards right now, from another queue. This one does not wait for that: both would share the card.";
+            if (_offer.IsBlocked(card)) yield return "A job was put back when this card's queue was stopped, and AI-Toolkit does not get past it. Start that one in AI-Toolkit first, or this one never begins.";
             if (_offer.StartsToo(card) is > 0 and var too)
                 yield return $"The queue of this card is stopped, and {(too == 1 ? "1 job waits in it. It starts" : $"{too} jobs wait in it. They start")} too, before this one.";
             else if (_offer.Jobs.Count(j => j.Card == card && j.Status == ToolkitStatus.Queued) is > 0 and var before)
@@ -241,7 +261,7 @@
             _folder ??= (await Settings.LoadAsync(_cancel.Token)).Settings.AiToolkitFolder;
             var offer = await Trainings.OfferAsync(_cancel.Token);
             var state = List.Current;
-            _nsfw = await Task.Run(() => TrainingJobs.OfNsfwVersions(offer.Jobs, state.Datasets ?? []), _cancel.Token);
+            (_nsfw, _isUnsure) = await Task.Run(() => TrainingJobs.OfNsfwVersions(offer.Jobs, state.Datasets ?? []), _cancel.Token);
             _offer = offer;
             _name ??= TrainingTemplate.FreeName(Dataset.Name, Version.Number, offer.Taken);
             ChooseVisible();
@@ -271,7 +291,7 @@
     {
         var usable = Jobs.Where(j => TrainingTemplate.WhyNot(j.Config) is null).ToList();
         var chosen = usable.Find(j => j.Id == _template?.Id) ?? usable.FirstOrDefault();
-        if (chosen?.Id != _template?.Id) _steps = null;
+        if (chosen?.Id != _template?.Id) (_steps, _class) = (null, null);
         _template = chosen;
     }
 
@@ -279,7 +299,7 @@
     {
         if (Jobs.FirstOrDefault(j => j.Id == Of(e)) is not { } job || TrainingTemplate.WhyNot(job.Config) is not null) return;
 
-        (_template, _steps, _error) = (job, null, null);
+        (_template, _steps, _class, _error) = (job, null, null, null);
     }
 
     private void OnMode() => _ = InvokeAsync(() =>
@@ -306,7 +326,7 @@
         var progress = new WorkProgress(InvokeAsync, text => { if (_busy is null) return; _busy = text; StateHasChanged(); }, p => p.Done < p.Total ? $"Copying {p.Done} of {p.Total}" : "Starting it in AI-Toolkit");
         try
         {
-            var outcome = await Trainings.StartAsync(new TrainingOrder(Version.Folder, Chosen, _template!.Id, _name!.Trim(), _trigger.Trim(), Steps!.Value, Prompts), progress, _cancel.Token);
+            var outcome = await Trainings.StartAsync(new TrainingOrder(Version.Folder, Chosen, _template!.Id, _name!.Trim(), _trigger.Trim(), Steps!.Value, Prompts, _class?.Trim()), progress, _cancel.Token);
             if (outcome.Training is null)
             {
                 // The job, or the free name, may be gone by now.

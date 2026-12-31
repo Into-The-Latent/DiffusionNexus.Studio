@@ -11,15 +11,22 @@ namespace DiffusionNexus.Studio.Core.Training;
 /// <param name="HasSampling">Whether it says how a test picture is made. Without that none can be.</param>
 /// <param name="Folders">How many it learns from. A new one learns from its pictures alone.</param>
 /// <param name="IsForVideos">AI-Toolkit takes videos only then, and else pictures only.</param>
+/// <param name="IsForBoth">It lists its folder once for the pictures and once for the videos.</param>
 /// <param name="StartsFromALora">It goes on from another LoRA, and so does its copy.</param>
+/// <param name="MergesALora">Its model has another LoRA in it, and so has its copy's.</param>
 /// <param name="Uploads">It puts what it has made on Hugging Face. Its copy does not.</param>
+/// <param name="Reports">It sends its settings and its test pictures to Weights and Biases. Its copy does not.</param>
+/// <param name="HasStartPictures">Its test pictures are made from other pictures, and so are its copy's.</param>
+/// <param name="ProtectedClass">What the model must not forget about while it learns ("woman"): needs a trigger word. Null: nothing.</param>
 public sealed record TemplateFacts(
-    string Model, int Steps, string Trigger, IReadOnlyList<string> Prompts, bool HasSampling = true, int Folders = 1, bool IsForVideos = false, bool StartsFromALora = false, bool Uploads = false);
+    string Model, int Steps, string Trigger, IReadOnlyList<string> Prompts, bool HasSampling = true, int Folders = 1, bool IsForVideos = false, bool IsForBoth = false, bool StartsFromALora = false,
+    bool MergesALora = false, bool Uploads = false, bool Reports = false, bool HasStartPictures = false, string? ProtectedClass = null);
 
 /// <summary>What is different in the copy.</summary>
 /// <param name="Output">AI-Toolkit's folder for all jobs, as it is today.</param>
 /// <param name="Trigger">Empty: none.</param>
-public sealed record TrainingChoice(string Name, string Pictures, string Output, string Trigger, int Steps, IReadOnlyList<string> Prompts);
+/// <param name="ProtectedClass">Only for a template that has one. Null: the template's.</param>
+public sealed record TrainingChoice(string Name, string Pictures, string Output, string Trigger, int Steps, IReadOnlyList<string> Prompts, string? ProtectedClass = null);
 
 /// <summary>
 /// One of the user's jobs in AI-Toolkit as the template of a new one (#147). Studio knows a handful of its settings and copies the rest as it is, also what it has never heard of:
@@ -29,6 +36,8 @@ public static class TrainingTemplate
 {
     private const string FolderPath = "folder_path";
     private const string TriggerWord = "trigger_word";
+    private const string Protects = "diff_output_preservation";
+    private const string ProtectsWhat = "diff_output_preservation_class";
 
     /// <summary>Null when the job can be a template; else the reason as a sentence.</summary>
     public static string? WhyNot(JsonObject? config)
@@ -46,8 +55,9 @@ public static class TrainingTemplate
     public static TemplateFacts FactsOf(JsonObject config)
     {
         var process = Process(config);
-        var own = Own(process)!;
+        var (own, mine) = (Own(process)!, Mine(process));
         var sample = process["sample"] as JsonObject;
+        var videos = mine.Count(IsForVideos);
         var prompts = IsTrue(process["train"]!["disable_sampling"]) ? []
             : sample?["samples"] is JsonArray samples ? samples.Select(PromptOf)
             : (sample?["prompts"] as JsonArray ?? []).Select(Text);
@@ -57,24 +67,54 @@ public static class TrainingTemplate
             (Text(own[0][TriggerWord]) ?? Text(process[TriggerWord]))?.Trim() ?? "",
             [.. prompts.OfType<string>()],
             sample is not null,
-            own.Count,
-            own[0]["num_frames"] is JsonValue frames && frames.TryGetValue<int>(out var many) && many > 1,
+            own.Select(FolderOf).Distinct(StringComparer.OrdinalIgnoreCase).Count(),
+            videos == mine.Count,
+            videos > 0 && videos < mine.Count,
             Text(process["network"]!["pretrained_lora_path"]) is { Length: > 0 },
-            IsTrue((process["save"] as JsonObject)?["push_to_hub"]));
+            Text(process["model"]!["lora_path"]) is { Length: > 0 },
+            IsTrue((process["save"] as JsonObject)?["push_to_hub"]),
+            IsTrue((process["logging"] as JsonObject)?["use_wandb"]),
+            (sample?["samples"] as JsonArray ?? []).OfType<JsonObject>().Any(s => s.Any(k => k.Key.StartsWith("ctrl_img", StringComparison.Ordinal) && Text(k.Value) is { Length: > 0 })),
+            IsTrue(process["train"]![Protects]) ? Text(process["train"]![ProtectsWhat]) ?? "" : null);
     }
 
     /// <summary>What a picture without a caption gets in the copy; null: nothing. One with the old word in it says nothing true when there is no new one. Only for one that can be a template.</summary>
     public static string? DefaultCaption(JsonObject config, string trigger)
     {
         ArgumentNullException.ThrowIfNull(trigger);
-        if (Text(Own(Process(config))![0]["default_caption"]) is not { Length: > 0 } caption) return null;
-
-        var old = FactsOf(config).Trigger;
-        return trigger.Length > 0 ? WithTrigger([caption], old, trigger)[0] : WithTrigger([caption], old, "\n")[0] == caption ? caption : null;
+        return DefaultCaption(Own(Process(config))![0], FactsOf(config).Trigger, trigger);
     }
 
-    /// <summary>The folders it learns from, of any job: none when it names none.</summary>
-    public static IReadOnlyList<string> PicturesOf(JsonObject? config) => [.. ((config is null ? null : ProcessOf(config)) is { } process ? Own(process) ?? [] : []).SelectMany(d => new[] { Text(d[FolderPath]), Text(d["dataset_path"]) }).OfType<string>()];
+    private static string? DefaultCaption(JsonObject pictures, string old, string trigger) =>
+        Text(pictures["default_caption"]) is not { Length: > 0 } caption ? null : trigger.Length > 0 ? WithTrigger([caption], old, trigger)[0] : Holds(caption, old) ? null : caption;
+
+    /// <summary>The folders it learns from, of any job, also one of several processes: none when it names none.</summary>
+    public static IReadOnlyList<string> PicturesOf(JsonObject? config) =>
+        [.. ((config?["config"] as JsonObject)?["process"] as JsonArray ?? []).OfType<JsonObject>().SelectMany(p => Own(p) ?? []).SelectMany(d => new[] { Text(d[FolderPath]), Text(d["dataset_path"]) }).OfType<string>()];
+
+    /// <summary>Why the copy would end as soon as it begins, as a sentence; null: nothing is known that would. Only for one that can be a template.</summary>
+    public static string? WhyNotWith(JsonObject config, string trigger, IReadOnlyList<string> prompts)
+    {
+        ArgumentNullException.ThrowIfNull(trigger);
+        ArgumentNullException.ThrowIfNull(prompts);
+        return IsTrue(Process(config)["train"]![Protects]) && trigger.Length == 0 ? "The job protects what the model knows already, and AI-Toolkit does that only with a trigger word. Give it one."
+            : HasVariable(trigger) ? $"The trigger word {VariableText}"
+            : prompts.Any(HasVariable) ? $"A test prompt {VariableText}" : null;
+    }
+
+    /// <summary>Whether the word stands in it, in letters of any size.</summary>
+    public static bool Holds(string text, string word)
+    {
+        ArgumentNullException.ThrowIfNull(word);
+        return word.Length > 0 && Regex.IsMatch(text, Alone(word), RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    }
+
+    private static string Alone(string word) => $@"(?<!\w){Regex.Escape(word)}(?!\w)";
+
+    // It takes ${a} for the name of a setting of Windows', and ends when there is none.
+    private const string VariableText = "cannot contain ${…}: AI-Toolkit would look for a setting of that name and stop.";
+
+    private static bool HasVariable(string text) => Regex.IsMatch(text, @"\$\{[^}]+\}");
 
     /// <summary>The new word where the old one stands. Nothing happens when there is no old or no new one.</summary>
     public static IReadOnlyList<string> WithTrigger(IReadOnlyList<string> texts, string old, string now)
@@ -83,7 +123,7 @@ public static class TrainingTemplate
         ArgumentNullException.ThrowIfNull(old);
         return old.Length == 0 || string.IsNullOrEmpty(now)
             ? texts
-            : [.. texts.Select(t => Regex.Replace(t, $@"(?<!\w){Regex.Escape(old)}(?!\w)", _ => now, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))];
+            : [.. texts.Select(t => Regex.Replace(t, Alone(old), _ => now, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))];
     }
 
     /// <summary>A copy of the template with what was chosen. Only for one that can be a template, which stays as it is.</summary>
@@ -92,7 +132,7 @@ public static class TrainingTemplate
         ArgumentNullException.ThrowIfNull(template);
         ArgumentNullException.ThrowIfNull(choice);
 
-        var (old, caption) = (FactsOf(template).Trigger, DefaultCaption(template, choice.Trigger));
+        var old = FactsOf(template).Trigger;
         var config = template.DeepClone().AsObject();
         config["config"]!["name"] = choice.Name;
         var process = Process(config);
@@ -108,20 +148,33 @@ public static class TrainingTemplate
             save.Remove("hf_private");
         }
 
+        if (process["logging"] is JsonObject logging && logging.ContainsKey("use_wandb"))
+        {
+            logging["use_wandb"] = false;
+            logging.Remove("run_name");
+        }
+
+        // Test pictures of their own for the time before the training, with prompts nobody would see here.
+        process.Remove("first_sample");
+
         var train = process["train"]!.AsObject();
         train["steps"] = choice.Steps;
         train.Remove("start_step");
+        if (choice.ProtectedClass is { } protects && IsTrue(train[Protects])) train[ProtectsWhat] = protects;
 
         var datasets = process["datasets"]!.AsArray();
-        var mine = Own(process)![0];
-        foreach (var other in Own(process)!.Skip(1)) datasets.Remove(other);
-        mine[FolderPath] = choice.Pictures;
-        mine["caption_ext"] = "txt";
-        if (caption is null) mine.Remove("default_caption");
-        else mine["default_caption"] = caption;
+        var mine = Mine(process);
+        foreach (var other in Own(process)!.Except(mine)) datasets.Remove(other);
+        foreach (var pictures in mine)
+        {
+            pictures[FolderPath] = choice.Pictures;
+            pictures["caption_ext"] = "txt";
+            if (DefaultCaption(pictures, old, choice.Trigger) is { } caption) pictures["default_caption"] = caption;
+            else pictures.Remove("default_caption");
 
-        // AI-Toolkit prefers each of these to what was set above.
-        foreach (var key in new[] { "dataset_path", TriggerWord, "caption_type", "random_triggers", "random_triggers_max" }) mine.Remove(key);
+            // AI-Toolkit prefers each of these to what was set above.
+            foreach (var key in new[] { "dataset_path", TriggerWord, "caption_type", "random_triggers", "random_triggers_max" }) pictures.Remove(key);
+        }
 
         var sample = process["sample"] as JsonObject;
         if (sample is not null) Prompt(sample, choice.Prompts, old, choice.Trigger);
@@ -132,13 +185,17 @@ public static class TrainingTemplate
 
     /// <summary>Null when a training can have this name.</summary>
     /// <param name="taken">The names of all jobs, and of all folders in AI-Toolkit's two folders: it goes on from what lies in one of that name.</param>
-    public static string? WhyNotName(string name, IEnumerable<string> taken) =>
+    /// <param name="codePage">Of the PC AI-Toolkit runs on; null: this one.</param>
+    public static string? WhyNotName(string name, IEnumerable<string> taken, int? codePage = null) =>
         DatasetNames.WhyNot(name, []) ?? (name.IndexOfAny(['[', ']']) >= 0 ? "A name cannot contain [ or ]: AI-Toolkit would not find its own files."
+            : HasVariable(name) ? $"A name {VariableText}"
+            : LogLetters.FirstUnknown(name, codePage) is { } letter ? $"AI-Toolkit cannot write “{letter}” into its log on this PC, and would stop. Choose a name without it."
             : taken.Contains(name, StringComparer.OrdinalIgnoreCase) ? "AI-Toolkit has something with this name already, and would go on from it. Choose another one." : null);
 
-    public static string FreeName(string dataset, int version, IReadOnlyCollection<string> taken)
+    /// <inheritdoc cref="WhyNotName"/>
+    public static string FreeName(string dataset, int version, IReadOnlyCollection<string> taken, int? codePage = null)
     {
-        var name = DatasetExport.FolderName(dataset, version).Replace('[', '(').Replace(']', ')');
+        var name = LogLetters.Plain(DatasetExport.FolderName(dataset, version).Replace('[', '(').Replace(']', ')').Replace('{', '(').Replace('}', ')'), codePage);
         var free = name;
         for (var n = 2; taken.Contains(free, StringComparer.OrdinalIgnoreCase); n++) free = $"{name}_{n}";
         return free;
@@ -154,6 +211,9 @@ public static class TrainingTemplate
             return;
         }
 
+        // What a further one needs too: its size, or the picture it starts from, without which AI-Toolkit stops.
+        var last = samples.OfType<JsonObject>().LastOrDefault();
+        last = last?.DeepClone().AsObject();
         var left = samples.Select(s => s as JsonObject).ToList();
         var taken = new JsonObject?[prompts.Count];
         for (var i = 0; i < prompts.Count; i++)
@@ -170,7 +230,7 @@ public static class TrainingTemplate
         samples.Clear();
         for (var i = 0; i < prompts.Count; i++)
         {
-            var made = taken[i] ?? [];
+            var made = taken[i] ?? last?.DeepClone().AsObject() ?? [];
             made["prompt"] = prompts[i];
             samples.Add(made);
         }
@@ -190,6 +250,13 @@ public static class TrainingTemplate
     // The datasets of what is learned, without the regularization ones.
     private static List<JsonObject>? Own(JsonObject process) =>
         (process["datasets"] as JsonArray)?.OfType<JsonObject>().Where(d => !IsTrue(d["is_reg"])).ToList();
+
+    // Of these the ones with the first one's folder: a folder may be listed for each size, or for pictures and for videos.
+    private static List<JsonObject> Mine(JsonObject process) => Own(process) is { Count: > 0 } own ? [.. own.Where(d => FolderOf(d).Equals(FolderOf(own[0]), StringComparison.OrdinalIgnoreCase))] : [];
+
+    private static string FolderOf(JsonObject pictures) => (Text(pictures["dataset_path"]) ?? Text(pictures[FolderPath]) ?? "").Replace('/', '\\').TrimEnd('\\');
+
+    private static bool IsForVideos(JsonObject pictures) => pictures["num_frames"] is JsonValue frames && frames.TryGetValue<int>(out var many) && many > 1;
 
     // Masks, control pictures, pictures to paint into, …: each version of AI-Toolkit has more of them.
     private static bool IsAnotherPath(KeyValuePair<string, JsonNode?> setting) =>

@@ -66,6 +66,29 @@ public sealed class AiToolkitClientTests
         (await Client.JobAsync("1-a"))!.Status.Should().Be(ToolkitStatus.Completed);
     }
 
+    // Its queue was stopped while it ran. Only AI-Toolkit's own start takes the mark away: without it the job is put back again and again, and nothing behind it ever starts.
+    [Theory]
+    [InlineData("queued", true, true)]
+    [InlineData("queued", false, false)]
+    [InlineData("stopped", true, false)]
+    public async Task AWaitingOneThatWasPutBack_IsKnown(string status, bool mark, bool isPutBack)
+    {
+        _answer = _ => Json(Job(status: status).Replace("\"return_to_queue\":false", $"\"return_to_queue\":{(mark ? "true" : "false")}"));
+
+        (await Client.JobAsync("1-a"))!.IsPutBack.Should().Be(isPutBack);
+    }
+
+    // Half a character somewhere in the template: .NET cannot write it, and whoever waits for an answer has to know that nothing was sent.
+    [Fact]
+    public async Task SettingsThatCannotBeWritten_AreAProblem_AndNothingIsSent()
+    {
+        var config = JsonNode.Parse("""{ "neg": "a \ud83d" }""")!.AsObject();
+
+        await Fails(c => c.CreateAsync("x", "0", config), ToolkitProblem.Unsendable);
+
+        _asked.Should().BeEmpty();
+    }
+
     // One odd job must not hide the others.
     [Theory]
     [InlineData("no json")]

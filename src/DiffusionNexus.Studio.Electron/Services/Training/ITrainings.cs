@@ -17,11 +17,16 @@ public sealed record TrainingOffer(IReadOnlyList<ToolkitJob> Jobs, ToolkitFolder
 
     /// <summary>What waits for this card though its queue is off. It begins before the new one, because turning the queue on is the only way to start that.</summary>
     public int StartsToo(string card) => CardsOn.Contains(card) ? 0 : Jobs.Count(j => j.Card == card && j.Status == ToolkitStatus.Queued);
+
+    /// <summary>Whether something waits for this card that AI-Toolkit never gets past.</summary>
+    public bool IsBlocked(string card) => Jobs.Any(j => j.Card == card && j.IsPutBack);
 }
 
 /// <param name="VersionFolder">Where it is noted.</param>
 /// <param name="TemplateId">The job it is made from.</param>
-public sealed record TrainingOrder(string VersionFolder, IReadOnlyList<DatasetItem> Pictures, string TemplateId, string Name, string Trigger, int Steps, IReadOnlyList<string> Prompts);
+/// <param name="ProtectedClass">Only for a template that has one. Null: the template's.</param>
+public sealed record TrainingOrder(string VersionFolder, IReadOnlyList<DatasetItem> Pictures, string TemplateId, string Name, string Trigger, int Steps, IReadOnlyList<string> Prompts,
+    string? ProtectedClass = null);
 
 /// <param name="Training">Null: nothing was started, and nothing is left of it.</param>
 /// <param name="Problem">What went wrong, as a sentence. With a training: that one is in AI-Toolkit, and this did not work after it.</param>

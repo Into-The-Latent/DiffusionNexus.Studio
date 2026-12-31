@@ -299,6 +299,50 @@ public sealed class TrainingsTests : IDisposable
         (jobs["t"]?.Name, jobs["gone"], problem).Should().Be(("old", null, Gone.Message));
     }
 
+    // Review round 2: a list that is asked every five seconds would fill the console.
+    [Fact]
+    public async Task AnAiToolkitThatDoesNotAnswer_IsInTheLogOnce()
+    {
+        static StartedTraining Of(string id) => new(id, id, DateTime.UtcNow, "", "");
+        int Lines() => _log.Messages.Count(m => m == "AI-Toolkit does not answer");
+        _toolkit.Before = _ => throw Gone;
+        await _trainings.LookAsync([Of("t")]);
+        await _trainings.LookAsync([Of("t")]);
+        await FluentActions.Awaiting(() => _trainings.OfferAsync()).Should().ThrowAsync<ToolkitException>();
+        Lines().Should().Be(1);
+        _log.Line("AI-Toolkit does not answer").Detail.Should().Contain(Gone.Message);
+
+        _toolkit.Before = null;
+        await _trainings.LookAsync([Of("t")]);
+        _toolkit.Before = _ => throw Gone;
+        await _trainings.LookAsync([Of("t")]);
+        Lines().Should().Be(2);
+    }
+
+    // Somebody else's job of that name, made in the same moment.
+    [Fact]
+    public async Task AJobOfThatName_WithOtherPictures_IsNotTakenForTheLostOne()
+    {
+        _toolkit.Before = call =>
+        {
+            if (!call.StartsWith("create")) return;
+            _toolkit.Jobs.Insert(0, FakeAiToolkit.Job("theirs", "set_V1"));
+            throw Gone;
+        };
+
+        (await _trainings.StartAsync(Order(), null)).Should().Be(new TrainingOutcome(null, Gone.Message));
+
+        Names(Pictures).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task WhatAiToolkitWouldStopAt_IsNotStarted()
+    {
+        (await _trainings.StartAsync(Order() with { Prompts = ["for ${5}"] }, null)).Problem.Should().Contain("${");
+
+        NothingIsLeft();
+    }
+
     [Theory]
     [InlineData(ToolkitStatus.Running, "stop t")]
     [InlineData(ToolkitStatus.Queued, "take out t")]

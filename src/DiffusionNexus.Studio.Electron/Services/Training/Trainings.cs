@@ -15,6 +15,7 @@ public sealed class Trainings(IAiToolkit toolkit, DatasetExport export, IEngine 
     private const string NotThereAnyMore = "It is not in AI-Toolkit any more.";
 
     private readonly ILogger _log = logger ?? NullLogger<Trainings>.Instance;
+    private readonly FirstOfARow _silent = new();
     private int _starting;
 
     public string? WhyNotNow =>
@@ -23,6 +24,27 @@ public sealed class Trainings(IAiToolkit toolkit, DatasetExport export, IEngine 
         : null;
 
     public async Task<TrainingOffer> OfferAsync(CancellationToken ct = default)
+    {
+        try
+        {
+            var offer = await AskAsync(ct);
+            _silent.Worked();
+            return offer;
+        }
+        catch (ToolkitException ex)
+        {
+            Silent(ex);
+            throw;
+        }
+    }
+
+    // A page asks every few seconds, and for whoever does not train AI-Toolkit is off all day: once is enough, and no warning.
+    private void Silent(ToolkitException ex)
+    {
+        if (_silent.Failed()) _log.Info("AI-Toolkit does not answer", ex.InnerException is null ? ex.Message : $"{ex.Message} {ex.InnerException.Message}");
+    }
+
+    private async Task<TrainingOffer> AskAsync(CancellationToken ct)
     {
         var jobs = await toolkit.JobsAsync(ct);
         var folders = await toolkit.FoldersAsync(ct);
@@ -81,11 +103,13 @@ public sealed class Trainings(IAiToolkit toolkit, DatasetExport export, IEngine 
         try
         {
             foreach (var training in trainings) jobs[training.Id] = await toolkit.JobAsync(training.Id, ct);
+            _silent.Worked();
             return new TrainingLook(jobs, null);
         }
         catch (ToolkitException ex)
         {
             // The next one would take just as long to say the same.
+            Silent(ex);
             return new TrainingLook(jobs, ex.Message);
         }
     }
@@ -120,14 +144,14 @@ public sealed class Trainings(IAiToolkit toolkit, DatasetExport export, IEngine 
         // Once more: minutes may lie between the dialog's look and the click.
         var offer = await OfferAsync(ct);
         var template = offer.Jobs.FirstOrDefault(j => j.Id == order.TemplateId) ?? throw new NotStartedException("The job to train like is not in AI-Toolkit any more. Choose another one.");
-        if ((TrainingTemplate.WhyNot(template.Config) ?? TrainingTemplate.WhyNotName(order.Name, offer.Taken)) is { } problem) throw new NotStartedException(problem);
+        if ((TrainingTemplate.WhyNot(template.Config) ?? TrainingTemplate.WhyNotName(order.Name, offer.Taken) ?? TrainingTemplate.WhyNotWith(template.Config!, order.Trigger, order.Prompts)) is { } problem) throw new NotStartedException(problem);
 
         var pictures = await export.ToNewToolkitFolderAsync(order.Pictures, offer.Folders.Datasets, order.Name, progress, ct);
         var mayBeInUse = false;
         try
         {
             ct.ThrowIfCancellationRequested();
-            var config = TrainingTemplate.Fill(template.Config!, new TrainingChoice(order.Name, pictures, offer.Folders.Output, order.Trigger, order.Steps, order.Prompts));
+            var config = TrainingTemplate.Fill(template.Config!, new TrainingChoice(order.Name, pictures, offer.Folders.Output, order.Trigger, order.Steps, order.Prompts, order.ProtectedClass));
 
             // From here on it is not known what a cancel would leave.
             mayBeInUse = true;

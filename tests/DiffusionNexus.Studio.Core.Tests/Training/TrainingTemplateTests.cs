@@ -173,6 +173,91 @@ public sealed class TrainingTemplateTests
         (other.Folders, other.IsForVideos, other.StartsFromALora).Should().Be((1, true, true));
     }
 
+    // Review round 2.
+    [Fact]
+    public void MoreOfWhatTheUserHasToKnow()
+    {
+        var plain = TrainingTemplate.FactsOf(Config());
+        (plain.ProtectedClass, plain.HasStartPictures, plain.Reports, plain.MergesALora, plain.IsForBoth).Should().Be((null, false, false, false, false));
+
+        var other = TrainingTemplate.FactsOf(Config(p =>
+        {
+            (p["train"]!["diff_output_preservation"], p["train"]!["diff_output_preservation_class"]) = (true, "woman");
+            p["sample"]!["samples"]![1]!["ctrl_img_2"] = @"D:\her.png";
+            p["logging"] = new JsonObject { ["use_wandb"] = true };
+            p["model"]!["lora_path"] = @"D:\a.safetensors";
+            p["datasets"]![2]!["folder_path"] = @"d:\OLD/a\";
+            p["datasets"]![2]!["num_frames"] = 41;
+        }));
+        (other.ProtectedClass, other.HasStartPictures, other.Reports, other.MergesALora, other.IsForBoth, other.IsForVideos, other.Folders).Should().Be(("woman", true, true, true, true, false, 1));
+    }
+
+    // Its pictures and prompts would go to a cloud, under the old training's name.
+    [Fact]
+    public void AReportToWeightsAndBiases_IsOff() =>
+        Filled(p => p["logging"] = JsonNode.Parse("""{ "log_every": 1, "use_wandb": true, "run_name": "old" }"""))["logging"]!.ToJsonString().Should().Be("""{"log_every":1,"use_wandb":false}""");
+
+    // AI-Toolkit makes them before the training, with the old word in them.
+    [Fact]
+    public void ThePromptsOfTheFirstPictures_AreNotTakenAlong() =>
+        Filled(p => p["first_sample"] = p["sample"]!.DeepClone()).AsObject().ContainsKey("first_sample").Should().BeFalse();
+
+    // Once for each size, or once for the pictures and once for the videos.
+    [Fact]
+    public void AFolderThatIsListedTwice_StaysSo()
+    {
+        var process = Filled(p =>
+        {
+            var again = p["datasets"]![1]!.DeepClone();
+            (again["resolution"], again["folder_path"], again["trigger_word"], again["default_caption"]) = (1024, "d:/OLD/a/", "x", "oldie");
+            p["datasets"]!.AsArray().Add(again);
+        });
+
+        var mine = process["datasets"]!.AsArray().Where(d => d!["is_reg"]?.GetValue<bool>() != true).ToList();
+        mine.Select(d => ((string?)d!["folder_path"], (int?)d["resolution"], (string?)d["default_caption"], (string?)d["caption_ext"], d["trigger_word"])).Should().Equal(
+            (Choice.Pictures, null, "a photo of mychar", "txt", null), (Choice.Pictures, 1024, "mychar", "txt", null));
+    }
+
+    [Theory]
+    [InlineData("woman", "man", "man")]
+    [InlineData("woman", null, "woman")]
+    public void WhatIsProtected_CanBeSomethingElse(string there, string? chosen, string expected) =>
+        ((string?)Filled(p => (p["train"]!["diff_output_preservation"], p["train"]!["diff_output_preservation_class"]) = (true, there), Choice with { ProtectedClass = chosen })["train"]!["diff_output_preservation_class"]).Should().Be(expected);
+
+    // AI-Toolkit stops at each of these when the training begins.
+    [Theory]
+    [InlineData("", "a", false, null)]
+    [InlineData("", "a", true, "trigger word")]
+    [InlineData("sks", "a", true, null)]
+    [InlineData("sks", "costs ${5}", false, "${")]
+    [InlineData("${a}", "a", false, "${")]
+    [InlineData("sks", "$ {a} $", false, null)]
+    public void WhatAiToolkitStopsAt_IsSaidBefore(string trigger, string prompt, bool isProtected, string? says)
+    {
+        var why = TrainingTemplate.WhyNotWith(Config(p => p["train"]!["diff_output_preservation"] = isProtected), trigger, ["x", prompt]);
+
+        if (says is null) why.Should().BeNull();
+        else why.Should().Contain(says);
+    }
+
+    [Theory]
+    [InlineData("oldie in a cafe", "Oldie", true)]
+    [InlineData("a coldie", "oldie", false)]
+    [InlineData("a", "", false)]
+    public void AWord_IsFoundAsAWord(string text, string word, bool isThere) => TrainingTemplate.Holds(text, word).Should().Be(isThere);
+
+    // Another tab of the same job, or a job of two trainings, is none; whose pictures they are is known all the same.
+    [Fact]
+    public void ThePictures_AreThoseOfAllItsProcesses()
+    {
+        var two = Config();
+        var second = two["config"]!["process"]![0]!.DeepClone();
+        second["datasets"] = JsonNode.Parse("""[ { "folder_path": "E:\\two" } ]""");
+        two["config"]!["process"]!.AsArray().Add(second);
+
+        TrainingTemplate.PicturesOf(two).Should().Equal(@"D:\old\a", @"D:\old\b", @"E:\two");
+    }
+
     // Taking the second of three away leaves the third what it had.
     [Fact]
     public void APrompt_KeepsItsOwnSettings_WhereverItStands()
@@ -183,7 +268,7 @@ public sealed class TrainingTemplateTests
 
         Of("mychar one", "three").Should().Equal("mychar one 1", "three 3");
         Of("three", "mychar two").Should().Equal("three 3", "mychar two 2");
-        Of("mychar one", "something else", "three", "a fourth").Should().Equal("mychar one 1", "something else 2", "three 3", "a fourth ");
+        Of("mychar one", "something else", "three", "a fourth").Should().Equal("mychar one 1", "something else 2", "three 3", "a fourth 3");
     }
 
     // Half a character: a prompt that was cut in the middle of an emoji.
@@ -264,9 +349,14 @@ public sealed class TrainingTemplateTests
     [InlineData("a/b", "cannot contain")]
     [InlineData("my [set]", "[ or ]")]
     [InlineData("TAKEN", "already")]
+    [InlineData("Müller", null)]
+    [InlineData("花の絵", "“花”")]
+    [InlineData("a 🤖", "“🤖”")]
+    [InlineData("Łucja", "“Ł”")]
+    [InlineData("a${b}", "${")]
     public void AName(string name, string? problem)
     {
-        var why = TrainingTemplate.WhyNotName(name, ["taken"]);
+        var why = TrainingTemplate.WhyNotName(name, ["taken"], 1252);
         if (problem is null) why.Should().BeNull();
         else why.Should().Contain(problem);
     }
@@ -275,5 +365,18 @@ public sealed class TrainingTemplateTests
     [InlineData("My set", "My set_V3")]
     [InlineData("Used", "Used_V3_3")]
     [InlineData("a[1]", "a(1)_V3")]
-    public void TheProposedName_IsFree(string dataset, string name) => TrainingTemplate.FreeName(dataset, 3, ["used_v3", "Used_V3_2"]).Should().Be(name);
+    [InlineData("Müller", "Müller_V3")]
+    [InlineData("Łucja", "Lucja_V3")]
+    [InlineData("花の絵", "V3")]
+    [InlineData("robot 🤖 one", "robot _ one_V3")]
+    [InlineData("a ${b}", "a $(b)_V3")]
+    public void TheProposedName_IsFree(string dataset, string name) => TrainingTemplate.FreeName(dataset, 3, ["used_v3", "Used_V3_2"], 1252).Should().Be(name);
+
+    // A PC that is set to UTF-8 writes every letter.
+    [Fact]
+    public void WhereAllLettersCanBeWritten_EveryNameIsGood()
+    {
+        TrainingTemplate.WhyNotName("花の絵", [], 65001).Should().BeNull();
+        TrainingTemplate.FreeName("花の絵", 3, [], 65001).Should().Be("花の絵_V3");
+    }
 }
