@@ -77,6 +77,9 @@ public sealed record CaptionDialogSetting(string Instruction, int? MostWords, st
     /// <summary>The last text the user wrote himself, whatever is used now: a choice takes its place, and it would be lost (#161). Null: none.</summary>
     public string? Own { get; init; }
 
+    /// <summary>Its <see cref="MostWords"/>.</summary>
+    public int? OwnMostWords { get; init; }
+
     public static CaptionDialogSetting Default { get; } = new(CaptionAsk.Default.Instruction, CaptionAsk.Default.UsualWords, "");
 }
 

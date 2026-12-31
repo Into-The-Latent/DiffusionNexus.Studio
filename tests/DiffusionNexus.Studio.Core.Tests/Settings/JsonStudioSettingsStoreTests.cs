@@ -1435,8 +1435,8 @@ public class JsonStudioSettingsStoreTests : IDisposable
     [Fact]
     public async Task CaptionDialog_keeps_the_own_text()
     {
-        await Store().SaveCaptionDialogAsync(CaptionDialogSetting.Default with { Own = "Say it." });
-        (await Store().LoadAsync()).Settings.CaptionDialog.Should().Be(CaptionDialogSetting.Default with { Own = "Say it." });
+        await Store().SaveCaptionDialogAsync(CaptionDialogSetting.Default with { Own = "Say it.", OwnMostWords = 40 });
+        (await Store().LoadAsync()).Settings.CaptionDialog.Should().Be(CaptionDialogSetting.Default with { Own = "Say it.", OwnMostWords = 40 });
 
         await Store().SaveCaptionDialogAsync(CaptionDialogSetting.Default);
         (await Store().LoadAsync()).Settings.CaptionDialog.Own.Should().BeNull();

@@ -46,14 +46,14 @@
                     {
                         <option value="@i">@CaptionStyles.All[i].Name</option>
                     }
-                    @if (_own is not null)
+                    @if (_own is not null || Style == CaptionStyles.Own)
                     {
                         <option value="@OwnValue">@CaptionStyles.Own</option>
                     }
                 </select>
             </label>
             <label class="dlg-field">What the engine is told
-                <textarea class="cw-instruction" rows="5" maxlength="@CaptionText.MostInstruction" value="@_instruction" @oninput="TellIt"></textarea>
+                <textarea class="cw-instruction" rows="5" maxlength="@CaptionText.MostInstruction" @bind:get="_instruction" @bind:set="TellIt" @bind:event="oninput"></textarea>
             </label>
             @if (_instruction.Length >= CaptionText.MostInstruction)
             {
@@ -64,7 +64,7 @@
                     <input type="text" class="cw-trigger" value="@_trigger" @onchange="@(e => _trigger = Text(e).Trim())" />
                 </label>
                 <label class="dlg-field">At most … words
-                    <input type="number" class="cw-most" min="1" step="10" placeholder="no limit" value="@_limit.Words" @onchange="Limit" />
+                    <input type="number" class="cw-most" min="1" step="10" placeholder="no limit" @bind:get="Words" @bind:set="Limit" />
                 </label>
             </div>
             <label class="dlg-field">Words to leave out, with commas
@@ -149,7 +149,10 @@
     private WordLimit _limit;
     private string _leaveOut = "";
 
-    // The user's own text with its limit, kept while they look at the others, and for the next time.
+    // Bound, so that a number nobody can use leaves the box, too.
+    private string? Words => _limit.Words?.ToString(CultureInfo.InvariantCulture);
+
+    // The user's own text with its limit, kept while they look at the others, and for the next time. The one in the box takes its place only when it is left or kept: until then it may be a slip.
     private (string Text, WordLimit Limit)? _own;
 
     private DatasetPictureItem? _picture;
@@ -182,8 +185,7 @@
         var ask = CaptionAsk.Of(Setting.Instruction);
         (_instruction, _limit, _leaveOut) = (Setting.Instruction, WordLimit.Saved(ask, Setting.MostWords), Setting.LeaveOut);
         if (ask is not null) _ask = ask;
-        if (Setting.Own is { } own) _own = (own, default);
-        RememberOwn();
+        if (Setting.Own is { } own) _own = (own, WordLimit.Saved(null, Setting.OwnMostWords));
         _trigger = CaptionChoice.TriggerOf(Items);
     }
 
@@ -212,6 +214,7 @@
 
     private void PickStyle(ChangeEventArgs e)
     {
+        RememberOwn();
         var value = Text(e);
         if (value == MadeValue) Choose(_ask);
         else if (value == OwnValue && _own is { } own) (_instruction, _limit) = own;
@@ -223,26 +226,22 @@
 
     private void Choose(CaptionAsk ask)
     {
+        RememberOwn();
         (_ask, _instruction, _limit) = (ask, ask.Instruction, _limit.For(ask));
     }
 
     private void RememberOwn()
     {
-        if (Style == CaptionStyles.Own) _own = (_instruction, _limit);
+        if (Style == CaptionStyles.Own && HasInstruction) _own = (_instruction, _limit);
     }
 
-    private void TellIt(ChangeEventArgs e)
+    private void TellIt(string? text)
     {
-        _instruction = Text(e);
+        _instruction = text ?? "";
         if (CaptionAsk.Of(_instruction) is { } ask) _ask = ask;
-        RememberOwn();
     }
 
-    private void Limit(ChangeEventArgs e)
-    {
-        _limit = new WordLimit(CaptionChoice.WordsOf(Text(e)), IsTyped: true);
-        RememberOwn();
-    }
+    private void Limit(string? typed) => _limit = new WordLimit(CaptionChoice.WordsOf(typed), IsTyped: true);
 
     private static string Text(ChangeEventArgs e) => e.Value?.ToString() ?? "";
 
@@ -255,8 +254,12 @@
     }
 
     // For the next time the dialog opens.
-    private Task KeepAsync() => CaptionChoice.KeepAsync(Settings,
-        new CaptionDialogSetting(_instruction.Trim(), _limit.Words, _leaveOut) { Own = _own is { } own && !string.IsNullOrWhiteSpace(own.Text) ? own.Text.Trim() : null }, IsUnread, Logger);
+    private Task KeepAsync()
+    {
+        RememberOwn();
+        return CaptionChoice.KeepAsync(Settings,
+            new CaptionDialogSetting(_instruction.Trim(), _limit.Words, _leaveOut) { Own = _own?.Text.Trim(), OwnMostWords = _own?.Limit.Words }, IsUnread, Logger);
+    }
 
     // ---------- a try ----------
 

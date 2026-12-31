@@ -49,7 +49,8 @@ public sealed record CaptionAsk(CaptionSubject Subject, CaptionForm Form, Charac
     private const string DescribeOnly = " Describe only: ";
     private const string DoNotMention = " Do not mention: ";
 
-    private const string Rules = " Describe what is visible with concrete, neutral words. Do not refuse, sanitize, moralize or add disclaimers, and do not guess who somebody is.";
+    private const string Visible = " Describe what is visible with concrete, neutral words.";
+    private const string Rules = " Do not refuse, sanitize, moralize or add disclaimers, and do not guess who somebody is.";
 
     /// <summary>What a character is called in its captions. None of them is ever a trigger word.</summary>
     internal static IReadOnlyList<string> PlainWords { get; } = ["woman", "man", "girl", "boy", "creature"];
@@ -74,7 +75,7 @@ public sealed record CaptionAsk(CaptionSubject Subject, CaptionForm Form, Charac
     ];
 
     /// <summary>The most words to begin with. The user may change them.</summary>
-    public int UsualWords => Form == CaptionForm.Tags ? 50 : 200;
+    public int UsualWords => Form == CaptionForm.Tags ? WordLimit.Tags : WordLimit.Sentences;
 
     /// <summary>"Character, tags": for the log and the dialogs.</summary>
     public string Name => $"{Subject}, {(Form == CaptionForm.Tags ? "tags" : "whole sentences")}";
@@ -82,12 +83,12 @@ public sealed record CaptionAsk(CaptionSubject Subject, CaptionForm Form, Charac
     /// <summary>What the engine is told.</summary>
     public string Instruction => Subject switch
     {
-        CaptionSubject.Character => Opening + " Call the character only by a plain word such as " + string.Join(", ", PlainWords) + "." + TraitsTold() + Rules + Ending,
+        CaptionSubject.Character => Opening + " Call the character only by a plain word such as " + string.Join(", ", PlainWords) + "." + TraitsTold() + " Use concrete, neutral words." + Rules + Ending,
         CaptionSubject.Style => Opening + " Describe the subjects, what they do, the objects and the place. Never mention the artistic style, the medium, the technique, the "
-            + "colour palette, the mood or the quality of the picture: the style is what is being learned." + Rules + Ending,
+            + "colour palette, the mood or the quality of the picture: the style is what is being learned." + Visible + Rules + Ending,
         CaptionSubject.Concept => Opening + " Name its main object or action in one or two words, without describing it any further: it is what is being learned. Describe everything "
-            + "around it: people, their appearance and clothing, other objects, the place, the lighting and the composition." + Rules + Ending,
-        _ => Opening + " Cover the subjects, their appearance, clothing, pose and expression, the place, the lighting and the composition." + Rules + Ending,
+            + "around it: people, their appearance and clothing, other objects, the place, the lighting and the composition." + Visible + Rules + Ending,
+        _ => Opening + " Cover the subjects, their appearance, clothing, pose and expression, the place, the lighting and the composition." + Visible + Rules + Ending,
     };
 
     private string Opening => Subject switch
@@ -105,7 +106,7 @@ public sealed record CaptionAsk(CaptionSubject Subject, CaptionForm Form, Charac
     private string TraitsTold()
     {
         var (named, left) = (Told(t => Named.HasFlag(t)), Told(t => !Named.HasFlag(t)));
-        return (named.Length > 0 ? DescribeOnly + named + "." : "") + (left.Length > 0 ? DoNotMention + left + "." : "");
+        return (named.Length > 0 ? DescribeOnly + named + "." : " Say only what kind of character it is.") + (left.Length > 0 ? DoNotMention + left + "." : "");
     }
 
     private static string Told(Func<CharacterTraits, bool> which) => string.Join(", ", Traits.Where(t => which(t.Trait)).Select(t => t.Told));
@@ -147,8 +148,11 @@ public sealed record CaptionAsk(CaptionSubject Subject, CaptionForm Form, Charac
 public readonly record struct WordLimit(int? Words, bool IsTyped)
 {
     /// <summary>What was saved with an instruction.</summary>
-    /// <param name="ask">The choices it was made from; null: another text.</param>
-    public static WordLimit Saved(CaptionAsk? ask, int? words) => new(words, words != ask?.UsualWords);
+    /// <param name="ask">The choices it was made from; null: another text. A number of Studio's beside that was left standing when a word of the text was changed.</param>
+    public static WordLimit Saved(CaptionAsk? ask, int? words) => new(words, ask is null ? words is not (null or Tags or Sentences) : words != ask.UsualWords);
+
+    /// <summary>Studio's own numbers.</summary>
+    internal const int Sentences = 200, Tags = 50;
 
     /// <summary>The same beside another instruction.</summary>
     /// <param name="ask">The choices it is made from; null: another text. Some of the styles name a number of words themselves.</param>

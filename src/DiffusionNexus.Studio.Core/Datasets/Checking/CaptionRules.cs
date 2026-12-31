@@ -24,14 +24,14 @@ public static partial class CaptionRules
     }
 
     /// <summary>
-    /// The word that at least half of the captions begin with, before a comma, a colon or a full stop. Only a proposal: in a set of tags it may be "1girl". Null: there is none.
+    /// The word that at least half of the captions begin with, before a comma, a colon or a full stop. Only a proposal: in a set of tags it may be "1girl". Never what the engine is told to call a character. Null: there is none.
     /// </summary>
     public static string? ProposedTrigger(IEnumerable<string> captions)
     {
         ArgumentNullException.ThrowIfNull(captions);
 
         var texts = captions.Where(c => !string.IsNullOrWhiteSpace(c)).ToList();
-        var most = texts.Select(t => FirstWord().Match(t).Groups[1].Value).Where(w => w.Length > 0).GroupBy(w => w, StringComparer.OrdinalIgnoreCase).MaxBy(g => g.Count());
+        var most = texts.Select(t => FirstWord().Match(t).Groups[1].Value).Where(w => w.Length > 0 && !CaptionAsk.PlainWords.Contains(w, StringComparer.OrdinalIgnoreCase)).GroupBy(w => w, StringComparer.OrdinalIgnoreCase).MaxBy(g => g.Count());
         return most is not null && most.Count() >= 2 && most.Count() * 2 >= texts.Count ? most.First() : null;
     }
 

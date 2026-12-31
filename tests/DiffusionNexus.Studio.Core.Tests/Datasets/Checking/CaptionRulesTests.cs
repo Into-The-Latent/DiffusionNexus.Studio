@@ -38,6 +38,9 @@ public class CaptionRulesTests
         CaptionRules.ProposedTrigger(["mychar, a woman"]).Should().BeNull();
         CaptionRules.ProposedTrigger(["a woman in red", "a man in red"]).Should().BeNull();
         CaptionRules.ProposedTrigger([]).Should().BeNull();
+
+        // The engine is told to call a character that (#161): a training would begin with it as the trigger word.
+        CaptionRules.ProposedTrigger(["woman, red coat, street", "woman, blue hat, beach"]).Should().BeNull();
     }
 
     [Theory]

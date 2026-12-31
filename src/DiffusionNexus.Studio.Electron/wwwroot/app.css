@@ -4126,7 +4126,7 @@ html, body {
     border-radius: 8px;
     background: #1d1d1e;
     content-visibility: auto;
-    contain-intrinsic-size: auto 124px;
+    contain-intrinsic-size: auto 220px; /* rather too much: a guess that is too low makes End stop short of the last row */
 }
 
 .cap-pic {
@@ -4181,6 +4181,17 @@ html, body {
     field-sizing: content;
     min-height: calc(3lh + 14px);
     max-height: 70vh;
+}
+
+/* Nothing moves under the mouse in the Check step: Undo stands above the box there, which may get lower by it. */
+.ck-row .cap-box {
+    display: flex;
+    flex-direction: column;
+}
+
+.ck-row .cap-foot {
+    order: -1;
+    margin: 0 0 3px;
 }
 
 .cap-box textarea.viewer-caption {

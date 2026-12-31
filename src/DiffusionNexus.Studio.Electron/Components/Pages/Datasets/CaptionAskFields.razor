@@ -34,7 +34,8 @@
             <label class="ca-trait"><input type="checkbox" disabled="@(!IsUsed)" checked="@Value.Named.HasFlag(trait)" @onchange="e => ValueChanged.InvokeAsync(Value with { Named = e.Value is true ? Value.Named | trait : Value.Named & ~trait })" /> @name</label>
         }
     </fieldset>
-    <p class="ca-hint">What is not ticked is left out of the captions, so the LoRA learns it as part of the character.</p>
+    <p class="ca-hint">@(Value.Named == CharacterTraits.None ? "Nothing is ticked: the captions will only say what kind of character it is."
+        : "What is not ticked is left out of the captions, so the LoRA learns it as part of the character.")</p>
 }
 
 @code {

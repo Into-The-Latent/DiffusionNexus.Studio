@@ -1,4 +1,5 @@
 @implements IDisposable
+@using System.Globalization
 @using DiffusionNexus.Studio.Core.Datasets
 @using DiffusionNexus.Studio.Core.Files
 @using DiffusionNexus.Studio.Core.Library
@@ -65,12 +66,12 @@
                                 }
                                 <div class="dlg-cols">
                                     <label class="dlg-field">Trigger word, comes first
-                                        <input type="text" class="nd-trigger" value="@_trigger" placeholder="None" @oninput="@(e => _trigger = e.Value?.ToString() ?? "")" @onkeydown="OnTriggerKeyAsync" />
+                                        <input type="text" class="nd-trigger" placeholder="None" @bind="_trigger" @bind:event="oninput" @onkeydown="OnTriggerKeyAsync" />
                                     </label>
                                     @if (!_isAsLast)
                                     {
                                         <label class="dlg-field">At most … words
-                                            <input type="number" class="nd-most" min="1" step="10" placeholder="no limit" value="@_limit.Words" @onchange="Limit" />
+                                            <input type="number" class="nd-most" min="1" step="10" placeholder="no limit" @bind:get="Words" @bind:set="Limit" />
                                         </label>
                                     }
                                 </div>
@@ -184,6 +185,7 @@ else
     private CaptionDialogSetting Chosen => _isAsLast ? _setting : new CaptionDialogSetting(_ask.Instruction, _limit.Words, _setting.LeaveOut)
     {
         Own = LastStyle == CaptionStyles.Own ? _setting.Instruction : _setting.Own,
+        OwnMostWords = LastStyle == CaptionStyles.Own ? _setting.MostWords : _setting.OwnMostWords,
     };
 
     private void PickSource(ChangeEventArgs e) => (_isAsLast, _hasChosenSource) = (e.Value?.ToString() == "last", true);
@@ -195,7 +197,9 @@ else
         Take(ask);
     }
 
-    private void Limit(ChangeEventArgs e) => (_limit, _hasChosenSource) = (new WordLimit(CaptionChoice.WordsOf(e.Value?.ToString()), IsTyped: true), true);
+    private string? Words => _limit.Words?.ToString(CultureInfo.InvariantCulture);
+
+    private void Limit(string? typed) => (_limit, _hasChosenSource) = (new WordLimit(CaptionChoice.WordsOf(typed), IsTyped: true), true);
 
     private void Take(CaptionAsk ask) => (_limit, _ask) = (_limit.For(ask), ask);
 

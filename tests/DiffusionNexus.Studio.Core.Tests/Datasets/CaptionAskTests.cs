@@ -41,7 +41,10 @@ public sealed class CaptionAskTests
 
         var all = CaptionAsk.Traits.Aggregate(CharacterTraits.None, (a, t) => a | t.Trait);
         new CaptionAsk(CaptionSubject.Character, CaptionForm.Sentences, all).Instruction.Should().NotContain("Do not mention");
-        new CaptionAsk(CaptionSubject.Character, CaptionForm.Sentences, CharacterTraits.None).Instruction.Should().NotContain("Describe only");
+        new CaptionAsk(CaptionSubject.Character, CaptionForm.Sentences, CharacterTraits.None).Instruction.Should().NotContain("Describe only").And.Contain("Say only what kind of character it is");
+
+        // It would bring the hair back in.
+        text.Should().NotContain("what is visible");
     }
 
     [Fact]
@@ -73,7 +76,10 @@ public sealed class CaptionAskTests
     [InlineData(true, 120, 120, 120)]
     [InlineData(true, null, null, null)]
     [InlineData(false, null, 50, null)]
-    [InlineData(false, 200, 200, 200)]
+    [InlineData(false, 40, 40, 40)]
+    // Studio's own numbers are nobody's wish: they stood there when somebody changed a word of the text (review round 2).
+    [InlineData(false, 200, 50, null)]
+    [InlineData(false, 50, 50, null)]
     public void Only_a_typed_limit_stays(bool isMade, int? saved, int? withTags, int? withAStyle)
     {
         var limit = WordLimit.Saved(isMade ? CaptionAsk.Default : null, saved);

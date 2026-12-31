@@ -51,6 +51,7 @@ public sealed class JsonStudioSettingsStore(string path, ILogger<JsonStudioSetti
     private const string CaptionMostWordsKey = "mostWords";
     private const string CaptionLeaveOutKey = "leaveOut";
     private const string CaptionOwnKey = "own";
+    private const string CaptionOwnMostWordsKey = "ownMostWords";
     private const string GalleryViewKey = "galleryView";
 
     // Inside galleryView.
@@ -240,6 +241,7 @@ public sealed class JsonStudioSettingsStore(string path, ILogger<JsonStudioSetti
             [CaptionMostWordsKey] = setting.MostWords,
             [CaptionLeaveOutKey] = setting.LeaveOut,
             [CaptionOwnKey] = setting.Own,
+            [CaptionOwnMostWordsKey] = setting.OwnMostWords,
         }, replaceUnusableFile: false, ct);
     }
 
@@ -586,13 +588,14 @@ public sealed class JsonStudioSettingsStore(string path, ILogger<JsonStudioSetti
             var instruction = ReadText(dialog, CaptionInstructionKey);
             return new CaptionDialogSetting(
                 instruction ?? defaults.Instruction,
-                dialog[CaptionMostWordsKey] is JsonValue most && most.GetValueKind() == JsonValueKind.Number && most.TryGetValue<int>(out var words) && words > 0
-                    ? words
-                    : instruction is null ? defaults.MostWords : null, // Saved without a limit.
+                Words(CaptionMostWordsKey) ?? (instruction is null ? defaults.MostWords : null), // Saved without a limit.
                 ReadText(dialog, CaptionLeaveOutKey) ?? defaults.LeaveOut)
             {
                 Own = ReadText(dialog, CaptionOwnKey),
+                OwnMostWords = Words(CaptionOwnMostWordsKey),
             };
+
+            int? Words(string key) => dialog[key] is JsonValue most && most.GetValueKind() == JsonValueKind.Number && most.TryGetValue<int>(out var words) && words > 0 ? words : null;
         }
         catch (ArgumentException)
         {

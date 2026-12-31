@@ -287,14 +287,47 @@ public class WriteCaptionsDialogTests : DatasetPagesContext
     [Fact]
     public void AnOwnText_IsKept_WhateverIsWrittenWith()
     {
-        var cut = Open(Items(("a.png", null)), setting: CaptionDialogSetting.Default with { Own = "Say it." });
+        var setting = CaptionDialogSetting.Default with { Own = "Say it.", OwnMostWords = 40 };
+        var cut = Open(Items(("a.png", null)), setting: setting);
         Do(cut, () => cut.Find(".cw-style").Change("own"));
         Instruction(cut).Should().Be("Say it.");
+        Most(cut).Should().Be("40");
+        Do(cut, () => cut.Find(".cw-most").Change("200"));
+        Do(cut, () => cut.Find(".cw-most").Change("40"));
         Do(cut, () => cut.Find(".cw-style").Change("made"));
 
         Press(cut, "Write 1 caption");
 
-        Settings.SavedCaptionDialogs.Should().Equal(CaptionDialogSetting.Default with { Own = "Say it." });
+        Settings.SavedCaptionDialogs.Should().Equal(setting with { MostWords = 40 });
+    }
+
+    // Review round 2: one key too many in the box, and the text from before was gone.
+    [Theory]
+    [InlineData("x", null)]
+    [InlineData("", "Style")]
+    public void ASlipInTheBox_DoesNotCostTheOwnText(string typed, string? subject)
+    {
+        var setting = CaptionDialogSetting.Default with { Own = "Say it.", OwnMostWords = 40 };
+        var cut = Open(Items(("a.png", null)), setting: setting);
+
+        Do(cut, () => cut.Find(".cw-instruction").Input(typed.Length == 0 ? "" : setting.Instruction + typed));
+        Style(cut).Should().Be("Own instruction");
+        if (subject is null) Do(cut, () => cut.Find(".cw-instruction").Input(setting.Instruction));
+        else Do(cut, () => cut.Find(".ca-subject").Change(subject));
+        Press(cut, "Write 1 caption");
+
+        Settings.SavedCaptionDialogs.Should().ContainSingle().Which.Should().Match<CaptionDialogSetting>(s => s.Own == "Say it." && s.OwnMostWords == 40);
+    }
+
+    [Fact]
+    public void WithoutATick_TheDialogSaysThatNothingIsLeftToDescribe()
+    {
+        var cut = Open(Items(("a.png", null)), setting: new CaptionDialogSetting(new CaptionAsk(CaptionSubject.Character, CaptionForm.Tags, CharacterTraits.Pose).Instruction, 50, ""));
+        cut.Find(".ca-hint").TextContent.Should().StartWith("What is not ticked is left out");
+
+        Do(cut, () => Trait(cut, "Pose and action").Change(false));
+
+        cut.Find(".ca-hint").TextContent.Should().Be("Nothing is ticked: the captions will only say what kind of character it is.");
     }
 
     // What the file holds is not known then, and what is shown are defaults.
@@ -348,7 +381,7 @@ public class WriteCaptionsDialogTests : DatasetPagesContext
         Press(cut, "Write 1 caption");
 
         _written.Single().Wish.Should().Be(new CaptionWish("Say it.", "sks", 60, "text, watermark"));
-        Settings.SavedCaptionDialogs.Should().Equal(new CaptionDialogSetting("Say it.", 60, "text, watermark") { Own = "Say it." });
+        Settings.SavedCaptionDialogs.Should().Equal(new CaptionDialogSetting("Say it.", 60, "text, watermark") { Own = "Say it.", OwnMostWords = 60 });
     }
 
     [Theory]

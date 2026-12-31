@@ -149,7 +149,7 @@ public class DropToDatasetTests : DatasetPagesContext
 
         var instruction = new CaptionAsk(CaptionSubject.Style, CaptionForm.Sentences, CaptionAsk.UsuallyNamed).Instruction;
         cut.WaitForAssertion(() => Writer.Orders.Should().ContainSingle().Which.Wish.Should().Be(new CaptionWish(instruction, "", 200, "blurry")), PatientWaits.Guard);
-        Settings.SavedCaptionDialogs.Should().Equal(new CaptionDialogSetting(instruction, 200, "blurry") { Own = "Say it." });
+        Settings.SavedCaptionDialogs.Should().Equal(new CaptionDialogSetting(instruction, 200, "blurry") { Own = "Say it.", OwnMostWords = 40 });
     }
 
     // Review round 1: a category that was a slip left its instruction behind.
