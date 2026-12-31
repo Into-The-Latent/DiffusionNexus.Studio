@@ -833,6 +833,15 @@ public sealed class GallerySession(
         }
     }
 
+    /// <summary>For the tests: such a look goes on.</summary>
+    internal bool IsLookingForAnother
+    {
+        get
+        {
+            lock (_gate) return _lookedForAnother is { EndedAt: null };
+        }
+    }
+
     // Never disposed: it holds nothing, and a read may still give it back.
     private readonly SemaphoreSlim _generationTurn = new(1);
 
