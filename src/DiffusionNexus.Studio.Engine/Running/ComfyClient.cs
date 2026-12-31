@@ -4,7 +4,14 @@ using System.Text.Json.Nodes;
 namespace DiffusionNexus.Studio.Engine.Running;
 
 /// <summary>What a job ended with: the text it shows, or why there is none.</summary>
-internal sealed record ComfyAnswer(string? Text, string? Error);
+internal sealed record ComfyAnswer(string? Text, string? Error)
+{
+    /// <summary>
+    /// There is an end of thoughts and nothing that says where they began (<see cref="CaptionJob.Judge"/>): that stood in the question, as it does for every picture. So
+    /// each answer of this model has such an end, or it was cut off.
+    /// </summary>
+    public bool HidesThoughts { get; init; }
+}
 
 /// <summary>ComfyUI refused a job; the message says why, in its own words. For the log.</summary>
 internal sealed class ComfyException(string message) : Exception(message);

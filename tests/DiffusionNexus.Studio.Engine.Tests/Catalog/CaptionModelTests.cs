@@ -313,6 +313,27 @@ public sealed class CaptionModelTests : IDisposable
     }
 
     [Fact]
+    public async Task What_the_queue_has_fetched_for_an_engine_is_known()
+    {
+        var answer = await LookAsync();
+        var elsewhere = await _model.LookAsync(Entry, 32 * Gigabyte, _folder.At("Engine2"), default);
+        var path = Path.Combine(Target, FileName("Q8_0"));
+        _downloads.Current = _downloads.Current with
+        {
+            Jobs =
+            [
+                FakeDownloads.Job(answer.FetchModel!, DownloadState.Done, finalPath: path), FakeDownloads.Job(answer.FetchProjector!, DownloadState.Paused, finalPath: path + "2"),
+                FakeDownloads.Job(elsewhere.FetchModel!, DownloadState.Done, finalPath: path + "3"),
+                FakeDownloads.Job(FakeDownloads.Request(folder: Target), DownloadState.Done, finalPath: path + "4"),
+            ],
+        };
+
+        (await _model.ArrivedAsync(Engine, default)).Should().Equal(path);
+
+        _downloads.Starts.Should().Be(1, "after a restart the list has to be read first");
+    }
+
+    [Fact]
     public async Task What_is_there_is_not_fetched()
     {
         var there = new ModelFiles(_folder.File("a.gguf"), _folder.File("b.gguf"));

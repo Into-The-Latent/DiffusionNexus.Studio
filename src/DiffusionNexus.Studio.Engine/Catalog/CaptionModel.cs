@@ -9,7 +9,17 @@ using Microsoft.Extensions.Logging.Abstractions;
 namespace DiffusionNexus.Studio.Engine.Catalog;
 
 /// <summary>The two files the engine writes captions with: the model, and the part of it that sees.</summary>
-public sealed record ModelFiles(string Model, string Projector);
+public sealed record ModelFiles(string Model, string Projector)
+{
+    /// <summary>How the engine talks to it: one of <see cref="ModelKind"/>.</summary>
+    public string Handler { get; init; } = ModelKind.Qwen3;
+
+    /// <summary>It thinks although it is told not to, and does not say where that begins: an answer without the end of its thoughts is nothing but thoughts.</summary>
+    public bool Thinks { get; init; }
+
+    /// <summary>For the page: the model's file name without its ending.</summary>
+    public string Name => Path.GetFileNameWithoutExtension(Model);
+}
 
 /// <summary>What there is of the caption model on this PC, and what would have to be fetched.</summary>
 /// <param name="Model">Where the model is; null: it has to be fetched.</param>
@@ -38,6 +48,9 @@ internal interface ICaptionModel
     /// </summary>
     /// <param name="progress">Bytes that are there, and all of them.</param>
     Task<ModelFiles> FetchAsync(ModelAnswer answer, Action<long, long> progress, CancellationToken ct);
+
+    /// <summary>The files that are in an engine's folder because the queue has fetched them, as far as its list still knows.</summary>
+    Task<IReadOnlyList<string>> ArrivedAsync(string engineFolder, CancellationToken ct);
 
     /// <summary>Pauses every download into an engine's folder and waits until none has its file open. What has arrived is kept.</summary>
     Task PauseAsync(string engineFolder, CancellationToken ct);
@@ -166,7 +179,7 @@ internal sealed class CaptionModel(IDownloads downloads, IHuggingFaceOffers offe
     }
 
     // "model_2.gguf" is the queue's; "model_mine.gguf" is not.
-    private static bool IsNameOrSuffixed(string file, string name)
+    internal static bool IsNameOrSuffixed(string file, string name)
     {
         if (file.Equals(name, StringComparison.OrdinalIgnoreCase)) return true;
 
@@ -178,16 +191,18 @@ internal sealed class CaptionModel(IDownloads downloads, IHuggingFaceOffers offe
     /// <summary>What the two files are called in every size the entry has.</summary>
     internal static IEnumerable<string> FileNames(EngineEntry entry) => entry.Sizes.SelectMany(s => new[] { FileName(s.Model), FileName(s.Projector) }).Distinct();
 
-    /// <summary>Whether a file of the engine's model folder is one Studio fetched, or what has arrived of it so far.</summary>
-    internal static bool IsFetched(string file, IEnumerable<string> names)
-    {
-        foreach (var ending in new[] { ".json", ".part" })
-        {
-            if (file.EndsWith(ending, StringComparison.OrdinalIgnoreCase)) file = file[..^ending.Length];
-        }
+    /// <summary>Whether a file is what the queue has of a download that is not finished.</summary>
+    internal static bool IsPart(string file, IEnumerable<string> names) => WithoutPart(file) is { } whole && names.Any(name => IsNameOrSuffixed(whole, name));
 
-        return names.Any(name => IsNameOrSuffixed(file, name));
+    /// <summary>What a part is a part of; null: it is none.</summary>
+    internal static string? WithoutPart(string file)
+    {
+        var end = new[] { ".part", ".part.json" }.FirstOrDefault(e => file.EndsWith(e, StringComparison.OrdinalIgnoreCase));
+        return end is null ? null : file[..^end.Length];
     }
+
+    public async Task<IReadOnlyList<string>> ArrivedAsync(string engineFolder, CancellationToken ct) =>
+        [.. (await IntoAsync(engineFolder, ct).ConfigureAwait(false)).Where(j => j.State == DownloadState.Done).Select(j => j.FinalPath).OfType<string>()];
 
     public async Task PauseAsync(string engineFolder, CancellationToken ct)
     {

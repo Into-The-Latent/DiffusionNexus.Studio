@@ -38,6 +38,15 @@
             <p>@state.Card?.Problem</p>
             <p class="cw-quiet">Typing works as before.</p>
             break;
+        case EngineStage.Ready when state.IsChangingModel:
+            <p>Another model is being tried out for the engine.</p>
+            <p class="cw-quiet">Captions can be written when that is over.</p>
+            <a href="engine">Show the engine</a>
+            break;
+        case EngineStage.Ready when state.Installed is { ModelIsThere: false, IsOwnModel: true }:
+            <p>The caption model is not there any more.</p>
+            <a href="engine">Choose one</a>
+            break;
         case EngineStage.Ready when state.Installed is { ModelIsThere: false }:
             <p>The caption model is not there any more.</p>
             <button type="button" class="eng-btn go wide" @onclick="Engine.FetchModel">Fetch it</button>

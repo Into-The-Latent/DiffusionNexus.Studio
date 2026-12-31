@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using DiffusionNexus.Studio.Core;
 using DiffusionNexus.Studio.Core.Datasets;
 using DiffusionNexus.Studio.Core.Logging;
@@ -26,6 +27,8 @@ internal sealed class CaptionWriter : ICaptionWriter, IDisposable
     internal const string EndedText = "The engine ended by itself. The Console says why.";
     internal const string VersionGoneText = "This version of the dataset is not there any more.";
     internal const string ModelGoneText = "The caption model is not there any more. The Engine page can fetch it again.";
+    internal const string OwnModelGoneText = "The caption model is not there any more. Choose one on the Engine page.";
+    internal const string ChangingText = "Another model is being tried out for the engine. Write the captions when that is over.";
     internal const string BusyText = "Studio is writing captions now. Try it when it is done.";
     internal const string RemovingText = "The engine is being removed.";
     internal const string BrokeOffText = "Something went wrong. The Console says what.";
@@ -49,6 +52,9 @@ internal sealed class CaptionWriter : ICaptionWriter, IDisposable
     // Guards the start of a run and of a try, and their ends.
     private readonly Lock _gate = new();
     private readonly Dictionary<string, int> _typing = new(StringComparer.OrdinalIgnoreCase);
+
+    // Models that turned out to think only here, not in their test caption.
+    private readonly ConcurrentDictionary<string, bool> _hidingThoughts = new(StringComparer.OrdinalIgnoreCase);
     private Run? _run;
     private (CancellationTokenSource Stop, Task Done)? _trying;
     private CaptionRun? _current;
@@ -370,18 +376,19 @@ internal sealed class CaptionWriter : ICaptionWriter, IDisposable
     /// </summary>
     private async Task<ModelFiles> ReadyAsync(CancellationToken ct)
     {
-        // A look would wait until the removal is over.
-        if (!_engine.Current.IsRemoving && Missing() is not null) await _engine.LookAgainAsync(ct).ConfigureAwait(false);
+        // A look would wait until the removal is over, and during a change of the model it says nothing.
+        if (_engine.Current is { IsRemoving: false, IsChangingModel: false } && Missing() is not null) await _engine.LookAgainAsync(ct).ConfigureAwait(false);
         if (Missing() is { } missing) throw missing;
         return _engine.Current.Installed!.Model;
 
         RunEndedException? Missing() => _engine.Current switch
         {
             { IsRemoving: true } => new RunEndedException(RemovingText, "the engine is being removed"),
+            { IsChangingModel: true } => new RunEndedException(ChangingText, "another model is being tried out"),
             { Installed: null, Problem: var why } => new RunEndedException(why ?? EngineProcess.NotInstalled, "the engine is not there"),
             { Installed.Folder: var folder } when !Directory.Exists(folder) => new RunEndedException(EngineProcess.FolderGone, "the engine is not there"),
-            { Installed.Model: var model } when !File.Exists(model.Model) || !File.Exists(model.Projector) =>
-                new RunEndedException(ModelGoneText, "the caption model is gone"),
+            { Installed: { Model: var model, IsOwnModel: var isOwn } } when !File.Exists(model.Model) || !File.Exists(model.Projector) =>
+                new RunEndedException(isOwn ? OwnModelGoneText : ModelGoneText, "the caption model is gone"),
             { Card: { Card: null, Problem: { } why } } => new RunEndedException(why, "the graphics card does not answer"),
             _ => null,
         };
@@ -420,13 +427,15 @@ internal sealed class CaptionWriter : ICaptionWriter, IDisposable
             ComfyAnswer answer;
             try
             {
-                answer = CaptionJob.Judge(await ComfyJobs.WaitAsync(client, id, _clock, ct).ConfigureAwait(false));
+                answer = CaptionJob.Judge(await ComfyJobs.WaitAsync(client, id, _clock, ct).ConfigureAwait(false), model.Thinks || _hidingThoughts.ContainsKey(model.Model));
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
                 await InterruptAsync(client, id).ConfigureAwait(false);
                 throw;
             }
+
+            if (answer.HidesThoughts) _hidingThoughts[model.Model] = true;
 
             // "…" is a text as well, and no caption.
             if (answer.Text is not { } raw || !raw.Any(char.IsLetterOrDigit)) return Described.Engine(NoCaptionText, answer.Error ?? answer.Text);

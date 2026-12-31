@@ -28,6 +28,8 @@ public class EngineFooterCellTests : EngineContext
         { "did not start", "bad", "Engine: it did not start" },
         { "no model", "bad", "Engine: its model is not there" },
         { "no card", "bad", "Engine: the graphics card does not answer" },
+        { "changing", "wait", "Engine: trying another model" },
+        { "changed", "off", "Engine: off" },
         { "removing", "wait", "Engine: is being removed…" },
         { "removing a stopped one", "wait", "Engine: is being removed…" },
     };
@@ -48,6 +50,8 @@ public class EngineFooterCellTests : EngineContext
         "did not start" => EngineStates.Ready(problem: "It did not answer."),
         "no model" => EngineStates.Ready(modelIsThere: false),
         "no card" => EngineStates.NoCard,
+        "changing" => EngineStates.Ready(EnginePower.On) with { ModelChange = new ModelChange("Secret", false, 0, 0) },
+        "changed" => EngineStates.Ready() with { ModelChange = new ModelChange("Secret", false, 0, 0) { IsOver = true, Problem = "It failed." } },
         "removing" => EngineStates.Ready() with { IsRemoving = true },
         "removing a stopped one" => EngineStates.Stopped(4, "It failed.") with { IsRemoving = true },
         _ => throw new ArgumentOutOfRangeException(nameof(name)),
