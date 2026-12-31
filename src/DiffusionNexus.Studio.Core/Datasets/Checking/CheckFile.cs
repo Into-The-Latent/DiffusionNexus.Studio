@@ -24,6 +24,16 @@ public sealed record CheckRecord(
     /// <summary>Null: never checked.</summary>
     public CheckedOnce? Last => History.Count > 0 ? History[^1] : null;
 
+    /// <summary>Whether both hold the same: each look at the folder reads the file again.</summary>
+    public bool SaysTheSameAs(CheckRecord other)
+    {
+        ArgumentNullException.ThrowIfNull(other);
+
+        return ReferenceEquals(this, other) ||
+               (Settings == other.Settings && IsComplete == other.IsComplete && Fine.SetEquals(other.Fine) && History.SequenceEqual(other.History) && Pairs.SequenceEqual(other.Pairs)
+                && Pictures.Count == other.Pictures.Count && Pictures.All(p => other.Pictures.TryGetValue(p.Key, out var measure) && measure == p.Value));
+    }
+
     /// <summary>The line of the check of that time says this now: its numbers were counted before it was over. Nothing changes when there is no such line.</summary>
     public CheckRecord WithLine(CheckedOnce line)
     {

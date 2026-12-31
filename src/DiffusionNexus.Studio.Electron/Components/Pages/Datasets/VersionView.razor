@@ -180,7 +180,7 @@ else
     private readonly List<Func<CheckRecord, CheckRecord>> _checkSaid = [];
     private Task _checkSave = Task.CompletedTask;
     private string? _checkProblem;
-    private CheckRecord? _checkTaken;
+    private (CheckRecord? Result, WordScores? Scores) _checkTaken;
 
     // What the tagger saw in the pictures (#141). Only two steps need it, and it is some MB: the look at the folder reads it for them.
     private WordScores? _scores;
@@ -200,7 +200,7 @@ else
         Engine.Changed += OnEngine;
 
         // One that ended before is in the version's folder already, unless it could not be saved.
-        if (Checks.Current is { Problem: null, End: not CheckEnd.None } ended) _checkTaken = ended.Result;
+        if (Checks.Current is { Problem: null, End: not CheckEnd.None } ended) _checkTaken = (ended.Result, ended.Scores);
         _checkRedraw = new RedrawLimit(Clock, () => _ = InvokeAsync(ShowCheck));
         Checks.Changed += _checkRedraw.Ask;
         TakeCheck();
@@ -273,6 +273,9 @@ else
                     (_scores, _areScoresRead) = (scores, withScores);
                     if (checks == _checkChanges) TakeKept(check);
                     Take(content);
+
+                    // The user has gone to a step that needs them while this look was under way.
+                    if (NeedsScores && !withScores) _lookAgain = true;
                 }
             }
             while (_lookAgain && _writing == 0);
@@ -284,7 +287,8 @@ else
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            _folderProblem = $"This version cannot be read: {ex.Message}";
+            // What is known of it is shown all the same.
+            (_folderProblem, _areScoresRead) = ($"This version cannot be read: {ex.Message}", true);
         }
         finally
         {
@@ -292,9 +296,6 @@ else
         }
 
         if (_disposed) return;
-
-        // The folder could not be read: what is known of it is shown all the same.
-        if (_folderProblem is not null) _areScoresRead = true;
 
         // Asked for while a look that failed was under way, e.g. because the folder has another place now.
         if (_lookAgain && _writing == 0) await LookAsync();
@@ -644,10 +645,11 @@ else
 
     private void TakeCheck()
     {
-        // There are two of a run with the tagger: that of its quick part, and that of its end.
-        if (Checks.Current is not { Result: { } result } run || ReferenceEquals(result, _checkTaken) || !IsOfThis(run)) return;
+        // There are two of a run with the tagger: that of its quick part, and that of its end. When the second could not be written it is the first one, with other scores.
+        if (Checks.Current is not { Result: { } result } run || !IsOfThis(run)) return;
+        if (ReferenceEquals(result, _checkTaken.Result) && ReferenceEquals(run.Scores, _checkTaken.Scores)) return;
 
-        _checkTaken = result;
+        _checkTaken = (result, run.Scores);
         if (_areScoresRead && NeedsScores && run.Scores is not null) _scores = run.Scores;
 
         // What the user has said meanwhile is newer than what the run found in the file.

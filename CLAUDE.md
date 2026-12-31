@@ -668,6 +668,8 @@ The step "Check" says whether a version is ready to train, and lists what to loo
   that the next save applies to what the file holds by then, never as a whole record; the next look at the folder and the next check bring such a save about by themselves. A damaged file is set aside as `.bad`; one of a newer Studio is never replaced. A new version takes the settings and "It's fine" along, not the results.
 - "It's fine" is remembered by the finding's fingerprint (what it is about and its values), so it ends by itself when the picture or the caption changes.
 - **Nothing moves under the mouse** (`CheckRows.Merge`): each finding that is settled stays where it is, dimmed and with its state in its own line. Whatever a click brings up must not take a line above the rows. While somebody types in one of the boxes, a check that ends merges instead of listing anew.
+  - **What the tagger finds of a listed picture is a row of its own at the end** (review of #141): a row that grows pushes the ones under it. Only what comes of a caption the user has just edited goes into that row.
+  - A finding that is gone is "In order now" only when it could still be told (`CheckView.CanTell`); else it says "Not known any more".
 - The page has no second way for anything: captions, ratings, the menu, the viewer and the engine's caption are `VersionView`'s. "Write a better caption" shows a text and saves nothing until "Use it".
 - A caption file that cannot be read is no missing caption (`DatasetPictureItem.IsCaptionUnreadable`), and two pictures with one caption file are no "same caption".
 - Every sentence is in `CheckWords`. Outside its own page a run has no name.
@@ -675,6 +677,8 @@ The step "Check" says whether a version is ready to train, and lists what to loo
   `PictureWords` finds a wrong colour, writing in the picture and what nearly all share. The scores are never a finding: an edited caption is judged anew without the tagger.
   - **A run has two results:** `CheckRun.Result` is there as soon as the quick part is over, while the tagger still works (`IsWithTagger`), and once more at the end, with the captions as they are by then. It is **one check**: its line in the
     history keeps its time and gets other numbers (`CheckRecord.WithLine`), so the page merges its rows and never lists them anew. Whoever takes a result compares the instance, not the run's number.
+  - What was worked out of the pictures is kept with their `WordScores` (`CaptionMatch.Sight`), so an edited caption costs one caption; and a record that says the same as before gives the same view. Without both a
+    set of 1,000 froze the window at every look.
   - **`TaggerScores` is a cache** (`StudioPaths.CheckCacheFolder`; 16 KB per picture, by path, size, time and the tagger's revision; 90 days). What is missing or damaged there counts as "not compared", never as fine. `WordScores` goes by
     file name: whoever keeps one across a look at the folder may hold the scores of another file. Only the steps Check and Train read it (`VersionView.NeedsScores`).
   - **Plain "Ready"** is said only when nothing was left out: no video, no moving picture, every caption compared.

@@ -24,6 +24,9 @@ public sealed class TaggerScores(string folder, string revision, ILogger? logger
     // Guards all below. Reading a set takes a few milliseconds.
     private readonly Lock _gate = new();
     private readonly Dictionary<string, Half[]> _known = [];
+
+    // What is in no file: it is kept here, whichever version is looked at meanwhile.
+    private readonly Dictionary<string, Half[]> _notWritten = [];
     private IReadOnlyList<string>? _words;
     private (string Of, WordScores Scores) _last = ("", WordScores.None);
 
@@ -42,7 +45,7 @@ public sealed class TaggerScores(string folder, string revision, ILogger? logger
             foreach (var picture in pictures)
             {
                 var key = DatasetMediaKeys.KeyOf(picture);
-                if ((_known.GetValueOrDefault(key) ?? ReadScores(FileOf(key), words.Count)) is { } scores) there.Add((picture.Name, key, scores));
+                if ((_known.GetValueOrDefault(key) ?? _notWritten.GetValueOrDefault(key) ?? ReadScores(FileOf(key), words.Count)) is { } scores) there.Add((picture.Name, key, scores));
             }
 
             var of = string.Join('|', there.Select(p => $"{p.Name}|{p.Key}"));
@@ -70,6 +73,7 @@ public sealed class TaggerScores(string folder, string revision, ILogger? logger
             if (isAnotherList)
             {
                 _known.Clear();
+                _notWritten.Clear();
                 _words = words;
             }
 
@@ -84,10 +88,12 @@ public sealed class TaggerScores(string folder, string revision, ILogger? logger
                     file.Write(BitConverter.GetBytes(scores.Length));
                     file.Write(MemoryMarshal.AsBytes(scores.AsSpan()));
                 });
+                _notWritten.Remove(key);
                 _writeFaults.Worked();
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
+                _notWritten[key] = scores;
                 if (_writeFaults.Failed()) _log.Warning("What the tagger saw could not be kept.", picture.Path, ex);
             }
         }

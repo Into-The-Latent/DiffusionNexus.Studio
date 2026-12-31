@@ -17,6 +17,9 @@ public sealed record CheckView(
 {
     private WordScores? _scores;
 
+    // How each caption fits that could be held against the pictures at all.
+    private Dictionary<string, CaptionFit> _fits = [];
+
     public bool WasChecked => Record.Last is not null;
 
     /// <summary>The word many captions begin with, as long as the user has not said whether it is the trigger word.</summary>
@@ -26,6 +29,31 @@ public sealed record CheckView(
     public int Captioned => Pictures.Count(p => p.Measure?.State != MeasureState.Animated && !string.IsNullOrWhiteSpace(p.Caption));
 
     public bool IsFine(CheckFinding finding) => Record.Fine.Contains(finding.Fingerprint);
+
+    /// <summary>There are enough pictures to hold a caption against: of all of them, or of those the tagger has seen when only these are left.</summary>
+    public bool HasEnoughToCompare => Seen >= CaptionMatch.LeastPictures || (NotCompared > 0 && Pictures.Count(p => p.Measure?.State == MeasureState.Measured) >= CaptionMatch.LeastPictures);
+
+    private int Seen => _scores is null ? 0 : Pictures.Count(p => p.IsJudged && _scores.Has(p.Name));
+
+    /// <summary>Whether a finding of this kind would be there if it held. When not, that it is gone says nothing.</summary>
+    /// <param name="picture">The one it was about; null: the set.</param>
+    public bool CanTell(CheckFinding finding, CheckedPicture? picture)
+    {
+        ArgumentNullException.ThrowIfNull(finding);
+
+        if (picture is not null && finding.Group == CheckGroup.Caption && picture.Caption is null) return false;
+
+        return finding.Kind switch
+        {
+            CheckKind.WrongCaption => _fits.ContainsKey(finding.Pictures[0]),
+
+            // Of a caption that is another picture's the colour is not said any more.
+            CheckKind.WrongColour => _scores?.Has(finding.Pictures[0]) == true && _fits.GetValueOrDefault(finding.Pictures[0], CaptionFit.Fits) == CaptionFit.Fits,
+            CheckKind.Writing => _scores?.Has(finding.Pictures[0]) == true,
+            CheckKind.Shared => Seen >= CaptionMatch.LeastPictures,
+            _ => true
+        };
+    }
 
     /// <param name="proposed">What the LoRA learns, unless the user has said it.</param>
     /// <param name="scores">What the tagger saw in the pictures; null: nobody has looked for it.</param>
@@ -40,7 +68,7 @@ public sealed record CheckView(
         var trash = items.Count(i => !i.Media.IsVideo && i.Rating == ImageRating.Trash);
         List<CheckedPicture> pictures = [.. items.Where(i => !i.Media.IsVideo && i.Rating != ImageRating.Trash).Select(i => new CheckedPicture(
             i.Media.Name, i.Media.Length, i.Media.LastWriteUtc, i.IsCaptionUnreadable ? null : i.SavedCaption, MeasureOf(record, i)))];
-        if (before is not null && ReferenceEquals(before.Record, record) && ReferenceEquals(before._scores, scores) && (before.Kind, before.Videos, before.Trash) == (kind, videos, trash) && before.Pictures.SequenceEqual(pictures))
+        if (before is not null && ReferenceEquals(before._scores, scores) && (before.Kind, before.Videos, before.Trash) == (kind, videos, trash) && before.Pictures.SequenceEqual(pictures) && before.Record.SaysTheSameAs(record))
             return before;
 
         var (findings, compared) = CheckRules.JudgeAll(pictures, record.Pairs, record.Settings, kind, scores);
@@ -54,7 +82,10 @@ public sealed record CheckView(
         // Plain "Ready" is said only when nothing was left out.
         var isAll = record.IsComplete && videos + animated + notMeasured + unread + notCompared + cannotSay == 0;
         return new CheckView(
-            record, pictures, findings, CheckSummary.Of(pictures, findings, record.Fine, isAll), kind, videos, animated, trash, notMeasured, unread, captions.Count, notCompared, cannotSay) { _scores = scores };
+            record, pictures, findings, CheckSummary.Of(pictures, findings, record.Fine, isAll), kind, videos, animated, trash, notMeasured, unread, captions.Count, notCompared, cannotSay)
+        {
+            _scores = scores, _fits = compared.Where(j => j.Fit != CaptionFit.CannotSay).ToDictionary(j => j.Picture, j => j.Fit, StringComparer.OrdinalIgnoreCase)
+        };
     }
 
     // Another file under the name, or the same one changed, is not what was looked at.

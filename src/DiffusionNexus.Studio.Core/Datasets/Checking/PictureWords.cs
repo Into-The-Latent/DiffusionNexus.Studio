@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
 
 namespace DiffusionNexus.Studio.Core.Datasets.Checking;
@@ -11,6 +12,10 @@ internal static partial class PictureWords
 
     private const string ColourNames = "black|white|red|blue|green|yellow|brown|blonde?|pink|purple|gr[ea]y|orange|silver|aqua";
     private const string ThingNames = "hair|eyes|dress|shirt|skirt|jacket|gloves";
+
+
+    // "A red hair ribbon" says nothing of the hair.
+    private const string OnThem = @"(?:ribbon|bow|band|tie|clip|pin|ornament|accessor|flower|net|scrunchie|bobble|bead|shadow|liner|patch|lash|collar|button|cuff|pocket|sleeve)(?:s|y|ies)?\b";
 
     private static readonly string[] Colours = ["black", "white", "red", "blue", "green", "yellow", "brown", "blonde", "pink", "purple", "grey", "orange", "silver", "aqua"];
 
@@ -30,6 +35,9 @@ internal static partial class PictureWords
         "watermark", "sample_watermark", "signature", "artist_name", "web_address", "logo", "artist_logo", "copyright_name", "copyright_notice", "dated", "timestamp",
         "english_text", "chinese_text", "korean_text", "russian_text"
     ];
+
+    // Of thousands of words, for each picture again.
+    private static readonly ConditionalWeakTable<IReadOnlyList<string>, string[]> OfWriting = [];
 
     private static readonly string[] SaysWriting =
         ["text", "letter", "word", "writ", "watermark", "signature", "logo", "sign", "caption", "label", "number", "title", "read", "say", "name", "percent", "banner", "poster"];
@@ -78,7 +86,7 @@ internal static partial class PictureWords
     /// <summary>What the tagger calls the writing in the picture; null when there is none or the caption says it.</summary>
     public static string? WritingIn(string picture, string? caption, WordScores scores)
     {
-        var word = scores.Words.Where(w => Writing.Contains(w) || w.EndsWith("_username", StringComparison.Ordinal)).MaxBy(w => scores.Of(picture, w));
+        var word = OfWriting.GetValue(scores.Words, words => [.. words.Where(w => Writing.Contains(w) || w.EndsWith("_username", StringComparison.Ordinal))]).MaxBy(w => scores.Of(picture, w));
         return word is not null && scores.Of(picture, word) >= IsWriting && !Says(CaptionMatch.WordsOf(caption ?? ""), SaysWriting) ? word : null;
     }
 
@@ -99,6 +107,6 @@ internal static partial class PictureWords
 
     // Up to two words between them that say nothing of a colour or a thing: "long red wavy hair".
     [GeneratedRegex(
-        $@"\b({ColourNames})\s+(?:(?!(?:{ColourNames}|{ThingNames}|and|with)\b)[a-z]+[ -]){{0,2}}({ThingNames})\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+        $@"\b({ColourNames})\s+(?:(?!(?:{ColourNames}|{ThingNames}|and|with)\b)[a-z]+[ -]){{0,2}}({ThingNames})\b(?![ -]?(?:{OnThem}))", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex ColourOfThing();
 }

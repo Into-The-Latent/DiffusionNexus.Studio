@@ -86,6 +86,20 @@ public sealed class TaggerScoresTests : IDisposable
         _log.NoMessageHolds("a.png");
     }
 
+    // A second window shows another version meanwhile.
+    [Fact]
+    public void WhatCannotBeWritten_OutlivesALookAtAnotherVersion()
+    {
+        _fixture.Write(@"cache\checks", "a file");
+        var scores = New();
+        scores.Save(Media("a.png"), Words, Some);
+
+        scores.Save(Media("a.png", folder: "V2"), Words, Some);
+        scores.Read([Media("a.png", folder: "V2")]).Count.Should().Be(1);
+
+        scores.Read([Media("a.png")]).Count.Should().Be(1);
+    }
+
     // The page compares instances, and works its findings out anew for another one.
     [Fact]
     public void ReadAgain_ItIsTheSameInstance_UntilThereIsSomethingElse()

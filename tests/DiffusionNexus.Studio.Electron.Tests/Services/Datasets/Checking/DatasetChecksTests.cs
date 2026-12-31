@@ -406,6 +406,20 @@ public sealed class DatasetChecksTests : IDisposable
         run.End.Should().Be(CheckEnd.Done);
         new[] { "1.png", "2.png", "3.png", "4.png" }.Where(run.Scores!.Has).Should().Equal("1.png", "4.png");
         _log.Line("2 pictures could not be shown to the tagger.").Detail.Should().Contain("2.png").And.Contain("3.png");
+        run.NotCompared.Should().Be(DatasetChecks.SomeNotShownText);
+        CheckWords.Ended(run).Should().Be("The tagger has looked at the pictures");
+    }
+
+    [Fact]
+    public async Task WhenTheTaggerCanReadNoPicture_ItIsNotSaidToHaveLooked()
+    {
+        Captioned(3);
+        _tagger.Score = _ => throw new IOException("in use");
+
+        var run = await RunAsync();
+
+        (run.End, run.NotCompared).Should().Be((CheckEnd.Done, DatasetChecks.NoneShownText));
+        CheckWords.Ended(run).Should().Be("The tagger did not look at the pictures");
         _tagger.Unloads.Should().Be(1);
     }
 

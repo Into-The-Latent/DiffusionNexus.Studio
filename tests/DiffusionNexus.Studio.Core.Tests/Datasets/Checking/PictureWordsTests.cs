@@ -31,6 +31,11 @@ public class PictureWordsTests
     [InlineData("red dress and hair", 0, 0.9, false)]
     [InlineData("red eyes with hair", 0, 0.9, false)]
     [InlineData("red hair, and a doll with blonde hair", 0, 0.9, false)]
+    [InlineData("a red hair ribbon", 0, 0.9, false)]
+    [InlineData("a red hair-band", 0, 0.9, false)]
+    [InlineData("two red hair ties", 0, 0.9, false)]
+    [InlineData("red hair, a tie and a bow", 0, 0.9, true)]
+    [InlineData("red hair tied back", 0, 0.9, true)]
     public void AColourThePictureDoesNotHave_IsNamed(string says, double own, double other, bool named)
     {
         var found = Judge(i => i == 3 ? $"mychar, {says}." : Plain(i), i => i == 3 ? [("red_hair", own), ("blonde_hair", other)] : [("red_hair", 0), ("blonde_hair", 0)]).Where(f => f.Kind != CheckKind.MixedStyle).ToList();

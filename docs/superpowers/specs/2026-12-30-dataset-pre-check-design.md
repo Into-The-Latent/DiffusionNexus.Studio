@@ -379,9 +379,10 @@ Built as planned in `docs/superpowers/plans/2026-12-31-dataset-check-captions.md
 | Cannot be judged | 82 of 786, most of them in two sets |
 | The caption of the neighbour in the set | 65 % found, 40 % as Look |
 | The caption of a picture further away | 81 % found, 56 % as Look |
-| A changed colour | 70 % found; 2 good captions named |
+| A changed colour | 70 % found; 1 good caption named |
 | Writing drawn into a picture | 28 % found; 3 pictures named as they are |
-| Judging a set of 60 | 28 ms, so a caption that is edited is judged at once |
+| Judging a set of 60 | 3 ms |
+| Judging a large set (made scores) | 1,000 pictures: 0.3 s once, then 50 ms for each edited caption; 4,000: 0.9 s and 0.1 s |
 
 **Known limits**
 
@@ -395,3 +396,5 @@ Built as planned in `docs/superpowers/plans/2026-12-31-dataset-check-captions.md
 - The quick result stands on the page while the tagger works, and the same check gets its captions' findings at the end: one line in the history, no second check.
 - The scores stay in `cache\checks`, so only new and changed pictures are looked at again.
 - The Gallery's run and this one share one loaded model.
+- A finding that is gone because its caption or picture cannot be compared any more says "Not known any more", never "In order now".
+- What the tagger finds of a picture that has a row already is a row of its own at the end, until the list is made anew.

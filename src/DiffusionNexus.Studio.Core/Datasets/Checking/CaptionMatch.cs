@@ -1,3 +1,4 @@
+using System.Numerics;
 using System.Runtime.CompilerServices;
 
 namespace DiffusionNexus.Studio.Core.Datasets.Checking;
@@ -36,7 +37,10 @@ public static class CaptionMatch
     private const int MostToName = 3;
 
     // The words of the tagger's words: for thousands of them, and always the same list.
-    private static readonly ConditionalWeakTable<IReadOnlyList<string>, string[][]> Parts = [];
+    private static readonly ConditionalWeakTable<IReadOnlyList<string>, WordParts> Parts = [];
+
+    // What was worked out of the pictures. The page judges again at every caption that is left, and the pictures are the same then.
+    private static readonly ConditionalWeakTable<WordScores, Holder> Known = [];
 
     /// <param name="pictures">The judged ones. Those without scores are left out here.</param>
     /// <param name="scores">What the tagger sees in them.</param>
@@ -52,52 +56,123 @@ public static class CaptionMatch
         var there = pictures.Where(p => p.IsJudged && scores.Has(p.Name)).ToList();
         if (there.Count < LeastPictures) return [];
 
-        var seen = scores.Seen;
-        var parts = Parts.GetValue(scores.Words, words => [.. words.Select(w => w.Length > 2 ? WordsOf(w).ToArray() : [])]);
-        var values = there.Select(p => scores.Of(p.Name)!).Select(all => seen.Select(w => (double)all[w]).ToArray()).ToArray();
-        var (against, spread) = Compared(values, seen.Count);
-
-        var place = there.Select((p, i) => (p.Name, i)).ToDictionary(p => p.Name, p => p.i, StringComparer.OrdinalIgnoreCase);
-        var same = pairs.Where(p => place.ContainsKey(p.A) && place.ContainsKey(p.B)).SelectMany(p => new[] { (A: place[p.A], B: place[p.B]), (A: place[p.B], B: place[p.A]) }).ToLookup(p => p.A, p => p.B);
-
-        return [.. Enumerable.Range(0, there.Count).Where(i => IsCaption(there[i].Caption, trigger)).Select(Of)];
-
-        CaptionJudgement Of(int own)
+        var holder = Known.GetOrCreateValue(scores);
+        lock (holder)
         {
-            var (picture, said) = (there[own], WordsOf(there[own].Caption!));
-            int[] named = [.. Enumerable.Range(0, seen.Count).Where(w => parts[seen[w]] is { Length: > 0 } p && p.All(said.Contains))];
-            if (named.Count(w => spread[w] > LeastSpread) < LeastWords) return new CaptionJudgement(picture.Name, CaptionFit.CannotSay, [], []);
+            string[] names = [.. there.Select(p => p.Name)];
+            if (holder.Sight?.IsOf(names, pairs) != true) holder.Sight = new Sight(names, scores, pairs);
+            return holder.Sight.Judge([.. there.Select(p => IsCaption(p.Caption, trigger) ? p.Caption : null)]);
+        }
+    }
 
-            var fit = FitOf(own);
-            var others = Enumerable.Range(0, there.Count).Where(i => i != own && !same[own].Contains(i)).ToList();
-            if (others.Count == 0 || others.Count(i => FitOf(i) < fit) >= LeastShare * others.Count) return new CaptionJudgement(picture.Name, CaptionFit.Fits, [], []);
+    private sealed class Holder
+    {
+        public Sight? Sight { get; set; }
+    }
 
-            return new CaptionJudgement(
-                picture.Name, fit < 0 ? CaptionFit.Wrong : CaptionFit.Doubtful,
-                Named(named.Where(w => values[own][w] < NotSeen).OrderBy(w => values[own][w])),
-                Named(Enumerable.Range(0, seen.Count).Where(w => values[own][w] >= IsSeen && !named.Contains(w)).OrderByDescending(w => against[own][w])));
+    /// <summary>The tagger's words in their parts, and the words that begin with each.</summary>
+    private sealed class WordParts
+    {
+        public WordParts(IReadOnlyList<string> words)
+        {
+            Of = [.. words.Select(w => w.Length > 2 ? WordsOf(w).ToArray() : [])];
+            StartingWith = Enumerable.Range(0, Of.Length).Where(w => Of[w].Length > 0).ToLookup(w => Of[w][0], StringComparer.Ordinal);
+        }
 
-            // Divided by the root, so that a long caption is no better than a short one.
-            double FitOf(int at)
+        public string[][] Of { get; }
+
+        public ILookup<string, int> StartingWith { get; }
+    }
+
+    /// <summary>What the tagger sees in these pictures, each word against all of them, and how the captions fit that were judged so far.</summary>
+    private sealed class Sight
+    {
+        private readonly string[] _names;
+        private readonly WordScores _scores;
+        private readonly IReadOnlyList<SamePair> _pairs;
+        private readonly WordParts _parts;
+        private readonly ILookup<int, int> _same;
+
+        // By word, and in it by picture: a caption names a few words and is held against all pictures. Null: in none of them, or no word to be named.
+        private readonly float[]?[] _against;
+        private readonly double[] _spread;
+        private Dictionary<(int, string), CaptionJudgement> _judged = [];
+
+        public Sight(string[] names, WordScores scores, IReadOnlyList<SamePair> pairs)
+        {
+            (_names, _scores, _pairs) = (names, scores, pairs);
+            _parts = Parts.GetValue(scores.Words, words => new WordParts(words));
+
+            var place = names.Select((n, i) => (n, i)).ToDictionary(p => p.n, p => p.i, StringComparer.OrdinalIgnoreCase);
+            _same = pairs.Where(p => place.ContainsKey(p.A) && place.ContainsKey(p.B)).SelectMany(p => new[] { (A: place[p.A], B: place[p.B]), (A: place[p.B], B: place[p.A]) }).ToLookup(p => p.A, p => p.B);
+            (_against, _spread) = Compared([.. names.Select(n => scores.Of(n)!)], [.. scores.Seen.Where(w => _parts.Of[w].Length > 0)], scores.Words.Count);
+        }
+
+        public bool IsOf(string[] names, IReadOnlyList<SamePair> pairs) => _names.SequenceEqual(names, StringComparer.Ordinal) && (ReferenceEquals(_pairs, pairs) || _pairs.SequenceEqual(pairs));
+
+        /// <param name="captions">One for each picture; null: none.</param>
+        public IReadOnlyList<CaptionJudgement> Judge(string?[] captions)
+        {
+            var now = new Dictionary<(int, string), CaptionJudgement>();
+            for (var i = 0; i < captions.Length; i++)
             {
-                var sum = 0.0;
-                foreach (var w in named) sum += against[at][w];
-                return sum / Math.Sqrt(named.Length);
+                if (captions[i] is { } caption) now[(i, caption)] = _judged.GetValueOrDefault((i, caption)) ?? Of(i, caption);
             }
+
+            // Those of texts that are gone go with them.
+            _judged = now;
+            return [.. now.Values];
+        }
+
+        private CaptionJudgement Of(int own, string caption)
+        {
+            var said = WordsOf(caption);
+            int[] named = [.. said.SelectMany(s => _parts.StartingWith[s]).Where(w => _against[w] is not null && _parts.Of[w].All(said.Contains)).Order()];
+            if (named.Count(w => _spread[w] > LeastSpread) < LeastWords) return new CaptionJudgement(_names[own], CaptionFit.CannotSay, [], []);
+
+            // Not divided by the number of words: it is the same for all that are compared here.
+            var fits = new float[_names.Length];
+            foreach (var w in named) Add(_against[w]!, fits);
+
+            var (others, worse) = (0, 0);
+            var same = _same[own].ToHashSet();
+            for (var i = 0; i < fits.Length; i++)
+            {
+                if (i == own || same.Contains(i)) continue;
+
+                others++;
+                if (fits[i] < fits[own]) worse++;
+            }
+
+            if (others == 0 || worse >= LeastShare * others) return new CaptionJudgement(_names[own], CaptionFit.Fits, [], []);
+
+            var seen = _scores.Of(_names[own])!;
+            return new CaptionJudgement(
+                _names[own], fits[own] < 0 ? CaptionFit.Wrong : CaptionFit.Doubtful,
+                Named(named.Where(w => (double)seen[w] < NotSeen).OrderBy(w => seen[w])),
+                Named(Enumerable.Range(0, seen.Length).Where(w => _against[w] is not null && (double)seen[w] >= IsSeen && Array.BinarySearch(named, w) < 0).OrderByDescending(w => _against[w]![own])));
         }
 
         // "shirt" and "white shirt" are one thing to say.
-        List<string> Named(IEnumerable<int> which)
+        private List<string> Named(IEnumerable<int> which)
         {
             List<int> chosen = [];
-            foreach (var w in which.Where(w => parts[seen[w]].Length > 0))
+            foreach (var w in which)
             {
                 if (chosen.Count == MostToName) break;
-                if (!chosen.Exists(c => parts[seen[c]].All(parts[seen[w]].Contains) || parts[seen[w]].All(parts[seen[c]].Contains))) chosen.Add(w);
+                if (!chosen.Exists(c => _parts.Of[c].All(_parts.Of[w].Contains) || _parts.Of[w].All(_parts.Of[c].Contains))) chosen.Add(w);
             }
 
-            return [.. chosen.Select(w => scores.Words[seen[w]].Replace('_', ' '))];
+            return [.. chosen.Select(w => _scores.Words[w].Replace('_', ' '))];
         }
+    }
+
+    // Thousands of pictures for each word of each caption: as many at once as the processor can.
+    private static void Add(float[] from, float[] to)
+    {
+        var i = 0;
+        for (; i <= to.Length - Vector<float>.Count; i += Vector<float>.Count) (new Vector<float>(from, i) + new Vector<float>(to, i)).CopyTo(to, i);
+        for (; i < to.Length; i++) to[i] += from[i];
     }
 
     /// <summary>Something that was written about the picture: not blank, and not a model's refusal.</summary>
@@ -125,28 +200,41 @@ public static class CaptionMatch
         : word;
 
     // How much more likely each word is in this picture than in the others (the logit against the mean of all), and how much it differs between them.
-    private static (double[][] Against, double[] Spread) Compared(double[][] values, int words)
+    private static (float[]?[] Against, double[] Spread) Compared(Half[][] pictures, int[] words, int all)
     {
-        var against = values.Select(v => v.Select(p => Math.Clamp(p, 0.0001, 0.9999)).Select(p => Math.Log(p / (1 - p))).ToArray()).ToArray();
-        var spread = new double[words];
-        for (var w = 0; w < words; w++)
+        var (against, spread) = (new float[]?[all], new double[all]);
+        foreach (var w in words)
         {
+            var column = new float[pictures.Length];
             double middle = 0, mean = 0, squares = 0;
-            for (var i = 0; i < values.Length; i++)
+            for (var i = 0; i < column.Length; i++)
             {
-                middle += against[i][w] / values.Length;
-                mean += values[i][w] / values.Length;
+                var logit = LogitOf(pictures[i][w]);
+                column[i] = logit;
+                middle += logit;
+                mean += (double)pictures[i][w];
             }
 
-            for (var i = 0; i < values.Length; i++)
+            (middle, mean) = (middle / column.Length, mean / column.Length);
+            for (var i = 0; i < column.Length; i++)
             {
-                against[i][w] -= middle;
-                squares += (values[i][w] - mean) * (values[i][w] - mean);
+                column[i] -= (float)middle;
+                var off = (double)pictures[i][w] - mean;
+                squares += off * off;
             }
 
-            spread[w] = Math.Sqrt(squares / values.Length);
+            (against[w], spread[w]) = (column, Math.Sqrt(squares / column.Length));
         }
 
         return (against, spread);
     }
+
+    // There are only 15,361 halves from 0 to 1, and millions of scores.
+    private static readonly float[] Logits = [.. Enumerable.Range(0, BitConverter.HalfToUInt16Bits(Half.One) + 1).Select(bits =>
+    {
+        var p = Math.Clamp((double)BitConverter.UInt16BitsToHalf((ushort)bits), 0.0001, 0.9999);
+        return (float)Math.Log(p / (1 - p));
+    })];
+
+    private static float LogitOf(Half score) => Logits[Half.IsNegative(score) ? 0 : Math.Min(BitConverter.HalfToUInt16Bits(score), Logits.Length - 1)];
 }

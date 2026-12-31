@@ -12,6 +12,8 @@ namespace DiffusionNexus.Studio.Electron.Services.Datasets.Checking;
 public sealed class DatasetChecks(DatasetReader reader, ITaggerFiles files, IPictureTagger tagger, TaggerScores scores, ILogger<DatasetChecks>? logger = null) : IDatasetChecks, IDisposable
 {
     internal const string NotLoadedText = "The picture tagger could not be started. The console says why.";
+    internal const string NoneShownText = "None of the pictures could be shown to the picture tagger. The console says why.";
+    internal const string SomeNotShownText = "Some pictures could not be shown to the picture tagger. The console says which.";
 
     // A picture of 50 megapixels takes 200 MB while it is looked at, and the PC is used for other things meanwhile.
     private static readonly int Threads = Math.Clamp(Environment.ProcessorCount / 2, 1, 8);
@@ -235,7 +237,7 @@ public sealed class DatasetChecks(DatasetReader reader, ITaggerFiles files, IPic
 
             if (unread.Count > 0) _log.Warning($"{LogText.Count(unread.Count, "picture", "pictures")} could not be shown to the tagger.", LogText.List(unread));
             step.Done(LogText.Count(pictures.Count - unread.Count, "picture", "pictures"));
-            return null;
+            return unread.Count == 0 ? null : unread.Count == pictures.Count ? NoneShownText : SomeNotShownText;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {

@@ -112,6 +112,43 @@ public class CaptionMatchTests
         }
     }
 
+    // The page judges again at every caption that is left. What the pictures are is known by then.
+    [Fact]
+    public void OneMoreCaption_CostsAFewOfThem_AndIsJudgedAsIfNew()
+    {
+        const int count = 400;
+        var (before, scores) = (Pictures(count, i => CaptionOf(i % 10)), Scores(count, 200, i => i % 10));
+        List<CheckedPicture> after = [.. before.Select((p, i) => i == 7 ? p with { Caption = CaptionOf(3) } : p)];
+        CaptionMatch.Judge(before, scores, [], null);
+
+        var again = long.MaxValue;
+        IReadOnlyList<CaptionJudgement> judged = [];
+        for (var i = 0; i < 3; i++) again = Math.Min(again, ThreadWork.Of(() => judged = CaptionMatch.Judge(i % 2 == 0 ? after : before, scores, [], null)));
+        var anew = Enumerable.Range(0, 3).Min(_ =>
+        {
+            var fresh = Scores(count, 200, i => i % 10);
+            return ThreadWork.Of(() => CaptionMatch.Judge(after, fresh, [], null));
+        });
+
+        judged.Should().BeEquivalentTo(CaptionMatch.Judge(after, Scores(count, 200, i => i % 10), [], null), o => o.WithStrictOrdering());
+        judged[7].Fit.Should().NotBe(CaptionFit.Fits);
+        again.Should().BeLessThan(anew / 3);
+    }
+
+    // The same scores, and something else beside them.
+    [Fact]
+    public void OtherPicturesOrPairs_AreJudgedAnew()
+    {
+        var (pictures, scores) = (Pictures(12, i => CaptionOf(i < 4 ? 0 : i)), Scores(12, 12, i => i < 4 ? 0 : i));
+        SamePair[] pairs = [new(Name(0), Name(1), SameHow.File), new(Name(2), Name(0), SameHow.Mirrored), new(Name(3), Name(0), SameHow.Crop)];
+
+        Judge(pictures, scores)[0].Fit.Should().NotBe(CaptionFit.Fits);
+        Judge(pictures, scores, pairs)[0].Fit.Should().Be(CaptionFit.Fits);
+        Judge(pictures, scores)[0].Fit.Should().NotBe(CaptionFit.Fits);
+        Judge([.. pictures.Where((_, i) => i is 0 or > 3)], scores).Should().BeEmpty("nine are too few");
+        Judge([.. pictures.Where((_, i) => i is 0 or > 2)], scores).Should().HaveCount(10);
+    }
+
     [Fact]
     public void ScoresThatDoNotFitTheWords_AreRefused() =>
         ((Func<WordScores>)(() => new WordScores(["one", "two"], new Dictionary<string, Half[]> { ["a.png"] = [Half.One] }))).Should().Throw<ArgumentException>();

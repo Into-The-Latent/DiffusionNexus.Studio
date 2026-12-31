@@ -120,6 +120,21 @@ public sealed class CheckViewTests : IDisposable
         CheckWords.LeftOut(CheckView.Of(record, items, LoraKind.Style, ScoresOf(items))).Should().Equal("1 caption has too few words the tagger knows to be compared.");
     }
 
+    // The rule counts pictures, and so does the sentence.
+    [Fact]
+    public void AFewCaptionsOfManyPictures_AreCompared_AndNotCalledTooFew()
+    {
+        List<DatasetPictureItem> items = [.. Enumerable.Range(0, 12).Select(i => Item($"{i:00}.png", i < 5 ? MadeScores.CaptionOf(i switch { 0 => 1, 1 => 0, _ => i }) : ""))];
+        var record = Record(items.Select(i => i.Key));
+
+        var view = CheckView.Of(record, items, LoraKind.Style, ScoresOf(items));
+
+        view.Findings.Count(f => f.Kind == CheckKind.WrongCaption).Should().Be(2);
+        CheckWords.LeftOut(view).Should().Equal("The captions were compared with what the tagger sees in their pictures.");
+        CheckWords.LeftOut(CheckView.Of(record, items, LoraKind.Style, WordScores.None)).Should().Equal("5 captions were not compared with their pictures. Studio does that from 10 captions on.");
+        CheckWords.LeftOut(CheckView.Of(record, items, LoraKind.Style, ScoresOf(items.Take(5)))).Should().Equal("With fewer than 10 pictures captions cannot be compared with them.");
+    }
+
     // One line before, during and after: the rows under it do not move while the tagger works.
     [Fact]
     public void WhileTheTaggerWorks_TheLineIsOneToo()
@@ -184,6 +199,13 @@ public sealed class CheckViewTests : IDisposable
         var view = CheckView.Of(record, items, LoraKind.Style);
 
         CheckView.Of(record, items, LoraKind.Style, null, view).Should().BeSameAs(view);
+
+        // Each look at the folder reads the file again.
+        var read = record with { Pictures = new Dictionary<string, PictureMeasure>(record.Pictures), Fine = new HashSet<string>(record.Fine), History = [.. record.History] };
+        CheckView.Of(read, items, LoraKind.Style, null, view).Should().BeSameAs(view);
+        CheckView.Of(record with { Fine = new HashSet<string> { "a" } }, items, LoraKind.Style, null, view).Should().NotBeSameAs(view);
+        CheckView.Of(record with { Pairs = [new("a.png", "b.png", SameHow.File)] }, items, LoraKind.Style, null, view).Should().NotBeSameAs(view);
+        CheckView.Of(record with { History = [.. record.History, new CheckedOnce(Then.AddDays(1), 100, 0, 0, 0)] }, items, LoraKind.Style, null, view).Should().NotBeSameAs(view);
         CheckView.Of(record, items, LoraKind.Character, null, view).Should().NotBeSameAs(view);
         items[0].TakeCaption("another");
         CheckView.Of(record, items, LoraKind.Style, null, view).Should().NotBeSameAs(view);
@@ -345,6 +367,82 @@ public sealed class CheckViewTests : IDisposable
         rows.Select(r => r.Key).Should().Equal("a.png", "SamePicture|b.png|c.png|e.png", "c.png");
         rows[1].Pictures.Should().Equal("b.png", "c.png", "e.png");
         rows[1].Findings.Single().Finding.Pictures.Should().Equal("c.png", "e.png");
+    }
+
+    // ---------- rows of what the tagger sees (#141) ----------
+
+    // That nobody can say it any more is not that it is right.
+    [Theory]
+    [InlineData("a word alone", CheckRowState.Unknown)]
+    [InlineData("too few pictures", CheckRowState.Unknown)]
+    [InlineData("no scores", CheckRowState.Unknown)]
+    [InlineData("cannot be read", CheckRowState.Unknown)]
+    [InlineData("right", CheckRowState.InOrder)]
+    public void AWrongCaptionThatCannotBeComparedAnyMore_IsNotInOrder(string what, CheckRowState state)
+    {
+        List<DatasetPictureItem> items = [.. Enumerable.Range(0, 10).Select(i => Item($"{i:00}.png", MadeScores.CaptionOf(i switch { 0 => 1, 1 => 0, _ => i })))];
+        var (record, scores) = (Record(items.Select(i => i.Key)), ScoresOf(items));
+        var rows = CheckRows.Of(CheckView.Of(record, items, LoraKind.Character, scores), CheckFilter.All);
+        rows.Should().HaveCount(2);
+
+        switch (what)
+        {
+            case "a word alone": items[0] = Item("00.png", "mychar"); break;
+            case "too few pictures": items[1].Rating = ImageRating.Trash; break;
+            case "no scores": scores = WordScores.None; break;
+            case "cannot be read": items[0] = Item("00.png", "", error: "In use"); break;
+            default: items[0] = Item("00.png", MadeScores.CaptionOf(0)); break;
+        }
+
+        rows = CheckRows.Merge(rows, CheckView.Of(record, items, LoraKind.Character, scores), items, CheckFilter.All);
+        rows[0].State.Should().Be(state);
+    }
+
+    [Fact]
+    public void Writing_IsNotInOrder_WhenItsPictureHasNoScoresAnyMore()
+    {
+        var items = Captioned(12);
+        var record = Record(items.Select(i => i.Key));
+        var words = MadeScores.Words(12, "watermark");
+        var scores = new WordScores(words, items.Select((item, i) => (item.Key, i)).ToDictionary(p => p.Key, p => MadeScores.Of(p.i, words, p.i == 3 ? ["watermark"] : [])));
+        var rows = CheckRows.Of(CheckView.Of(record, items, LoraKind.Character, scores), CheckFilter.Notes);
+        rows.Single().Findings.Single().Finding.Kind.Should().Be(CheckKind.Writing);
+
+        CheckRows.Merge(rows, CheckView.Of(record, items, LoraKind.Character), items, CheckFilter.Notes).Single().State.Should().Be(CheckRowState.Unknown);
+        items[3] = Item("03.png", $"{MadeScores.CaptionOf(3)}, with a watermark");
+        CheckRows.Merge(rows, CheckView.Of(record, items, LoraKind.Character, scores), items, CheckFilter.Notes).Single().State.Should().Be(CheckRowState.InOrder);
+    }
+
+    // Minutes after the rows were listed: one that grows pushes those under it away from the mouse.
+    [Fact]
+    public void WhatTheTaggerFindsOfAListedPicture_IsARowOfItsOwn_AtTheEnd()
+    {
+        List<DatasetPictureItem> items = [.. Enumerable.Range(0, 12).Select(i => Item($"{i:00}.png", MadeScores.CaptionOf(i switch { 0 => 1, 1 => 0, _ => i })))];
+        var record = Set(Set(Record(items.Select(i => i.Key)), "00.png", Good() with { Width = 300, Height = 300 }), "05.png", Good() with { Width = 300, Height = 300 });
+        var quick = CheckView.Of(record, items, LoraKind.Character);
+        var before = CheckRows.Of(quick, CheckFilter.All);
+        before.Select(r => r.Key).Should().Equal("00.png", "05.png");
+
+        var view = CheckView.Of(record, items, LoraKind.Character, ScoresOf(items));
+        var rows = CheckRows.Merge(before, view, items, CheckFilter.All, quick);
+
+        rows.Take(2).Should().BeEquivalentTo(before, o => o.WithStrictOrdering());
+        rows.Skip(2).Select(r => (r.Pictures.Single(), r.Findings.Single().Finding.Kind, r.HasCaptionBox)).Should().Equal(
+            ("00.png", CheckKind.WrongCaption, true), ("01.png", CheckKind.WrongCaption, true));
+        rows.Select(r => r.Key).Should().OnlyHaveUniqueItems();
+
+        // Each goes on for itself.
+        items[0].TakeCaption($"{MadeScores.CaptionOf(0)}, and more");
+        var now = CheckView.Of(record, items, LoraKind.Character, ScoresOf(items));
+        rows = CheckRows.Merge(rows, now, items, CheckFilter.All, view);
+        rows.Select(r => r.State).Should().Equal(CheckRowState.Open, CheckRowState.Open, CheckRowState.InOrder, CheckRowState.Open);
+
+        // What his own text brings up belongs where he wrote it.
+        items[0].TakeCaption("");
+        rows = CheckRows.Merge(rows, CheckView.Of(record, items, LoraKind.Character, ScoresOf(items)), items, CheckFilter.All, now);
+        rows.Should().HaveCount(4);
+        rows[2].Findings.Select(f => f.Finding.Kind).Should().Equal(CheckKind.WrongCaption, CheckKind.NoCaption);
+        CheckRows.Of(CheckView.Of(record, items, LoraKind.Character, ScoresOf(items)), CheckFilter.All).Select(r => r.Pictures.Single()).Should().OnlyHaveUniqueItems();
     }
 
     private static IReadOnlyList<CheckRow> Merged(IReadOnlyList<CheckRow>? before, CheckRecord record, IReadOnlyList<DatasetPictureItem> items, CheckFilter filter = CheckFilter.All)

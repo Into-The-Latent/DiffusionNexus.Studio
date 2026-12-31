@@ -673,6 +673,49 @@ public class CheckStepTests : DatasetPagesContext
         cut.WaitForAssertion(() => Verdict(cut).Should().Be("Look at these 2 pictures first"), PatientWaits.Guard);
     }
 
+    // Back from Explorer with a click on "Check": the window's focus begins a look that the step before did not need the scores for.
+    [Fact]
+    public void ALookThatBeganInAnotherStep_DoesNotLeaveThePageLoading()
+    {
+        Swapped();
+        Look();
+        WasChecked(settings: NoTrigger);
+        var cut = Page();
+        cut.WaitForAssertion(() => Rows(cut).Should().HaveCount(2), PatientWaits.Guard);
+        GoTo(cut, "datasets/Robot?v=1&step=images");
+        cut.WaitForAssertion(() => cut.FindAll(".sgrid").Should().NotBeEmpty(), PatientWaits.Guard);
+
+        // What the look finds, so that its end can be waited for.
+        Fixture.Picture(@"Robot\V1\new.png");
+
+        // Held, the file is asked for again and again: the look is under way for as long as that takes.
+        using (File.Open(Path.Combine(Folder, CheckFile.FileName), FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            Do(cut, () => Services.GetRequiredService<DiffusionNexus.Studio.Electron.Services.WindowFocus>().RaiseReturned());
+            GoTo(cut, Address);
+        }
+
+        cut.WaitForAssertion(() => cut.Find(".ck-left").TextContent.Should().Contain("1 picture was not looked at"), PatientWaits.Guard);
+        Rows(cut).Should().HaveCount(2);
+    }
+
+    [Fact]
+    public void WithRatingsThatCannotBeRead_TheScoresAreReadAllTheSame()
+    {
+        Swapped();
+        Look();
+        WasChecked(settings: NoTrigger);
+        Fixture.Write(@"Robot\V1\.ratings.json", "{}");
+        using var held = new FileStream(Fixture.PathOf("Robot", "V1", ".ratings.json"), FileMode.Open, FileAccess.Read, FileShare.None);
+        var cut = Page("datasets/Robot?v=1&step=images");
+        cut.WaitForAssertion(() => cut.FindAll(".sgrid").Should().NotBeEmpty(), PatientWaits.Guard);
+
+        GoTo(cut, Address);
+
+        cut.WaitForAssertion(() => cut.FindAll(".ck-left").Should().NotBeEmpty(), PatientWaits.Guard);
+        cut.Find(".ck-left").TextContent.Should().Contain("The captions were compared");
+    }
+
     [Fact]
     public void WithoutTheTagger_TheUserIsAsked_AndTheDownloadIsHisToStart()
     {
@@ -787,6 +830,29 @@ public class CheckStepTests : DatasetPagesContext
         GoTo(cut, "datasets/Robot?v=1&step=train");
         GoTo(cut, Address);
         cut.WaitForAssertion(() => (Rows(cut).Count, cut.FindAll(".ck-run").Count).Should().Be((2, 0)), PatientWaits.Guard);
+    }
+
+    // Picture 0 has a row already, and a wrong caption that only the tagger finds.
+    [Fact]
+    public void WhatTheTaggerFinds_DoesNotGrowARowThatIsThere()
+    {
+        Swapped();
+        CheckFile.Change(Folder, r => r with { Settings = NoTrigger });
+        TheEngine.Current = EngineStates.Ready(EnginePower.On);
+        var cut = Page();
+        Begin(cut);
+        var quick = Result((name, good) => name == "00.png" ? good with { Width = 300, Height = 300 } : good, settings: NoTrigger);
+        CheckFile.Change(Folder, _ => quick);
+        Checks.Quick(quick);
+        Wait(cut, () => Rows(cut).Should().ContainSingle());
+
+        Checks.End(quick, scores: Look());
+
+        Wait(cut, () => Rows(cut).Select(Titles).Should().Equal(
+            "The picture is small for this model", "The caption does not seem to be about this picture", "The caption does not seem to be about this picture"));
+        Rows(cut)[0].QuerySelectorAll("textarea").Should().BeEmpty();
+        Press(cut, "Write a better caption", row: 1);
+        cut.WaitForAssertion(() => Rows(cut).Count(r => r.QuerySelector(".ck-better") is not null).Should().Be(1), PatientWaits.Guard);
     }
 
     [Fact]

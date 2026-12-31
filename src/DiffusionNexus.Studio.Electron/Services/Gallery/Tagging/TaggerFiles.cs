@@ -214,11 +214,16 @@ internal sealed class TaggerFiles : ITaggerFiles
         Guid[] ids = [];
 
         // However this ended: when nobody waits for them any more they are paused, and the next start continues them. The queue leaves alone what is done,
-        // failed or gone. In the lock, so that one who begins to wait right now asks for them after they were paused.
-        void PauseTheRest()
+        // failed or gone. Both in one lock: two who give up at once would each take the other for one who still waits, and one who begins to wait right now
+        // asks for them after they were paused.
+        var isWaiting = true;
+        void Leave(bool withPause)
         {
             using var _ = _gate.EnterScope();
-            if (_waiting > 1) return;
+            if (!isWaiting) return;
+
+            isWaiting = false;
+            if (--_waiting > 0 || !withPause) return;
             foreach (var id in ids)
             {
                 try
@@ -250,26 +255,26 @@ internal sealed class TaggerFiles : ITaggerFiles
         catch (TaggerNotThereException ex)
         {
             // Why a transfer failed is the queue's own line. That it was paused or cancelled there is no fault.
-            PauseTheRest();
+            Leave(withPause: true);
             step.Stopped();
             _log.Warning("The tagger did not arrive.", ex.Message);
             throw;
         }
         catch (OperationCanceledException)
         {
-            PauseTheRest();
+            Leave(withPause: true);
             step.Stopped();
             throw;
         }
         catch (Exception ex)
         {
-            PauseTheRest();
+            Leave(withPause: true);
             step.Failed(ex);
             throw;
         }
         finally
         {
-            lock (_gate) _waiting--;
+            Leave(withPause: false);
             _downloads.Changed -= Wake;
             _downloads.Progressed -= Wake;
         }

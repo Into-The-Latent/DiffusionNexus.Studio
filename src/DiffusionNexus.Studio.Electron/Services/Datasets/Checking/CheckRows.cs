@@ -19,6 +19,9 @@ public enum CheckRowState
 {
     Open,
     InOrder,
+
+    /// <summary>Nobody can say it any more: its caption or picture cannot be compared now.</summary>
+    Unknown,
     Ignored,
 
     /// <summary>It was ignored, and the user took that back.</summary>
@@ -65,14 +68,20 @@ public static class CheckRows
     /// <summary>
     /// The rows after something changed, with every row that was there in its place: the user is at one of them, with the mouse or in its caption box. What is new comes last.
     /// </summary>
-    public static IReadOnlyList<CheckRow> Merge(IReadOnlyList<CheckRow> before, CheckView view, IReadOnlyList<DatasetPictureItem> items, CheckFilter filter)
+    /// <param name="last">
+    /// What was shown before: a picture whose caption is another one since gets its new findings in its own row, because the user wrote it there. Anything else that is found
+    /// of a listed picture, e.g. by the tagger minutes later, is a row of its own at the end: a row that grows would push the ones below it. Null: always in its own row.
+    /// </param>
+    public static IReadOnlyList<CheckRow> Merge(IReadOnlyList<CheckRow> before, CheckView view, IReadOnlyList<DatasetPictureItem> items, CheckFilter filter, CheckView? last = null)
     {
         ArgumentNullException.ThrowIfNull(before);
         ArgumentNullException.ThrowIfNull(items);
 
         var fresh = Of(view, filter).ToList();
+        var pictures = view.Pictures.ToDictionary(p => p.Name, StringComparer.OrdinalIgnoreCase);
         var taken = new CheckRow?[before.Count];
-        for (var i = 0; i < before.Count; i++) taken[i] = Take(r => string.Equals(r.Key, before[i].Key, StringComparison.OrdinalIgnoreCase));
+        TakePictures();
+        for (var i = 0; i < before.Count; i++) if (!before[i].IsOfOnePicture) taken[i] = Take(r => string.Equals(r.Key, before[i].Key, StringComparison.OrdinalIgnoreCase));
 
         // The same picture three times is the same finding when one of the three is in the Trash. A picture can also have changed to another group: each row
         // goes on as the one it has the most pictures in common with.
@@ -89,7 +98,6 @@ public static class CheckRows
         var findings = new Dictionary<string, CheckFinding>(StringComparer.OrdinalIgnoreCase);
         foreach (var finding in view.Findings) findings.TryAdd(finding.Id, finding);
         var there = items.ToDictionary(i => i.Media.Name, StringComparer.OrdinalIgnoreCase);
-        var notMeasured = view.Pictures.Where(p => p.Measure is null).Select(p => p.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
         return
         [
@@ -101,6 +109,47 @@ public static class CheckRows
             }),
             .. fresh
         ];
+
+        // Each row of a picture goes on with its own findings.
+        void TakePictures()
+        {
+            var listed = Enumerable.Range(0, before.Count).Where(i => before[i].IsOfOnePicture).ToLookup(i => before[i].Pictures[0], StringComparer.OrdinalIgnoreCase);
+            var captions = last?.Pictures.ToDictionary(p => p.Name, p => p.Caption, StringComparer.OrdinalIgnoreCase);
+            for (var at = fresh.Count - 1; at >= 0; at--)
+            {
+                var row = fresh[at];
+                if (!row.IsOfOnePicture || !listed.Contains(row.Pictures[0])) continue;
+
+                int[] rows = [.. listed[row.Pictures[0]]];
+                var others = row.Findings.ToList();
+                foreach (var i in rows)
+                {
+                    CheckRowFinding[] own = [.. others.Where(n => before[i].Findings.Any(f => IsTheSame(n, f)))];
+                    others.RemoveAll(own.Contains);
+                    taken[i] = Part(row, before[i].Key, own);
+                }
+
+                var isEdited = captions is null || (captions.TryGetValue(row.Pictures[0], out var then) && pictures[row.Pictures[0]].Caption != then);
+                if (others.Count == 0)
+                {
+                    fresh.RemoveAt(at);
+                }
+                else if (isEdited)
+                {
+                    // At the box he wrote in, when there is one.
+                    var i = rows.LastOrDefault(r => before[r].HasCaptionBox, rows[0]);
+                    taken[i] = Part(row, before[i].Key, [.. taken[i]!.Findings, .. others]);
+                    fresh.RemoveAt(at);
+                }
+                else
+                {
+                    fresh[at] = Part(row, $"{row.Pictures[0]}|{rows.Length}", others);
+                }
+            }
+
+            static CheckRow Part(CheckRow row, string key, IReadOnlyList<CheckRowFinding> findings) =>
+                row with { Key = key, Findings = findings, HasCaptionBox = findings.Any(f => f.Finding.Group == CheckGroup.Caption) };
+        }
 
         CheckRow? Take(Predicate<CheckRow> which)
         {
@@ -137,7 +186,8 @@ public static class CheckRows
                 if (item.Rating == ImageRating.Trash) return new CheckRowFinding(finding, CheckRowState.Trash);
             }
 
-            return new CheckRowFinding(finding, row.Pictures.Any(notMeasured.Contains) ? CheckRowState.Changed : CheckRowState.InOrder);
+            if (row.Pictures.Any(p => pictures.TryGetValue(p, out var it) && it.Measure is null)) return new CheckRowFinding(finding, CheckRowState.Changed);
+            return new CheckRowFinding(finding, view.CanTell(finding, row.IsOfOnePicture ? pictures.GetValueOrDefault(row.Pictures[0]) : null) ? CheckRowState.InOrder : CheckRowState.Unknown);
         }
 
         static bool IsTheSame(CheckRowFinding a, CheckRowFinding b) => string.Equals(a.Finding.Id, b.Finding.Id, StringComparison.OrdinalIgnoreCase);

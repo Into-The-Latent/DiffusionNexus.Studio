@@ -62,11 +62,14 @@ internal static class CheckWords
     private static string Comparison(CheckView view, CheckRun? run)
     {
         if (run is { End: CheckEnd.None, IsWithTagger: true }) return "The captions are being compared with their pictures.";
-        if (view.Captions < CaptionMatch.LeastPictures) return $"With fewer than {CaptionMatch.LeastPictures} pictures captions cannot be compared with them.";
+        if (!view.HasEnoughToCompare) return $"With fewer than {CaptionMatch.LeastPictures} pictures captions cannot be compared with them.";
         if (view.NotCompared > 0)
         {
             var text = $"{DatasetText.Captions(view.NotCompared)} {(view.NotCompared == 1 ? "was not compared with its picture" : "were not compared with their pictures")}.";
-            return run is { NotCompared: { } why } ? $"{text} {why}" : text;
+            if (run is { NotCompared: { } why }) return $"{text} {why}";
+
+            // For a few of them the tagger is not fetched, and nobody is asked for it.
+            return view.Captions < CaptionMatch.LeastPictures ? $"{text} Studio does that from {CaptionMatch.LeastPictures} captions on." : text;
         }
 
         return view.CannotSay > 0
@@ -85,7 +88,7 @@ internal static class CheckWords
 
     /// <summary>In the place of the progress when the tagger's part is over.</summary>
     public static string Ended(CheckRun run) =>
-        run.End == CheckEnd.Stopped ? "The tagger was stopped. What it has seen is kept" : run.End == CheckEnd.Failed || run.NotCompared is not null ? "The tagger did not look at the pictures" : "The tagger has looked at the pictures";
+        run.End == CheckEnd.Stopped ? "The tagger was stopped. What it has seen is kept" : run.End == CheckEnd.Failed || run.NotCompared is not (null or DatasetChecks.SomeNotShownText) ? "The tagger did not look at the pictures" : "The tagger has looked at the pictures";
 
     /// <summary>For the check of another version.</summary>
     public static string Elsewhere(CheckRun run) => $"Another dataset is being checked{(run.Phase is CheckPhase.Fetching or CheckPhase.Loading ? "" : $", {Counted(run)}")}";
@@ -212,6 +215,7 @@ internal static class CheckWords
     public static string? State(CheckRowState state) => state switch
     {
         CheckRowState.InOrder => "In order now",
+        CheckRowState.Unknown => "Not known any more",
         CheckRowState.Ignored => "Ignored",
         CheckRowState.CountsAgain => "It counts again",
         CheckRowState.Trash => "Rated Trash",
