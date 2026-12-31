@@ -262,6 +262,128 @@ public class TrainStepTests : DatasetPagesContext
         Toolkit.Jobs[0] = FakeAiToolkit.Job("t", "old", config: config);
     }
 
+    // "3,000 steps" was right for the pictures of the other one.
+    [Fact]
+    public void StepsForAnotherNumberOfPictures_AreProposed_AndTakenOnAClick()
+    {
+        Template(p => p["datasets"]![0]!["folder_path"] = Pictures("old pictures", 4));
+        var cut = OpenDialog();
+
+        cut.WaitForAssertion(() => Text(cut.Find(".tr-fit")).Should().Be("The job has 2,000 steps, and 4 pictures in its folder. With the 2 here, 1,000 steps show each about as often. Take 1,000"), PatientWaits.Guard);
+        Value(cut, ".tr-steps").Should().Be("2000", "nothing is changed unasked");
+
+        Press(cut, "Take 1,000");
+
+        Value(cut, ".tr-steps").Should().Be("1000");
+        cut.FindAll(".tr-fit").Should().BeEmpty();
+        JSInterop.VerifyFocusAsyncInvoke().Arguments[0].Should().BeOfType<ElementReference>("the button had the focus and is gone, and without it Esc does not close the dialog");
+    }
+
+    // "Which pictures" stands below the steps, so the number is often taken first.
+    [Fact]
+    public void ANumberThatWasTaken_IsDoubtedAgain_WhenThePicturesChange()
+    {
+        for (var i = 0; i < 4; i++) Fixture.Picture($@"Robot\V1\more{i}.png");
+        Fixture.Write(@"Robot\V1\.ratings.json", """{ "version": 1, "ratings": { "a.png": "Approved", "c.png": "Rejected", "more0.png": "Approved", "more1.png": "Approved" } }""");
+        Template(p => p["datasets"]![0]!["folder_path"] = Pictures("old pictures", 3));
+        var cut = OpenDialog();
+        cut.WaitForAssertion(() => Fit(cut).Should().EndWith("Take 4,000"), PatientWaits.Guard);
+        Press(cut, "Take 4,000");
+        Fit(cut).Should().BeEmpty();
+
+        Do(cut, () => cut.Find(".dlg input[data-opt=unrated]").Change(false));
+        Value(cut, ".tr-steps").Should().Be("4000", "nothing is changed unasked");
+        Fit(cut).Should().Be("The job itself has 2,000 steps, which is about right for the 3 here. Take 2,000");
+        Press(cut, "Take 2,000");
+        (Value(cut, ".tr-steps"), Fit(cut)).Should().Be(("2000", ""));
+
+        Do(cut, () => cut.Find(".dlg input[data-opt=unrated]").Change(true));
+        Fit(cut).Should().EndWith("Take 4,000");
+        Do(cut, () => cut.Find(".tr-steps").Input("4000"));
+        Do(cut, () => cut.Find(".dlg input[data-opt=unrated]").Change(false));
+        Fit(cut).Should().BeEmpty("that number was typed");
+    }
+
+    // The rule ends below 500 steps. That is no reason to advise the job's number, which is for far more pictures.
+    [Fact]
+    public void WhereTheRuleEnds_NothingIsAdvised_AlsoAfterANumberWasTaken()
+    {
+        for (var i = 0; i < 4; i++) Fixture.Picture($@"Robot\V1\more{i}.png");
+        Fixture.Write(@"Robot\V1\.ratings.json", """{ "version": 1, "ratings": { "a.png": "Approved", "c.png": "Rejected", "more0.png": "Approved", "more1.png": "Approved" } }""");
+        Template(p => p["datasets"]![0]!["folder_path"] = Pictures("old pictures", 20));
+        var cut = OpenDialog();
+        cut.WaitForAssertion(() => Fit(cut).Should().EndWith("Take 600"), PatientWaits.Guard);
+        Press(cut, "Take 600");
+
+        Do(cut, () => cut.Find(".dlg input[data-opt=unrated]").Change(false));
+        Fit(cut).Should().BeEmpty();
+
+        Do(cut, () => cut.Find(".dlg input[data-opt=ready]").Change(false));
+        Fit(cut).Should().BeEmpty("there is no picture at all");
+    }
+
+    private string Pictures(string name, int count)
+    {
+        var folder = Directory.CreateDirectory(Path.Combine(Fixture.Other, name)).FullName;
+        for (var i = 0; i < count; i++) File.WriteAllText(Path.Combine(folder, $"{i}.png"), "x");
+        return folder;
+    }
+
+    private static string Fit(IRenderedComponent<IComponent> cut) => string.Concat(cut.FindAll(".tr-fit").Select(Text));
+
+    // The user changed the job in AI-Toolkit while the dialog was open.
+    [Fact]
+    public void TheSameJobWithOtherPictures_IsCountedAgain()
+    {
+        Template(p => p["datasets"]![0]!["folder_path"] = Pictures("old pictures", 4));
+        var cut = OpenDialog();
+        cut.WaitForAssertion(() => Fit(cut).Should().Contain("and 4 pictures"), PatientWaits.Guard);
+
+        Template(p =>
+        {
+            p["datasets"]![0]!["folder_path"] = Pictures("more pictures", 20);
+            p["train"]!["steps"] = 9000;
+        });
+        BackInTheWindow(cut);
+
+        cut.WaitForAssertion(() => Fit(cut).Should().Contain("9,000 steps, and 20 pictures").And.Contain("Take 900"), PatientWaits.Guard);
+    }
+
+    [Fact]
+    public void AnotherJob_IsCountedForItself_AndVideosHereAreNot()
+    {
+        Fixture.Write(@"Robot\V1\film.mp4", "x");
+        Template(p => p["datasets"]![0]!["folder_path"] = Pictures("old pictures", 4));
+        var other = FakeAiToolkit.Config();
+        other["config"]!["process"]![0]!["datasets"]![0]!["folder_path"] = Pictures("more pictures", 8);
+        var none = FakeAiToolkit.Config();
+        none["config"]!["process"]![0]!["datasets"]![0]!["folder_path"] = Path.Combine(Fixture.Other, "gone");
+        Toolkit.Jobs.Add(FakeAiToolkit.Job("u", "other", config: other));
+        Toolkit.Jobs.Add(FakeAiToolkit.Job("v", "third", config: none));
+        var cut = OpenDialog();
+        Do(cut, () => cut.Find(".tr-like").Change("t"));
+        cut.WaitForAssertion(() => Fit(cut).Should().Contain("and 4 pictures").And.Contain("the 2 here"), PatientWaits.Guard);
+
+        Do(cut, () => cut.Find(".tr-like").Change("u"));
+        cut.WaitForAssertion(() => Fit(cut).Should().Contain("and 8 pictures").And.Contain("Take 500"), PatientWaits.Guard);
+
+        Do(cut, () => cut.Find(".tr-like").Change("v"));
+        Fit(cut).Should().BeEmpty("what is said of one job is not true of the next");
+    }
+
+    // Whoever has typed a number knows what he wants.
+    [Fact]
+    public void StepsOfTheUser_AreNotDoubted()
+    {
+        Template(p => p["datasets"]![0]!["folder_path"] = Pictures("old pictures", 4));
+        var cut = OpenDialog();
+        cut.WaitForAssertion(() => cut.FindAll(".tr-fit").Should().ContainSingle(), PatientWaits.Guard);
+
+        Do(cut, () => cut.Find(".tr-steps").Input("1900"));
+
+        cut.FindAll(".tr-fit").Should().BeEmpty();
+    }
+
     // What the copy does otherwise than its template, and what it takes along though nobody would think of it.
     [Fact]
     public void WhatTheUserWouldNotGuessOfTheTemplate_IsSaid()
