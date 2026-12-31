@@ -58,7 +58,7 @@ public sealed class EngineRemovalTests : IDisposable
         var contents = await _bench.Host.LookAtContentsAsync();
 
         contents.Folder.Should().Be(_bench.Engine);
-        contents.Parts.Select(p => p.Part).Should().Equal("ComfyUI, Python and PyTorch", "Caption model Qwen3-VL 8B");
+        contents.Parts.Select(p => p.Part).Should().Equal("ComfyUI, Python and PyTorch", "Caption model");
         contents.Parts.Should().OnlyContain(p => p.Bytes > 0);
         (contents.OtherFiles, contents.OtherBytes).Should().Be((4, 1111));
     }

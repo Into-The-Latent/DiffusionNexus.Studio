@@ -54,12 +54,22 @@ internal sealed record EngineNote
 
     public string? ModelName { get; init; }
 
+    /// <summary>How the engine talks to the model; null: as to Studio's own, a Qwen3-VL.</summary>
+    public string? Handler { get; init; }
+
+    /// <summary>The user has chosen the model's files (#144): they are not Studio's, wherever they lie.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool IsOwnModel { get; init; }
+
+    /// <summary>The names of the files Studio has fetched for the engine and does not use any more: a later catalog may not know them.</summary>
+    public IReadOnlyList<string>? Fetched { get; init; }
+
     public string? ComfyVersion { get; init; }
 
     public long Bytes { get; init; }
 
     [JsonIgnore]
-    public ModelFiles? ModelFiles => Model is not null && Projector is not null ? new ModelFiles(Model, Projector) : null;
+    public ModelFiles? ModelFiles => Model is not null && Projector is not null ? new ModelFiles(Model, Projector) { Handler = Handler ?? ModelKind.Qwen3 } : null;
 
     /// <returns>Null: there is none, or it is not Studio's.</returns>
     public static EngineNote? Read(string folder)

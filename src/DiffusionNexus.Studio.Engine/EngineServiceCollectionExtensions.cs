@@ -38,13 +38,16 @@ public static class EngineServiceCollectionExtensions
         services.AddSingleton(sp => new EngineHistory(
             sp.GetRequiredService<IInstallHistory>(), sp.GetRequiredService<InstallRunApp>(), sp.GetRequiredService<LogSecrets>(), sp.GetRequiredService<TimeProvider>()));
 
-        // By hand: both are told which folder the engine finds its pictures in.
+        // By hand: these are told which folder the engine finds its pictures in.
         services.AddSingleton(sp => new EngineInstaller(
             sp.GetRequiredService<IEngineSdk>(), sp.GetRequiredService<IEngineProcess>(), sp.GetRequiredService<ICaptionModel>(), sp.GetRequiredService<EngineCheck>(),
             sp.GetRequiredService<IGraphicsMemory>(), sp.GetRequiredService<EngineHistory>(), StudioPaths.EngineInputFolder, sp.GetRequiredService<TimeProvider>(),
             sp.GetRequiredService<ILogger<EngineInstaller>>()));
+        services.AddSingleton(sp => new ModelChanger(
+            sp.GetRequiredService<IEngineSdk>(), sp.GetRequiredService<IEngineProcess>(), sp.GetRequiredService<ICaptionModel>(), sp.GetRequiredService<EngineCheck>(),
+            sp.GetRequiredService<IGraphicsMemory>(), StudioPaths.EngineInputFolder, sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<ILogger<ModelChanger>>()));
         services.AddSingleton<IEngine>(sp => new EngineHost(
-            sp.GetRequiredService<EngineCheck>(), sp.GetRequiredService<EngineInstaller>(), sp.GetRequiredService<EngineRemoval>(),
+            sp.GetRequiredService<EngineCheck>(), sp.GetRequiredService<EngineInstaller>(), sp.GetRequiredService<EngineRemoval>(), sp.GetRequiredService<ModelChanger>(),
             sp.GetRequiredService<IEngineProcess>(), sp.GetRequiredService<IStudioSettingsStore>(), StudioPaths.EngineInputFolder,
             sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<ILogger<EngineHost>>()));
 

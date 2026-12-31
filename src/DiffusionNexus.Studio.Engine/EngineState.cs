@@ -31,6 +31,27 @@ public sealed record EngineState(
 
     /// <summary>In a sentence: why the last removal did not work, or what Windows kept. Until something else begins.</summary>
     public string? RemovalProblem { get; init; }
+
+    /// <summary>Another model is being tried out for the engine, or the last change has ended; null: neither. The engine stays <see cref="EngineStage.Ready"/> meanwhile.</summary>
+    public ModelChange? ModelChange { get; init; }
+
+    public bool IsChangingModel => ModelChange is { IsOver: false };
+}
+
+/// <summary>How far a change of the engine's model is (#144).</summary>
+/// <param name="Name">Of the new one.</param>
+/// <param name="IsFetching">Its files are being downloaded. Else it is being tried out, or it is over.</param>
+public sealed record ModelChange(string Name, bool IsFetching, long BytesDone, long BytesOfAll)
+{
+    public bool IsStopping { get; init; }
+
+    public bool IsOver { get; init; }
+
+    /// <summary>In a sentence: why the engine has kept the model it had. Null when it is over: the new one is the engine's.</summary>
+    public string? Problem { get; init; }
+
+    /// <summary>What the new one has written about the test picture. Only a person can tell whether it has really seen it.</summary>
+    public string? Caption { get; init; }
 }
 
 /// <summary>How far an installation is.</summary>
@@ -49,7 +70,24 @@ public sealed record InstallState(int Step, IReadOnlyList<TimeSpan?> Took, DateT
 /// <param name="Bytes">Its folder, measured when it was installed.</param>
 /// <param name="ComfyVersion">Null: ComfyUI does not say.</param>
 /// <param name="ModelIsThere">Whether both of its files were there when Studio looked last.</param>
-public sealed record EngineInstalled(string Folder, long Bytes, string? ComfyVersion, ModelFiles Model, string ModelName, bool ModelIsThere);
+public sealed record EngineInstalled(string Folder, long Bytes, string? ComfyVersion, ModelFiles Model, string ModelName, bool ModelIsThere)
+{
+    /// <summary>The user has chosen its files: Studio neither fetches nor deletes them.</summary>
+    public bool IsOwnModel { get; init; }
+}
+
+/// <summary>The model Studio brings along for this PC's card.</summary>
+/// <param name="BytesToFetch">0: it is there.</param>
+/// <param name="IsAt">The folder it is in already; null: it has to be fetched.</param>
+/// <param name="Problem">Why it cannot be had, in a sentence.</param>
+public sealed record ModelOffer(string Name, long BytesToFetch, string? IsAt, string? Problem)
+{
+    /// <summary>The engine writes with it already.</summary>
+    public bool IsInUse { get; init; }
+}
+
+/// <summary>A model Studio has fetched and does not use any more.</summary>
+public sealed record UnusedModel(string Name, long Bytes);
 
 /// <summary>What setting the engine up would mean on this PC. Asking changes nothing.</summary>
 /// <param name="Folder">Where it would go: the chosen folder, or a new one inside it when that holds something.</param>
