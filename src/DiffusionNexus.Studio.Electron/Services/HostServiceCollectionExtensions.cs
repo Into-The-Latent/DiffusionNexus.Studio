@@ -54,6 +54,7 @@ public static class HostServiceCollectionExtensions
         services.AddSingleton<DatasetEditor>();
         services.AddSingleton(sp => new DatasetImport(
             sp.GetRequiredService<DatasetEditor>(), StudioPaths.DatasetImportFolder, sp.GetRequiredService<ILogger<DatasetImport>>()));
+        services.AddSingleton<IPngMaker, SkiaPngMaker>();
         services.AddSingleton<DatasetExport>();
 
         // The check before a training (#139): one run in the whole app, which goes on whatever page is open.

@@ -133,6 +133,71 @@ public sealed class DatasetCaptionsTests : IDisposable
         File.ReadAllBytes(_caption).Should().Equal(Encoding.UTF8.GetBytes(text + "!"));
     }
 
+    // Read as UTF-8 there would be a zero after every letter, on screen and at the trainer. No caption has one.
+    [Theory]
+    [InlineData("utf-16")]
+    [InlineData("utf-16BE")]
+    public void WideLettersWithoutAMark_AreRecognized(string name)
+    {
+        const string text = "ein K\u00e4tzchen \u2013 5 \u20ac";
+        File.WriteAllBytes(_caption, Encoding.GetEncoding(name).GetBytes(text));
+
+        DatasetCaptions.Read(_picture).Should().Be(text);
+    }
+
+    // Review round 3: of these not every letter has a zero, and some have it on the other side.
+    [Theory]
+    [InlineData("a cat \U0001F600")]
+    [InlineData("a sunny day \u2600 beach")]
+    [InlineData("a girl, \u4e00")]
+    [InlineData("\u732b\u304c\u5ea7\u3063\u3066\u3044\u308b, a cat")]
+    [InlineData("\u043a\u0440\u0430\u0441\u043d\u044b\u0439 \u0434\u043e\u043c \u0443 \u0440\u0435\u043a\u0438")]
+    [InlineData("\uac00\uac00\uac00 a")]
+    [InlineData("a red house\0")]
+    public void WideTextWithoutAMark_InAnyScript_IsRecognized(string text)
+    {
+        foreach (var wide in new[] { Encoding.Unicode, Encoding.BigEndianUnicode })
+        {
+            File.WriteAllBytes(_caption, wide.GetBytes(text));
+            DatasetCaptions.Read(_picture).Should().Be(text, wide.WebName);
+        }
+    }
+
+    // What an ordinary text can hold by accident makes nothing wide.
+    [Theory]
+    [InlineData("cat\0")]
+    [InlineData("\u732b\0")]
+    [InlineData("a red\vhouse at a lake.")]
+    [InlineData("\u001fa cat")]
+    public void AnOrdinaryTextWithAnOddCharacter_StaysOne(string text)
+    {
+        var bytes = Encoding.UTF8.GetBytes(text);
+        (bytes.Length % 2).Should().Be(0);
+        File.WriteAllBytes(_caption, bytes);
+
+        DatasetCaptions.Read(_picture).Should().Be(text);
+    }
+
+    [Fact]
+    public void AWesternTextWithAStrayZero_StaysOne()
+    {
+        File.WriteAllBytes(_caption, [.. "Tr\u00e4ger\0 rot".Select(c => (byte)c)]);
+
+        DatasetCaptions.Read(_picture).Should().Be("Tr\u00e4ger\0 rot");
+    }
+
+    // A stray zero does not make the rest of a text wide.
+    [Theory]
+    [InlineData("a red house\0")]
+    [InlineData("a red\0 house with a tree")]
+    public void AZeroInAnOrdinaryText_ChangesNoLetter(string text)
+    {
+        File.WriteAllBytes(_caption, Encoding.UTF8.GetBytes(text));
+        (text.Length % 2).Should().Be(0);
+
+        DatasetCaptions.Read(_picture).Should().Be(text);
+    }
+
     // ---------- only when nobody changed it (#117) ----------
 
     [Fact]
