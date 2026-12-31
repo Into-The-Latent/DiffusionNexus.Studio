@@ -18,18 +18,28 @@ public sealed class TaggerWords
 
     // The categories of the WD14/SmilingWolf tag lists: tag_id,name,category,count.
     private const string Rating = "9";
-    private const string General = "0";
+    private const string GeneralCategory = "0";
     private const string Character = "4";
 
     private readonly (string Name, string Category)[] _words;
 
-    private TaggerWords((string Name, string Category)[] words) => _words = words;
+    private readonly int[] _general;
+
+    private TaggerWords((string Name, string Category)[] words)
+    {
+        _words = words;
+        _general = [.. Enumerable.Range(0, words.Length).Where(i => words[i].Category == GeneralCategory)];
+        General = [.. _general.Select(i => words[i].Name)];
+    }
 
     /// <summary>How many numbers the model has to answer with.</summary>
     public int Count => _words.Length;
 
     /// <summary>The words that can be a rating, in the list's order.</summary>
     public IEnumerable<string> Ratings => _words.Where(w => w.Category == Rating).Select(w => w.Name);
+
+    /// <summary>The words for what is in a picture, in the list's order: neither who it is nor the ratings (#141).</summary>
+    public IReadOnlyList<string> General { get; }
 
     internal IReadOnlyList<(string Name, string Category)> All => _words;
 
@@ -61,9 +71,7 @@ public sealed class TaggerWords
     /// <exception cref="InvalidDataException">The answer does not fit the list, or holds no number for any rating.</exception>
     public PictureTags Choose(ReadOnlySpan<float> scores)
     {
-        if (scores.Length != _words.Length)
-            throw new InvalidDataException($"The tagger answered with {scores.Length} numbers for {_words.Length} words.");
-
+        CheckLength(scores);
         string? rating = null;
         var best = float.NegativeInfinity;
         var tags = new Dictionary<string, float>(StringComparer.Ordinal);
@@ -76,7 +84,7 @@ public sealed class TaggerWords
                 // Not a number is greater than nothing, so it never wins.
                 if (score > best) (rating, best) = (name, score);
             }
-            else if (category is General or Character && score >= Threshold)
+            else if (category is GeneralCategory or Character && score >= Threshold)
             {
                 tags[name] = Math.Max(score, tags.GetValueOrDefault(name));
             }
@@ -86,6 +94,22 @@ public sealed class TaggerWords
         return new PictureTags(
             rating, best,
             [.. tags.OrderByDescending(t => t.Value).ThenBy(t => t.Key, StringComparer.Ordinal).Select(t => new GalleryTag(t.Key, t.Value))]);
+    }
+
+    /// <summary>The numbers of the words in <see cref="General"/>, in that order. What is no number is 0.</summary>
+    /// <param name="scores">The model's answer: one number per word, in the list's order.</param>
+    /// <exception cref="InvalidDataException">The answer does not fit the list.</exception>
+    public Half[] GeneralScores(ReadOnlySpan<float> scores)
+    {
+        CheckLength(scores);
+        var general = new Half[_general.Length];
+        for (var i = 0; i < general.Length; i++) general[i] = scores[_general[i]] is var score && float.IsNaN(score) ? Half.Zero : (Half)score;
+        return general;
+    }
+
+    private void CheckLength(ReadOnlySpan<float> scores)
+    {
+        if (scores.Length != _words.Length) throw new InvalidDataException($"The tagger answered with {scores.Length} numbers for {_words.Length} words.");
     }
 
     // One of the real words holds quotation marks, so the file quotes it: "don't_say_""lazy""".

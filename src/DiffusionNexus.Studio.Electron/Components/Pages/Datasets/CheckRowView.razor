@@ -1,0 +1,140 @@
+@using DiffusionNexus.Studio.Core.Datasets.Checking
+@using DiffusionNexus.Studio.Electron.Components.Pages.LoraViewer
+@using DiffusionNexus.Studio.Electron.Services.Datasets
+@using DiffusionNexus.Studio.Electron.Services.Datasets.Checking
+
+@* One row of the Check step (#139): a picture with what is wrong with it and everything to act on it, or a finding about several pictures or the set. *@
+<div class="ck-row @(Row.State == CheckRowState.Open ? null : "done")">
+    @if (Row.IsOfOnePicture)
+    {
+        var item = ItemOf(Row.Pictures[0]);
+        @Picture(item, Row.Pictures[0])
+        <div class="cap-text">
+            <div class="cap-name"><span title="@Row.Pictures[0]">@Row.Pictures[0]</span></div>
+            @Findings
+            @if (item is not null)
+            {
+                @if (Row.HasCaptionBox)
+                {
+                    <div @onfocusin="() => OnTyping.InvokeAsync(true)" @onfocusout="() => OnTyping.InvokeAsync(false)">
+                        <CaptionBox Item="item" Rows="3" OnCommitted="() => OnCommitted.InvokeAsync(item)" />
+                    </div>
+                }
+                @if (Better is not null)
+                {
+                    @Better
+                }
+                <div class="ck-acts">
+                    @if (Row.HasCaptionBox && CanWrite && Better is null)
+                    {
+                        <button type="button" class="eng-btn" @onclick="() => OnBetter.InvokeAsync(item)">@(item.Caption.Text.Length > 0 ? "Write a better caption" : "Write a caption")</button>
+                    }
+                    @Tools(item)
+                </div>
+            }
+        </div>
+    }
+    else
+    {
+        <div class="cap-text">
+            @Findings
+            @if (Row.Findings[0].Finding.Kind == CheckKind.NoCaptions)
+            {
+                <a class="eng-btn" href="@CaptionsLink">Go to the captions</a>
+            }
+            @if (Row.Pictures.Count > 0)
+            {
+                <div class="ck-several">
+                    @foreach (var name in Row.Pictures.Take(MostPictures))
+                    {
+                        var item = ItemOf(name);
+                        <div class="ck-one @(item is null || item.Rating == ImageRating.Trash ? "off" : null)" @key="name">
+                            @Picture(item, name)
+                            <div class="cap-name" title="@name">@name</div>
+                            @if (item is not null)
+                            {
+                                <p class="ck-says" title="@item.SavedCaption">@(item.HasCaption ? item.SavedCaption : "No caption")</p>
+                                <div class="ck-acts">@Tools(item)</div>
+                            }
+                        </div>
+                    }
+                </div>
+                @if (Row.Pictures.Count > MostPictures)
+                {
+                    <p class="ck-quiet">and @LibraryText.Number(Row.Pictures.Count - MostPictures) more</p>
+                }
+            }
+        </div>
+    }
+</div>
+
+@code {
+    private const int MostPictures = 12;
+
+    [Parameter, EditorRequired] public CheckRow Row { get; set; } = null!;
+
+    [Parameter, EditorRequired] public CheckView View { get; set; } = null!;
+
+    /// <summary>A picture of the version by its file name; null: it is no longer there.</summary>
+    [Parameter, EditorRequired] public Func<string, DatasetPictureItem?> ItemOf { get; set; } = null!;
+
+    /// <summary>Where captions are written for all.</summary>
+    [Parameter, EditorRequired] public string CaptionsLink { get; set; } = "";
+
+    /// <summary>The engine can write a caption right now.</summary>
+    [Parameter] public bool CanWrite { get; set; }
+
+    /// <summary>What the engine writes for this picture, while the user has asked for it.</summary>
+    [Parameter] public RenderFragment? Better { get; set; }
+
+    [Parameter] public EventCallback<DatasetPictureItem> OnOpen { get; set; }
+
+    [Parameter] public EventCallback<DatasetPictureItem> OnCommitted { get; set; }
+
+    [Parameter] public EventCallback<DatasetPictureItem> OnTrash { get; set; }
+
+    [Parameter] public EventCallback<(MouseEventArgs At, DatasetPictureItem Item)> OnMore { get; set; }
+
+    [Parameter] public EventCallback<DatasetPictureItem> OnBetter { get; set; }
+
+    [Parameter] public EventCallback<(CheckFinding Finding, bool IsFine)> OnFine { get; set; }
+
+    /// <summary>The cursor is in the row's caption box, or left it.</summary>
+    [Parameter] public EventCallback<bool> OnTyping { get; set; }
+
+    // What does not hold any more stays to be read, and says so in its own line: nothing below it moves.
+    private RenderFragment Findings => @<text>
+        @foreach (var (finding, state) in Row.Findings)
+        {
+            <div class="ck-finding @finding.Weight.ToString().ToLowerInvariant() @(state == CheckRowState.Open ? null : "done")" @key="finding.Id">
+                <span class="ck-weight">@CheckWords.Weight(finding.Weight)</span>
+                <div class="ck-what"><b>@CheckWords.Title(finding)</b>@if (CheckWords.State(state) is { } text) { <span class="ck-state" role="status">@text</span> }<p>@CheckWords.Why(finding)</p></div>
+                @if (View.IsFine(finding))
+                {
+                    <button type="button" class="eng-btn" @onclick="() => OnFine.InvokeAsync((finding, false))">Take it back</button>
+                }
+                else if (state is CheckRowState.Open or CheckRowState.CountsAgain)
+                {
+                    <button type="button" class="eng-btn" title="It does not count any more, until the picture or its caption changes" @onclick="() => OnFine.InvokeAsync((finding, true))">It's fine</button>
+                }
+            </div>
+        }
+    </text>;
+
+    private RenderFragment Picture(DatasetPictureItem? item, string name) => @<text>
+        @if (item is null)
+        {
+            <div class="cap-pic"></div>
+        }
+        else
+        {
+            <button type="button" class="cap-pic" title="Open in the viewer" aria-label="@($"Open {name} in the viewer")" @onclick="() => OnOpen.InvokeAsync(item)"><DatasetThumb Media="item.Media" /></button>
+        }
+    </text>;
+
+    private RenderFragment Tools(DatasetPictureItem item) => @<text>
+        <button type="button" class="eng-btn ck-trash @(item.Rating == ImageRating.Trash ? "on" : null)" aria-pressed="@(item.Rating == ImageRating.Trash ? "true" : "false")"
+                title="@(item.Rating == ImageRating.Trash ? "Rated Trash: not trained with. Click to take that back" : "Do not train with this picture. It stays in the folder")" @onclick="() => OnTrash.InvokeAsync(item)">👎 Trash</button>
+        <button type="button" class="eng-btn ck-more" title="More" aria-label="@($"More for {item.Media.Name}")" @onclick="e => OnMore.InvokeAsync((e, item))">⋯</button>
+    </text>;
+}

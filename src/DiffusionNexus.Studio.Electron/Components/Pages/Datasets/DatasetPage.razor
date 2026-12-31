@@ -121,7 +121,7 @@
     // one in between: never lose the user's place.
     private int? _hiddenFrom;
 
-    private string StepName => Step?.ToLowerInvariant() is "captions" or "train" ? Step.ToLowerInvariant() : "images";
+    private string StepName => Step?.ToLowerInvariant() is "captions" or "check" or "train" ? Step.ToLowerInvariant() : "images";
 
     /// <summary>One fragment for the page's life: the section outlet keys the header by it (CLAUDE.md, "The shell").</summary>
     private RenderFragment Header => _header ??= @<text>

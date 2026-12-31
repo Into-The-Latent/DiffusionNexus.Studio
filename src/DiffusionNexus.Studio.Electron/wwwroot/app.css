@@ -8480,6 +8480,385 @@ button.rp-title:hover {
     }
 }
 
+/* ---------- The check of a dataset before a training (#139). ---------- */
+
+.ck-main {
+    flex: 1;
+    min-width: 0;
+    overflow: auto;
+    container-type: inline-size;
+}
+
+.ck-head {
+    padding: 16px 18px 12px;
+}
+
+.ck-top {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+}
+
+.ck-number {
+    flex: none;
+    box-sizing: border-box;
+    width: 58px;
+    height: 58px;
+    border: 3px solid var(--accent);
+    border-radius: 50%;
+    font-size: 20px;
+    font-weight: 600;
+    line-height: 52px;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+}
+
+.ck-number.look {
+    border-color: #f0b35e;
+}
+
+.ck-number.fix {
+    border-color: #e06c6c;
+}
+
+.ck-verdict {
+    flex: 1;
+    min-width: 0;
+}
+
+.ck-verdict h2 {
+    margin: 0 0 3px;
+    font-size: 17px;
+    font-weight: 600;
+}
+
+.ck-verdict p {
+    margin: 0;
+    color: var(--muted);
+    font-size: 12.5px;
+}
+
+.ck-run {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-top: 12px;
+    font-size: 12.5px;
+    font-variant-numeric: tabular-nums;
+}
+
+.ck-run .eng-bar {
+    flex: 1;
+}
+
+.ck-run.over .eng-bar {
+    visibility: hidden;
+}
+
+/* No higher than the line it stands in: the rows below must not move when it goes. */
+.ck-left .eng-btn {
+    margin: -8px 0 -8px 8px;
+    padding-block: 2px;
+}
+
+.ck-problem {
+    margin: 12px 0 0;
+    padding: 7px 10px;
+    border: 1px solid #7a4b16;
+    border-radius: 6px;
+    background: rgba(122, 75, 22, .25);
+    color: #ffd9a8;
+    font-size: 12.5px;
+}
+
+.ck-set {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 14px;
+    margin-top: 14px;
+    color: var(--muted);
+    font-size: 12.5px;
+}
+
+.ck-set :is(select, input) {
+    margin-left: 6px;
+    padding: 4px 7px;
+    border: 1px solid #444;
+    border-radius: 6px;
+    background: #1b1b1c;
+    color: var(--text);
+    font: inherit;
+}
+
+.ck-set input {
+    width: 130px;
+}
+
+.ck-propose {
+    color: #dff7f3;
+}
+
+.ck-propose .eng-btn {
+    margin-left: 6px;
+    padding: 3px 10px;
+    font-size: 12px;
+}
+
+.ck-left {
+    margin: 12px 0 0;
+    padding-left: 18px;
+    color: var(--muted);
+    font-size: 12px;
+    line-height: 1.55;
+}
+
+/* Stays in sight while the rows are scrolled. */
+.ck-filters {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    padding: 8px 18px;
+    border-block: 1px solid var(--border);
+    background: var(--bg);
+}
+
+.ck-filters button {
+    padding: 4px 11px;
+    border: 1px solid transparent;
+    border-radius: 14px;
+    background: none;
+    color: var(--muted);
+    font: inherit;
+    font-size: 12.5px;
+    font-variant-numeric: tabular-nums;
+    cursor: pointer;
+}
+
+.ck-filters button:hover {
+    color: var(--text);
+}
+
+.ck-filters button.on {
+    border-color: var(--accent);
+    background: rgba(31, 184, 166, .14);
+    color: #fff;
+}
+
+.ck-rows {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 12px 18px 24px;
+}
+
+.ck-none {
+    margin: 26px 0;
+    color: var(--muted);
+    text-align: center;
+}
+
+.ck-row {
+    flex: none;
+    display: flex;
+    gap: 14px;
+    padding: 10px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: #1d1d1e;
+}
+
+.ck-row.done {
+    border-style: dashed;
+}
+
+.ck-row.done .cap-pic,
+.ck-finding.done :is(.ck-weight, .ck-what b, .ck-what p) {
+    opacity: .5;
+}
+
+.ck-row > .cap-pic {
+    width: 168px;
+    height: 150px;
+}
+
+.ck-state {
+    margin-left: 10px;
+    padding: 1px 8px;
+    border-radius: 9px;
+    background: #2f3a38;
+    color: #9fe3d9;
+}
+
+.ck-finding {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    margin-bottom: 8px;
+    font-size: 13px;
+}
+
+.ck-weight {
+    flex: none;
+    width: 38px;
+    margin-top: 1px;
+    border-radius: 4px;
+    background: #3a3a3c;
+    color: #d8d8d8;
+    font-size: 11px;
+    line-height: 17px;
+    text-align: center;
+}
+
+.ck-finding.look .ck-weight {
+    background: #5c4313;
+    color: #ffd79a;
+}
+
+.ck-finding.fix .ck-weight {
+    background: #6b2626;
+    color: #ffc9c9;
+}
+
+.ck-what {
+    flex: 1;
+    min-width: 0;
+}
+
+.ck-what b {
+    font-weight: 600;
+}
+
+.ck-what p {
+    margin: 2px 0 0;
+    color: #bdbdbd;
+    font-size: 12.5px;
+    line-height: 1.45;
+}
+
+.ck-row .eng-btn {
+    padding: 3px 10px;
+    font-size: 12px;
+}
+
+.ck-row a.eng-btn {
+    display: inline-block;
+    text-decoration: none;
+}
+
+.ck-acts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 8px;
+}
+
+.ck-trash.on {
+    border-color: #c25b5b;
+    background: rgba(194, 91, 91, .2);
+}
+
+.ck-several {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+    gap: 12px;
+}
+
+.ck-one .cap-pic {
+    display: block;
+    width: 100%;
+    height: 116px;
+    margin-bottom: 5px;
+}
+
+.ck-one.off .cap-pic {
+    opacity: .4;
+}
+
+.ck-says {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    margin: 0;
+    overflow: hidden;
+    font-size: 12px;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+}
+
+.ck-quiet {
+    margin: 10px 0 0;
+    color: var(--muted);
+    font-size: 12px;
+}
+
+.ck-rest {
+    align-self: center;
+}
+
+.ck-better {
+    margin-top: 8px;
+    padding: 10px 12px;
+    border: 1px solid #1d6a61;
+    border-radius: 8px;
+    background: rgba(31, 184, 166, .08);
+    font-size: 12.5px;
+    line-height: 1.45;
+}
+
+.ck-better p {
+    margin: 0;
+    overflow-wrap: anywhere;
+}
+
+.ck-better .bad {
+    color: #ffb38a;
+}
+
+.ck-both {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 16px;
+}
+
+.ck-both h4 {
+    margin: 0 0 4px;
+    color: var(--muted);
+    font-size: 11px;
+    font-weight: 600;
+}
+
+@container (max-width: 640px) {
+    .ck-row > .cap-pic {
+        width: 104px;
+        height: 104px;
+    }
+
+    .ck-both {
+        grid-template-columns: 1fr;
+    }
+}
+
+.train-check {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 14px;
+    margin: 0 0 14px;
+    font-size: 13px;
+}
+
+.train-check a {
+    margin-left: auto;
+    color: var(--accent);
+}
+
+.cw-run a.eng-btn {
+    text-decoration: none;
+}
+
 /* ---------- The Installer Manager (#25): the install history and one run's own page. ---------- */
 
 .im-page {

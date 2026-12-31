@@ -324,6 +324,9 @@ public static class StudioPaths
     /// <summary><c>…\cache\datasets</c>: the small previews of dataset pictures. Safe to delete at any time.</summary>
     public static string DatasetPreviewFolder { get; } = Path.Combine(Folder, "cache", "datasets");
 
+    /// <summary><c>…\cache\checks</c>: what the picture tagger saw in the pictures of datasets (#141). Safe to delete at any time.</summary>
+    public static string CheckCacheFolder { get; } = Path.Combine(Folder, "cache", "checks");
+
     /// <summary><c>%LocalAppData%\DiffusionNexus.Studio\downloads.json</c>: the list of downloads (#43), beside the settings.</summary>
     public static string DownloadsFile { get; } = Path.Combine(Folder, "downloads.json");
 

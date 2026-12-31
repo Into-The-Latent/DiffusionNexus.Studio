@@ -214,14 +214,14 @@ internal sealed class PictureChecks : IPictureChecks
         }
 
         Publish(new PictureCheckProgress(PictureCheckPhase.Loading, Total: pictures.Count));
+        if (await LoadAsync(files, ct) is not { } tagger) return Failed(NotLoadedText);
         try
         {
-            if (!await LoadAsync(files, ct)) return Failed(NotLoadedText);
-            return await CheckAsync(pictures, ct) with { Unread = unread };
+            return await CheckAsync(pictures, tagger, ct) with { Unread = unread };
         }
         finally
         {
-            await UnloadAsync();
+            await GiveBackAsync(tagger);
         }
     }
 
@@ -236,15 +236,16 @@ internal sealed class PictureChecks : IPictureChecks
     private static bool IsUnchecked(GalleryFile file, GalleryKnowledge known) =>
         !known.Checks.TryGetValue(file.Media.Path, out var check) || !GalleryNsfwRules.Counts(check, file.Media);
 
-    private async Task<bool> LoadAsync(TaggerPaths files, CancellationToken ct)
+    /// <returns>Null when it cannot be loaded.</returns>
+    private async Task<ITaggerUse?> LoadAsync(TaggerPaths files, CancellationToken ct)
     {
         var threads = Threads(Environment.ProcessorCount);
         var step = _log.Step("Loading the tagger", $"{files.Model}\n{files.Words}", _clock);
         try
         {
-            await _tagger.LoadAsync(files.Model, files.Words, threads, ct);
+            var tagger = await _tagger.UseAsync(files.Model, files.Words, threads, ct);
             step.Done(LogText.Count(threads, "thread", "threads"));
-            return true;
+            return tagger;
         }
         catch (OperationCanceledException)
         {
@@ -254,15 +255,15 @@ internal sealed class PictureChecks : IPictureChecks
         catch (Exception ex)
         {
             step.Failed(ex);
-            return false;
+            return null;
         }
     }
 
-    private async Task UnloadAsync()
+    private async Task GiveBackAsync(ITaggerUse tagger)
     {
         try
         {
-            await _tagger.UnloadAsync();
+            await tagger.DisposeAsync();
         }
         catch (Exception ex)
         {
@@ -270,7 +271,7 @@ internal sealed class PictureChecks : IPictureChecks
         }
     }
 
-    private async Task<PictureCheckProgress> CheckAsync(IReadOnlyList<GalleryFile> pictures, CancellationToken ct)
+    private async Task<PictureCheckProgress> CheckAsync(IReadOnlyList<GalleryFile> pictures, ITaggerUse tagger, CancellationToken ct)
     {
         var step = _log.Step("Checking pictures", LogText.Count(pictures.Count, "picture", "pictures"), _clock, LogLevel.Information);
         var batch = new Batch(_marks, _clock, _log);
@@ -286,7 +287,7 @@ internal sealed class PictureChecks : IPictureChecks
             {
                 ct.ThrowIfCancellationRequested();
                 var path = pictures[i].Media.Path;
-                var (check, why) = await CheckAsync(path, ct);
+                var (check, why) = await CheckAsync(path, tagger, ct);
                 if (check is not null) batch.Add(check);
                 else if (why is null) animated.Add(path);
                 else refused.Add($"{path}: {why}");
@@ -361,7 +362,7 @@ internal sealed class PictureChecks : IPictureChecks
     }
 
     /// <summary>One picture: what the tagger says of it and the file it was, or why there is nothing to save. Neither: it is animated, and was left out.</summary>
-    private async Task<(PictureCheck? Check, string? Why)> CheckAsync(string path, CancellationToken ct)
+    private async Task<(PictureCheck? Check, string? Why)> CheckAsync(string path, ITaggerUse tagger, CancellationToken ct)
     {
         try
         {
@@ -369,7 +370,7 @@ internal sealed class PictureChecks : IPictureChecks
             var before = Seen(path);
             if (Moves(path)) return (null, null);
 
-            var said = await _tagger.TagAsync(path, ct);
+            var said = await tagger.TagAsync(path, ct);
             return Seen(path) == before
                 ? (new PictureCheck(path, before.Length, before.LastWriteUtc, said), null)
                 : (null, "it changed while it was read");

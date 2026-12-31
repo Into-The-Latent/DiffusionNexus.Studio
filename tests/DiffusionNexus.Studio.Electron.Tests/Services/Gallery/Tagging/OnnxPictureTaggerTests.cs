@@ -44,6 +44,8 @@ public sealed class OnnxPictureTaggerTests(ITestOutputHelper output) : IDisposab
         return path;
     }
 
+    private Task<ITaggerUse> UseAsync() => _tagger.UseAsync(Model(), Save("words.csv", Words), 1, CancellationToken.None);
+
     private string Picture(string name, SKColor color)
     {
         var path = Path.Combine(_fixture.Root, name);
@@ -54,11 +56,11 @@ public sealed class OnnxPictureTaggerTests(ITestOutputHelper output) : IDisposab
     [Fact]
     public async Task APicture_GetsItsRatingAndTags_ByItsColoursInTheModelsOrder()
     {
-        await _tagger.LoadAsync(Model(), Save("words.csv", Words), 1, CancellationToken.None);
+        await using var use = await UseAsync();
 
-        var red = await _tagger.TagAsync(Picture("red.png", SKColors.Red), CancellationToken.None);
-        var blue = await _tagger.TagAsync(Picture("blue.png", SKColors.Blue), CancellationToken.None);
-        var white = await _tagger.TagAsync(Picture("white.png", SKColors.White), CancellationToken.None);
+        var red = await use.TagAsync(Picture("red.png", SKColors.Red), CancellationToken.None);
+        var blue = await use.TagAsync(Picture("blue.png", SKColors.Blue), CancellationToken.None);
+        var white = await use.TagAsync(Picture("white.png", SKColors.White), CancellationToken.None);
 
         (red.RatingLabel, blue.RatingLabel).Should().Be(("explicit", "general"));
         red.RatingScore.Should().BeApproximately(1, 0.001);
@@ -69,38 +71,57 @@ public sealed class OnnxPictureTaggerTests(ITestOutputHelper output) : IDisposab
     [Fact]
     public async Task AFileThatIsNoPicture_CostsOnlyItself()
     {
-        await _tagger.LoadAsync(Model(), Save("words.csv", Words), 1, CancellationToken.None);
+        await using var use = await UseAsync();
 
-        await ((Func<Task>)(() => _tagger.TagAsync(Save("a.png", "words"), CancellationToken.None))).Should().ThrowAsync<InvalidDataException>();
+        await ((Func<Task>)(() => use.TagAsync(Save("a.png", "words"), CancellationToken.None))).Should().ThrowAsync<InvalidDataException>();
 
-        (await _tagger.TagAsync(Picture("blue.png", SKColors.Blue), CancellationToken.None)).RatingLabel.Should().Be("general");
+        (await use.TagAsync(Picture("blue.png", SKColors.Blue), CancellationToken.None)).RatingLabel.Should().Be("general");
+    }
+
+    // The Gallery and a dataset's check at the same time (#141): one gigabyte, not two.
+    [Fact]
+    public async Task TwoWhoUseIt_ShareOneModel_UntilTheLastHasEnded()
+    {
+        var blue = Picture("blue.png", SKColors.Blue);
+        var first = await UseAsync();
+        var second = await UseAsync();
+        _tagger.Opened.Should().Be(1);
+
+        await first.DisposeAsync();
+        await first.DisposeAsync();
+        (await second.TagAsync(blue, CancellationToken.None)).RatingLabel.Should().Be("general");
+        await ((Func<Task>)(() => first.TagAsync(blue, CancellationToken.None))).Should().ThrowAsync<ObjectDisposedException>();
+        _tagger.IsLoaded.Should().BeTrue();
+
+        await second.DisposeAsync();
+        _tagger.IsLoaded.Should().BeFalse();
+
+        await using var third = await UseAsync();
+        (await third.TagAsync(blue, CancellationToken.None)).RatingLabel.Should().Be("general");
+        _tagger.Opened.Should().Be(2);
     }
 
     [Fact]
-    public async Task WithoutAModel_NothingIsSaid_AndAnUnloadedOneIsLoadedAgain()
+    public async Task TheScores_AreThoseOfTheGeneralWords()
     {
-        var blue = Picture("blue.png", SKColors.Blue);
-        var words = Save("words.csv", Words);
-        var tag = () => _tagger.TagAsync(blue, CancellationToken.None);
+        await using var use = await UseAsync();
 
-        await tag.Should().ThrowAsync<InvalidOperationException>();
-        await _tagger.UnloadAsync();
-        await _tagger.LoadAsync(Model(), words, 1, CancellationToken.None);
-        await _tagger.UnloadAsync();
-        await tag.Should().ThrowAsync<InvalidOperationException>();
+        var white = await use.ScoreAsync(Picture("white.png", SKColors.White), CancellationToken.None);
+        var red = await use.ScoreAsync(Picture("red.png", SKColors.Red), CancellationToken.None);
 
-        await _tagger.LoadAsync(Model(), words, 1, CancellationToken.None);
-        (await tag()).RatingLabel.Should().Be("general");
+        use.Words.Should().Equal("green", "bright");
+        white.Select(s => (double)s).Should().HaveCount(2).And.OnlyContain(s => s > 0.99);
+        ((double)red[0], (double)red[1]).Should().Match<(double Green, double Bright)>(s => s.Green < 0.01 && s.Bright > 0.3 && s.Bright < 0.35);
     }
 
     // Otherwise every single picture of the gallery would be the one to find it out.
     [Fact]
     public async Task AModelAndAListThatDoNotBelongTogether_AreRefusedWhenTheyAreLoaded()
     {
-        var load = () => _tagger.LoadAsync(Model(), Save("words.csv", Words + "5,dog,0,0\n"), 1, CancellationToken.None);
+        var load = () => _tagger.UseAsync(Model(), Save("words.csv", Words + "5,dog,0,0\n"), 1, CancellationToken.None);
 
         await load.Should().ThrowAsync<InvalidDataException>().WithMessage("*4 words*5*");
-        await ((Func<Task>)(() => _tagger.TagAsync(Picture("a.png", SKColors.Red), CancellationToken.None))).Should().ThrowAsync<InvalidOperationException>();
+        _tagger.IsLoaded.Should().BeFalse();
     }
 
     [Fact]
@@ -108,7 +129,7 @@ public sealed class OnnxPictureTaggerTests(ITestOutputHelper output) : IDisposab
     {
         var model = Save("model.onnx", "words");
 
-        await ((Func<Task>)(() => _tagger.LoadAsync(model, Save("words.csv", Words), 1, CancellationToken.None))).Should().ThrowAsync<Exception>();
+        await ((Func<Task>)(() => _tagger.UseAsync(model, Save("words.csv", Words), 1, CancellationToken.None))).Should().ThrowAsync<Exception>();
 
         File.Delete(model);
         File.Exists(model).Should().BeFalse();
@@ -117,7 +138,7 @@ public sealed class OnnxPictureTaggerTests(ITestOutputHelper output) : IDisposab
     [Fact]
     public async Task ACallThatWasStopped_LoadsNothing()
     {
-        var load = () => _tagger.LoadAsync(Model(), Save("words.csv", Words), 1, new CancellationToken(canceled: true));
+        var load = () => _tagger.UseAsync(Model(), Save("words.csv", Words), 1, new CancellationToken(canceled: true));
 
         await load.Should().ThrowAsync<OperationCanceledException>();
     }
@@ -162,13 +183,13 @@ public sealed class OnnxPictureTaggerTests(ITestOutputHelper output) : IDisposab
 
         var threads = Math.Max(1, Environment.ProcessorCount / 2);
         var watch = Stopwatch.StartNew();
-        await _tagger.LoadAsync(Path.Combine(folder, "model.onnx"), words, threads, CancellationToken.None);
+        await using var use = await _tagger.UseAsync(Path.Combine(folder, "model.onnx"), words, threads, CancellationToken.None);
         output.WriteLine($"Loaded in {watch.ElapsedMilliseconds} ms, {threads} threads of {Environment.ProcessorCount}.");
 
         var said = new List<PictureTags>();
         foreach (var color in new[] { SKColors.Red, SKColors.Blue, SKColors.Red })
         {
-            said.Add(await _tagger.TagAsync(Picture($"{said.Count}.png", color), CancellationToken.None));
+            said.Add(await use.TagAsync(Picture($"{said.Count}.png", color), CancellationToken.None));
             output.WriteLine($"{color}: {said[^1].RatingLabel} {said[^1].RatingScore:0.000}; {string.Join(", ", said[^1].Tags.Select(t => $"{t.Name} {t.Confidence:0.00}"))}");
         }
 
@@ -180,7 +201,7 @@ public sealed class OnnxPictureTaggerTests(ITestOutputHelper output) : IDisposab
         var random = new Random(82);
         var paths = Enumerable.Range(0, Many).Select(i => Noise($"n{i}.png", 1024, 1536, random)).ToArray();
         watch.Restart();
-        foreach (var path in paths) await _tagger.TagAsync(path, CancellationToken.None);
+        foreach (var path in paths) await use.TagAsync(path, CancellationToken.None);
         var all = watch.Elapsed;
         var numbers = new float[448 * 448 * 3];
         watch.Restart();
