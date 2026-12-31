@@ -60,6 +60,24 @@ public class DesktopShellTests
         DesktopShellRules.IsOpenableText(path).Should().Be(expected);
     }
 
+    // What a program wrote as its address (#166): only a page of this PC.
+    [Theory]
+    [InlineData("http://127.0.0.1:8188", true)]
+    [InlineData("http://localhost:8675/jobs", true)]
+    [InlineData("https://localhost:7860", true)]
+    [InlineData("http://[::1]:7860", true)]
+    [InlineData("http://127.0.0.1.evil.example", false)]
+    [InlineData("http://127.0.0.1@evil.example", false)]
+    [InlineData("http://user@127.0.0.1:8188", false)]
+    [InlineData("http://192.168.0.7:8188", false)]
+    [InlineData("https://civitai.com", false)]
+    [InlineData("file:///C:/a.bat", false)]
+    [InlineData(@"\\127.0.0.1\c$", false)]
+    [InlineData("127.0.0.1:8188", false)]
+    [InlineData("", false)]
+    [InlineData(null, false)]
+    public void IsLocalPage_ThisPcAlone(string? address, bool expected) => DesktopShellRules.IsLocalPage(address).Should().Be(expected);
+
     // Electron.NET keeps one listener for the answer: a question asked meanwhile takes the first one's answer, and the first waits for ever.
     [Fact]
     public async Task TwoThingsOpenedAtOnce_AreAskedOneAfterTheOther_AndGetTheirOwnAnswers()

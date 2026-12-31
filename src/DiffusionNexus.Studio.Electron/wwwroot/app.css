@@ -9896,6 +9896,11 @@ button.rp-title:hover {
 }
 
 /* AI-Toolkit started from the training window. */
+.ts {
+    /* What stands in it comes and goes, and the window is centred: it keeps its place. */
+    min-height: 136px;
+}
+
 .dlg-body p.ts-big {
     margin: 4px 0;
     font-size: 15px;

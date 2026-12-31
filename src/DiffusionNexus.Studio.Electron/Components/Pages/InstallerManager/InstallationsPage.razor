@@ -132,7 +132,10 @@
 
         Programs.Changed += OnChanged;
         Focus.Returned += LookAgain;
-        await Programs.LookAsync();
+
+        // What is known is there at once; what the look finds comes through Changed.
+        var look = Programs.LookAsync();
+        if (!Programs.Current.IsKnown) await look;
         _old = await Old.FindAsync();
         (_state, _isRead) = (Programs.Current, true);
     }

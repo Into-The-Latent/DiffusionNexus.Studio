@@ -179,7 +179,7 @@ public class TrainStepTests : DatasetPagesContext
         Toolkit.Before = _ => throw Gone;
         var cut = OpenDialog();
         Error(cut).Should().Be("AI-Toolkit is not running.");
-        cut.WaitForAssertion(() => Text(cut.Find(".ts")).Should().StartWith("Studio can start it for you when it knows where it is."), PatientWaits.Guard);
+        cut.WaitForAssertion(() => Text(cut.Find(".ts")).Should().Contain("Studio can start it for you when it knows where it is."), PatientWaits.Guard);
         Go(cut).HasAttribute("disabled").Should().BeTrue();
 
         Toolkit.Before = null;

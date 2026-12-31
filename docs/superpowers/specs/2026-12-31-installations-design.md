@@ -45,3 +45,11 @@ also about whatever the program has started, and no process number is stored tha
 ## Not now
 
 Updating, new installations, workloads, deleting from the disk, arguments of its own for a program, "Restart", a sign in the footer. "Default for its kind" for ComfyUI: nothing in Studio would use it yet.
+
+## As built
+
+- Tried on 2026-12-31 in the real app without a window, on scratch data and with made-up programs: a start, its page, what it writes, Studio ended by force and started again (the program ran on, was found and could be stopped with everything it had
+  started), an AI-Toolkit that ends before its page is there, and the start from the training window. **No real AI-Toolkit or ComfyUI was started.**
+- Found there: the page took two seconds at each opening, because Windows tries a closed port for so long. Now nobody is asked where nobody listens, and what is known shows at once.
+- The training window keeps its size while AI-Toolkit starts: it stands in the middle, and what grows moves everything under the mouse.
+- Known limit: AI-Toolkit may go on calling a training "running" that ended with it.

@@ -7,6 +7,10 @@
 
 @* AI-Toolkit does not answer (#166): starts the one that is for training, or the one the user shows, and says when it is there. *@
 <div class="ts">
+    @if (Problem is not null && !_isWorking && _row is null or { State: ProgramState.Off })
+    {
+        <p class="dlg-error" role="alert">@Problem</p>
+    }
     @if (_isWorking || _row?.State == ProgramState.Starting)
     {
         <p class="ts-big" role="status"><span class="cw-dot"></span>Starting AI-Toolkit…</p>
@@ -22,10 +26,14 @@
     }
     else
     {
-        <p class="ts-quiet">Studio can start it for you@(Folder is null ? " when it knows where it is." : ".") @if (Folder is not null)
-            {
-                <span>It is the one in <b>@Folder</b>.</span>
-            }</p>
+        @if (Folder is null)
+        {
+            <p class="ts-quiet">Studio can start it for you when it knows where it is.</p>
+        }
+        else
+        {
+            <p class="ts-quiet">Studio can start it for you. It is the one in <b>@Folder</b>.</p>
+        }
     }
     @if (_error is not null)
     {
@@ -58,6 +66,9 @@
 @code {
     /// <summary>A folder Studio knows from elsewhere: it is proposed when there is none in the list and an AI-Toolkit is in it.</summary>
     [Parameter] public string? Known { get; set; }
+
+    /// <summary>What the window has to say of it; not while it starts, or when it runs after all.</summary>
+    [Parameter] public string? Problem { get; set; }
 
     /// <summary>It answers now.</summary>
     [Parameter, EditorRequired] public EventCallback OnReady { get; set; }

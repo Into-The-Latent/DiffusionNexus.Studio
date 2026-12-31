@@ -28,10 +28,13 @@
         }
         else
         {
-            <p class="dlg-error" role="alert">@(_problem?.Message ?? "AI-Toolkit does not answer.")</p>
             @if (_isSilent)
             {
-                @Starter
+                @Starter(_problem?.Message ?? _silence)
+            }
+            else
+            {
+                <p class="dlg-error" role="alert">@_problem!.Message</p>
             }
             <button type="button" class="text-button" @onclick="AskAsync">Try again</button>
         }
@@ -110,7 +113,7 @@
         <p class="dlg-error" role="alert">@string.Join(" ", new[] { _error, WhyNot }.OfType<string>())</p>
         @if (_isSilent)
         {
-            @Starter
+            @Starter(null)
         }
     }
     @if (_offer is not null && _offer.Jobs.Count - Jobs.Count is > 0 and var hidden)
@@ -146,6 +149,7 @@
 
     // It does not answer. Also while it is asked again: what starts it stays on the screen.
     private bool _isSilent;
+    private string? _silence;
     private string? _folder;
 
     // The jobs of versions SFW mode hides.
@@ -271,7 +275,7 @@
         _cancel.Cancel();
     }
 
-    private RenderFragment Starter => @<ToolkitStarter Known="@_folder" OnReady="AskAsync" />;
+    private RenderFragment Starter(string? problem) => @<ToolkitStarter Problem="@problem" Known="@_folder" OnReady="AskAsync" />;
 
     private static string Of(ChangeEventArgs e) => e.Value?.ToString() ?? "";
 
@@ -298,7 +302,7 @@
         }
         catch (ToolkitException ex)
         {
-            (_problem, _isSilent) = (ex, ex.Problem == ToolkitProblem.NotThere);
+            (_problem, _isSilent, _silence) = (ex, ex.Problem == ToolkitProblem.NotThere, ex.Message);
         }
         catch (OperationCanceledException)
         {

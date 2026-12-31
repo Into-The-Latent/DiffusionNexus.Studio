@@ -717,7 +717,7 @@ It copies one of his jobs there with the pictures, the name, the trigger word, t
 - **What is copied unseen can hurt** (review round 1): the job's own `name` in its process made the new training write into the old one's folder, `push_to_hub` would have put a private LoRA on Hugging Face, `dataset_path` trained the old
   pictures, and `use_wandb` would have sent the test pictures to a cloud (round 2). `TrainingTemplate.Fill` takes out what AI-Toolkit prefers to what Studio sets, and what belongs to the old training alone. A key that is found later goes there, and what the user would not guess goes into
   `TemplateFacts` and `TrainWords.OfTemplate`. All else stays as it is, also what Studio does not know.
-- **One door:** `IAiToolkit` (Core, `Training/`) is the only class that asks AI-Toolkit, and only on this PC. `ITrainings` is the pages' door to it. Neither starts AI-Toolkit nor a training by itself.
+- **One door:** `IAiToolkit` (Core, `Training/`) is the only class that asks AI-Toolkit, and only on this PC. `ITrainings` is the pages' door to it. Neither starts a training by itself, and AI-Toolkit is started by `IInstallations` alone ("Installations" below).
 - **Never** a POST with an `id` (it would change a job of the user's) and never `/delete` (it removes the folder with the checkpoints). The answer of its settings call holds a Hugging Face token: only the two folders are read out of it, and it
   never reaches a log or an error.
 - **The copy of an NSFW version that lands among Studio's own datasets is marked NSFW there** (review round 3; `DatasetExport.Mark`, every export into a folder): both apps may use one folder, and SFW mode would else show it as another dataset. It has settings of its own then, so a later export does not go into it.
@@ -1240,10 +1240,29 @@ installs, starts, stops and removes a ComfyUI of its own; its first job is capti
 - **SFW mode:** outside its own page a run has no name: "another dataset", in the footer only numbers. File names and texts are in the detail of the log's lines.
 - **Tests** use `FakeEngine` and `FakeCaptionWriter`; no test installs, starts or downloads anything. A real installation is a hand test and needs the owner's word.
 
+## Installer Manager: the installations
+
+#166 (design `docs/superpowers/specs/2026-12-31-installations-design.md`, plan `docs/superpowers/plans/2026-12-31-installations.md`). The AI programs the user has (AI-Toolkit, ComfyUI, Forge, …): a list in the settings
+(`installations`), and Studio starts, opens and stops them. It installs, updates and deletes none. Studio's own engine is not in it.
+
+- **`IInstallations` is the one door** (a singleton in `Services/Installs/`). It never remembers that a program runs: Windows is asked at each look, every second while one starts, every 5 s while one runs, else only when
+  a page is opened or the window comes back.
+- **The programs run on when Studio is closed** (the owner's choice, 2026-12-31). `WindowsStartedPrograms` puts each into a **named job object** (`Local\DiffusionNexus.Studio.Program.{id}`) and lets the program inherit a handle to it: the job
+  lives as long as the program does, so the next Studio finds it by its name, with everything it has started. So never `ChildProcesses` for them, whose job ends with Studio, and never a limit on that job.
+- **Studio stops only what it has started.** Another AI-Toolkit is known by its page (127.0.0.1:8675), any other program by one that runs from its folder; both are "Running", without a Stop. A stop that may end a training is asked first.
+- **One AI-Toolkit at a time:** all use the same address. "For training" is the marked one, else the first; the training window starts that one (`ToolkitStarter`) and goes on by itself when its page answers, with the boxes as they were.
+- `InstallationFolder` (Core) says what a folder is and what starts it. **A script that ends other programs, updates or installs is never offered** (`IsNoStart`: "F-This-Noise.bat" ends every Node program of the PC). An AI-Toolkit is started without a script (`LaunchPlan`).
+- **A program's page is asked only when somebody listens at its port** (`LocalPages`): Windows tries a closed port for two seconds. A page shows what is known and looks meanwhile; it waits only when nothing is known yet.
+- `OpenLocalPageAsync` opens a page of this PC alone (`DesktopShellRules.IsLocalPage`): the address is read out of what a program wrote.
+- **What a program writes** is `logs\programs\{id}.txt`, anew at each start, and never in Studio's log. It is shown without the keys Studio knows (`LogSecrets`), and in SFW mode only after "Show it": it may name anything. The file itself has everything.
+- The old app's installations are offered once (`OldInstallations`, by the rule of `OldAppFolder`); its database is only read. "No, thanks" is for good.
+- Taking one off the list deletes nothing but Studio's file of what it wrote.
+- Tests use `FakeStartedPrograms` and `FakeLocalPages`; `WindowsStartedProgramsTests` starts `cmd.exe` with harmless scripts. **No test and no check starts a real AI program.**
+
 ## Installer Manager: the install history
 
 #25 (design: the installer repo's `docs/superpowers/specs/2026-12-11-install-history-design.md`, sections 5, 6 and 8). The History tab shows what the Easy Workload
-Installer ran on this PC, and every try to install Studio's own engine (#131). "Installations" (start, update, repair, remove) is a planned tab.
+Installer ran on this PC, and every try to install Studio's own engine (#131). It lies at `/installer-manager/history`, beside the Installations.
 
 - **One history for both apps**, in `%LocalAppData%\ITL-Shared\install-history`, read and written by the Installer SDK alone (`IInstallHistory`). Studio never
   opens a file in that folder itself, except to hand a run's log to Windows. With `DIFFUSIONNEXUS_STUDIO_DATA` set, the history is `install-history` in that folder.

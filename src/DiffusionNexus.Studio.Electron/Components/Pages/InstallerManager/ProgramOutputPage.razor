@@ -44,7 +44,7 @@
                     <span class="li-quiet">@(end.IsWhole ? null : "Only the end is shown.")</span>
                     <div class="im-acts">
                         <button type="button" class="eng-btn" @onclick="OpenFileAsync">Open the whole file</button>
-                        <CopyButton Text="@_toCopy" Title="Copies what is shown here" />
+                        <CopyButton Class="eng-btn" Text="@_toCopy" Title="Copies what is shown here" />
                     </div>
                 </div>
                 @* From its lower end up, by CSS: what is new stays in view as long as the user has not scrolled away. *@
@@ -77,7 +77,8 @@
         _timer = Clock.CreateTimer(_ => Post(ReadAsync), null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
         Mode.Changed += OnMode;
         Programs.Changed += OnPrograms;
-        await Programs.LookAsync();
+        var look = Programs.LookAsync();
+        if (!Programs.Current.IsKnown) await look;
         await ReadAsync();
     }
 

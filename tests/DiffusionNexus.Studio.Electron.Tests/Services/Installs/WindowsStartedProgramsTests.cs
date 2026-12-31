@@ -25,7 +25,7 @@ public sealed class WindowsStartedProgramsTests : IDisposable
                 Directory.Delete(_root, recursive: true);
                 return;
             }
-            catch (IOException) when (i < 50)
+            catch (Exception ex) when (i < 50 && ex is IOException or UnauthorizedAccessException)
             {
                 Thread.Sleep(100);
             }

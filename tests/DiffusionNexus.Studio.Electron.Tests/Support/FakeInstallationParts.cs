@@ -54,9 +54,13 @@ internal sealed class FakeLocalPages : ILocalPages
 
     public List<string> Asked { get; } = [];
 
-    public Task<bool> AnswersAsync(string address)
+    /// <summary>It answers when this is over.</summary>
+    public Task Until { get; set; } = Task.CompletedTask;
+
+    public async Task<bool> AnswersAsync(string address)
     {
         lock (Asked) Asked.Add(address);
-        return Task.FromResult(Answering.Contains(address));
+        await Until;
+        return Answering.Contains(address);
     }
 }

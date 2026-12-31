@@ -74,12 +74,13 @@ public sealed class ToolkitStarterTests : DatasetPagesContext
     {
         await Add();
         var cut = OpenDialog();
-        Says(cut, "Studio can start it for you.");
-        cut.Find(".ts").TextContent.Should().Contain(ToolkitFolder());
+        Says(cut, "AI-Toolkit is not running.");
+        Says(cut, $"Studio can start it for you. It is the one in {ToolkitFolder()}.");
 
         Press(cut, "Start AI-Toolkit");
         Says(cut, "Starting AI-Toolkit…");
         Says(cut, "This window goes on by itself when it is ready.");
+        cut.FindAll(".dlg .dlg-error").Should().BeEmpty();
         Press(cut, "Show what it writes");
         Shell.OpenedTexts.Should().ContainSingle();
 

@@ -36,4 +36,30 @@ public sealed class LocalPagesTests
         (await pages.AnswersAsync(address)).Should().BeFalse();
         (await pages.AnswersAsync("nonsense")).Should().BeFalse();
     }
+
+    // Windows tries a closed port for two seconds, at every opening of the page.
+    [Fact]
+    public async Task AnAddressNobodyListensAt_IsNotTried()
+    {
+        var tried = new Tries();
+        using var pages = new LocalPages(tried);
+        using var server = new TcpListener(IPAddress.Loopback, 0);
+        server.Start();
+        var address = $"http://127.0.0.1:{((IPEndPoint)server.LocalEndpoint).Port}";
+        (await pages.AnswersAsync(address)).Should().BeTrue();
+        server.Stop();
+        (await pages.AnswersAsync(address)).Should().BeFalse();
+        tried.Count.Should().Be(1);
+    }
+
+    private sealed class Tries : HttpMessageHandler
+    {
+        public int Count { get; private set; }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Count++;
+            return Task.FromResult(new HttpResponseMessage());
+        }
+    }
 }

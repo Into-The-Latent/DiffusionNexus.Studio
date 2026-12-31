@@ -17,6 +17,8 @@ public sealed class InstallationsPageTests : InstallationsContext
 {
     private IRenderedComponent<InstallationsPage> Page()
     {
+        // The page looks by itself, but shows what is known until it is done.
+        Sut.LookAsync().GetAwaiter().GetResult();
         var cut = Render<InstallationsPage>();
         cut.WaitForState(() => cut.FindAll(".im-loading").Count == 0, PatientWaits.Guard);
         return cut;
@@ -63,6 +65,22 @@ public sealed class InstallationsPageTests : InstallationsContext
         Row(cut, id).TextContent.Should().Contain(ToolkitPage);
         await Click(cut, "Open");
         Desktop.OpenedLocalPages.Should().Equal(ToolkitPage);
+    }
+
+    // One that takes its time to answer holds nobody up.
+    [Fact]
+    public async Task WhatIsKnown_IsThereAtOnce_WhileItLooksAgain()
+    {
+        var id = await AddToolkit();
+        var answer = new TaskCompletionSource();
+        Pages.Until = answer.Task;
+        var cut = Render<InstallationsPage>();
+        cut.FindAll(".im-loading").Should().BeEmpty();
+        Badge(cut, id).Should().Be("Not running");
+
+        Pages.Answering.Add(ToolkitPage);
+        answer.SetResult();
+        cut.WaitForAssertion(() => Badge(cut, id).Should().Be("Running"), PatientWaits.Guard);
     }
 
     // "Stop" appears where "Start" was.
@@ -138,7 +156,7 @@ public sealed class InstallationsPageTests : InstallationsContext
         var id = await AddToolkit();
         Pages.Answering.Add(ToolkitPage);
         var cut = Page();
-        (Badge(cut, id), string.Join("|", Buttons(cut, id))).Should().Be(("Running", "Open|⋯"));
+        cut.WaitForAssertion(() => (Badge(cut, id), string.Join("|", Buttons(cut, id))).Should().Be(("Running", "Open|⋯")), PatientWaits.Guard);
         Row(cut, id).TextContent.Should().Contain("It was started outside Studio, so it is stopped there too.");
     }
 
