@@ -58,11 +58,13 @@ public class DropToDatasetTests : DatasetPagesContext
     private static IElement Button(IRenderedComponent<IComponent> cut, string text) => cut.FindAll(".dlg button").Single(b => b.TextContent.Trim() == text);
 
     // Whatever was begun in the background has had its turn on the page, many times over.
+    // The page has read the folder, and what follows from it had its time.
     private static async Task SettledAsync(IRenderedComponent<IComponent> cut)
     {
+        cut.WaitForAssertion(() => cut.FindAll(".ds-loading").Should().BeEmpty(), PatientWaits.Guard);
         for (var i = 0; i < 50; i++)
         {
-            await Task.Run(() => { });
+            await Task.Delay(5);
             await cut.InvokeAsync(() => { });
         }
     }
@@ -532,6 +534,24 @@ public class DropToDatasetTests : DatasetPagesContext
         await SettledAsync(cut);
         cut.FindComponents<Electron.Components.Engine.CardIsFullDialog>().Should().BeEmpty();
         Writer.Orders.Should().BeEmpty();
+    }
+
+    // They were begun once. That he stopped them is an answer too.
+    [Fact]
+    public async Task CaptionsTheUserStopped_DoNotBeginAgain()
+    {
+        var cut = await CreateAsync();
+        cut.WaitForAssertion(() => Writer.Orders.Should().ContainSingle(), PatientWaits.Guard);
+        var there = Address;
+        Writer.Current = Ended(Writer.Orders[0], CaptionRunEnd.Stopped);
+        await SettledAsync(cut);
+
+        Do(cut, () => Services.GetRequiredService<NavigationManager>().NavigateTo("datasets/Cat"));
+        Do(cut, () => Services.GetRequiredService<NavigationManager>().NavigateTo(there));
+
+        await SettledAsync(cut);
+        Writer.Orders.Should().ContainSingle();
+        Checks.Started.Should().BeEmpty();
     }
 
     // What is unpacked goes again, whoever had it last.
