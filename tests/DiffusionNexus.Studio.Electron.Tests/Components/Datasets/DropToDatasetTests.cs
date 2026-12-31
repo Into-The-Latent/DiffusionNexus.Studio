@@ -585,6 +585,10 @@ public class DropToDatasetTests : DatasetPagesContext
         Drop(cut, _pictures);
         cut.Find(".nd-category").ParentElement!.GetAttribute("title").Should().Contain("what the captions are for");
 
+        Do(cut, () => cut.Find(".dlg input[data-opt=captions]").Change(false));
+        cut.Find(".nd-category").ParentElement!.GetAttribute("title").Should().Be("Datasets are grouped by it.");
+        Do(cut, () => cut.Find(".dlg input[data-opt=captions]").Change(true));
+
         Do(cut, () => TheEngine.Current = EngineStates.None);
         cut.WaitForAssertion(() => cut.Find(".nd-category").ParentElement!.GetAttribute("title").Should().Be("Datasets are grouped by it."), PatientWaits.Guard);
     }

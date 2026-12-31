@@ -162,6 +162,16 @@ public class WriteCaptionsDialogTests : DatasetPagesContext
         Open(items).Find(".dlg-sum.warn").TextContent.Should().Be("What you typed for 2 pictures is not saved yet. Their boxes in the Captions step say why.");
     }
 
+    // The unsaved one is not why the button is off: saving it would change nothing.
+    [Fact]
+    public void AnUnsavedCaptionElsewhere_IsNotTheReason()
+    {
+        var items = Items(("a.png", "a robot"), ("b.png", "a robot"));
+        items[0].Caption.Commit("mine");
+
+        Open(items).Find(".dlg-sum.warn").TextContent.Should().StartWith("Every picture has a caption.");
+    }
+
     // A screen reader reads what changes in a line that was there before.
     [Fact]
     public void TheLineOfTheWarning_IsAlwaysAStatus()
@@ -498,6 +508,22 @@ public class WriteCaptionsDialogTests : DatasetPagesContext
         cut.Find(".cw-out-text").TextContent.Should().Contain("It is not saved", "that text was about the picture before");
         Press(cut, "Try it on this one");
         cut.WaitForAssertion(() => cut.Find(".cw-out-text").TextContent.Trim().Should().Be("c.png: Say it."));
+    }
+
+    // A button that is turned off loses the keyboard focus to the page behind, and Esc closes nothing any more.
+    [Fact]
+    public void WhileATryRuns_ItsButtonKeepsTheFocus_AndStartsNoSecondOne()
+    {
+        var tries = 0;
+        Writer.Try = (_, _, _) => { tries++; return new TaskCompletionSource<string>().Task; };
+        var cut = Open(Items(("a.png", null)));
+        Press(cut, "Try it on this one");
+        cut.WaitForAssertion(() => tries.Should().Be(1), PatientWaits.Guard);
+
+        var button = cut.FindAll(".cw-try button").Single(b => b.TextContent.Trim() == "Writing…");
+        (button.HasAttribute("disabled"), button.GetAttribute("aria-disabled")).Should().Be((false, "true"));
+        Press(cut, "Writing…");
+        tries.Should().Be(1);
     }
 
     [Fact]

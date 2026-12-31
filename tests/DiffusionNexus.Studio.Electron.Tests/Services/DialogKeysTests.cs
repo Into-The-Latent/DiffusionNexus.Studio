@@ -17,6 +17,15 @@ public class DialogKeysTests
         new { id = "all", type = "radio", name = "pick", @checked = true }, new { id = "text" }, new { id = "go", type = "button" }
     ];
 
+    // Two groups with one name each: what is chosen in the one says nothing about the other.
+    private static readonly object[] TwoGroups =
+    [
+        new { id = "zip", type = "radio", name = "where" }, new { id = "folder", type = "radio", name = "where", @checked = true },
+        new { id = "keep", type = "radio", name = "there", @checked = true }, new { id = "replace", type = "radio", name = "there" }
+    ];
+
+    private static readonly object[] NoneChosen = [new { id = "one", type = "radio", name = "pick" }, new { id = "two", type = "radio", name = "pick" }, new { id = "go", type = "button" }];
+
     private static readonly object[] List = [new { id = "name" }, new { id = "list", stop = true }, new { id = "go", type = "button" }];
 
     private static readonly object[] ListAtTheEnds = [new { id = "above", stop = true }, new { id = "name" }, new { id = "below", stop = true }];
@@ -33,6 +42,16 @@ public class DialogKeysTests
     [InlineData("text", true, null)]
     [InlineData("all", false, null)]
     public async Task AGroupOfRadios_IsOneStop(string focus, bool shift, string? to) => Check(await PressAsync(Radios, focus, shift), "all", focus, to);
+
+    [Theory]
+    [InlineData("folder", true, "keep")]
+    [InlineData("folder", false, null)]
+    [InlineData("keep", false, "folder")]
+    public async Task TwoGroups_AreTwoStops(string focus, bool shift, string? to) => Check(await PressAsync(TwoGroups, focus, shift), "folder", focus, to);
+
+    // As long as nothing is chosen the first one is the way in, chosen or not.
+    [Fact]
+    public async Task AGroupWithNothingChosen_CanBeReached() => Check(await PressAsync(NoneChosen, "go", false), "one", "go", "one");
 
     [Theory]
     [InlineData("list", true, null)]

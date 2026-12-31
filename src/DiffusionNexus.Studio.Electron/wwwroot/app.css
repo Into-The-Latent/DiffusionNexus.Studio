@@ -8498,7 +8498,8 @@ button.rp-title:hover {
     border-color: var(--accent-hover);
 }
 
-.eng-btn:disabled {
+.eng-btn:disabled,
+.eng-btn[aria-disabled=true] {
     opacity: .4;
     cursor: default;
 }

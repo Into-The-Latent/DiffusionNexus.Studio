@@ -81,7 +81,8 @@
             {
                 <div class="cw-picture" title="@picture.Media.Name"><DatasetThumb Media="picture.Media" /></div>
                 <div class="acts">
-                    <button type="button" class="eng-btn" title="Writes one caption for this picture, to look at. Nothing is saved in the dataset." disabled="@(_try is not null || !HasInstruction)" @onclick="() => TryAsync(anyway: false)">@(_try is null ? "Try it on this one" : "Writing…")</button>
+                    @* Not turned off while it writes: it would lose the focus to the page behind, and Esc would close nothing. A second click does nothing. *@
+                    <button type="button" class="eng-btn" title="Writes one caption for this picture, to look at. Nothing is saved in the dataset." disabled="@(_try is null && !HasInstruction)" aria-disabled="@(_try is null ? null : "true")" @onclick="() => TryAsync(anyway: false)">@(_try is null ? "Try it on this one" : "Writing…")</button>
                     <button type="button" class="eng-btn" disabled="@(Pictures.Count < 2)" @onclick="NextPicture">Another picture</button>
                 </div>
                 @if (_full is { } full)
@@ -199,7 +200,7 @@
         : null;
 
     // Left out of what is written (CaptionChoice.Writable), so neither "every picture has one" nor "there is no picture" would be true.
-    private int Unsaved => Items.Count(i => !i.Media.IsVideo && i.HasUnsavedCaption);
+    private int Unsaved => Items.Count(i => !i.Media.IsVideo && i.HasUnsavedCaption && (IsPicked(i, _pick) || Of(Choice.All).Count == 0));
 
     protected override void OnInitialized()
     {
