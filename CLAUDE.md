@@ -661,6 +661,7 @@ The step "Check" says whether a version is ready to train, and lists what to loo
 - **A limit changes only with a measurement on real sets** (`CheckRealSetsTests`; copies, `-c Release`; the numbers go into the design). What was never measured there is a Note, not a Look. **No picture, caption or name of a
   real set gets into this repository.** Tests make their pictures (`MadePictures`).
 - **Weights:** Fix (the training suffers for certain), Look (very likely a fault), Note (counts for nothing). While something was not checked, the verdict is never plain "Ready" and the page says what is missing.
+  - A picture that a whole run could not open counts as not looked at, also when an older run had seen it: it was compared with nothing. Only a stopped run takes over what was known.
 - `.studio-check.json` is Studio's own file: the old app never sees it, the export and the counts neither. `CheckFile` is its only reader and writer, one read-change-write under a lock: the page's settings and "It's fine"
   win over a run that ends meanwhile. **In use is not empty** (`CheckRead.IsUnread`): `VersionView` keeps what it knows then, and what is not saved yet (a run's result, what the user said) is kept as changes
   that the next save applies to what the file holds by then, never as a whole record; the next look at the folder and the next check bring such a save about by themselves. A damaged file is set aside as `.bad`; one of a newer Studio is never replaced. A new version takes the settings and "It's fine" along, not the results.

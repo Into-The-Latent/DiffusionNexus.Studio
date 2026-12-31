@@ -185,6 +185,33 @@ public sealed class DatasetChecksTests : IDisposable
         _log.NoMessageHolds("held", "huge", "V1");
     }
 
+    // Review round 2: after a restart nothing is remembered. Its old measure stood for it, while it was compared with nothing: a set with a known double was "ready, 100".
+    [Fact]
+    public async Task APictureInUse_CountsAsNotLookedAt_AlsoWhenItWasSeenBefore()
+    {
+        Picture("a.png", Small(1));
+        Picture("b.png", Small(2));
+        File.Copy(Path.Combine(Folder, "a.png"), Path.Combine(Folder, "c.png"));
+        await RunAsync();
+        Record.Pairs.Should().ContainSingle();
+
+        using var restarted = new DatasetChecks(new DatasetReader());
+        using (new FileStream(Path.Combine(Folder, "c.png"), FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            restarted.Start(Version, LoraKind.Character).Should().BeTrue();
+            await Wait.Until(() => restarted.Current!.End != CheckEnd.None, "the end of the check");
+        }
+
+        restarted.Current!.End.Should().Be(CheckEnd.Done);
+        Record.Pictures.Keys.Should().BeEquivalentTo("a.png", "b.png");
+        Record.Pairs.Should().BeEmpty();
+
+        restarted.Start(Version, LoraKind.Character).Should().BeTrue();
+        await Wait.Until(() => restarted.Current!.End != CheckEnd.None, "the end of the next check");
+        Record.Pictures.Should().HaveCount(3);
+        Record.Pairs.Should().ContainSingle();
+    }
+
     [Fact]
     public async Task AFolderThatGoesAway_EndsTheRunWithASentence()
     {
