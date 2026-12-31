@@ -30,11 +30,11 @@ internal static class CaptionJob
         var write = workflow["2"]!["inputs"]!;
         write["user_prompt"] = instruction;
         write["seed"] = seed;
-        write["config_override"] = new JsonObject
+        var config = new JsonObject
         {
             ["model_path"] = model.Model,
             ["mmproj_path"] = model.Projector,
-            ["chat_handler"] = "qwen3",
+            ["chat_handler"] = model.Handler,
             // The picture, the instruction and the answer together. Twice as much would not fit on a card with 8 GB.
             ["n_ctx"] = 4096,
             ["max_tokens"] = 1024,
@@ -43,7 +43,12 @@ internal static class CaptionJob
             ["repeat_penalty"] = 1.1,
             // Only then can it be interrupted while it writes.
             ["streaming_mode"] = true,
-        }.ToJsonString();
+        };
+
+        // Qwen3-VL has no such switch. The pack leaves it off by itself today; a caption needs none, and thinking takes minutes.
+        if (model.Handler != ModelKind.Qwen3) config["enable_thinking"] = false;
+        if (model.Handler == ModelKind.Qwen4) config["reasoning_effort"] = "off";
+        write["config_override"] = config.ToJsonString();
         return workflow;
     }
 
@@ -66,7 +71,13 @@ internal static class CaptionJob
         var text = answer.Text?.Trim() ?? "";
         if (text.Length == 0) return new ComfyAnswer(null, "It wrote no text.");
         if (text.StartsWith('❌')) return new ComfyAnswer(null, text.TrimStart('❌', ' '));
-        return text.Split('\n')[0].Contains("[ERROR]", StringComparison.Ordinal) ? new ComfyAnswer(null, text) : new ComfyAnswer(text, null);
+        if (text.Split('\n')[0].Contains("[ERROR]", StringComparison.Ordinal)) return new ComfyAnswer(null, text);
+
+        // Some models think although they were told not to. Where the thoughts begin may stand in the question, so their end decides.
+        const string Thinks = "<think>", HasThought = "</think>";
+        if (text.LastIndexOf(HasThought, StringComparison.Ordinal) is >= 0 and var end) text = text[(end + HasThought.Length)..].Trim();
+        else if (text.StartsWith(Thinks, StringComparison.Ordinal)) return new ComfyAnswer(null, "It only thought, and wrote no text.");
+        return text.Length == 0 ? new ComfyAnswer(null, "It wrote no text.") : new ComfyAnswer(text, null);
     }
 
     internal static Stream Resource(string name) =>

@@ -9,7 +9,14 @@ using Microsoft.Extensions.Logging.Abstractions;
 namespace DiffusionNexus.Studio.Engine.Catalog;
 
 /// <summary>The two files the engine writes captions with: the model, and the part of it that sees.</summary>
-public sealed record ModelFiles(string Model, string Projector);
+public sealed record ModelFiles(string Model, string Projector)
+{
+    /// <summary>How the engine talks to it: one of <see cref="ModelKind"/>.</summary>
+    public string Handler { get; init; } = ModelKind.Qwen3;
+
+    /// <summary>For the page: the model's file name without its ending.</summary>
+    public string Name => Path.GetFileNameWithoutExtension(Model);
+}
 
 /// <summary>What there is of the caption model on this PC, and what would have to be fetched.</summary>
 /// <param name="Model">Where the model is; null: it has to be fetched.</param>
