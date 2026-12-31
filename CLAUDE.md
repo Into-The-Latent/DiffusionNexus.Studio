@@ -657,6 +657,10 @@ same format**: both apps work on them side by side. There is no database and no 
   copied or offered.
 - `VersionView` owns the open version's pictures for all steps, so a selection, the undo steps and an unsaved text survive a
   change of the step. Its reads are thrown away when they overlap with a write.
+- **Pictures dropped on the Datasets page** (#157, plan `docs/superpowers/plans/2026-12-31-drop-to-dataset.md`): `FilledDatasetDialog` makes a dataset of them with `NewDatasetDialog` and `AddPicturesDialog`; it adds nothing of its own to either.
+  - What the user ticked there (captions for the pictures without one, then the check) goes to the new version's page in `NewSetErrand`, **never in the address: a reload would write the captions again.** `VersionView.RunErrandAsync` takes it once and uses its own ways, so a full card asks as ever.
+  - The check begins only when that very run of captions ended by itself (`_checkAfter`), and never asks for the tagger's download: nobody would see the question.
+  - A version that SFW mode hides keeps its errand until it is shown.
 
 ### The check before a training
 
@@ -709,6 +713,8 @@ It copies one of his jobs there with the pictures, the name, the trigger word, t
   never reaches a log or an error.
 - **The copy of an NSFW version that lands among Studio's own datasets is marked NSFW there** (review round 3; `DatasetExport.Mark`, every export into a folder): both apps may use one folder, and SFW mode would else show it as another dataset. It has settings of its own then, so a later export does not go into it.
 - **What would end the training at its first line is refused before the start** (`WhyNotName`, `WhyNotWith`): `${` anywhere, also without its bracket, and letters Windows' code page does not have (`LogLetters`): AI-Toolkit prints the name into a log it opens without an encoding.
+- **The steps are the template's until the user says otherwise** (#155). When its pictures can be counted (`TrainingTemplate.CountPictures`) and the set here is another size, the dialog says which number shows each picture as often, and takes it on a click. It proposes nothing under 500 steps, no
+  more than 10,000 when they would rise, nothing for a batch size from 4 on (AI-Toolkit does not fill up a batch, so the rule is not true there), and nothing once a number was typed. A number that was **taken** is Studio's and is doubted again when the pictures change; the steps never change by themselves.
 - **A name is used once.** AI-Toolkit goes on from what it finds in the folder of that name, also when the job was deleted.
 - `StartAsync` has an order that must stay: the pictures first, then the job, the version's file, the queue. Whatever goes wrong before the job exists leaves nothing behind.
 - What Studio remembers is in the version's `.studio-trainings.json` (`TrainingFile` alone reads and writes it), never in the old app's `config.json`. The state is AI-Toolkit's and is not stored.

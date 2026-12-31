@@ -75,7 +75,7 @@
                 <input type="text" class="tr-trigger" value="@_trigger" @oninput="e => (_trigger, _error) = (Of(e), null)" />
             </label>
             <label class="dlg-field">Steps
-                <input type="text" inputmode="numeric" class="tr-steps" value="@StepsText" @oninput="e => (_steps, _error) = (Of(e), null)" />
+                <input type="text" inputmode="numeric" class="tr-steps" @ref="_stepsBox" value="@StepsText" @oninput="e => (_steps, _taken, _error) = (Of(e), null, null)" />
             </label>
             @if (Facts!.ProtectedClass is { } there)
             {
@@ -101,6 +101,12 @@
         }
         <h4>Which pictures</h4>
         <RatingChoice @bind-Ready="_ready" @bind-Unrated="_unrated" @bind-Trash="_trash" Count="r => Items.Count(i => i.Rating == r)" />
+        @if (Proposed is { } fitting)
+        {
+            @* Below the ratings: it comes and goes with them. (In a large window they still move by half its height, as with every note here: the dialog is centred.) *@
+            <p class="tr-note tr-fit">@FitText(fitting)
+                <button type="button" class="text-button" @onclick="() => TakeAsync(fitting)">Take @LibraryText.Number(fitting)</button></p>
+        }
         @foreach (var note in Notes)
         {
             <p class="tr-note">@note</p>
@@ -148,7 +154,15 @@
 
     // Null: the template's.
     private string? _steps;
+
+    // The steps are a number Studio proposed, for so many pictures as there were then. Null: they are the job's, or the user typed them.
+    private int? _taken;
     private string? _prompts;
+
+    // How many pictures the template learned from; null: not known (yet).
+    private int? _there;
+    private CancellationTokenSource? _count;
+    private ElementReference _stepsBox;
     private string? _class;
     private bool _ready = true;
     private bool _unrated = true;
@@ -163,6 +177,8 @@
     private string StepsText => _steps ?? Facts?.Steps.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "";
 
     private int? Steps => int.TryParse(StepsText.Trim(), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var steps) && steps is > 0 and <= MostSteps ? steps : null;
+
+    private int Here => Chosen.Count(i => !i.Media.IsVideo);
 
     // A prompt is a line here, whatever it was there.
     private string PromptsText => _prompts ?? (Facts is null ? "" : string.Join('\n', TrainingTemplate.WithTrigger(Facts.Prompts, Facts.Trigger, _trigger.Trim()).Select(TrainingTemplate.AsLine)));
@@ -300,7 +316,11 @@
     {
         var usable = Jobs.Where(j => TrainingTemplate.WhyNot(j.Config) is null).ToList();
         var chosen = usable.Find(j => j.Id == _template?.Id) ?? usable.FirstOrDefault();
-        if (chosen?.Id != _template?.Id) (_steps, _class) = (null, null);
+        if (chosen?.Id != _template?.Id) (_steps, _taken, _class) = (null, null, null);
+
+        // What was counted stays until it is counted anew, but only for the same folder.
+        if (chosen?.Id != _template?.Id || !TrainingTemplate.PicturesOf(chosen?.Config).SequenceEqual(TrainingTemplate.PicturesOf(_template?.Config))) _there = null;
+        if (!ReferenceEquals(chosen, _template)) _ = CountAsync(chosen);
         _template = chosen;
     }
 
@@ -308,7 +328,63 @@
     {
         if (Jobs.FirstOrDefault(j => j.Id == Of(e)) is not { } job || TrainingTemplate.WhyNot(job.Config) is not null) return;
 
-        (_template, _steps, _class, _error) = (job, null, null, null);
+        (_template, _steps, _taken, _class, _error, _there) = (job, null, null, null, null, null);
+        _ = CountAsync(job);
+    }
+
+    // Nothing waits for it: the job's folder may be on a drive that takes its time.
+    private async Task CountAsync(ToolkitJob? template)
+    {
+        _count?.Cancel();
+        if (template is null) return;
+
+        using var count = _count = CancellationTokenSource.CreateLinkedTokenSource(_cancel.Token);
+        int? there = null;
+        try
+        {
+            there = await Task.Run(() => TrainingTemplate.CountPictures(template.Config!, count.Token), count.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            // The dialog was closed, or another count has begun.
+        }
+        catch (Exception ex)
+        {
+            Logger.Debug("The pictures of the job that is copied could not be counted", $"{string.Join(", ", TrainingTemplate.PicturesOf(template.Config))}: {ex.Message}");
+        }
+
+        // Also of a count that was over right before the next one began.
+        if (_count != count) return;
+
+        _count = null;
+        if (_cancel.IsCancellationRequested) return;
+
+        _there = there;
+        StateHasChanged();
+    }
+
+    // Another number than the one in the box, for the pictures that go along now. A number that was taken is Studio's, so it is doubted again when they change; one that was typed is not.
+    private int? Proposed
+    {
+        get
+        {
+            if (_there is not { } there || _steps is not null && _taken is null) return null;
+
+            var fitting = TrainingTemplate.StepsFor(Facts!.Steps, there, Here) ?? (_taken is not null && TrainingTemplate.IsAboutRight(Facts.Steps, there, Here) ? Facts.Steps : null);
+            return fitting == _taken ? null : fitting;
+        }
+    }
+
+    private string FitText(int fitting) => fitting == Facts!.Steps
+        ? $"The job itself has {LibraryText.Number(fitting)} steps, which is about right for the {LibraryText.Number(Here)} here."
+        : $"The job has {LibraryText.Number(Facts.Steps)} steps, and {LibraryText.Count(_there ?? 0, "picture", "pictures")} in its folder. With the {LibraryText.Number(Here)} here, {LibraryText.Number(fitting)} steps show each about as often.";
+
+    // The button goes with the click, and the focus with it: without one the dialog hears no Esc.
+    private async Task TakeAsync(int steps)
+    {
+        var isTheJobs = steps == Facts!.Steps;
+        (_steps, _taken, _error) = (isTheJobs ? null : steps.ToString(System.Globalization.CultureInfo.InvariantCulture), isTheJobs ? null : steps, null);
+        await _stepsBox.FocusAsync();
     }
 
     private void OnMode() => _ = InvokeAsync(() =>
