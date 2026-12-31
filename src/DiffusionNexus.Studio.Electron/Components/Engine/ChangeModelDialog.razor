@@ -167,7 +167,7 @@
         @<div class="dlg-field">
             <label for="@($"{_kindId}-{row}")">@label</label>
             <span class="eng-path">
-                <input type="text" id="@($"{_kindId}-{row}")" value="@path" title="@path" placeholder="No file chosen" readonly />
+                <input type="text" id="@($"{_kindId}-{row}")" value="@Path.GetFileName(path)" title="@path" placeholder="No file chosen" readonly />
                 <button type="button" class="eng-btn" @onclick="() => ChooseAsync(row)">Choose…</button>
             </span>
         </div>;

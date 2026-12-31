@@ -192,7 +192,7 @@ public class ChangeModelTests : EngineContext
         Choose(cut, 0, Pair[1], Pair[0]);
 
         cut.WaitForAssertion(() => IsOff(cut, "Try it").Should().BeFalse());
-        cut.FindAll(".eng-path input").Select(i => i.GetAttribute("value")).Should().Equal(Pair);
+        cut.FindAll(".eng-path input").Select(i => i.GetAttribute("title")).Should().Equal(Pair);
         cut.Find("select").GetAttribute("value").Should().Be(ModelKind.Qwen35);
         cut.Find(".dlg-sum").TextContent.Should().Be("9.0 GB");
 
@@ -201,6 +201,18 @@ public class ChangeModelTests : EngineContext
 
         TheEngine.ChangedTo.Should().Equal(Own with { Handler = ModelKind.Generic });
         _closed.Should().Be(1);
+    }
+
+    // A long path would show its beginning only, which is the same for both.
+    [Fact]
+    public void Dialog_TheBoxesNameTheFiles_AndSayWhereTheyAre()
+    {
+        TheEngine.LookAtModel = (_, _) => Task.FromResult(new OwnModel(Own, 1, null));
+
+        var boxes = Dialog(WithOwn()).FindAll(".eng-path input");
+
+        boxes.Select(b => b.GetAttribute("value")).Should().Equal("Newer.Q8.gguf", "Newer.mmproj.gguf");
+        boxes.Select(b => b.GetAttribute("title")).Should().Equal(Pair);
     }
 
     [Fact]
@@ -222,7 +234,7 @@ public class ChangeModelTests : EngineContext
 
         cut.WaitForAssertion(() => cut.Find("[role=alert]").TextContent.Should().Be("Both are the same file."));
         (IsOff(cut, "Try it"), cut.FindAll("select").Count).Should().Be((true, 0));
-        cut.FindAll(".eng-path input").Select(i => i.GetAttribute("value")).Should().Equal(Pair);
+        cut.FindAll(".eng-path input").Select(i => i.GetAttribute("title")).Should().Equal(Pair);
     }
 
     [Fact]
@@ -252,7 +264,7 @@ public class ChangeModelTests : EngineContext
         cut.Render();
 
         cut.FindAll("[role=alert]").Should().BeEmpty();
-        cut.Find(".eng-path input").GetAttribute("value").Should().Be(@"X:\Other\model.gguf");
+        cut.Find(".eng-path input").GetAttribute("title").Should().Be(@"X:\Other\model.gguf");
     }
 
     [Theory]
@@ -300,7 +312,7 @@ public class ChangeModelTests : EngineContext
         var cut = Dialog(WithOwn(isThere: false));
 
         cut.WaitForAssertion(() => cut.Find("[role=alert]").TextContent.Should().Be("Newer.Q8.gguf is not there."));
-        cut.FindAll(".eng-path input").Select(i => i.GetAttribute("value")).Should().Equal(Pair);
+        cut.FindAll(".eng-path input").Select(i => i.GetAttribute("title")).Should().Equal(Pair);
     }
 
     // ---------- the Captions step ----------
