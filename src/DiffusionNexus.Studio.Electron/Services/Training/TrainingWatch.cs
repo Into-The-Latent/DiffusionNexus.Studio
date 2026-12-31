@@ -125,7 +125,7 @@ public sealed class TrainingWatch : ITrainingWatch, IDisposable
     {
         ArgumentNullException.ThrowIfNull(training);
         Watched one;
-        bool isNew, wasOpen, wasSilent;
+        bool isNew, wasOpen, wasSilent, wasShown;
         lock (_gate)
         {
             var (open, ended) = (_current.Open.ToList(), _current.Ended.ToList());
@@ -141,7 +141,7 @@ public sealed class TrainingWatch : ITrainingWatch, IDisposable
             if (!isOpen && known is null) return;
             if (wasOpen && isOpen && !wasSilent && known!.Job is { } before && (before.Status, before.Step) == (job!.Status, job.Step)) return;
 
-            var wasShown = ended.RemoveAll(e => e.Training.Id == training.Id) > 0 || wasOpen;
+            wasShown = ended.RemoveAll(e => e.Training.Id == training.Id) > 0 || wasOpen;
             _aside.RemoveAll(a => a.Training.Id == training.Id);
             isNew = isOpen && !wasOpen;
             if (isNew) open.Add(one);
@@ -150,14 +150,22 @@ public sealed class TrainingWatch : ITrainingWatch, IDisposable
             {
                 if (wasOpen) open.RemoveAt(at);
                 if (job is not null) _aside.Add(one);
-                if (!wasShown) return;
+
+                // It went on where nobody saw it, and the user sees its end at this moment.
+                if (!wasShown && !IsNews(known!.Job, job)) return;
             }
 
             // Whoever tells it has just had an answer.
-            _current = new WatchState(open, ended, false);
+            if (wasShown || isNew) _current = new WatchState(open, ended, false);
         }
 
-        if (wasOpen && IsEnd(job)) Say(one);
+        if (!isNew && IsEnd(job) && (wasOpen || !wasShown)) Say(one);
+        if (!isNew && !wasShown)
+        {
+            Note([one], isSeen: true);
+            return;
+        }
+
         Raise();
         if (isNew || (wasSilent && IsOpen(job))) _timer.Change(Every, Timeout.InfiniteTimeSpan);
 
@@ -184,10 +192,12 @@ public sealed class TrainingWatch : ITrainingWatch, IDisposable
             if (seen.Count == 0) return;
             _current = _current with { Ended = [.. _current.Ended.Except(seen)] };
             _aside.AddRange(seen);
+
+            // Before anybody can find that one of them goes on, and note that.
+            Note(seen, isSeen: true);
         }
 
         Raise();
-        Note(seen, isSeen: true);
     }
 
     public (Dataset Dataset, DatasetVersion Version)? Find(string versionFolder)
@@ -269,6 +279,9 @@ public sealed class TrainingWatch : ITrainingWatch, IDisposable
 
     private static bool IsEnd(ToolkitJob? job) => job?.Status is ToolkitStatus.Completed or ToolkitStatus.Error;
 
+    // Another end than the one that is known. Of one that failed again at once the reason may be all that is new.
+    private static bool IsNews(ToolkitJob? before, ToolkitJob? job) => IsEnd(job) && before is not null && (before.Status, before.Step, before.Info) != (job!.Status, job.Step, job.Info);
+
     /// <param name="withAll">Also those whose end stands in the footer, and those it has no word for any more.</param>
     private async Task LookAsync(bool withAll = false)
     {
@@ -314,7 +327,7 @@ public sealed class TrainingWatch : ITrainingWatch, IDisposable
                 else if (IsOpen(job)) again.Add(one with { Job = job });
 
                 // It went on and was over before anybody looked. How one was that is known from its notes alone, nobody can say.
-                else if (IsEnd(job) && one.Job is { } before && (before.Status, before.Step) != (job!.Status, job.Step)) news.Add(one with { Job = job });
+                else if (IsNews(one.Job, job)) news.Add(one with { Job = job });
                 else if (job is not null) aside.Add(one with { Job = job });
             }
 
