@@ -109,14 +109,17 @@ internal sealed class FakeLoraLibrary : ILoraLibrary
     /// <summary>Every LoRA of the user's own, in order.</summary>
     public List<OwnLora> Own { get; } = [];
 
-    public Task AddOwnAsync(OwnLora lora, CancellationToken ct = default)
+    /// <summary>One is taken when this has ended.</summary>
+    public Task BeforeOwn { get; set; } = Task.CompletedTask;
+
+    public async Task AddOwnAsync(OwnLora lora, CancellationToken ct = default)
     {
         if (AddError is not null)
-            return Task.FromException(AddError);
+            throw AddError;
 
         Own.Add(lora);
+        await BeforeOwn;
         RaiseCardsChanged();
-        return Task.CompletedTask;
     }
 
     public Task AddDownloadedAsync(LoraToAdd lora, CancellationToken ct = default)

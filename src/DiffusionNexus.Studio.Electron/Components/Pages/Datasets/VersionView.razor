@@ -65,7 +65,7 @@ else
                            OnOpen="Open" OnCommitted="SaveCaptionAsync" OnRate="RateAsync" OnMore="OpenMenu" />
                 break;
             case "train":
-                <TrainStep Dataset="Dataset" Version="Version" Items="_items" Check="CheckNow()" OnExport="() => _exporting = true" OnTrain="() => _isTraining = true" Started="_started" />
+                <TrainStep Dataset="Dataset" Version="Version" Items="_items" Check="CheckNow()" OnExport="() => _exporting = true" OnTrain="() => _isTraining = true" Started="_started" OnSay="Say" />
                 break;
             default:
                 <ImagesStep Items="_items" Selection="_selection" OnOpen="Open" OnRate="RateAsync" OnDelete="StartDelete" OnMore="OpenMenu" OnCompare="SendToComparer"

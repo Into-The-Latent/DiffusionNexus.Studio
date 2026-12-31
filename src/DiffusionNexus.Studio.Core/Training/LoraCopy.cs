@@ -66,7 +66,8 @@ public sealed record LoraCopy(IReadOnlyList<OwnLoraFile> Files, string? Picture)
         foreach (var path in Made) AtomicFile.TryDelete(path);
     }
 
-    private static string EndOf(string source)
+    /// <summary>What a file of a pair keeps of its name; empty: it is no pair.</summary>
+    public static string EndOf(string source)
     {
         var name = Path.GetFileNameWithoutExtension(source);
         return new[] { "_high_noise", "_low_noise" }.FirstOrDefault(e => name.EndsWith(e, StringComparison.OrdinalIgnoreCase)) ?? "";
