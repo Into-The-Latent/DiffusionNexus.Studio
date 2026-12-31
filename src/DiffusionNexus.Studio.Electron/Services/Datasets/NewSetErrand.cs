@@ -24,7 +24,11 @@ public sealed class NewSetErrand
     {
         ArgumentNullException.ThrowIfNull(task);
         _tasks[Path.TrimEndingDirectorySeparator(versionFolder)] = task;
+        Left?.Invoke(versionFolder);
     }
+
+    /// <summary>For this version's folder: its page may be open already.</summary>
+    public event Action<string>? Left;
 
     /// <summary>What is to be done with this version. Only once; null: nothing.</summary>
     public NewSetTask? Take(string versionFolder) => _tasks.Remove(Path.TrimEndingDirectorySeparator(versionFolder), out var task) ? task : null;

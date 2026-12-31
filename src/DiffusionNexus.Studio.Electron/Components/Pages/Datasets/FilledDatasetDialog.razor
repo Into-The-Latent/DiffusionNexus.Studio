@@ -1,5 +1,6 @@
 @implements IDisposable
 @using DiffusionNexus.Studio.Core.Datasets
+@using DiffusionNexus.Studio.Core.Files
 @using DiffusionNexus.Studio.Core.Library
 @using DiffusionNexus.Studio.Core.Settings
 @using DiffusionNexus.Studio.Electron.Components.Pages.LoraViewer
@@ -11,6 +12,7 @@
 @inject IStudioSettingsStore Settings
 @inject NewSetErrand Errand
 @inject DatasetImport Import
+@inject IDatasetList List
 
 @* A dataset of what was dropped on the Datasets page (#157): one question, and then everything it says. The making is NewDatasetDialog's, the adding AddPicturesDialog's; the captions and the check are begun by
    the page of the new version, where they can be seen and stopped. *@
@@ -50,7 +52,7 @@
                                 <label class="dlg-field">Trigger word
                                     <input type="text" class="nd-trigger" value="@_trigger" placeholder="None" @oninput="@(e => _trigger = e.Value?.ToString() ?? "")" @onkeydown="OnTriggerKeyAsync" />
                                 </label>
-                                <p class="nd-quiet nd-how">@How To write them in another way, untick this and use "Write captions…" on the page.</p>
+                                <p class="nd-quiet nd-how">@How To write them in another way, untick this and use "Write captions…" in the Captions step.</p>
                                 @if (CaptionStyles.NameOf(_setting.Instruction) == CaptionStyles.Own)
                                 {
                                     <p class="nd-quiet nd-own" title="@_setting.Instruction">“@_setting.Instruction”</p>
@@ -121,9 +123,18 @@ else
     private bool IsToWrite => WithoutCaption > 0 && _isToWrite && WhyNoCaptions is null;
 
     // Pictures the user wants no caption for would only be a list of missing captions.
-    private bool MayCheck => IsToWrite || WithoutCaption == 0;
+    private bool MayCheck => Pictures > 0 && (IsToWrite || WithoutCaption == 0);
 
-    private bool IsOfAnNsfwVersion => Paths.Any(p => NsfwFolders.Any(f => FolderPaths.Same(p, f) || FolderPaths.IsInside(p, f)));
+    // By the paths, or because one leads there all the same: through a junction or a share.
+    private bool IsOfAnNsfwVersion => _isLinkedToNsfw || Paths.Any(p => NsfwFolders.Any(f => FolderPaths.Same(p, f) || FolderPaths.IsInside(p, f)));
+
+    private bool _isLinkedToNsfw;
+
+    private static bool LeadsInto(IReadOnlyList<string> paths, IReadOnlyCollection<string> folders)
+    {
+        var from = paths.Select(p => Directory.Exists(p) ? p : Path.GetDirectoryName(p)).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        return from.Any(p => folders.Any(f => FileIdentity.HoldsFolder(f, p) == true));
+    }
 
     private string? WhyNoCaptions =>
         CaptionChoice.CanWrite(Engine.Current, Writer) ? null
@@ -151,8 +162,10 @@ else
         if (plan.OrphanCaptions > 0) left.Add(Count(plan.OrphanCaptions, "caption file") + " without a picture");
         if (plan.OtherFiles > 0) left.Add(Count(plan.OtherFiles, "other file"));
         var unreadable = plan.Unreadable > 0 ? $" {plan.Unreadable} could not be read." : "";
+        if (plan.New.Count == 0 && plan.Unreadable > 0)
+            return $"{LibraryText.Number(plan.Unreadable)} of the files you dropped could not be read, and there is no picture and no video in the rest. The Console says why.";
         if (plan.New.Count == 0)
-            return $"There is no picture and no video in what you dropped.{(plan.SubFolders > 0 ? $" Studio does not look into the {Count(plan.SubFolders, "sub-folder")} in it: drop the one you want." : "")}{unreadable}";
+            return $"There is no picture and no video in what you dropped.{(plan.SubFolders > 0 ? $" Studio does not look into the {Count(plan.SubFolders, "sub-folder")} in it: drop the one you want." : "")}";
 
         List<string> found = [];
         if (Pictures > 0) found.Add(Count(Pictures, "picture"));
@@ -173,6 +186,8 @@ else
         try
         {
             var plan = await Import.PlanAsync(null, Paths, _over.Token);
+            var (paths, folders) = (Paths, NsfwFolders);
+            _isLinkedToNsfw = await Task.Run(() => LeadsInto(paths, folders));
             if (_isGone) plan.Dispose();
             else _plan = plan;
         }
@@ -210,24 +225,25 @@ else
     private void Made(Dataset dataset)
     {
         (_couldWrite, _made) = (WhyNoCaptions is null, dataset);
-        if (_isGone) Errand.Leave(dataset.Versions[0].Folder, new NewSetTask("", "Nothing was added: the page was left before that.", null, false));
+        if (!_isGone) return;
+
+        // Cancelled, or the page was left, while it was being made.
+        Errand.Leave(dataset.Versions[0].Folder, new NewSetTask("", "Nothing was added: that was cancelled, or the page was left, while the dataset was being made.", null, false));
+        _ = List.RefreshAsync();
     }
 
     private async Task AddedAsync((string Message, string? Problem) done)
     {
         var folder = _made!.Versions[0].Folder;
 
-        // The page was left while the files were on their way. Nobody asked to be taken there, but the set is not what its folder was, and that has to be said.
-        if (_isGone)
-        {
-            Errand.Leave(folder, new NewSetTask("", _result is { Cancelled: false } ? done.Problem : $"The page was left while the files were being added, so not all of them are here. {done.Message}. {done.Problem}".TrimEnd(), null, false));
-            return;
-        }
-
         var isFilled = _result is { Cancelled: false, Arrived.Count: > 0 };
         var isToWrite = isFilled && _couldWrite && _isToWrite && WithoutCaption > 0;
-        var isToCheck = isFilled && _isToCheck && (isToWrite || WithoutCaption == 0);
-        Errand.Leave(folder, new NewSetTask(done.Message, done.Problem, isToWrite ? CaptionChoice.WishOf(_setting, _trigger.Trim()) : null, isToCheck));
-        await OnDone.InvokeAsync((_made, isToWrite || isFilled && !_couldWrite && WithoutCaption > 0 ? "captions" : isToCheck ? "check" : "images"));
+        var isToCheck = isFilled && _isToCheck && Pictures > 0 && (isToWrite || WithoutCaption == 0);
+
+        // The page was left while the files were on their way. Nobody asked to be taken there, but when not all of them came, that has to be said.
+        var problem = _isGone && _result is not { Cancelled: false } ? $"The page was left while the files were being added, so not all of them are here. {done.Message}. {done.Problem}".TrimEnd() : done.Problem;
+        Errand.Leave(folder, new NewSetTask(done.Message, problem, isToWrite ? CaptionChoice.WishOf(_setting, _trigger.Trim()) : null, isToCheck));
+        if (_isGone) _ = List.RefreshAsync();
+        else await OnDone.InvokeAsync((_made, isToWrite || isFilled && !_couldWrite && WithoutCaption > 0 ? "captions" : isToCheck ? "check" : "images"));
     }
 }

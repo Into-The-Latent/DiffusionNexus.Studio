@@ -1,7 +1,7 @@
 @using DiffusionNexus.Studio.Core.Datasets
 @inject DatasetEditor Editor
 
-<Dialog @ref="_dialog" Title="New dataset" ConfirmLabel="Create" ConfirmDisabled="@(Reason is not null || IsBlocked)" OnConfirm="CreateAsync" OnCancel="OnCancel">
+<Dialog @ref="_dialog" Title="New dataset" Summary="@(_name.Trim().Length == 0 ? "It needs a name." : null)" ConfirmLabel="Create" ConfirmDisabled="@(Reason is not null || IsBlocked)" OnConfirm="CreateAsync" OnCancel="OnCancel">
     @Before
     <label class="dlg-field">Name
         <input type="text" maxlength="120" value="@_name" data-select="@(ProposedName.Length > 0)" @oninput="OnName" @onkeydown="OnNameKeyAsync" />

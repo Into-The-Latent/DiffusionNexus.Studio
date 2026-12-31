@@ -124,7 +124,7 @@ else
 }
 @if (_full is { } full)
 {
-    <CardIsFullDialog Full="full.Card" OnWriteAnyway="WriteAnyway" OnClose="() => _full = null" />
+    <CardIsFullDialog Full="full.Card" OnWriteAnyway="WriteAnyway" OnClose="() => (_full, _pending) = (null, null)" />
 }
 
 @code {
@@ -225,6 +225,7 @@ else
         _viewer.DeleteRequested += OnViewerDelete;
         _viewer.SendRequested += OnViewerSend;
         Focus.Returned += OnReturned;
+        Errand.Left += OnErrand;
     }
 
     protected override async Task OnParametersSetAsync()
@@ -247,6 +248,21 @@ else
     // The run of captions after which the set is checked.
     private int? _checkAfter;
 
+    // The captions are wanted and not begun: Studio asks how full the card is, or the user is asked.
+    private NewSetTask? _pending;
+
+    // The user went on to the new set by himself, while its files were still arriving.
+    private void OnErrand(string folder)
+    {
+        if (string.Equals(Path.TrimEndingDirectorySeparator(folder), Path.TrimEndingDirectorySeparator(Version.Folder), StringComparison.OrdinalIgnoreCase)) _ = InvokeAsync(async () =>
+        {
+            if (_disposed || _items is null) return;
+
+            await LookAsync();
+            await RunErrandAsync();
+        });
+    }
+
     // What the user asked for on the Datasets page, by the ways he would go here himself. Once: a reload brings nothing back.
     private async Task RunErrandAsync()
     {
@@ -264,7 +280,8 @@ else
         var isTooLate = without.Count > 0 && !CanWrite;
         string[] said = [task.Said, isTooLate ? $"no captions{(task.ThenCheck ? " and no check" : "")}: the engine cannot write right now" : ""];
         if (said.Any(s => s.Length > 0)) Say(string.Join(" · ", said.Where(s => s.Length > 0)));
-        if (without.Count > 0 && !isTooLate) await WriteCaptionsAsync(new CaptionChoice(without, task.Wish!, task.ThenCheck));
+        _pending = without.Count > 0 && !isTooLate ? task with { Said = "", Problem = null } : null;
+        if (_pending is not null) await WriteCaptionsAsync(new CaptionChoice(without, task.Wish!, task.ThenCheck));
         else if (without.Count == 0 && task.ThenCheck) await CheckAfterAsync();
 
         StateHasChanged();
@@ -281,8 +298,11 @@ else
     {
         if (_checkAfter is not { } id || Writer.Current is { End: CaptionRunEnd.None } now && now.Id == id) return;
 
+        // Another run has begun since, or the user has read how this one ended: then the captions themselves have to say it.
         _checkAfter = null;
-        if (Writer.Current is { End: CaptionRunEnd.Done } run && run.Id == id) _ = CheckAfterAsync();
+        var isWritten = Writer.Current is { } run && run.Id == id ? run.End == CaptionRunEnd.Done : CaptionChoice.Writable(_items ?? []).All(i => i.HasCaption);
+        if (isWritten) _ = CheckAfterAsync();
+        else if (Writer.Current?.Id != id) Say("The set was not checked: some of its pictures have no caption.");
     }
 
     public void Dispose()
@@ -290,7 +310,8 @@ else
         _disposed = true;
 
         // Captions take minutes, and SFW mode or another page comes in between: the check is still wanted when the user is here again.
-        if (_checkAfter is { } after) Errand.Leave(Version.Folder, new NewSetTask("", null, null, true) { AfterRun = after });
+        Errand.Left -= OnErrand;
+        if ((_checkAfter is { } after ? new NewSetTask("", null, null, true) { AfterRun = after } : _pending) is { } open) Errand.Leave(Version.Folder, open);
         Focus.Returned -= OnReturned;
         Writer.Changed -= OnWriter;
         Engine.Changed -= OnEngine;
@@ -636,7 +657,11 @@ else
         try
         {
             await TypedCaptionsAsync();
-            if (await Writer.TooFullAsync() is { } card) _full = (card, choice);
+            var card = await Writer.TooFullAsync();
+
+            // It begins on the page the user comes back to: only there can it be asked about, and followed by the check.
+            if (_disposed && _pending is not null) return;
+            if (card is not null) _full = (card, choice);
             else Begin(choice);
         }
         finally
@@ -656,6 +681,8 @@ else
 
     private void Begin(CaptionChoice choice)
     {
+        _pending = null;
+
         // As they are now: a look may have replaced one meanwhile, or the user has typed something that could not be saved.
         var now = (_items ?? []).ToDictionary(i => i.Key, StringComparer.OrdinalIgnoreCase);
         CaptionTarget[] targets =
