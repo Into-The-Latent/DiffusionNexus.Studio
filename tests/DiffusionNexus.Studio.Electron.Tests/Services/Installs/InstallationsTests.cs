@@ -1,0 +1,363 @@
+using DiffusionNexus.Studio.Core.Installations;
+using DiffusionNexus.Studio.Core.Settings;
+using DiffusionNexus.Studio.Core.Training;
+using DiffusionNexus.Studio.Electron.Services.Installs;
+using DiffusionNexus.Studio.Electron.Tests.Support;
+using DiffusionNexus.Studio.Tests.Support;
+using FluentAssertions;
+using Xunit;
+
+namespace DiffusionNexus.Studio.Electron.Tests.Services.Installs;
+
+/// <summary>The list of the user's AI programs and how each of them stands (#166).</summary>
+public sealed class InstallationsTests : IDisposable
+{
+    private const string ToolkitPage = "http://127.0.0.1:8675";
+
+    private readonly string _root = Directory.CreateTempSubdirectory("dnx-installations-").FullName;
+    private readonly FakeStudioSettingsStore _store = new();
+    private readonly FakeStartedPrograms _programs = new();
+    private readonly FakeLocalPages _pages = new();
+    private readonly FakeAiToolkit _toolkit = new(new ToolkitFolders(@"X:\sets", @"X:\out"));
+    private readonly GalleryFolderChanges _gallery = new();
+    private readonly ManualClock _clock = new(new DateTimeOffset(2026, 12, 31, 12, 0, 0, TimeSpan.Zero));
+    private readonly TestLog _log = new();
+    private readonly Installations _sut;
+
+    public InstallationsTests() => _sut = New();
+
+    public void Dispose()
+    {
+        _sut.Dispose();
+        Directory.Delete(_root, recursive: true);
+    }
+
+    private Installations New() => new(_store, _programs, _pages, _toolkit, _gallery, _clock, _log.Secrets, Path.Combine(_root, "out"), _ => true, _log.For<Installations>());
+
+    private string Folder(string name, params string[] files)
+    {
+        var folder = Directory.CreateDirectory(Path.Combine(_root, name)).FullName;
+        foreach (var file in files)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(folder, file))!);
+            File.WriteAllText(Path.Combine(folder, file), "");
+        }
+
+        return folder;
+    }
+
+    private Task<string> AddToolkit(string name = "Trainer", bool isForTraining = false) =>
+        _sut.AddAsync(new Installation("", name, Folder(name, "run.py", @"ui\package.json", @"toolkit\x"), InstallationKind.AiToolkit, null, isForTraining));
+
+    private Task<string> AddComfy(string name = "Comfy") => _sut.AddAsync(new Installation("", name, Folder(name, "run.bat"), InstallationKind.ComfyUi, "run.bat"));
+
+    private InstallationRow Row(string id) => _sut.Current.Rows.Single(r => r.Installation.Id == id);
+
+    private async Task Later(int seconds)
+    {
+        _clock.Advance(TimeSpan.FromSeconds(seconds));
+        await _sut.Settled;
+    }
+
+    // ---------- the list ----------
+
+    [Fact]
+    public async Task NothingIsKnown_UntilSomebodyLooks()
+    {
+        _sut.Current.IsKnown.Should().BeFalse();
+        _clock.Timers.Should().Be(0);
+
+        await _sut.LookAsync();
+        (_sut.Current.IsKnown, _sut.Current.Rows.Count, _sut.ForTraining).Should().Be((true, 0, null));
+    }
+
+    [Fact]
+    public async Task WhatIsAdded_IsInTheSettings_AndOneAlone_IsForTraining()
+    {
+        var comfy = await AddComfy();
+        var first = await AddToolkit("A");
+        _sut.ForTraining!.Installation.Id.Should().Be(first, "it is the only AI-Toolkit");
+
+        var second = await AddToolkit("B", isForTraining: true);
+        var third = await AddToolkit("C", isForTraining: true);
+        _sut.ForTraining!.Installation.Id.Should().Be(third);
+        await _sut.UseForTrainingAsync(second);
+
+        _store.Settings.Installations.Select(i => (i.Id, i.Kind, i.IsForTraining)).Should()
+            .Equal((comfy, "ComfyUi", false), (first, "AiToolkit", false), (second, "AiToolkit", true), (third, "AiToolkit", false));
+        _log.NoMessageHolds("Trainer", "Comfy", _root);
+    }
+
+    [Fact]
+    public async Task WhatCannotBeAdded_IsRefusedWithASentence()
+    {
+        var id = await AddComfy();
+        var there = Row(id).Installation;
+
+        await Refused(there with { Folder = there.Folder.ToUpperInvariant() + @"\" }, "This folder is already in the list.");
+        await Refused(there with { Folder = Path.Combine(_root, "gone") }, "This folder is not there.");
+        await Refused(there with { Folder = "relative" }, "This folder is not there.");
+        await Refused(there with { Folder = Folder("n"), Name = "  " }, "Give it a name.");
+        await Refused(there with { Folder = Folder("n"), Script = null }, "Choose what it is started with.");
+        _store.SaveError = new IOException("disk");
+        await Refused(there with { Folder = Folder("n") }, "The settings could not be saved: disk");
+        _sut.Current.Rows.Should().ContainSingle();
+
+        async Task Refused(Installation draft, string sentence) => (await _sut.Invoking(s => s.AddAsync(draft)).Should().ThrowAsync<InstallationException>()).WithMessage(sentence);
+    }
+
+    [Fact]
+    public async Task ItsPictures_GoIntoTheGallery_OnlyWhenAsked_AndOnce()
+    {
+        var raised = 0;
+        _gallery.Changed += () => raised++;
+        var folder = Folder("Comfy", "run.bat", @"output\x.png", @"comfy\x");
+        var draft = new Installation("", "Comfy", folder, InstallationKind.ComfyUi, "run.bat");
+        await _sut.AddAsync(draft);
+        _store.Settings.Imported.GalleryFolders.Should().BeNullOrEmpty();
+        await _sut.RemoveAsync(_sut.Current.Rows[0].Installation.Id);
+
+        await _sut.AddAsync(draft, showPictures: true);
+        await _sut.RemoveAsync(_sut.Current.Rows[0].Installation.Id);
+        await _sut.AddAsync(draft, showPictures: true);
+
+        _store.Settings.Imported.GalleryFolders!.Select(f => (f.Path, f.Enabled)).Should().Equal((Path.Combine(folder, "output"), true));
+        raised.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task OneOfANewerStudio_IsShown_AndStaysAsItIs()
+    {
+        _store.Settings = _store.Settings with { Installations = [new InstallationSetting("n", "New", Folder("New"), "FromTheFuture", "a.bat")] };
+        await AddComfy();
+        Row("n").Installation.Kind.Should().Be(InstallationKind.Other);
+
+        await _sut.ChangeAsync("n", "Newer", InstallationKind.Other, "b.bat");
+        _store.Settings.Installations[0].Should().Be(new InstallationSetting("n", "Newer", Path.Combine(_root, "New"), "FromTheFuture", "b.bat"));
+        await _sut.ChangeAsync("n", "Newer", InstallationKind.Forge, "b.bat");
+        _store.Settings.Installations[0].Kind.Should().Be("Forge");
+    }
+
+    [Fact]
+    public async Task WhatRuns_IsNotTakenOffTheList()
+    {
+        var id = await AddComfy();
+        await _sut.StartAsync(id);
+
+        (await _sut.Invoking(s => s.RemoveAsync(id)).Should().ThrowAsync<InstallationException>()).WithMessage("It is running. Stop it first.");
+        await _sut.StopAsync(id);
+        await _sut.RemoveAsync(id);
+
+        _sut.Current.Rows.Should().BeEmpty();
+        Directory.GetFiles(Path.Combine(_root, "out")).Should().BeEmpty("what it wrote belongs to the entry");
+        Directory.Exists(Path.Combine(_root, "Comfy")).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task ALookThatCannotReadTheSettings_KeepsWhatIsKnown()
+    {
+        await AddComfy();
+        _store.LoadError = new IOException("away");
+        await _sut.LookAsync();
+        _sut.Current.Rows.Should().ContainSingle();
+        _sut.Current.Problem.Should().Be("The list could not be read: away");
+
+        _store.LoadError = null;
+        await _sut.LookAsync();
+        _sut.Current.Problem.Should().BeNull();
+    }
+
+    // ---------- starting and stopping ----------
+
+    [Fact]
+    public async Task AStart_IsStarting_UntilItsPageAnswers()
+    {
+        var id = await AddToolkit();
+        var states = new List<ProgramState>();
+        _sut.Changed += () => states.Add(Row(id).State);
+        (Row(id).State, Row(id).CanStart).Should().Be((ProgramState.Off, true));
+
+        await _sut.StartAsync(id);
+        (Row(id).State, Row(id).Address).Should().Be((ProgramState.Starting, null));
+        _programs.Starts.Should().ContainSingle().Which.Command.CommandLine.Should().Contain("npm run build_and_start");
+
+        await Later(1);
+        Row(id).State.Should().Be(ProgramState.Starting);
+        _pages.Answering.Add(ToolkitPage);
+        await Later(1);
+        (Row(id).State, Row(id).Address).Should().Be((ProgramState.Running, ToolkitPage));
+        states.Distinct().Should().Equal(ProgramState.Starting, ProgramState.Running);
+        _log.Messages.Should().Contain("A program was started.");
+        _log.NoMessageHolds("Trainer", _root);
+    }
+
+    // It trains, and answers nobody for a while.
+    [Fact]
+    public async Task OneThatHasAnsweredOnce_IsNotAskedAgain()
+    {
+        var id = await AddToolkit();
+        _programs.Running.Add(id);
+        _pages.Answering.Add(ToolkitPage);
+        await _sut.LookAsync();
+        _pages.Answering.Clear();
+        var asked = _pages.Asked.Count;
+
+        await Later(5);
+        await _sut.LookAsync();
+        (Row(id).State, _pages.Asked.Count).Should().Be((ProgramState.Running, asked));
+    }
+
+    [Fact]
+    public async Task OneOfAnEarlierStudio_IsKnownAgain_WithItsPage()
+    {
+        var id = await AddComfy();
+        _programs.Writes = "Downloading http://127.0.0.1:1/x\nTo see the GUI go to: http://0.0.0.0:8199\n";
+        await _sut.StartAsync(id);
+        _pages.Answering.Add("http://127.0.0.1:8199");
+
+        using var later = New();
+        await later.LookAsync();
+        var row = later.Current.Rows.Single();
+        (row.State, row.Address).Should().Be((ProgramState.Running, "http://127.0.0.1:8199"));
+    }
+
+    [Fact]
+    public async Task SomethingElse_RunsAtOnce_BecauseNobodyKnowsAboutAPage()
+    {
+        var id = await _sut.AddAsync(new Installation("", "Mine", Folder("Mine", "a.bat"), InstallationKind.Other, "a.bat"));
+        await _sut.StartAsync(id);
+        (Row(id).State, Row(id).Address).Should().Be((ProgramState.Running, null));
+    }
+
+    [Fact]
+    public async Task WhyItDidNotStart_IsSaid_UntilTheNextTry()
+    {
+        var id = await AddToolkit();
+        _programs.StartError = new InstallationException("Windows did not start it: no.");
+        await _sut.StartAsync(id);
+        (Row(id).State, Row(id).Said).Should().Be((ProgramState.Off, "Windows did not start it: no."));
+
+        _programs.StartError = null;
+        await _sut.StartAsync(id);
+        Row(id).Said.Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData(false, "It ended before its page was there.")]
+    [InlineData(true, "It has ended.")]
+    public async Task OneThatEndsByItself_SaysSo(bool hasAnswered, string sentence)
+    {
+        var id = await AddToolkit();
+        await _sut.StartAsync(id);
+        if (hasAnswered)
+        {
+            _pages.Answering.Add(ToolkitPage);
+            await Later(1);
+        }
+
+        _programs.Running.Clear();
+        _pages.Answering.Clear();
+        await Later(5);
+        (Row(id).State, Row(id).Said, Row(id).HasOutput, Row(id).CanStart).Should().Be((ProgramState.Off, sentence, true, true));
+        _clock.Timers.Should().Be(0, "nothing runs any more");
+    }
+
+    [Fact]
+    public async Task AStop_EndsIt_AndSaysNothing()
+    {
+        var id = await AddToolkit();
+        await _sut.StartAsync(id);
+        await _sut.StopAsync(id);
+        (Row(id).State, Row(id).Said).Should().Be((ProgramState.Off, null));
+
+        await _sut.StartAsync(id);
+        _programs.CannotEnd = true;
+        await _sut.StopAsync(id);
+        (Row(id).State, Row(id).Said).Should().Be((ProgramState.Starting, "It could not be ended. Try again in a moment."));
+    }
+
+    [Fact]
+    public async Task ManyClicks_StartOnce()
+    {
+        var id = await AddToolkit();
+        await Task.WhenAll(Enumerable.Range(0, 5).Select(_ => _sut.StartAsync(id)));
+        _programs.Starts.Should().ContainSingle();
+    }
+
+    // ---------- started elsewhere ----------
+
+    [Fact]
+    public async Task OneThatSomebodyElseStarted_IsSeen_AndNeverStopped()
+    {
+        var (toolkit, comfy) = (await AddToolkit(), await AddComfy());
+        _pages.Answering.Add(ToolkitPage);
+        _programs.Elsewhere.Add(Path.Combine(_root, "Comfy"));
+        await _sut.LookAsync();
+
+        (Row(toolkit).State, Row(toolkit).Address, Row(toolkit).CanStart).Should().Be((ProgramState.Elsewhere, ToolkitPage, false));
+        (Row(comfy).State, Row(comfy).Address, Row(comfy).CanStart).Should().Be((ProgramState.Elsewhere, null, false));
+        _clock.Timers.Should().Be(0);
+
+        await _sut.StopAsync(toolkit);
+        await _sut.StartAsync(toolkit);
+        _programs.Starts.Should().BeEmpty();
+        Row(toolkit).State.Should().Be(ProgramState.Elsewhere);
+    }
+
+    // Started by its own script since the last look: a second one could not have its port.
+    [Fact]
+    public async Task AToolkitThatAnswersByNow_IsNotStartedASecondTime()
+    {
+        var id = await AddToolkit();
+        _pages.Answering.Add(ToolkitPage);
+        await _sut.StartAsync(id);
+        _programs.Starts.Should().BeEmpty();
+        Row(id).State.Should().Be(ProgramState.Elsewhere);
+    }
+
+    [Fact]
+    public async Task OnlyOneAiToolkit_CanRunAtATime()
+    {
+        var (first, second) = (await AddToolkit("A"), await AddToolkit("B"));
+        await _sut.StartAsync(first);
+        (Row(second).State, Row(second).CanStart).Should().Be((ProgramState.Off, false));
+        Row(second).WhyNoStart.Should().Be("Another AI-Toolkit is running, and both use the same address.");
+
+        _pages.Answering.Add(ToolkitPage);
+        await _sut.LookAsync();
+        await _sut.StartAsync(second);
+        (Row(second).State, _programs.Starts.Count).Should().Be((ProgramState.Off, 1));
+    }
+
+    // ---------- a training in it, and what it writes ----------
+
+    [Fact]
+    public async Task WhetherItTrains_IsAskedOfItself()
+    {
+        (await _sut.TrainsAsync()).Should().BeFalse();
+        _toolkit.Jobs.Add(FakeAiToolkit.Job("r", "x", ToolkitStatus.Running));
+        (await _sut.TrainsAsync()).Should().BeTrue();
+        _toolkit.Before = _ => throw new ToolkitException(ToolkitProblem.NotThere, "no");
+        (await _sut.TrainsAsync()).Should().BeNull();
+    }
+
+    [Fact]
+    public async Task WhatItWrites_IsShownWithoutKeys_AndOnlyItsEndWhenItIsLong()
+    {
+        _log.Secrets.Register("geheimnis-1234");
+        var id = await AddComfy();
+        (await _sut.ReadOutputAsync(id)).Should().BeNull("it was never started");
+
+        _programs.Writes = "\u001b[32mfirst\u001b[0m\nkey geheimnis-1234\n";
+        await _sut.StartAsync(id);
+        (await _sut.ReadOutputAsync(id))!.Should().BeEquivalentTo(new RunLogEnd("first" + Environment.NewLine + "key ***", 2, 2));
+
+        File.WriteAllText(_sut.OutputFileOf(id)!, string.Concat(Enumerable.Range(0, 400_000).Select(i => $"line {i}\n")));
+        var end = (await _sut.ReadOutputAsync(id))!;
+        end.Text.Should().EndWith("line 399999");
+        (end.Lines, end.IsWhole).Should().Be((1000, false));
+
+        (await _sut.ReadOutputAsync(@"..\x")).Should().BeNull();
+        _sut.OutputFileOf(@"..\x").Should().BeNull();
+    }
+}

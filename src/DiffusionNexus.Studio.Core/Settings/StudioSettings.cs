@@ -399,4 +399,7 @@ public static class StudioPaths
 
     /// <summary><c>…\logs</c>: the Unified Console's files (#99), one per day. Only the running app writes there, never a resolved service.</summary>
     public static string LogsFolder { get; } = Path.Combine(Folder, "logs");
+
+    /// <summary>What the programs write that Studio has started (#166), a file for each, from its last start on.</summary>
+    public static string ProgramOutputFolder { get; } = Path.Combine(LogsFolder, "programs");
 }

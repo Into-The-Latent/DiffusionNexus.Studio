@@ -1,0 +1,434 @@
+using System.Text;
+using DiffusionNexus.Studio.Core.Installations;
+using DiffusionNexus.Studio.Core.Library;
+using DiffusionNexus.Studio.Core.Logging;
+using DiffusionNexus.Studio.Core.Settings;
+using DiffusionNexus.Studio.Core.Training;
+using Microsoft.Extensions.Logging.Abstractions;
+
+namespace DiffusionNexus.Studio.Electron.Services.Installs;
+
+/// <inheritdoc cref="IInstallations"/>
+/// <remarks>Whether a program runs is Windows' answer at every look and never remembered as a fact: it may have been started by a Studio that is closed by now, and ended while none was open.</remarks>
+public sealed class Installations : IInstallations, IDisposable
+{
+    // AddressIn needs the start of the output, the page its end.
+    private const int MostRead = 900_000;
+
+    private static readonly TimeSpan WhileStarting = TimeSpan.FromSeconds(1), WhileRunning = TimeSpan.FromSeconds(5);
+
+    private readonly IStudioSettingsStore _store;
+    private readonly IStartedPrograms _programs;
+    private readonly ILocalPages _pages;
+    private readonly IAiToolkit _toolkit;
+    private readonly GalleryFolderChanges _gallery;
+    private readonly LogSecrets _secrets;
+    private readonly string _outputs;
+    private readonly Func<string, bool> _isInPath;
+    private readonly ILogger _log;
+    private readonly ITimer _timer;
+
+    // Looks, starts, stops and saves, one after the other: a look that began before a stop must not say afterwards that it runs.
+    private readonly SemaphoreSlim _turn = new(1, 1);
+
+    // For everything below. Nothing slow and no event under it.
+    private readonly Lock _gate = new();
+    private readonly Dictionary<string, ProgramState> _asked = [];
+    private readonly Dictionary<string, string> _said = [];
+
+    // Those that run because of Studio; the value is their page once it has answered. A program that is busy may not answer later on, and runs all the same.
+    private readonly Dictionary<string, string?> _mine = [];
+    private readonly HashSet<string> _elsewhere = [];
+    private readonly HashSet<string> _written = [];
+    private IReadOnlyList<Installation> _list = [];
+    private string? _problem;
+    private bool _isKnown, _isDisposed;
+    private InstallationsState _current = InstallationsState.Empty;
+    private Task _work = Task.CompletedTask;
+
+    /// <param name="outputs">The folder for what the programs write.</param>
+    /// <param name="isInPath">Whether Windows finds a program of this name.</param>
+    public Installations(
+        IStudioSettingsStore store, IStartedPrograms programs, ILocalPages pages, IAiToolkit toolkit, GalleryFolderChanges gallery, TimeProvider clock, LogSecrets secrets, string outputs,
+        Func<string, bool>? isInPath = null, ILogger<Installations>? logger = null)
+    {
+        (_store, _programs, _pages, _toolkit, _gallery, _secrets, _outputs) = (store, programs, pages, toolkit, gallery, secrets, outputs);
+        (_isInPath, _log) = (isInPath ?? IsInPath, logger ?? NullLogger<Installations>.Instance);
+        _timer = clock.CreateTimer(_ => { lock (_gate) _work = LookAsync(isWhole: false); }, null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+    }
+
+    public InstallationsState Current => Volatile.Read(ref _current);
+
+    public event Action? Changed;
+
+    public InstallationRow? ForTraining =>
+        Current.Rows.Where(r => r.Installation.Kind == InstallationKind.AiToolkit).OrderByDescending(r => r.Installation.IsForTraining).FirstOrDefault();
+
+    /// <summary>For tests: the look the timer has begun is over.</summary>
+    internal Task Settled
+    {
+        get { lock (_gate) return _work; }
+    }
+
+    public Task LookAsync() => LookAsync(isWhole: true);
+
+    public async Task<string> AddAsync(Installation draft, bool showPictures = false)
+    {
+        ArgumentNullException.ThrowIfNull(draft);
+        var id = Guid.NewGuid().ToString("N");
+        var folder = draft.Folder.Trim();
+        if (!Path.IsPathFullyQualified(folder) || !await Task.Run(() => Directory.Exists(folder)).ConfigureAwait(false)) throw new InstallationException("This folder is not there.");
+
+        folder = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder));
+        Check(draft.Name, draft.Kind, draft.Script);
+        await SaveAsync(list =>
+        {
+            if (list.Any(i => FolderPaths.Same(i.Folder, folder))) throw new InstallationException("This folder is already in the list.");
+
+            var isForTraining = draft.IsForTraining && draft.Kind == InstallationKind.AiToolkit;
+            return [.. isForTraining ? list.Select(i => i with { IsForTraining = false }) : list, new InstallationSetting(id, draft.Name.Trim(), folder, draft.Kind.ToString(), draft.Script, isForTraining)];
+        }).ConfigureAwait(false);
+        _log.Info("An installation was added.", $"{draft.Name}\n{InstallationKinds.Name(draft.Kind)}\n{folder}");
+        if (showPictures) await ShowPicturesAsync(folder).ConfigureAwait(false);
+        return id;
+    }
+
+    public Task ChangeAsync(string id, string name, InstallationKind kind, string? script)
+    {
+        Check(name, kind, script);
+        return SaveAsync(list => [.. list.Select(i => i.Id != id ? i : i with
+        {
+            Name = name.Trim(), Script = script,
+
+            // The name of a kind this build does not know stays, unless the user has said another one.
+            Kind = KindOf(i.Kind) == kind ? i.Kind : kind.ToString(), IsForTraining = i.IsForTraining && kind == InstallationKind.AiToolkit
+        })]);
+    }
+
+    public Task UseForTrainingAsync(string id) => SaveAsync(list => [.. list.Select(i => i with { IsForTraining = i.Id == id })]);
+
+    public async Task RemoveAsync(string id)
+    {
+        if (await Task.Run(() => _programs.IsRunning(id)).ConfigureAwait(false)) throw new InstallationException("It is running. Stop it first.");
+
+        var output = OutputFileOf(id);
+        await SaveAsync(list => [.. list.Where(i => i.Id != id)]).ConfigureAwait(false);
+        _log.Info("An installation was taken off the list.");
+        try
+        {
+            if (output is not null) File.Delete(output);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _log.Warning("What a program wrote could not be deleted.", output, ex);
+        }
+    }
+
+    public async Task StartAsync(string id)
+    {
+        Installation? installation;
+        lock (_gate)
+        {
+            installation = _current.Rows.FirstOrDefault(r => r.Installation.Id == id && r.CanStart)?.Installation;
+            if (installation is null || !_asked.TryAdd(id, ProgramState.Starting)) return;
+
+            _said.Remove(id);
+            _mine.Remove(id);
+        }
+
+        Publish();
+        await InTurnAsync(async () =>
+        {
+            string? why = null;
+            try
+            {
+                // Somebody may have started one since the last look, and a second one would not get its port.
+                if (installation.Kind != InstallationKind.AiToolkit || !await _pages.AnswersAsync(AiToolkitClient.Address).ConfigureAwait(false))
+                {
+                    if (_programs.Start(id, LaunchPlan.For(installation, _isInPath), FileOf(id))) _log.Info("A program was started.", $"{installation.Name}\n{installation.Folder}");
+                }
+            }
+            catch (InstallationException ex)
+            {
+                why = ex.Message;
+                _log.Warning("A program could not be started.", $"{installation.Name}\n{installation.Folder}", ex);
+            }
+
+            lock (_gate)
+            {
+                _asked.Remove(id);
+                if (why is not null) _said[id] = why;
+            }
+
+            await AskAsync(isWhole: true).ConfigureAwait(false);
+        }).ConfigureAwait(false);
+    }
+
+    public async Task StopAsync(string id)
+    {
+        lock (_gate)
+        {
+            if (_current.Rows.FirstOrDefault(r => r.Installation.Id == id) is not { State: ProgramState.Starting or ProgramState.Running } || !_asked.TryAdd(id, ProgramState.Stopping)) return;
+
+            _said.Remove(id);
+        }
+
+        Publish();
+        await InTurnAsync(async () =>
+        {
+            var hasEnded = _programs.End(id);
+            lock (_gate)
+            {
+                _asked.Remove(id);
+                if (hasEnded) _mine.Remove(id);
+                else _said[id] = "It could not be ended. Try again in a moment.";
+            }
+
+            if (hasEnded) _log.Info("A program was stopped.");
+            else _log.Warning("A program could not be stopped.");
+            await AskAsync(isWhole: true).ConfigureAwait(false);
+        }).ConfigureAwait(false);
+    }
+
+    public async Task<bool?> TrainsAsync()
+    {
+        try
+        {
+            return (await _toolkit.JobsAsync().ConfigureAwait(false)).Any(j => j.IsOnCard);
+        }
+        catch (ToolkitException)
+        {
+            return null;
+        }
+    }
+
+    public string? OutputFileOf(string id) => Current.Rows.Any(r => r.Installation.Id == id) && File.Exists(FileOf(id)) ? FileOf(id) : null;
+
+    public Task<RunLogEnd?> ReadOutputAsync(string id) => Task.Run(() =>
+    {
+        if (OutputFileOf(id) is not { } path) return null;
+
+        try
+        {
+            var (text, isCut) = Read(path, fromEnd: true);
+
+            // What was cut may have been in the middle of a key.
+            if (isCut) text = text[(text.IndexOfAny(['\n', '\r']) is >= 0 and var at ? at + 1 : text.Length)..];
+            var end = RunLogEnd.ToShow(_secrets.Redact(ProgramOutput.Clean(text)) ?? "");
+            return isCut && end.IsWhole ? end with { All = end.All + 1 } : end;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _log.Warning("What a program writes could not be read.", path, ex);
+            return null;
+        }
+    });
+
+    public void Dispose()
+    {
+        lock (_gate) _isDisposed = true;
+        _timer.Dispose();
+    }
+
+    private static InstallationKind KindOf(string kind) => Enum.TryParse<InstallationKind>(kind, out var known) && Enum.IsDefined(known) ? known : InstallationKind.Other;
+
+    private static void Check(string name, InstallationKind kind, string? script)
+    {
+        if (string.IsNullOrWhiteSpace(name)) throw new InstallationException("Give it a name.");
+        if (script is null && kind != InstallationKind.AiToolkit) throw new InstallationException("Choose what it is started with.");
+    }
+
+    private static bool IsInPath(string program) =>
+        (Environment.GetEnvironmentVariable("PATH") ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+        .Any(folder => folder.IndexOfAny(Path.GetInvalidPathChars()) < 0 && File.Exists(Path.Combine(folder.Trim('"'), program)));
+
+    private string FileOf(string id) => Path.Combine(_outputs, $"{id}.txt");
+
+    private async Task SaveAsync(Func<IReadOnlyList<InstallationSetting>, IReadOnlyList<InstallationSetting>?> edit) => await InTurnAsync(async () =>
+    {
+        try
+        {
+            await _store.EditInstallationsAsync(edit).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not InstallationException)
+        {
+            _log.Warning("The list of installations could not be saved.", exception: ex);
+            throw new InstallationException($"The settings could not be saved: {ex.Message}", ex);
+        }
+
+        await AskAsync(isWhole: true).ConfigureAwait(false);
+    }).ConfigureAwait(false);
+
+    private async Task ShowPicturesAsync(string folder)
+    {
+        try
+        {
+            if (await Task.Run(() => InstallationFolder.Look(folder).Pictures).ConfigureAwait(false) is not { } pictures) return;
+
+            var isNew = false;
+            await _store.EditGalleryFoldersAsync(list => (isNew = FolderListEdit.CanAdd(list.Select(f => f.Path), pictures) == FolderRefusal.None) ? [.. list, new FolderSetting(pictures, true)] : null).ConfigureAwait(false);
+            if (isNew) _gallery.Raise();
+        }
+        catch (Exception ex)
+        {
+            // The installation is in the list. Its pictures are one click in the settings away.
+            _log.Warning("A folder of pictures could not be added to the gallery.", folder, ex);
+        }
+    }
+
+    private Task LookAsync(bool isWhole) => InTurnAsync(() => AskAsync(isWhole));
+
+    private async Task InTurnAsync(Func<Task> work)
+    {
+        // Off the caller's thread, which may be a page's: Windows and the disk are asked.
+        await Task.Run(async () =>
+        {
+            await _turn.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                await work().ConfigureAwait(false);
+            }
+            finally
+            {
+                _turn.Release();
+            }
+        }).ConfigureAwait(false);
+    }
+
+    /// <param name="isWhole">Also the list, and what others have started: too much for every second.</param>
+    private async Task AskAsync(bool isWhole)
+    {
+        try
+        {
+            if (isWhole) await ReadListAsync().ConfigureAwait(false);
+
+            IReadOnlyList<Installation> list;
+            lock (_gate) list = _list;
+            foreach (var installation in list) await AskAsync(installation).ConfigureAwait(false);
+            if (isWhole) await LookElsewhereAsync(list).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            // A look nobody waits for has nobody to tell.
+            _log.Warning("Studio could not find out which programs run.", exception: ex);
+        }
+
+        Publish();
+        LookLater();
+    }
+
+    private async Task ReadListAsync()
+    {
+        try
+        {
+            var load = await _store.LoadAsync().ConfigureAwait(false);
+            if (load.IsUnread) throw new IOException("the settings file is in use");
+
+            lock (_gate)
+            {
+                _list = [.. load.Settings.Installations.Select(i => new Installation(i.Id, i.Name, i.Folder, KindOf(i.Kind), i.Script, i.IsForTraining))];
+                (_isKnown, _problem) = (true, null);
+            }
+        }
+        catch (Exception ex)
+        {
+            lock (_gate) _problem = $"The list could not be read: {ex.Message}";
+        }
+    }
+
+    private async Task AskAsync(Installation installation)
+    {
+        var id = installation.Id;
+        var (isRunning, hasOutput) = (_programs.IsRunning(id), File.Exists(FileOf(id)));
+        string? page;
+        lock (_gate)
+        {
+            if (hasOutput) _written.Add(id);
+            else _written.Remove(id);
+            if (!isRunning)
+            {
+                if (!_mine.Remove(id, out var was) || _asked.ContainsKey(id)) return;
+
+                _said[id] = was is null && installation.Kind != InstallationKind.Other ? "It ended before its page was there." : "It has ended.";
+                _log.Info("A program has ended by itself.", installation.Name);
+                return;
+            }
+
+            _mine.TryAdd(id, null);
+            page = _mine[id];
+        }
+
+        if (page is not null || ProgramOutput.AddressIn(installation.Kind == InstallationKind.AiToolkit || !hasOutput ? "" : Read(FileOf(id), fromEnd: false).Text, installation.Kind) is not { } address) return;
+        if (!await _pages.AnswersAsync(address).ConfigureAwait(false)) return;
+
+        lock (_gate) _mine[id] = address;
+    }
+
+    private async Task LookElsewhereAsync(IReadOnlyList<Installation> list)
+    {
+        List<Installation> others;
+        lock (_gate) others = [.. list.Where(i => !_mine.ContainsKey(i.Id))];
+        var toolkits = others.Where(i => i.Kind == InstallationKind.AiToolkit).Select(i => i.Id).ToList();
+        var folders = _programs.RunningFrom([.. others.Where(i => i.Kind != InstallationKind.AiToolkit).Select(i => i.Folder)]);
+
+        // One of Studio's own has the address: then nobody else does.
+        var isToolkitThere = toolkits.Count > 0 && toolkits.Count == list.Count(i => i.Kind == InstallationKind.AiToolkit) && await _pages.AnswersAsync(AiToolkitClient.Address).ConfigureAwait(false);
+        lock (_gate)
+        {
+            _elsewhere.Clear();
+            _elsewhere.UnionWith(others.Where(i => i.Kind != InstallationKind.AiToolkit && folders.Contains(i.Folder)).Select(i => i.Id));
+            if (isToolkitThere) _elsewhere.UnionWith(toolkits);
+        }
+    }
+
+    // Shared with the program, which goes on writing.
+    private static (string Text, bool IsCut) Read(string path, bool fromEnd)
+    {
+        using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        var length = file.Length;
+        if (fromEnd && length > MostRead) file.Position = length - MostRead;
+        var bytes = new byte[Math.Min(length, MostRead)];
+        var count = file.ReadAtLeast(bytes, bytes.Length, throwOnEndOfStream: false);
+        return (Encoding.UTF8.GetString(bytes, 0, count), length > MostRead);
+    }
+
+    private void LookLater()
+    {
+        lock (_gate)
+        {
+            if (_isDisposed) return;
+
+            var next = _current.Rows.Any(r => r.State == ProgramState.Starting) ? WhileStarting : _mine.Count > 0 ? WhileRunning : Timeout.InfiniteTimeSpan;
+            _timer.Change(next, Timeout.InfiniteTimeSpan);
+        }
+    }
+
+    private void Publish()
+    {
+        lock (_gate)
+        {
+            var toolkit = _list.FirstOrDefault(i => i.Kind == InstallationKind.AiToolkit && (_mine.ContainsKey(i.Id) || _asked.ContainsKey(i.Id)))?.Id;
+            var next = new InstallationsState([.. _list.Select(i => RowOf(i, toolkit))], _isKnown, _problem);
+            if (next.IsKnown == _current.IsKnown && next.Problem == _current.Problem && next.Rows.SequenceEqual(_current.Rows)) return;
+
+            Volatile.Write(ref _current, next);
+        }
+
+        Changed?.Invoke();
+    }
+
+    private InstallationRow RowOf(Installation installation, string? toolkitThatRuns)
+    {
+        var id = installation.Id;
+        var isMine = _mine.TryGetValue(id, out var page);
+        var state = _asked.TryGetValue(id, out var asked) ? asked
+            : isMine ? page is null && installation.Kind != InstallationKind.Other ? ProgramState.Starting : ProgramState.Running
+            : _elsewhere.Contains(id) ? ProgramState.Elsewhere
+            : ProgramState.Off;
+        var isToolkit = installation.Kind == InstallationKind.AiToolkit;
+        return new InstallationRow(
+            installation, state, state == ProgramState.Running ? page : state == ProgramState.Elsewhere && isToolkit ? AiToolkitClient.Address : null,
+            state == ProgramState.Elsewhere ? null : _said.GetValueOrDefault(id),
+            isToolkit && toolkitThatRuns is not null && toolkitThatRuns != id ? "Another AI-Toolkit is running, and both use the same address." : null, _written.Contains(id));
+    }
+}
