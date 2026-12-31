@@ -248,7 +248,7 @@ public class DropToDatasetTests : DatasetPagesContext
             c.Find(".dlg input[type=text]").GetAttribute("value").Should().Be("Robot");
             Said(c).Should().Be("2 pictures, 1 with a caption, go into it. The originals stay where they are.");
             c.Find(".nd-how").TextContent.Should().StartWith("Written like last time, with your own instruction, at most 40 words, without: blurry.");
-            c.Find(".nd-own").TextContent.Should().Be("“Say it.”");
+            c.Find(".nd-told").TextContent.Should().Be("Say it. Use at most 40 words.", "that is what the caption model gets");
             Do(c, () => c.Find(".nd-trigger").Input(" sks "));
         });
 
@@ -482,6 +482,117 @@ public class DropToDatasetTests : DatasetPagesContext
         cut.Find(".dlg-error").TextContent.Should().Be("There is already one with this name.");
     }
 
+    // ---------- the window (#164) ----------
+
+    private static List<string?> Pictures(IRenderedComponent<IComponent> cut) => [.. cut.FindAll(".nd-pic").Select(p => p.GetAttribute("title"))];
+
+    [Fact]
+    public void WhatWasDropped_IsShownBesideTheSettings()
+    {
+        File.WriteAllText(Path.Combine(_pictures, "notes.doc"), "no picture");
+        var cut = Overview();
+
+        Drop(cut, _pictures);
+
+        Pictures(cut).Should().Equal("a.png", "b.png");
+        cut.FindAll(".nd-pic img").Should().HaveCount(2).And.OnlyContain(i => i.GetAttribute("src")!.StartsWith("datasets-media/"));
+        cut.Find(".nd-pics-head").TextContent.Trim().Should().Be("2 pictures");
+        cut.FindAll(".nd-form .nd-pic").Should().BeEmpty();
+    }
+
+    // The place is there from the first moment, or the window would jump when the pictures come.
+    [Fact]
+    public void WithoutAPicture_ThePlaceForThemStays()
+    {
+        var cut = Overview();
+        var empty = Directory.CreateDirectory(Path.Combine(Fixture.Other, "Empty")).FullName;
+
+        Drop(cut, empty);
+
+        Pictures(cut).Should().BeEmpty();
+        cut.Find(".nd-cols .nd-pics").Should().NotBeNull();
+    }
+
+    // The set is shown like that a moment later as well. The mode may be switched while the window is open.
+    [Fact]
+    public void WhatGoesIntoAnNsfwSet_IsNotShownInSfwMode()
+    {
+        Mode.Mode = ContentMode.Sfw;
+        var cut = Overview();
+        Drop(cut, _pictures);
+        Pictures(cut).Should().HaveCount(2);
+
+        Do(cut, () => cut.Find(".dlg input[data-opt=nsfw]").Change(true));
+        Pictures(cut).Should().BeEmpty();
+        cut.Find(".nd-pics").TextContent.Should().Contain("2 hidden by SFW mode");
+
+        Do(cut, () => Mode.SetModeAsync(ContentMode.Nsfw).GetAwaiter().GetResult());
+        Pictures(cut).Should().HaveCount(2);
+        Do(cut, () => Mode.SetModeAsync(ContentMode.Sfw).GetAwaiter().GetResult());
+        Pictures(cut).Should().BeEmpty();
+    }
+
+    // Hundreds of them would be drawn again with every letter of the name.
+    [Fact]
+    public void TypingInTheWindow_DoesNotDrawThePicturesAgain()
+    {
+        Settings.Settings = Settings.Settings with { CaptionDialog = CaptionDialogSetting.Default };
+        var cut = Overview();
+        Drop(cut, _pictures);
+        var pictures = cut.FindComponent<DroppedPictures>();
+        var drawn = pictures.RenderCount;
+
+        Do(cut, () => cut.Find(".dlg input[type=text]").Input("Robots"));
+        Do(cut, () => cut.Find(".ca-subject").Change("Style"));
+
+        pictures.RenderCount.Should().Be(drawn);
+    }
+
+    [Fact]
+    public void ThePrompt_FollowsTheChoices()
+    {
+        Settings.Settings = Settings.Settings with { CaptionDialog = CaptionDialogSetting.Default };
+        var cut = Overview();
+        Drop(cut, _pictures);
+
+        Do(cut, () => cut.Find(".ca-subject").Change("Concept"));
+        Do(cut, () => cut.Find(".nd-most").Change("80"));
+
+        cut.Find(".nd-told").TextContent.Should().Be(CaptionText.Instruction((CaptionAsk.Default with { Subject = CaptionSubject.Concept }).Instruction, 80));
+    }
+
+    [Fact]
+    public void EveryChoice_SaysWhatItIs()
+    {
+        Settings.Settings = Settings.Settings with { CaptionDialog = CaptionDialogSetting.Default };
+        var cut = Overview();
+        Drop(cut, _pictures);
+        Do(cut, () => cut.Find(".ca-subject").Change("Character"));
+
+        cut.FindAll(".dlg .dlg-field, .dlg .dlg-check, .dlg .ca-trait").Should().HaveCountGreaterThan(18).And.OnlyContain(l => !string.IsNullOrWhiteSpace(l.GetAttribute("title")));
+    }
+
+    // Only here does the category settle what the captions are for.
+    [Fact]
+    public void TheCategory_PromisesNothing_WhereNoCaptionsAreWritten()
+    {
+        var cut = Overview();
+        Do(cut, () => cut.Find(".ds-new").Click());
+        cut.Find(".nd-category").ParentElement!.GetAttribute("title").Should().Be("Datasets are grouped by it.");
+        cut.Find(".dlg-sum").ClassList.Should().NotContain("warn", "nobody has done anything yet");
+        Do(cut, () => Button(cut, "Cancel").Click());
+
+        Drop(cut, _pictures);
+        cut.Find(".nd-category").ParentElement!.GetAttribute("title").Should().Contain("what the captions are for");
+
+        Do(cut, () => cut.Find(".dlg input[data-opt=captions]").Change(false));
+        cut.Find(".nd-category").ParentElement!.GetAttribute("title").Should().Be("Datasets are grouped by it.");
+        Do(cut, () => cut.Find(".dlg input[data-opt=captions]").Change(true));
+
+        Do(cut, () => TheEngine.Current = EngineStates.None);
+        cut.WaitForAssertion(() => cut.Find(".nd-category").ParentElement!.GetAttribute("title").Should().Be("Datasets are grouped by it."), PatientWaits.Guard);
+    }
+
     // Marked by the user himself: a set made of it is no safer.
     [Theory]
     [InlineData("V1", true)]
@@ -498,6 +609,34 @@ public class DropToDatasetTests : DatasetPagesContext
         var box = cut.Find(".dlg input[data-opt=nsfw]");
         (box.HasAttribute("checked"), box.HasAttribute("disabled")).Should().Be((isNsfw, isNsfw));
         cut.Find(".dlg input[type=text]").GetAttribute("value").Should().Be("Hero 2");
+    }
+
+    [Fact]
+    public void WhatComesOutOfAnNsfwVersion_IsNotShownInSfwMode()
+    {
+        Mode.Mode = ContentMode.Sfw;
+        Fixture.Picture(@"Hero\V1\1.png");
+        Fixture.Settings("Hero", """{ "VersionNsfwFlags": { "1": true } }""");
+        var cut = Overview();
+
+        Drop(cut, Fixture.PathOf("Hero", "V1"));
+
+        cut.Find(".nd-pics").TextContent.Should().Contain("1 hidden by SFW mode");
+        Pictures(cut).Should().BeEmpty();
+    }
+
+    // Its field may be out of sight in a low window, and "Create" would seem to do nothing.
+    [Fact]
+    public void WhenItCannotBeMade_TheReasonStandsBesideTheButton()
+    {
+        var cut = Overview();
+        Drop(cut, _pictures);
+        Do(cut, () => cut.Find(".dlg input[type=text]").Input("Robots"));
+        Fixture.Picture(@"Robots\V1\1.png");
+
+        Do(cut, () => Button(cut, "Create").Click());
+
+        cut.WaitForAssertion(() => cut.Find(".dlg-sum.warn").TextContent.Should().Be(cut.Find(".dlg-error").TextContent).And.NotBeEmpty(), PatientWaits.Guard);
     }
 
     // One picture out of it is as NSFW as all of them, and a link is no way around that.
@@ -825,7 +964,11 @@ public class DropToDatasetTests : DatasetPagesContext
         cut.Find(".dlg input[type=text]").GetAttribute("value").Should().BeEmpty();
         Said(cut).Should().Be("2 pictures go into it. The originals stay where they are.");
         Button(cut, "Create").HasAttribute("disabled").Should().BeTrue();
-        cut.Find(".dlg-sum").TextContent.Should().Be("It needs a name.");
+        cut.Find(".dlg-sum.warn").TextContent.Should().Be("It needs a name.");
+        Do(cut, () => cut.Find(".dlg input[type=text]").Input("a/b"));
+        cut.Find(".dlg-sum.warn").TextContent.Should().Be(cut.Find(".dlg-error").TextContent, "the field may be out of sight in a low window").And.NotBeEmpty();
+        Do(cut, () => cut.Find(".dlg input[type=text]").Input("Robots"));
+        cut.FindAll(".dlg-sum.warn").Should().BeEmpty();
         Drop(cut, Path.Combine(_pictures, "a.png"));
         Said(cut).Should().StartWith("2 pictures go");
     }

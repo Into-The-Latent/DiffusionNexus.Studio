@@ -1,0 +1,64 @@
+@implements IDisposable
+@using DiffusionNexus.Studio.Core.Content
+@using DiffusionNexus.Studio.Core.Datasets
+@using DiffusionNexus.Studio.Electron.Components.Pages.LoraViewer
+@inject IContentModeService ContentModes
+
+@* What was dropped, beside the settings of the dataset it goes into (#164): each picture whole. In SFW mode it shows what the dataset will: nothing when that is marked NSFW. *@
+<section class="nd-pics" aria-label="What goes into the dataset">
+    <div class="nd-pics-head">
+        @if (_drawn.IsHidden)
+        {
+            <span>@LibraryText.Number(Files!.Count) hidden by SFW mode</span>
+        }
+        else if (Files is { Count: > 0 } files)
+        {
+            var videos = files.Count(f => f.IsVideo);
+            <span>@string.Join(", ", new[] { (Number: files.Count - videos, One: "picture"), (Number: videos, One: "video") }.Where(c => c.Number > 0).Select(c => LibraryText.Count(c.Number, c.One, c.One + "s")))</span>
+        }
+    </div>
+    <div class="nd-pics-list">
+        @if (!_drawn.IsHidden)
+        {
+            @foreach (var file in Files ?? [])
+            {
+                <div @key="file" class="nd-pic" title="@file.Name"><DatasetThumb Media="file" /></div>
+            }
+        }
+    </div>
+</section>
+
+@code {
+    /// <summary>Null: not looked yet. Another list is another instance.</summary>
+    [Parameter, EditorRequired] public IReadOnlyList<DatasetMedia>? Files { get; set; }
+
+    /// <summary>The dataset is going to be marked NSFW.</summary>
+    [Parameter, EditorRequired] public bool IsNsfw { get; set; }
+
+    private (IReadOnlyList<DatasetMedia>? Files, bool IsHidden) _drawn;
+    private bool _isChanged = true;
+
+    // The window around it is drawn with every key, and there may be hundreds of pictures.
+    protected override bool ShouldRender() => _isChanged;
+
+    protected override void OnParametersSet() => Look();
+
+    protected override void OnAfterRender(bool firstRender) => _isChanged = false;
+
+    private void Look()
+    {
+        var now = (Files, Files is { Count: > 0 } && IsNsfw && ContentModes.Mode == ContentMode.Sfw);
+        _isChanged |= !ReferenceEquals(now.Files, _drawn.Files) || now.Item2 != _drawn.IsHidden;
+        _drawn = now;
+    }
+
+    protected override void OnInitialized() => ContentModes.Changed += OnModeChanged;
+
+    public void Dispose() => ContentModes.Changed -= OnModeChanged;
+
+    private void OnModeChanged() => _ = InvokeAsync(() =>
+    {
+        Look();
+        StateHasChanged();
+    });
+}

@@ -6,6 +6,7 @@
 @using DiffusionNexus.Studio.Core.Settings
 @using DiffusionNexus.Studio.Electron.Components.Pages.LoraViewer
 @using DiffusionNexus.Studio.Electron.Services.Datasets
+@using DiffusionNexus.Studio.Electron.Services.Engine
 @using DiffusionNexus.Studio.Engine.Captions
 @inject ICaptionWriter Writer
 @inject IStudioSettingsStore Settings
@@ -14,15 +15,15 @@
 @* "Write captions…" (#117): which pictures, how the captions are to be, and a try on one picture that saves nothing. It opens as it was left, in every
    dataset; only the trigger word comes from the captions of this version. *@
 <Dialog Title="Write captions" ConfirmLabel="@(_chosen.Count == 0 ? "Write captions" : $"Write {LibraryText.Count(_chosen.Count, "caption", "captions")}")"
-        ConfirmDisabled="@(_chosen.Count == 0 || !HasInstruction)" Summary="@Sum" OnConfirm="WriteAsync" OnCancel="OnClose">
+        ConfirmDisabled="@(WhyNot is not null)" Summary="@(WhyNot ?? Sum)" SummaryWarns="@(WhyNot is not null)" OnConfirm="WriteAsync" OnCancel="OnClose">
     <TrainingRunsNote />
     <div class="cw-cols">
         <div class="cw-form">
             <h4>Which pictures</h4>
-            @foreach (var (pick, name) in Picks)
+            @foreach (var (pick, name, tip) in Picks)
             {
                 var count = Of(pick).Count;
-                <label class="dlg-check @(count == 0 && pick != _pick ? "off" : null)">
+                <label class="dlg-check @(count == 0 && pick != _pick ? "off" : null)" title="@tip">
                     <input type="radio" name="@_group" checked="@(pick == _pick)" disabled="@(count == 0 && pick != _pick)" @onchange="() => Pick(pick)" />
                     <span>@name</span>
                     <span class="dlg-count">@LibraryText.Number(count)</span>
@@ -38,7 +39,7 @@
             }
             <h4>How</h4>
             <CaptionAskFields Value="_ask" IsUsed="IsMade" ValueChanged="Choose" />
-            <label class="dlg-field">Instruction
+            <label class="dlg-field" title="Made from the choices above, one of Studio's ready-made texts, or your own.">Instruction
                 @* By its value, never by "selected" on an option: a browser takes no notice of that once the user has picked one. *@
                 <select class="cw-style" value="@StyleValue" @onchange="PickStyle">
                     <option value="@MadeValue">Made from these choices</option>
@@ -52,22 +53,26 @@
                     }
                 </select>
             </label>
-            <label class="dlg-field">What the engine is told
+            <label class="dlg-field" title="The text the caption model gets with each picture. Change it here, and it is your own instruction.">What the engine is told
                 <textarea class="cw-instruction" rows="5" maxlength="@CaptionText.MostInstruction" @bind:get="_instruction" @bind:set="TellIt" @bind:event="oninput"></textarea>
             </label>
             @if (_instruction.Length >= CaptionText.MostInstruction)
             {
                 <p class="cw-quiet">@LibraryText.Number(CaptionText.MostInstruction) characters are the most the engine can take.</p>
             }
+            @if (_limit.Words is { } most)
+            {
+                <p class="cw-quiet cw-added">Studio adds: “@CaptionText.Instruction("", most)”</p>
+            }
             <div class="dlg-cols">
-                <label class="dlg-field">Trigger word, comes first
+                <label class="dlg-field" title="@CaptionWords.TriggerTip">Trigger word, comes first
                     <input type="text" class="cw-trigger" value="@_trigger" @onchange="@(e => _trigger = Text(e).Trim())" />
                 </label>
-                <label class="dlg-field">At most … words
+                <label class="dlg-field" title="@CaptionWords.MostTip">At most … words
                     <input type="number" class="cw-most" min="1" step="10" placeholder="no limit" @bind:get="Words" @bind:set="Limit" />
                 </label>
             </div>
-            <label class="dlg-field">Words to leave out, with commas
+            <label class="dlg-field" title="Studio takes these words out of the finished caption. The caption model is not told about them.">Words to leave out, with commas
                 <input type="text" class="cw-out" placeholder="text, watermark" value="@_leaveOut" @onchange="@(e => _leaveOut = Text(e).Trim())" />
             </label>
         </div>
@@ -76,7 +81,8 @@
             {
                 <div class="cw-picture" title="@picture.Media.Name"><DatasetThumb Media="picture.Media" /></div>
                 <div class="acts">
-                    <button type="button" class="eng-btn" disabled="@(_try is not null || !HasInstruction)" @onclick="() => TryAsync(anyway: false)">@(_try is null ? "Try it on this one" : "Writing…")</button>
+                    @* Not turned off while it writes: it would lose the focus to the page behind, and Esc would close nothing. A second click does nothing. *@
+                    <button type="button" class="eng-btn" title="Writes one caption for this picture, to look at. Nothing is saved in the dataset." disabled="@(_try is null && !HasInstruction)" aria-disabled="@(_try is null ? null : "true")" @onclick="() => TryAsync(anyway: false)">@(_try is null ? "Try it on this one" : "Writing…")</button>
                     <button type="button" class="eng-btn" disabled="@(Pictures.Count < 2)" @onclick="NextPicture">Another picture</button>
                 </div>
                 @if (_full is { } full)
@@ -119,8 +125,12 @@
     private const string OwnValue = "own";
     private const string MadeValue = "made";
 
-    private static readonly (Choice Pick, string Name)[] Picks =
-        [(Choice.WithoutCaption, "Without a caption"), (Choice.Selected, "Selected in the Images step"), (Choice.All, "All pictures")];
+    private static readonly (Choice Pick, string Name, string Tip)[] Picks =
+    [
+        (Choice.WithoutCaption, "Without a caption", "Only the pictures that have none. Nothing is replaced."),
+        (Choice.Selected, "Selected in the Images step", "The pictures you have selected there. Captions they have are replaced."),
+        (Choice.All, "All pictures", "Every picture of this version. Captions they have are replaced."),
+    ];
 
     /// <summary>What the open version holds.</summary>
     [Parameter, EditorRequired] public IReadOnlyList<DatasetPictureItem> Items { get; set; } = [];
@@ -177,8 +187,20 @@
     // What a try can be made on: what will be written, or any picture when nothing will.
     private IReadOnlyList<DatasetPictureItem> Pictures => _chosen.Count > 0 ? _chosen : Of(Choice.All);
 
-    private string Sum => _chosen.Count > 0 ? $"{LibraryText.Number(_chosen.Count)} of {LibraryText.Count(Of(Choice.All).Count, "picture", "pictures")}"
-        : _pick == Choice.WithoutCaption ? "Every picture has a caption" : "No picture to write for";
+    private string Sum => $"{LibraryText.Number(_chosen.Count)} of {LibraryText.Count(Of(Choice.All).Count, "picture", "pictures")}";
+
+    // Why the button is off, and what to do.
+    private string? WhyNot =>
+        _chosen.Count == 0 && Unsaved is > 0 and var unsaved
+            ? $"What you typed for {LibraryText.Count(unsaved, "picture", "pictures")} is not saved yet. {(unsaved == 1 ? "Its box" : "Their boxes")} in the Captions step {(unsaved == 1 ? "says" : "say")} why."
+        : Of(Choice.All).Count == 0 ? "There is no picture to write for."
+        : _chosen.Count == 0 && _pick == Choice.WithoutCaption ? "Every picture has a caption. To write new ones, choose “All pictures” at the top."
+        : _chosen.Count == 0 ? "No picture is chosen. Choose some at the top."
+        : !HasInstruction ? "The engine is told nothing: write an instruction, or choose one."
+        : null;
+
+    // Left out of what is written (CaptionChoice.Writable), so neither "every picture has one" nor "there is no picture" would be true.
+    private int Unsaved => Items.Count(i => !i.Media.IsVideo && i.HasUnsavedCaption && (IsPicked(i, _pick) || Of(Choice.All).Count == 0));
 
     protected override void OnInitialized()
     {

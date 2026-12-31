@@ -1,33 +1,18 @@
 @using DiffusionNexus.Studio.Core.Datasets
 @inject DatasetEditor Editor
 
-<Dialog @ref="_dialog" Title="New dataset" Summary="@(_name.Trim().Length == 0 ? "It needs a name." : null)" ConfirmLabel="Create" ConfirmDisabled="@(Reason is not null || IsBlocked)" OnConfirm="CreateAsync" OnCancel="OnCancel">
-    @Before
-    <label class="dlg-field">Name
-        <input type="text" maxlength="120" value="@_name" data-select="@(ProposedName.Length > 0)" @oninput="OnName" @onkeydown="OnNameKeyAsync" />
-    </label>
-    <p class="dlg-error" role="alert">@(_error ?? (_touched || _name.Length > 0 ? Reason : null))</p>
-    <div class="dlg-cols">
-        <label class="dlg-field">Category
-            <select class="nd-category" @onchange="OnCategory">
-                <option value="">None</option>
-                @for (var i = 0; i < Categories.Count; i++)
-                {
-                    <option value="@i">@Categories[i]</option>
-                }
-            </select>
-        </label>
-        <label class="dlg-field">Type
-            <select class="nd-type" value="@Type" @onchange="OnType">
-                @foreach (var type in Enum.GetValues<DatasetType>())
-                {
-                    <option value="@type">@type</option>
-                }
-            </select>
-        </label>
-    </div>
-    <label class="dlg-check"><input type="checkbox" data-opt="nsfw" checked="@IsNsfw" disabled="@MustBeNsfw" @onchange="e => _nsfw = e.Value is true" /> Contains NSFW content</label>
-    @ChildContent
+<Dialog @ref="_dialog" Title="New dataset" Summary="@WhyNot" SummaryWarns="@(Beside is null ? null : true)" ConfirmLabel="Create" ConfirmDisabled="@(Reason is not null || IsBlocked)" OnConfirm="CreateAsync" OnCancel="OnCancel">
+    @if (Beside is null)
+    {
+        @Form
+    }
+    else
+    {
+        <div class="nd-cols">
+            <div class="nd-form">@Form</div>
+            @Beside(IsNsfw)
+        </div>
+    }
 </Dialog>
 
 @code {
@@ -57,11 +42,17 @@
     /// <summary>The name of the category the user has picked; null: none.</summary>
     [Parameter] public EventCallback<string?> OnCategoryPicked { get; set; }
 
+    /// <summary>Captions are going to be written, and the category settles what for.</summary>
+    [Parameter] public bool CategorySaysCaptions { get; set; }
+
     /// <summary>What stands above the name.</summary>
     [Parameter] public RenderFragment? Before { get; set; }
 
     /// <summary>What stands below everything else.</summary>
     [Parameter] public RenderFragment? ChildContent { get; set; }
+
+    /// <summary>What stands beside all that, and whether the dataset is going to be marked NSFW. The window has a fixed size then.</summary>
+    [Parameter] public RenderFragment<bool>? Beside { get; set; }
 
     private Dialog? _dialog;
     private string _name = "";
@@ -71,9 +62,41 @@
     private bool _nsfw;
     private string? _error;
 
+    private RenderFragment Form => @<text>
+    @Before
+    <label class="dlg-field" title="The dataset's name, and the name of its folder.">Name
+        <input type="text" maxlength="120" value="@_name" data-select="@(ProposedName.Length > 0)" @oninput="OnName" @onkeydown="OnNameKeyAsync" />
+    </label>
+    <p class="dlg-error" role="alert">@(_error ?? (_touched || _name.Length > 0 ? Reason : null))</p>
+    <div class="dlg-cols">
+        <label class="dlg-field" title="@($"Datasets are grouped by it.{(CategorySaysCaptions ? " Character, Style and Concept also say what the captions are for." : null)}")">Category
+            <select class="nd-category" @onchange="OnCategory">
+                <option value="">None</option>
+                @for (var i = 0; i < Categories.Count; i++)
+                {
+                    <option value="@i">@Categories[i]</option>
+                }
+            </select>
+        </label>
+        <label class="dlg-field" title="What the dataset holds. Image: pictures. Video: clips. Instruction: pictures for a model that edits by instruction. It is a label; Studio treats all three alike.">Type
+            <select class="nd-type" value="@Type" @onchange="OnType">
+                @foreach (var type in Enum.GetValues<DatasetType>())
+                {
+                    <option value="@type">@type</option>
+                }
+            </select>
+        </label>
+    </div>
+    <label class="dlg-check" title="SFW mode hides a dataset that is marked like that."><input type="checkbox" data-opt="nsfw" checked="@IsNsfw" disabled="@MustBeNsfw" @onchange="e => _nsfw = e.Value is true" /> Contains NSFW content</label>
+    @ChildContent
+    </text>;
+
     private bool IsNsfw => MustBeNsfw || _nsfw;
 
     private string? Reason => DatasetNames.WhyNot(_name.Trim(), Taken);
+
+    // In the large window the field with the reason may be out of sight. After a failure the button stays on: it may work the next time.
+    private string? WhyNot => _name.Trim().Length == 0 ? "It needs a name." : Beside is not null ? _error ?? Reason : null;
 
     private DatasetType Type => _type ?? ProposedType;
 

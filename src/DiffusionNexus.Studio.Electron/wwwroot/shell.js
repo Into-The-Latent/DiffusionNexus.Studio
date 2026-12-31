@@ -629,6 +629,13 @@ window.dnShell = (() => {
     const dropAreas = new Map();
     const dialogs = new Map();
 
+    // Where Tab stops in a dialog. A group of radios is one stop, the chosen one: with the others in the list, Shift+Tab from the third of them went out of
+    // the dialog, and the next key changed the page behind it (#164).
+    const stopsOf = dialog => {
+        const all = Array.from(dialog.querySelectorAll('input,select,textarea,button')).filter(e => !e.disabled && e.offsetParent !== null);
+        return all.filter(e => e.type !== 'radio' || e.checked || !all.some(o => o.type === 'radio' && o.checked && o.name === e.name));
+    };
+
     return {
         // Files dropped on the element go to the component's Dropped(paths). The class "drag-over" marks the element while
         // files are over it; counted, because every child sends its own enter and leave. An area with data-drop-right has two
@@ -746,19 +753,23 @@ window.dnShell = (() => {
         openDialog(dialog) {
             if (!dialog) return;
             const before = document.activeElement;
-            const fields = () => Array.from(dialog.querySelectorAll('input,select,textarea,button')).filter(e => !e.disabled && e.offsetParent !== null);
             dialog.addEventListener('keydown', e => {
                 if (e.key !== 'Tab') return;
-                const all = fields();
+                const all = stopsOf(dialog);
                 if (all.length === 0) return;
-                const at = all.indexOf(document.activeElement);
-                if (e.shiftKey ? at <= 0 : at === all.length - 1) {
+                const active = document.activeElement;
+                const at = all.indexOf(active);
+
+                // A list that scrolls has the focus: Chromium makes it a stop of its own. The browser knows the way on, as long as there is a field there.
+                const way = e.shiftKey ? Node.DOCUMENT_POSITION_PRECEDING : Node.DOCUMENT_POSITION_FOLLOWING;
+                if (at < 0 && active !== dialog && dialog.contains(active) && all.some(f => active.compareDocumentPosition(f) & way)) return;
+                if (e.shiftKey ? at <= 0 : at < 0 || at === all.length - 1) {
                     e.preventDefault();
                     all[e.shiftKey ? all.length - 1 : 0].focus();
                 }
             });
             dialogs.set(dialog, before);
-            const first = fields()[0] || dialog;
+            const first = stopsOf(dialog)[0] || dialog;
             first.focus();
 
             // A name that is only proposed is written over, not added to.
@@ -769,8 +780,7 @@ window.dnShell = (() => {
         // dialog itself. Nothing happens while the focus is inside.
         keepDialogFocus(dialog) {
             if (!dialog || dialog.contains(document.activeElement)) return;
-            const field = Array.from(dialog.querySelectorAll('input,select,textarea,button')).find(e => !e.disabled && e.offsetParent !== null);
-            (field || dialog).focus();
+            (stopsOf(dialog)[0] || dialog).focus();
         },
 
         // What had the focus is gone from the page (the star of a tile that left the Gallery's grid, #77), and the keys would reach

@@ -3187,6 +3187,15 @@ html, body {
     color: var(--accent);
 }
 
+/* Why the button beside it is off */
+.dlg-sum.warn {
+    padding: 5px 10px;
+    border: 1px solid #8a6424;
+    border-radius: 6px;
+    background: #33270f;
+    color: #ffc46b;
+}
+
 .dlg-foot button,
 .dest-actions button,
 .ds-page button.ds-again,
@@ -3495,12 +3504,91 @@ html, body {
     overflow-wrap: anywhere;
 }
 
-.nd-own {
-    display: -webkit-box;
+/* What is dropped: the settings, and beside them the pictures. This window and "Write captions…" have one size whatever is in them (#164): it stands in the
+   middle, so one that grows moves everything under the mouse. What grows scrolls inside. It stays clear of Windows' buttons (38 px). */
+.dlg:has(.nd-cols),
+.dlg:has(.cw-cols) {
+    height: min(780px, calc(100vh - 88px));
+    max-height: none;
+}
+
+.dlg:has(.nd-cols) {
+    width: 1120px;
+}
+
+.dlg:has(.nd-cols) .dlg-body {
+    flex: 1;
+    min-height: 0;
+    padding: 0;
     overflow: hidden;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 3;
+}
+
+.dlg:has(.cw-cols) .dlg-body {
+    flex: 1;
+    min-height: 0;
+    scrollbar-gutter: stable;
+}
+
+.nd-cols {
+    display: grid;
+    grid-template-columns: minmax(0, 480px) minmax(0, 1fr);
+    height: 100%;
+}
+
+.nd-form {
+    padding: 2px 14px 14px 18px;
+    overflow: auto;
+    scrollbar-gutter: stable;
+}
+
+.nd-pics {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    border-left: 1px solid var(--border);
+    background: #1d1d1e;
+}
+
+.nd-pics-head {
+    flex: none;
+    min-height: 17px;
+    padding: 6px 14px 8px;
+    color: var(--muted);
+    font-size: 12px;
+}
+
+.nd-pics-list {
+    flex: 1;
+    min-height: 0;
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+    align-content: start;
+    gap: 8px;
+    padding: 0 14px 14px;
+    overflow: auto;
+    scrollbar-gutter: stable;
+}
+
+.nd-pic {
+    aspect-ratio: 1;
+    content-visibility: auto;
+}
+
+/* Whole: this is to see what goes into the set. */
+.nd-pic .ds-thumb :is(img, video) {
+    object-fit: contain;
+}
+
+.dlg-body p.nd-told {
+    margin: 4px 0 8px;
+    padding: 7px 9px;
+    border: 1px solid #3a3a3a;
+    border-radius: 6px;
+    background: #161617;
+    font-size: 12px;
     overflow-wrap: anywhere;
+    white-space: pre-wrap;
+    user-select: text;
 }
 
 .nd-more {
@@ -8410,7 +8498,8 @@ button.rp-title:hover {
     border-color: var(--accent-hover);
 }
 
-.eng-btn:disabled {
+.eng-btn:disabled,
+.eng-btn[aria-disabled=true] {
     opacity: .4;
     cursor: default;
 }
@@ -8919,6 +9008,12 @@ button.rp-title:hover {
     margin-top: 2px;
 }
 
+/* As high as its text: the prompt is there to be read. */
+.cw-form textarea.cw-instruction {
+    field-sizing: content;
+    min-height: calc(7lh + 14px);
+}
+
 .cw-form textarea,
 .cw-form input[type=number] {
     display: block;
@@ -8949,6 +9044,8 @@ button.rp-title:hover {
 
 .cw-try {
     align-self: start;
+    position: sticky;
+    top: 0;
     padding: 12px;
     border: 1px solid var(--border);
     border-radius: 8px;

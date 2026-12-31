@@ -24,6 +24,7 @@ public class ShellTests : BunitContext
     private readonly FakeShellSettings _shell = new();
     private readonly FakeContentModeService _mode = new();
     private readonly UpdaterLog _log = new();
+    private TimeProvider _clock = TimeProvider.System;
     private readonly FakeCivitaiOffers _offers = new();
 
     public ShellTests()
@@ -53,7 +54,7 @@ public class ShellTests : BunitContext
         Services.AddSingleton<DiffusionNexus.Studio.Downloads.HuggingFace.IHuggingFaceOffers>(new FakeHuggingFaceOffers());
         Services.AddSingleton<DiffusionNexus.Studio.Downloads.IDownloads>(new FakeDownloads());
         Services.AddSingleton<DiffusionNexus.Studio.Downloads.Waitlist.IWaitlist>(new FakeWaitlist());
-        Services.AddSingleton(TimeProvider.System);
+        Services.AddSingleton(_ => _clock);
         Services.AddSingleton<IStudioSettingsStore>(new FakeStudioSettingsStore
         {
             Settings = new StudioSettings(UpdateChannel.Stable, Imported: ImportedSettings.None with { LoraFolders = [new(@"X:\Fixture\Loras", true)] }),
@@ -65,6 +66,34 @@ public class ShellTests : BunitContext
 
     private IRenderedComponent<MainLayout> RenderLayout() =>
         Render<MainLayout>(p => p.Add(l => l.Body, (RenderFragment)(_ => { })));
+
+    // Somebody looks at the engine while captions are written, and wants to go on where they were (#164).
+    [Fact]
+    public void Sidebar_Datasets_LeadsBackToTheSetThatWasOpen()
+    {
+        var clock = new ManualClock(DateTimeOffset.UnixEpoch);
+        _clock = clock;
+        var navigation = Services.GetRequiredService<NavigationManager>();
+        navigation.NavigateTo("datasets/My%20robot?v=2&step=captions");
+        var cut = Render<Sidebar>();
+        string Href() => cut.FindAll("a.mod").Single(a => a.GetAttribute("title")!.StartsWith("Datasets")).GetAttribute("href")!;
+        Href().Should().Be("datasets", "from inside a dataset it leads to the list");
+
+        navigation.NavigateTo("engine");
+        Href().Should().Be("datasets/My%20robot?v=2&step=captions");
+        cut.FindAll("a.mod.on").Should().ContainSingle().Which.GetAttribute("href").Should().Be("engine");
+
+        // The second click of a double-click is no wish for the list.
+        navigation.NavigateTo("datasets/My%20robot?v=2&step=captions");
+        Href().Should().Be("datasets/My%20robot?v=2&step=captions");
+        clock.Advance(TimeSpan.FromMilliseconds(400));
+        cut.WaitForAssertion(() => Href().Should().Be("datasets"), PatientWaits.Guard);
+        cut.FindAll("a.mod.on").Should().ContainSingle().Which.GetAttribute("href").Should().Be("datasets");
+
+        navigation.NavigateTo("datasets");
+        navigation.NavigateTo("settings");
+        Href().Should().Be("datasets", "the list was open last");
+    }
 
     [Fact]
     public void Sidebar_ShowsTheGroups_InOrder()

@@ -15,7 +15,7 @@ captions name. "And the prompt gets made."
 - **Words:** sentences begin at 200, tags at 50. Changing the form changes the number only while it is still the other form's own. An empty box is no limit.
 - **The preset** is no longer "Uncensored captioning" without a limit, but Everything, whole sentences, 200 words. A setting that was saved stays.
 - **The drop dialog** has the choices. The dataset's category answers "What is it?" as long as the user has not answered it there himself. A style of the old seven or an own instruction from last
-  time is offered as "As last time" and stays chosen until the user picks a choice or a category. What was chosen is kept, also for "Write again".
+  time is offered as "As last time" and stays chosen until the user picks a choice or a category. What was chosen is kept, also for "Recaption" (it was "Write again" until #164).
 - **"Write captions…"** has the same choices above the instruction, which can still be changed. The seven styles stay.
 - **The caption box grows with its text** (CSS `field-sizing`), everywhere.
 - **The 75 tokens** are no limit of SDXL: a chunk of its text encoders, in tokens, not words. AI-Toolkit cuts there (`do_long_prompts` is off), ComfyUI goes on, kohya does when told to.

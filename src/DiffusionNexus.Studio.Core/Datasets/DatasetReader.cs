@@ -145,7 +145,7 @@ public sealed class DatasetReader
     private static List<FileInfo> MediaIn(IEnumerable<FileInfo> files) =>
         [.. files.Where(f => DatasetFiles.IsMedia(f.Name)).OrderBy(f => f.Name, StringComparer.OrdinalIgnoreCase)];
 
-    private static DatasetMedia ToMedia(FileInfo file)
+    internal static DatasetMedia ToMedia(FileInfo file)
     {
         var isVideo = DatasetFiles.IsVideo(file.Name);
         return new DatasetMedia(file.Name, file.FullName, isVideo, file.Length, file.LastWriteTimeUtc,

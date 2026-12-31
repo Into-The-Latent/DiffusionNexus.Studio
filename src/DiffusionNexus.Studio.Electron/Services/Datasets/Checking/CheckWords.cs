@@ -235,7 +235,7 @@ internal static class CheckWords
     {
         TrainingModel.Sd15 => "SD 1.5 (512 px)",
         TrainingModel.Sdxl => "SDXL, Pony, Illustrious (1024 px)",
-        _ => "Flux, Qwen, Z-Image and other newer ones (1024 px)"
+        _ => "Newer models (1024 px)"
     };
 
     public static string Kind(LoraKind kind) => kind switch

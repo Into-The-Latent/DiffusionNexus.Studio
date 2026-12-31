@@ -132,7 +132,7 @@ public class WriteCaptionsDialogTests : DatasetPagesContext
         var cut = Open(Items(("a.png", "a robot")));
 
         Go(cut).HasAttribute("disabled").Should().BeTrue();
-        cut.Find(".dlg-sum").TextContent.Should().Be("Every picture has a caption");
+        cut.Find(".dlg-sum").TextContent.Should().StartWith("Every picture has a caption.");
         cut.FindAll(".dlg-check input")[1].HasAttribute("disabled").Should().BeTrue("none is selected");
     }
 
@@ -146,6 +146,40 @@ public class WriteCaptionsDialogTests : DatasetPagesContext
 
         Press(cut, "Write 1 caption");
         _written.Single().Items.Single().Key.Should().Be("b.png");
+    }
+
+    // Neither "every picture has one" nor "there is no picture" would be true.
+    [Fact]
+    public void WhenOnlyUnsavedCaptionsAreLeft_TheDialogSaysSo()
+    {
+        var items = Items(("a.png", null), ("b.png", "a robot"));
+        items[0].Caption.Commit("mine");
+        var cut = Open(items);
+        cut.Find(".dlg-sum.warn").TextContent.Should().Be("What you typed for 1 picture is not saved yet. Its box in the Captions step says why.");
+        Go(cut).HasAttribute("disabled").Should().BeTrue();
+
+        items[1].Caption.Commit("mine too");
+        Open(items).Find(".dlg-sum.warn").TextContent.Should().Be("What you typed for 2 pictures is not saved yet. Their boxes in the Captions step say why.");
+    }
+
+    // The unsaved one is not why the button is off: saving it would change nothing.
+    [Fact]
+    public void AnUnsavedCaptionElsewhere_IsNotTheReason()
+    {
+        var items = Items(("a.png", "a robot"), ("b.png", "a robot"));
+        items[0].Caption.Commit("mine");
+
+        Open(items).Find(".dlg-sum.warn").TextContent.Should().StartWith("Every picture has a caption.");
+    }
+
+    // A screen reader reads what changes in a line that was there before.
+    [Fact]
+    public void TheLineOfTheWarning_IsAlwaysAStatus()
+    {
+        var cut = Open(Items(("a.png", null)));
+
+        cut.FindAll(".dlg-sum.warn").Should().BeEmpty();
+        cut.Find(".dlg-sum").GetAttribute("role").Should().Be("status");
     }
 
     [Fact]
@@ -231,6 +265,51 @@ public class WriteCaptionsDialogTests : DatasetPagesContext
         Do(cut, () => cut.Find(".cw-style").Change("made"));
         cut.Find(".cw-most").GetAttribute("value").Should().Be("200");
         Instruction(cut).Should().Be(CaptionAsk.Default.Instruction);
+    }
+
+    // The button is off then, and nobody could see why (#164).
+    [Fact]
+    public void WhenThereIsNothingToWrite_TheDialogWarnsAndSaysWhatToDo()
+    {
+        var cut = Open(Items(("a.png", "a cat")));
+        cut.Find(".dlg-go").HasAttribute("disabled").Should().BeTrue();
+        cut.Find(".dlg-sum.warn").TextContent.Should().Be("Every picture has a caption. To write new ones, choose “All pictures” at the top.");
+
+        Do(cut, () => cut.FindAll(".dlg-check input[type=radio]")[2].Change(true));
+
+        cut.FindAll(".dlg-sum.warn").Should().BeEmpty();
+        cut.Find(".dlg-go").HasAttribute("disabled").Should().BeFalse();
+    }
+
+    [Fact]
+    public void WithoutAnInstruction_TheDialogWarnsToo()
+    {
+        var cut = Open(Items(("a.png", null)));
+
+        Do(cut, () => cut.Find(".cw-instruction").Input(" "));
+
+        cut.Find(".dlg-sum.warn").TextContent.Should().Be("The engine is told nothing: write an instruction, or choose one.");
+    }
+
+    // The box holds what can be changed; the rest of the prompt stands below it (#164).
+    [Fact]
+    public void WhatStudioAddsToTheInstruction_IsSaid()
+    {
+        var cut = Open(Items(("a.png", null)));
+        cut.Find(".cw-added").TextContent.Should().Be("Studio adds: “Use at most 200 words.”");
+
+        Do(cut, () => cut.Find(".cw-most").Change(""));
+
+        cut.FindAll(".cw-added").Should().BeEmpty();
+    }
+
+    [Fact]
+    public void EveryChoice_SaysWhatItIs()
+    {
+        var cut = Open(Items(("a.png", null)));
+        Do(cut, () => cut.Find(".ca-subject").Change("Character"));
+
+        cut.FindAll(".dlg-field, .dlg-check, .ca-trait").Should().HaveCountGreaterThan(18).And.OnlyContain(l => !string.IsNullOrWhiteSpace(l.GetAttribute("title")));
     }
 
     // Review round 1: a number nobody has typed went from one text to the next.
@@ -429,6 +508,22 @@ public class WriteCaptionsDialogTests : DatasetPagesContext
         cut.Find(".cw-out-text").TextContent.Should().Contain("It is not saved", "that text was about the picture before");
         Press(cut, "Try it on this one");
         cut.WaitForAssertion(() => cut.Find(".cw-out-text").TextContent.Trim().Should().Be("c.png: Say it."));
+    }
+
+    // A button that is turned off loses the keyboard focus to the page behind, and Esc closes nothing any more.
+    [Fact]
+    public void WhileATryRuns_ItsButtonKeepsTheFocus_AndStartsNoSecondOne()
+    {
+        var tries = 0;
+        Writer.Try = (_, _, _) => { tries++; return new TaskCompletionSource<string>().Task; };
+        var cut = Open(Items(("a.png", null)));
+        Press(cut, "Try it on this one");
+        cut.WaitForAssertion(() => tries.Should().Be(1), PatientWaits.Guard);
+
+        var button = cut.FindAll(".cw-try button").Single(b => b.TextContent.Trim() == "Writing…");
+        (button.HasAttribute("disabled"), button.GetAttribute("aria-disabled")).Should().Be((false, "true"));
+        Press(cut, "Writing…");
+        tries.Should().Be(1);
     }
 
     [Fact]

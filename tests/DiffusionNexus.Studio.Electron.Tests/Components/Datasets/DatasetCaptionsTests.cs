@@ -314,7 +314,7 @@ public class DatasetCaptionsTests : DatasetPagesContext
         Fixture.Write(@"Robot\V2\c.txt", "sks, blue");
         Fixture.Write(@"Robot\V2\a.txt", "sks, red");
         var cut = Page();
-        Row(cut, "a.png").QuerySelector(".cap-write")!.TextContent.Trim().Should().Be("Write again");
+        Row(cut, "a.png").QuerySelector(".cap-write")!.TextContent.Trim().Should().Be("Recaption");
         Row(cut, "b.png").QuerySelector(".cap-write")!.TextContent.Trim().Should().Be("Write");
         Row(cut, "clip.mp4").QuerySelector(".cap-write").Should().BeNull("the engine looks at pictures");
 

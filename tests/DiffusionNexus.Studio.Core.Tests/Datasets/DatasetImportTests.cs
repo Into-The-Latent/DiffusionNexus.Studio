@@ -46,6 +46,10 @@ public sealed class DatasetImportTests : IDisposable
 
         plan.New.Select(f => (Path.GetFileName(f.MediaPath), f.HasCaption)).Should().Equal(("a.png", true), ("b.png", false), ("c.png", false));
         plan.SubFolders.Should().Be(1);
+
+        // One that is gone meanwhile has nothing to show, and costs the others nothing (#164).
+        File.Delete(_source.PathOf("in", "b.png"));
+        plan.ReadNew().Select(m => (m.Name, m.Path, m.Length)).Should().Equal(("a.png", _source.PathOf("in", "a.png"), 1), ("c.png", _source.PathOf("in", "c.png"), 1));
     }
 
     // ---------- the log (#99) ----------

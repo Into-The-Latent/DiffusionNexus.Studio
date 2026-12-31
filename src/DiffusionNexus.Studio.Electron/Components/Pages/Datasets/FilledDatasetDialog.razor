@@ -6,6 +6,7 @@
 @using DiffusionNexus.Studio.Core.Settings
 @using DiffusionNexus.Studio.Electron.Components.Pages.LoraViewer
 @using DiffusionNexus.Studio.Electron.Services.Datasets
+@using DiffusionNexus.Studio.Electron.Services.Engine
 @using DiffusionNexus.Studio.Engine
 @using DiffusionNexus.Studio.Engine.Captions
 @inject IEngine Engine
@@ -21,7 +22,7 @@
 @if (_made is null)
 {
     <NewDatasetDialog @ref="_dialog" Root="@Root" Taken="Taken" Categories="Categories" ProposedName="@DatasetNames.Proposed(Paths, Taken)" ProposedType="@(_plan is not null && Pictures == 0 && Videos > 0 ? DatasetType.Video : DatasetType.Image)"
-                      IsBlocked="@(_plan is not { New.Count: > 0 })" MustBeNsfw="IsOfAnNsfwVersion" OnCategoryPicked="Categorized" OnCreated="Made" OnCancel="OnCancel">
+                      IsBlocked="@(_plan is not { New.Count: > 0 })" MustBeNsfw="IsOfAnNsfwVersion" OnCategoryPicked="Categorized" CategorySaysCaptions="IsToWrite" OnCreated="Made" OnCancel="OnCancel">
         <Before>
             @if (_lookProblem is not null)
             {
@@ -47,13 +48,13 @@
                     }
                     else
                     {
-                        <label class="dlg-check"><input type="checkbox" data-opt="captions" checked="@_isToWrite" @onchange="e => _isToWrite = e.Value is true" /> Write a caption for @(WithoutCaption == Pictures ? "every picture" : $"the {LibraryText.Number(WithoutCaption)} without one")</label>
+                        <label class="dlg-check" title="Studio's caption model looks at each picture and writes what it sees. You can change every caption afterwards."><input type="checkbox" data-opt="captions" checked="@_isToWrite" @onchange="e => _isToWrite = e.Value is true" /> Write a caption for @(WithoutCaption == Pictures ? "every picture" : $"the {LibraryText.Number(WithoutCaption)} without one")</label>
                         @if (_isToWrite)
                         {
                             <div class="nd-more">
                                 @if (!IsLastMade)
                                 {
-                                    <label class="dlg-field">How
+                                    <label class="dlg-field" title="The instruction you used last, or one made from the choices below.">How
                                         <select class="nd-source" value="@(_isAsLast ? "last" : "choices")" @onchange="PickSource">
                                             <option value="last">As last time: @(LastStyle == CaptionStyles.Own ? "your own instruction" : LastStyle)</option>
                                             <option value="choices">Choose it here</option>
@@ -65,32 +66,31 @@
                                     <CaptionAskFields Value="_ask" ValueChanged="Choose" />
                                 }
                                 <div class="dlg-cols">
-                                    <label class="dlg-field">Trigger word, comes first
+                                    <label class="dlg-field" title="@CaptionWords.TriggerTip">Trigger word, comes first
                                         <input type="text" class="nd-trigger" placeholder="None" @bind="_trigger" @bind:event="oninput" @onkeydown="OnTriggerKeyAsync" />
                                     </label>
                                     @if (!_isAsLast)
                                     {
-                                        <label class="dlg-field">At most … words
+                                        <label class="dlg-field" title="@CaptionWords.MostTip">At most … words
                                             <input type="number" class="nd-most" min="1" step="10" placeholder="no limit" @bind:get="Words" @bind:set="Limit" />
                                         </label>
                                     }
                                 </div>
                                 <p class="nd-quiet nd-how">@How To try it on one picture first, untick this and use "Write captions…" in the Captions step.</p>
-                                @if (_isAsLast && LastStyle == CaptionStyles.Own)
-                                {
-                                    <p class="nd-quiet nd-own" title="@_setting.Instruction">“@_setting.Instruction”</p>
-                                }
                                 <TrainingRunsNote />
+                                <h4 title="The whole text the caption model gets with each picture. It follows what you choose above.">What the engine is told</h4>
+                                <p class="nd-told">@CaptionText.Instruction(Chosen.Instruction, Chosen.MostWords)</p>
                             </div>
                         }
                     }
                 }
                 @if (MayCheck)
                 {
-                    <label class="dlg-check"><input type="checkbox" data-opt="check" checked="@_isToCheck" @onchange="e => _isToCheck = e.Value is true" /> @(IsToWrite ? "Then check the set" : "Check the set")</label>
+                    <label class="dlg-check" title="Looks for what would harm a training: small, blurred or equal pictures, and captions with faults."><input type="checkbox" data-opt="check" checked="@_isToCheck" @onchange="e => _isToCheck = e.Value is true" /> @(IsToWrite ? "Then check the set" : "Check the set")</label>
                 }
             }
         </ChildContent>
+        <Beside Context="isNsfw"><DroppedPictures Files="_files" IsNsfw="isNsfw" /></Beside>
     </NewDatasetDialog>
 }
 else
@@ -138,6 +138,7 @@ else
 
     // What was found in what was dropped; null: not looked yet, or it cannot be told.
     private ImportPlan? _plan;
+    private IReadOnlyList<DatasetMedia>? _files;
     private string? _lookProblem;
 
     // As it was when the user clicked "Create": what he was told then holds.
@@ -266,9 +267,9 @@ else
         {
             var plan = await Import.PlanAsync(null, Paths, _over.Token);
             var (paths, folders) = (Paths, NsfwFolders);
-            _isLinkedToNsfw = await Task.Run(() => LeadsInto(paths, folders));
+            (_isLinkedToNsfw, var files) = await Task.Run(() => (LeadsInto(paths, folders), plan.ReadNew()));
             if (_isGone) plan.Dispose();
-            else _plan = plan;
+            else (_plan, _files) = (plan, files);
         }
         catch (OperationCanceledException)
         {
@@ -319,7 +320,7 @@ else
         var isToWrite = isFilled && _couldWrite && _isToWrite && WithoutCaption > 0;
         var isToCheck = isFilled && _isToCheck && Pictures > 0 && (isToWrite || WithoutCaption == 0);
 
-        // Also for "Write again" on one picture of it.
+        // Also for "Recaption" on one picture of it.
         if (isToWrite && Chosen != _setting) await CaptionChoice.KeepAsync(Settings, Chosen, _isUnread, Logger);
 
         // The page was left while the files were on their way. Nobody asked to be taken there, but when not all of them came, that has to be said.

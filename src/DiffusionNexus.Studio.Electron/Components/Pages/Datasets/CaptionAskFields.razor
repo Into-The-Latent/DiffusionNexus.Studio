@@ -2,7 +2,7 @@
 
 @* How the captions are to be (#161): what it is, sentences or tags, and what the captions of a character name. The same where pictures are dropped and in "Write captions…". *@
 <div class="dlg-cols">
-    <label class="dlg-field">What is it?
+    <label class="dlg-field" title="@SubjectTip">What is it?
         <select class="ca-subject" value="@(IsUsed ? Value.Subject.ToString() : "")" @onchange="PickSubjectAsync">
             @if (!IsUsed)
             {
@@ -14,7 +14,7 @@
             <option value="@CaptionSubject.Everything">Something else</option>
         </select>
     </label>
-    <label class="dlg-field">Written as
+    <label class="dlg-field" title="@FormTip">Written as
         <select class="ca-form" value="@(IsUsed ? Value.Form.ToString() : "")" @onchange="PickFormAsync">
             @if (!IsUsed)
             {
@@ -29,9 +29,9 @@
 {
     <fieldset class="ca-traits @(IsUsed ? null : "off")">
         <legend>The captions name</legend>
-        @foreach (var (trait, name, _) in CaptionAsk.Traits)
+        @foreach (var (trait, name, told) in CaptionAsk.Traits)
         {
-            <label class="ca-trait"><input type="checkbox" disabled="@(!IsUsed)" checked="@Value.Named.HasFlag(trait)" @onchange="e => ValueChanged.InvokeAsync(Value with { Named = e.Value is true ? Value.Named | trait : Value.Named & ~trait })" /> @name</label>
+            <label class="ca-trait" title="@($"Ticked: the captions name it ({told}). Not ticked: they leave it out, and it becomes part of the character.")"><input type="checkbox" disabled="@(!IsUsed)" checked="@Value.Named.HasFlag(trait)" @onchange="e => ValueChanged.InvokeAsync(Value with { Named = e.Value is true ? Value.Named | trait : Value.Named & ~trait })" /> @name</label>
         }
     </fieldset>
     <p class="ca-hint">@(Value.Named == CharacterTraits.None ? "Nothing is ticked: the captions will only say what kind of character it is."
@@ -39,6 +39,11 @@
 }
 
 @code {
+    private const string SubjectTip = "What the LoRA is to learn.\nA character: the captions name only what you tick below.\nA style: they describe what is in the picture and never the style itself.\n"
+        + "A concept: they name the thing or the action, and describe everything around it.\nSomething else: they describe everything.";
+
+    private const string FormTip = "How the model you train was taught to read.\nSentences: newer models.\nTags: short words with commas, for SDXL, Pony, Illustrious and SD 1.5.";
+
     [Parameter, EditorRequired] public CaptionAsk Value { get; set; } = CaptionAsk.Default;
 
     /// <summary>The instruction is made from them. When it is another text they only say so, and stay where they are: somebody may be typing below them.</summary>

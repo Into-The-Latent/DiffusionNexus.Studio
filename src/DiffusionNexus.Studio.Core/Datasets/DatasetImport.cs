@@ -68,6 +68,25 @@ public sealed class ImportPlan : IDisposable
     /// <summary>Folders inside the given ones: nobody looks into them.</summary>
     public int SubFolders { get; init; }
 
+    /// <summary>The pictures and videos of <see cref="New"/> as they are on the disk now, to be shown. Reads the disk. One that cannot be read is left out.</summary>
+    public IReadOnlyList<DatasetMedia> ReadNew()
+    {
+        List<DatasetMedia> media = [];
+        foreach (var path in New.Select(f => f.MediaPath!))
+        {
+            try
+            {
+                media.Add(DatasetReader.ToMedia(new FileInfo(path)));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // The import says so when it comes to it.
+            }
+        }
+
+        return media;
+    }
+
     public void Dispose()
     {
         if (TempFolder is not null) DatasetImport.TryDeleteFolder(TempFolder);
