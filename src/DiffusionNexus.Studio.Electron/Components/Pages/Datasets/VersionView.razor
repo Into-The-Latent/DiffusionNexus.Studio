@@ -110,7 +110,7 @@ else
 }
 @if (_captionSetting is { } setting && _items is not null)
 {
-    <WriteCaptionsDialog Items="_items" Selected="_selection.Selected" Setting="setting" OnWrite="WriteCaptionsAsync" OnClose="() => _captionSetting = null" />
+    <WriteCaptionsDialog Items="_items" Selected="_selection.Selected" Setting="setting.Setting" IsUnread="setting.IsUnread" OnWrite="WriteCaptionsAsync" OnClose="() => _captionSetting = null" />
 }
 @if (_question is { } question)
 {
@@ -179,7 +179,7 @@ else
     // What the engine writes for this version, or wrote last (#117): the run as this view has taken it over.
     private CaptionRun? _run;
     private CaptionsStep? _captions;
-    private CaptionDialogSetting? _captionSetting;
+    private (CaptionDialogSetting Setting, bool IsUnread)? _captionSetting;
     private (CardIsFull Card, CaptionChoice Choice)? _full;
     private bool _canWrite;
     private bool _isBeginning;
@@ -623,7 +623,7 @@ else
     private async Task AskWhatToWriteAsync()
     {
         await TypedCaptionsAsync();
-        _captionSetting = await CaptionChoice.SettingAsync(Settings);
+        _captionSetting = await CaptionChoice.LoadAsync(Settings);
     }
 
     // The box that was left by this very click is on its way to the disk. Whether that works is told at the box.

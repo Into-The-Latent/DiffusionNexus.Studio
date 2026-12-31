@@ -50,7 +50,7 @@ public static partial class CaptionText
 
     /// <summary>
     /// The trigger word of a version: the one word with a comma that every caption begins with. Empty when there is none, and when there is only
-    /// one caption: its first word may be nothing but its first tag.
+    /// one caption: its first word may be nothing but its first tag. Nor is it a plain word every caption of a character may well begin with.
     /// </summary>
     public static string CommonFirstWord(IEnumerable<string> captions)
     {
@@ -66,7 +66,7 @@ public static partial class CaptionText
             count++;
         }
 
-        return count > 1 ? word! : "";
+        return count > 1 && !CaptionAsk.PlainWords.Contains(word!, StringComparer.OrdinalIgnoreCase) ? word! : "";
     }
 
     /// <summary>The word a caption begins with, when a comma follows; else empty.</summary>

@@ -1226,7 +1226,10 @@ installs, starts, stops and removes a ComfyUI of its own; its first job is capti
 - **How the captions are to be** (#161, plan `docs/superpowers/plans/2026-12-31-caption-choices.md`): `CaptionAsk` (Core) makes the instruction from what it is (character, style, concept, anything), sentences or tags,
   and the ticks for what a character's captions name. `CaptionAskFields` asks it in the drop dialog and in "Write captions…".
   - **Only the finished text is saved;** `CaptionAsk.Of` reads the choices back out of it, by making it again. So a change of a word in it makes the texts of older settings somebody's "own instruction": nothing is lost, but the ticks are.
-  - A dataset's category answers "What is it?" until the user has. An own instruction from last time stays until a choice or a category takes its place.
+  - A dataset's category answers "What is it?" until the user has, and one that is taken back takes its answer along. An own instruction from last time stays until a choice or a category takes its place;
+    its text is kept beside the setting all the same (`CaptionDialogSetting.Own`).
+  - **`WordLimit` knows whether the user typed the number.** Studio's own number (200 for sentences, 50 for tags) goes with the instruction it came with, a typed one stays, an emptied box too.
+  - **A `select` that code moves is set by its `value`,** never by `selected` on an option: a browser takes no notice of that once the user has picked one, and bunit does not see it.
   - **75 is no word limit of SDXL:** tokens, and one chunk of its text encoders. Of the programs AI-Toolkit cuts there. Whoever names a length says which program and which unit.
 - **SFW mode:** outside its own page a run has no name: "another dataset", in the footer only numbers. File names and texts are in the detail of the log's lines.
 - **Tests** use `FakeEngine` and `FakeCaptionWriter`; no test installs, starts or downloads anything. A real installation is a hand test and needs the owner's word.

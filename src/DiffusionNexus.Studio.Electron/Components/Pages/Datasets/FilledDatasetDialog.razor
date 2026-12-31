@@ -53,9 +53,9 @@
                                 @if (!IsLastMade)
                                 {
                                     <label class="dlg-field">How
-                                        <select class="nd-source" @onchange="PickSource">
-                                            <option value="last" selected="@_isAsLast">As last time: @(LastStyle == CaptionStyles.Own ? "your own instruction" : LastStyle)</option>
-                                            <option value="choices" selected="@(!_isAsLast)">Choose it here</option>
+                                        <select class="nd-source" value="@(_isAsLast ? "last" : "choices")" @onchange="PickSource">
+                                            <option value="last">As last time: @(LastStyle == CaptionStyles.Own ? "your own instruction" : LastStyle)</option>
+                                            <option value="choices">Choose it here</option>
                                         </select>
                                     </label>
                                 }
@@ -70,7 +70,7 @@
                                     @if (!_isAsLast)
                                     {
                                         <label class="dlg-field">At most … words
-                                            <input type="number" class="nd-most" min="1" step="10" placeholder="no limit" value="@_mostWords" @onchange="e => _mostWords = CaptionChoice.WordsOf(e.Value?.ToString())" />
+                                            <input type="number" class="nd-most" min="1" step="10" placeholder="no limit" value="@_limit.Words" @onchange="Limit" />
                                         </label>
                                     }
                                 </div>
@@ -121,7 +121,8 @@ else
     // How the captions were written last time, and how they are to be written now.
     private CaptionDialogSetting _setting = CaptionDialogSetting.Default;
     private CaptionAsk _ask = CaptionAsk.Default;
-    private int? _mostWords;
+    private WordLimit _limit;
+    private bool _isUnread;
     private bool _isAsLast;
 
     // What the category says counts only until the user has said it himself.
@@ -178,25 +179,35 @@ else
 
     private bool IsLastMade => CaptionAsk.Of(_setting.Instruction) is not null;
 
-    private CaptionDialogSetting Chosen => _isAsLast ? _setting : new CaptionDialogSetting(_ask.Instruction, _mostWords, _setting.LeaveOut);
+    private CaptionAsk LastAsk => CaptionAsk.Of(_setting.Instruction) ?? CaptionAsk.Default;
+
+    private CaptionDialogSetting Chosen => _isAsLast ? _setting : new CaptionDialogSetting(_ask.Instruction, _limit.Words, _setting.LeaveOut)
+    {
+        Own = LastStyle == CaptionStyles.Own ? _setting.Instruction : _setting.Own,
+    };
 
     private void PickSource(ChangeEventArgs e) => (_isAsLast, _hasChosenSource) = (e.Value?.ToString() == "last", true);
 
     private void Choose(CaptionAsk ask)
     {
         if (ask.Subject != _ask.Subject) _hasChosenSubject = true;
+        _hasChosenSource = true;
         Take(ask);
     }
 
-    private void Take(CaptionAsk ask) => (_mostWords, _ask) = (CaptionAsk.WordsAfter(_ask, ask, _mostWords), ask);
+    private void Limit(ChangeEventArgs e) => (_limit, _hasChosenSource) = (new WordLimit(CaptionChoice.WordsOf(e.Value?.ToString()), IsTyped: true), true);
+
+    private void Take(CaptionAsk ask) => (_limit, _ask) = (_limit.For(ask), ask);
 
     private void Categorized(string? category)
     {
         _category = category;
-        if (_hasChosenSubject || CaptionAsk.SubjectOf(category) is not { } subject) return;
+        if (_hasChosenSubject) return;
 
-        if (!_hasChosenSource) _isAsLast = false;
-        Take(_ask with { Subject = subject });
+        // One that says nothing takes back what the one before it said.
+        var subject = CaptionAsk.SubjectOf(category);
+        if (!_hasChosenSource) _isAsLast = !IsLastMade && subject is null;
+        Take(_ask with { Subject = subject ?? LastAsk.Subject });
     }
 
     // Everything that decides what is written and is not in front of the user: nobody sees the caption dialog here.
@@ -242,10 +253,10 @@ else
         _saidWhy = WhyNoCaptions;
         Engine.Changed += Redraw;
         Writer.Changed += Redraw;
-        _setting = await CaptionChoice.SettingAsync(Settings);
+        (_setting, _isUnread) = await CaptionChoice.LoadAsync(Settings);
         _isAsLast = !IsLastMade;
-        _ask = CaptionAsk.Of(_setting.Instruction) ?? CaptionAsk.Default;
-        _mostWords = _isAsLast ? _ask.UsualWords : _setting.MostWords;
+        _ask = LastAsk;
+        _limit = _isAsLast ? new WordLimit(_ask.UsualWords, false) : WordLimit.Saved(_ask, _setting.MostWords);
         Categorized(_category); // Picked while the settings were read.
         try
         {
@@ -305,7 +316,7 @@ else
         var isToCheck = isFilled && _isToCheck && Pictures > 0 && (isToWrite || WithoutCaption == 0);
 
         // Also for "Write again" on one picture of it.
-        if (isToWrite && Chosen != _setting) await CaptionChoice.KeepAsync(Settings, Chosen, Logger);
+        if (isToWrite && Chosen != _setting) await CaptionChoice.KeepAsync(Settings, Chosen, _isUnread, Logger);
 
         // The page was left while the files were on their way. Nobody asked to be taken there, but when not all of them came, that has to be said.
         var problem = _isGone && _result is not { Cancelled: false } ? $"The page was left while the files were being added, so not all of them are here. {done.Message}. {done.Problem}".TrimEnd() : done.Problem;

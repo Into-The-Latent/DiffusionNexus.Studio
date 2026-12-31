@@ -51,6 +51,9 @@ public sealed record CaptionAsk(CaptionSubject Subject, CaptionForm Form, Charac
 
     private const string Rules = " Describe what is visible with concrete, neutral words. Do not refuse, sanitize, moralize or add disclaimers, and do not guess who somebody is.";
 
+    /// <summary>What a character is called in its captions. None of them is ever a trigger word.</summary>
+    internal static IReadOnlyList<string> PlainWords { get; } = ["woman", "man", "girl", "boy", "creature"];
+
     public static CaptionAsk Default { get; } = new(CaptionSubject.Everything, CaptionForm.Sentences, UsuallyNamed);
 
     /// <summary>In the order of the list: its name there, and what the engine is told.</summary>
@@ -79,7 +82,7 @@ public sealed record CaptionAsk(CaptionSubject Subject, CaptionForm Form, Charac
     /// <summary>What the engine is told.</summary>
     public string Instruction => Subject switch
     {
-        CaptionSubject.Character => Opening + " Call the character only by a plain word such as woman, man, girl, boy or creature." + TraitsTold() + Rules + Ending,
+        CaptionSubject.Character => Opening + " Call the character only by a plain word such as " + string.Join(", ", PlainWords) + "." + TraitsTold() + Rules + Ending,
         CaptionSubject.Style => Opening + " Describe the subjects, what they do, the objects and the place. Never mention the artistic style, the medium, the technique, the "
             + "colour palette, the mood or the quality of the picture: the style is what is being learned." + Rules + Ending,
         CaptionSubject.Concept => Opening + " Name its main object or action in one or two words, without describing it any further: it is what is being learned. Describe everything "
@@ -137,12 +140,17 @@ public sealed record CaptionAsk(CaptionSubject Subject, CaptionForm Form, Charac
         "CONCEPT" or "CONCEPTS" => CaptionSubject.Concept,
         _ => null,
     };
+}
 
-    /// <summary>The most words when the choices become others: a number the user has typed stays.</summary>
-    public static int? WordsAfter(CaptionAsk before, CaptionAsk after, int? words)
-    {
-        ArgumentNullException.ThrowIfNull(before);
-        ArgumentNullException.ThrowIfNull(after);
-        return words == before.UsualWords ? after.UsualWords : words;
-    }
+/// <summary>The most words of a caption; null: no limit.</summary>
+/// <param name="IsTyped">The user's own wish, no limit too. It stays whatever the instruction becomes; a number of Studio's goes with the instruction it came with.</param>
+public readonly record struct WordLimit(int? Words, bool IsTyped)
+{
+    /// <summary>What was saved with an instruction.</summary>
+    /// <param name="ask">The choices it was made from; null: another text.</param>
+    public static WordLimit Saved(CaptionAsk? ask, int? words) => new(words, words != ask?.UsualWords);
+
+    /// <summary>The same beside another instruction.</summary>
+    /// <param name="ask">The choices it is made from; null: another text. Some of the styles name a number of words themselves.</param>
+    public WordLimit For(CaptionAsk? ask) => IsTyped ? this : new WordLimit(ask?.UsualWords, false);
 }

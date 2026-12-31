@@ -137,7 +137,8 @@ public class DropToDatasetTests : DatasetPagesContext
     {
         var cut = await CreateAsync(c =>
         {
-            c.Find(".nd-source option[selected]").TextContent.Should().Be("As last time: your own instruction");
+            c.Find(".nd-source").GetAttribute("value").Should().Be("last");
+            c.Find(".nd-source option").TextContent.Should().Be("As last time: your own instruction");
             c.FindAll(".ca-subject").Should().BeEmpty();
 
             Do(c, () => c.Find(".nd-category").Change("1"));
@@ -148,6 +149,52 @@ public class DropToDatasetTests : DatasetPagesContext
 
         var instruction = new CaptionAsk(CaptionSubject.Style, CaptionForm.Sentences, CaptionAsk.UsuallyNamed).Instruction;
         cut.WaitForAssertion(() => Writer.Orders.Should().ContainSingle().Which.Wish.Should().Be(new CaptionWish(instruction, "", 200, "blurry")), PatientWaits.Guard);
+        Settings.SavedCaptionDialogs.Should().Equal(new CaptionDialogSetting(instruction, 200, "blurry") { Own = "Say it." });
+    }
+
+    // Review round 1: a category that was a slip left its instruction behind.
+    [Fact]
+    public async Task ACategoryThatIsTakenBack_TakesItsChoiceAlong()
+    {
+        var cut = await CreateAsync(c =>
+        {
+            Do(c, () => c.Find(".nd-category").Change("0"));
+            Do(c, () => c.Find(".nd-category").Change(""));
+            c.Find(".nd-source").GetAttribute("value").Should().Be("last");
+        });
+
+        cut.WaitForAssertion(() => Writer.Orders.Should().ContainSingle().Which.Wish.Should().Be(new CaptionWish("Say it.", "", 40, "blurry")), PatientWaits.Guard);
+        Settings.SavedCaptionDialogs.Should().BeEmpty();
+    }
+
+    // What he chose himself after it stays.
+    [Fact]
+    public void ACategoryThatIsTakenBack_LeavesWhatTheUserChose()
+    {
+        var cut = Overview();
+        Drop(cut, _pictures);
+        Do(cut, () => cut.Find(".nd-category").Change("0"));
+        Do(cut, () => cut.Find(".ca-form").Change("Tags"));
+
+        Do(cut, () => cut.Find(".nd-category").Change(""));
+
+        cut.Find(".ca-form").GetAttribute("value").Should().Be("Tags");
+        cut.Find(".ca-subject").GetAttribute("value").Should().Be("Everything", "only the category had said that it is a character");
+    }
+
+    [Fact]
+    public void SettingsThatCouldNotBeRead_AreNotWrittenOver()
+    {
+        // Another program holds the file for the moment the dialog opens.
+        var cut = Overview();
+        Settings.IsUnread = true;
+        Drop(cut, _pictures);
+        Settings.IsUnread = false;
+        Do(cut, () => cut.Find(".ca-subject").Change("Style"));
+        Press(cut, "Create");
+
+        cut.WaitForAssertion(() => Writer.Orders.Should().ContainSingle().Which.Wish.Instruction.Should().Contain("artistic style"), PatientWaits.Guard);
+        Settings.SavedCaptionDialogs.Should().BeEmpty();
     }
 
     [Fact]

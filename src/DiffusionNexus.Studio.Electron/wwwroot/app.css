@@ -3546,6 +3546,10 @@ html, body {
     cursor: pointer;
 }
 
+.ca-traits.off {
+    opacity: .5;
+}
+
 .dlg-body p.ca-hint {
     margin: 6px 0 2px;
     color: var(--muted);

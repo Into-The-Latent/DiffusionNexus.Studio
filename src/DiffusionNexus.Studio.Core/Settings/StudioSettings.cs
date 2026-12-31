@@ -74,6 +74,9 @@ public sealed record StudioSettings(
 /// <param name="LeaveOut">Words separated by commas.</param>
 public sealed record CaptionDialogSetting(string Instruction, int? MostWords, string LeaveOut)
 {
+    /// <summary>The last text the user wrote himself, whatever is used now: a choice takes its place, and it would be lost (#161). Null: none.</summary>
+    public string? Own { get; init; }
+
     public static CaptionDialogSetting Default { get; } = new(CaptionAsk.Default.Instruction, CaptionAsk.Default.UsualWords, "");
 }
 

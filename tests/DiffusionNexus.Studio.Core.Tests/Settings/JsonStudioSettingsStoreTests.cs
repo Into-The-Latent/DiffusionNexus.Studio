@@ -1431,6 +1431,17 @@ public class JsonStudioSettingsStoreTests : IDisposable
         CaptionDialogSetting.Default.Should().Be(new CaptionDialogSetting(CaptionAsk.Default.Instruction, 200, ""));
     }
 
+    // Whatever is chosen after it: a text somebody wrote himself is not lost (review round 1 of #161).
+    [Fact]
+    public async Task CaptionDialog_keeps_the_own_text()
+    {
+        await Store().SaveCaptionDialogAsync(CaptionDialogSetting.Default with { Own = "Say it." });
+        (await Store().LoadAsync()).Settings.CaptionDialog.Should().Be(CaptionDialogSetting.Default with { Own = "Say it." });
+
+        await Store().SaveCaptionDialogAsync(CaptionDialogSetting.Default);
+        (await Store().LoadAsync()).Settings.CaptionDialog.Own.Should().BeNull();
+    }
+
     // One value nobody can read does not cost the others.
     [Fact]
     public async Task CaptionDialog_is_read_part_by_part()

@@ -67,10 +67,20 @@ public sealed class CaptionAskTests
     [InlineData(null, null)]
     public void A_category_may_say_what_it_is(string? category, CaptionSubject? subject) => CaptionAsk.SubjectOf(category).Should().Be(subject);
 
+    // What was saved with a text: only a number that is not the choices' own was somebody's wish. "No limit" was one there, and none beside another text.
     [Theory]
-    [InlineData(200, 50)]
-    [InlineData(120, 120)]
-    [InlineData(null, null)]
-    public void Another_form_brings_its_words_unless_the_user_has_typed_some(int? words, int? after) =>
-        CaptionAsk.WordsAfter(CaptionAsk.Default, CaptionAsk.Default with { Form = CaptionForm.Tags }, words).Should().Be(after);
+    [InlineData(true, 200, 50, null)]
+    [InlineData(true, 120, 120, 120)]
+    [InlineData(true, null, null, null)]
+    [InlineData(false, null, 50, null)]
+    [InlineData(false, 200, 200, 200)]
+    public void Only_a_typed_limit_stays(bool isMade, int? saved, int? withTags, int? withAStyle)
+    {
+        var limit = WordLimit.Saved(isMade ? CaptionAsk.Default : null, saved);
+
+        limit.Words.Should().Be(saved);
+        limit.For(CaptionAsk.Default with { Form = CaptionForm.Tags }).Words.Should().Be(withTags);
+        limit.For(null).Words.Should().Be(withAStyle);
+        limit.For(null).For(CaptionAsk.Default).Words.Should().Be(limit.IsTyped ? saved : 200);
+    }
 }

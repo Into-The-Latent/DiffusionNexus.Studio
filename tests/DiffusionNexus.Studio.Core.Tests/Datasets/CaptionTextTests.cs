@@ -38,6 +38,9 @@ public sealed class CaptionTextTests
     public void Finish_leaves_punctuation_alone_when_no_word_was_taken_out() =>
         CaptionText.Finish("wait ... , what", "", "cat").Should().Be("wait ... , what");
 
+    [Fact]
+    public void CommonFirstWord_is_never_a_word_the_instruction_asks_for() => CaptionText.CommonFirstWord(["Woman, red coat", "Woman, blue hat"]).Should().BeEmpty();
+
     [Theory]
     [InlineData("p0gr355", "p0gr355, a", "p0gr355, b", "")]
     [InlineData("p0gr355", "p0gr355, a", "  ", "p0gr355 , b")]

@@ -50,6 +50,7 @@ public sealed class JsonStudioSettingsStore(string path, ILogger<JsonStudioSetti
     private const string CaptionInstructionKey = "instruction";
     private const string CaptionMostWordsKey = "mostWords";
     private const string CaptionLeaveOutKey = "leaveOut";
+    private const string CaptionOwnKey = "own";
     private const string GalleryViewKey = "galleryView";
 
     // Inside galleryView.
@@ -238,6 +239,7 @@ public sealed class JsonStudioSettingsStore(string path, ILogger<JsonStudioSetti
             [CaptionInstructionKey] = setting.Instruction,
             [CaptionMostWordsKey] = setting.MostWords,
             [CaptionLeaveOutKey] = setting.LeaveOut,
+            [CaptionOwnKey] = setting.Own,
         }, replaceUnusableFile: false, ct);
     }
 
@@ -587,7 +589,10 @@ public sealed class JsonStudioSettingsStore(string path, ILogger<JsonStudioSetti
                 dialog[CaptionMostWordsKey] is JsonValue most && most.GetValueKind() == JsonValueKind.Number && most.TryGetValue<int>(out var words) && words > 0
                     ? words
                     : instruction is null ? defaults.MostWords : null, // Saved without a limit.
-                ReadText(dialog, CaptionLeaveOutKey) ?? defaults.LeaveOut);
+                ReadText(dialog, CaptionLeaveOutKey) ?? defaults.LeaveOut)
+            {
+                Own = ReadText(dialog, CaptionOwnKey),
+            };
         }
         catch (ArgumentException)
         {
