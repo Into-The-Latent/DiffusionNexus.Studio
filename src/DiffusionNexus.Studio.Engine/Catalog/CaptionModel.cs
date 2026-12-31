@@ -14,6 +14,9 @@ public sealed record ModelFiles(string Model, string Projector)
     /// <summary>How the engine talks to it: one of <see cref="ModelKind"/>.</summary>
     public string Handler { get; init; } = ModelKind.Qwen3;
 
+    /// <summary>It thought in the test caption although it is told not to: an answer without the end of its thoughts is nothing but thoughts.</summary>
+    public bool Thinks { get; init; }
+
     /// <summary>For the page: the model's file name without its ending.</summary>
     public string Name => Path.GetFileNameWithoutExtension(Model);
 }
@@ -173,7 +176,7 @@ internal sealed class CaptionModel(IDownloads downloads, IHuggingFaceOffers offe
     }
 
     // "model_2.gguf" is the queue's; "model_mine.gguf" is not.
-    private static bool IsNameOrSuffixed(string file, string name)
+    internal static bool IsNameOrSuffixed(string file, string name)
     {
         if (file.Equals(name, StringComparison.OrdinalIgnoreCase)) return true;
 
@@ -185,15 +188,14 @@ internal sealed class CaptionModel(IDownloads downloads, IHuggingFaceOffers offe
     /// <summary>What the two files are called in every size the entry has.</summary>
     internal static IEnumerable<string> FileNames(EngineEntry entry) => entry.Sizes.SelectMany(s => new[] { FileName(s.Model), FileName(s.Projector) }).Distinct();
 
-    /// <summary>Whether a file of the engine's model folder is one Studio fetched, or what has arrived of it so far.</summary>
-    internal static bool IsFetched(string file, IEnumerable<string> names)
-    {
-        foreach (var ending in new[] { ".json", ".part" })
-        {
-            if (file.EndsWith(ending, StringComparison.OrdinalIgnoreCase)) file = file[..^ending.Length];
-        }
+    /// <summary>Whether a file is what the queue has of a download that is not finished.</summary>
+    internal static bool IsPart(string file, IEnumerable<string> names) => WithoutPart(file) is { } whole && names.Any(name => IsNameOrSuffixed(whole, name));
 
-        return names.Any(name => IsNameOrSuffixed(file, name));
+    /// <summary>What a part is a part of; null: it is none.</summary>
+    internal static string? WithoutPart(string file)
+    {
+        var end = new[] { ".part", ".part.json" }.FirstOrDefault(e => file.EndsWith(e, StringComparison.OrdinalIgnoreCase));
+        return end is null ? null : file[..^end.Length];
     }
 
     public async Task PauseAsync(string engineFolder, CancellationToken ct)

@@ -423,7 +423,7 @@ internal sealed class CaptionWriter : ICaptionWriter, IDisposable
             ComfyAnswer answer;
             try
             {
-                answer = CaptionJob.Judge(await ComfyJobs.WaitAsync(client, id, _clock, ct).ConfigureAwait(false));
+                answer = CaptionJob.Judge(await ComfyJobs.WaitAsync(client, id, _clock, ct).ConfigureAwait(false), model.Thinks);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {

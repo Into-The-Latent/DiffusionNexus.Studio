@@ -86,7 +86,8 @@ public sealed record ModelOffer(string Name, long BytesToFetch, string? IsAt, st
     public bool IsInUse { get; init; }
 }
 
-/// <summary>A model Studio has fetched and does not use any more.</summary>
+/// <summary>What Studio has fetched and does not use any more.</summary>
+/// <param name="Name">Of each model, when there are several.</param>
 public sealed record UnusedModel(string Name, long Bytes);
 
 /// <summary>What setting the engine up would mean on this PC. Asking changes nothing.</summary>

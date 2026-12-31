@@ -5,7 +5,7 @@
 @* The model the engine does not use any more (#144): only what Studio has fetched, never a file of the user's. *@
 <Dialog Title="Delete the old model?" ConfirmLabel="@(_problem is null ? "Delete" : "Try again")" Danger="true" Busy="@(_isDeleting ? "Deleting…" : null)" Summary="@Total"
         OnConfirm="DeleteAsync" OnCancel="OnClose">
-    <p>@Model.Name is deleted for good. The engine does not use it any more, and Studio can fetch it again.</p>
+    <p>This deletes @Model.Name for good. The engine does not use it any more, and Studio can fetch it again.</p>
     <p>Your own model files stay.</p>
     @if (_problem is not null)
     {

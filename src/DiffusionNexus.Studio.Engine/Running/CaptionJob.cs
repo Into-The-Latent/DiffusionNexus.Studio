@@ -12,6 +12,8 @@ internal static class CaptionJob
     /// <summary>The nodes Studio uses. The installation asks the engine for each.</summary>
     public static readonly string[] Nodes = ["LoadImage", "SimpleQwenVLggufV2", "PreviewAny", "SimpleQwenUnload"];
 
+    private const string OnlyThoughtText = "It only thought, and wrote no text.";
+
     // Qwen's way and that of most others, and Gemma's.
     private static readonly (string Begin, string End)[] Thoughts = [("<think>", "</think>"), ("<|channel>", "<channel|>")];
 
@@ -66,7 +68,8 @@ internal static class CaptionJob
     /// <summary>
     /// A description's answer: the node reports its own failures as the text ("❌ Inference failed: …", "[ERROR] …"), and none of them may become a caption.
     /// </summary>
-    public static ComfyAnswer Judge(ComfyAnswer answer)
+    /// <param name="thinks">The model is known to think: without an end of its thoughts there is no caption. They are cut off at the longest answer, and nothing else says so.</param>
+    public static ComfyAnswer Judge(ComfyAnswer answer, bool thinks = false)
     {
         ArgumentNullException.ThrowIfNull(answer);
         if (answer.Error is not null) return answer;
@@ -77,13 +80,20 @@ internal static class CaptionJob
         if (text.Split('\n')[0].Contains("[ERROR]", StringComparison.Ordinal)) return new ComfyAnswer(null, text);
 
         // Some models think although they were told not to. Where the thoughts begin may stand in the question, so their end decides.
-        foreach (var (thinks, hasThought) in Thoughts)
+        var (hasThought, hasEnd) = (false, false);
+        foreach (var (begin, end) in Thoughts)
         {
-            if (text.LastIndexOf(hasThought, StringComparison.Ordinal) is >= 0 and var end) text = text[(end + hasThought.Length)..].Trim();
-            else if (text.StartsWith(thinks, StringComparison.Ordinal)) return new ComfyAnswer(null, "It only thought, and wrote no text.");
+            if (text.LastIndexOf(end, StringComparison.Ordinal) is >= 0 and var at)
+            {
+                // A block with nothing in it is a model that did not think. Gemma's says what it is even then.
+                hasThought |= text[..at].Replace($"{begin}thought", "", StringComparison.Ordinal).Replace(begin, "", StringComparison.Ordinal).Any(char.IsLetter);
+                (text, hasEnd) = (text[(at + end.Length)..].Trim(), true);
+            }
+            else if (text.StartsWith(begin, StringComparison.Ordinal)) return new ComfyAnswer(null, OnlyThoughtText);
         }
 
-        return text.Length == 0 ? new ComfyAnswer(null, "It wrote no text.") : new ComfyAnswer(text, null);
+        if (thinks && !hasEnd) return new ComfyAnswer(null, OnlyThoughtText);
+        return text.Length == 0 ? new ComfyAnswer(null, "It wrote no text.") : new ComfyAnswer(text, null) { HasThought = hasThought };
     }
 
     internal static Stream Resource(string name) =>

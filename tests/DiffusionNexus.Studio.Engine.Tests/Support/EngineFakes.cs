@@ -227,6 +227,9 @@ internal sealed class FakeModel : ICaptionModel
 {
     public const long Size = 9L << 30;
 
+    /// <summary>What Hugging Face says of the model's size.</summary>
+    public long Bytes { get; set; } = Size;
+
     /// <summary>Where it is already; null: it has to be fetched.</summary>
     public ModelFiles? There { get; set; }
 
@@ -261,7 +264,7 @@ internal sealed class FakeModel : ICaptionModel
         if (There is null && File.Exists(Path.Combine(llm, "model.gguf"))) There = new ModelFiles(Path.Combine(llm, "model.gguf"), Path.Combine(llm, "mmproj.gguf"));
         return Task.FromResult(There is { } there
             ? new ModelAnswer(there.Model, there.Projector, null, null, Size, "Qwen3-VL-8B.Q8_0", null)
-            : new ModelAnswer(null, null, Problem is null ? Request("model.gguf", llm, Size) : null, null, Size, "Qwen3-VL-8B.Q8_0", Problem));
+            : new ModelAnswer(null, null, Problem is null ? Request("model.gguf", llm, Bytes) : null, Problem is null ? Request("mmproj.gguf", llm, 0) : null, Bytes, "Qwen3-VL-8B.Q8_0", Problem));
     }
 
     public async Task<ModelFiles> FetchAsync(ModelAnswer answer, Action<long, long> progress, CancellationToken ct)

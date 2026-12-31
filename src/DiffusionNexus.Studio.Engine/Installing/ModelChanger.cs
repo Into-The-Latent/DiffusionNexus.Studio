@@ -1,5 +1,4 @@
 using DiffusionNexus.Studio.Core.Datasets;
-using DiffusionNexus.Studio.Core.Files;
 using DiffusionNexus.Studio.Core.Logging;
 using DiffusionNexus.Studio.Engine.Captions;
 using DiffusionNexus.Studio.Engine.Catalog;
@@ -88,14 +87,13 @@ internal sealed class ModelChanger(
             Report(now with { IsFetching = false });
             process.Use(await check.StartAsync(folder, inputFolder, ct).ConfigureAwait(false));
             isTrying = true;
-            var caption = await _test.WriteAsync(files, NoCaptionText, found => full = found, _log, ct).ConfigureAwait(false);
-            (isTrying, isTried) = (false, true);
+            var (caption, thinks) = await _test.WriteAsync(files, NoCaptionText, found => full = found, _log, ct).ConfigureAwait(false);
+            (isTrying, isTried, full) = (false, true, null);
 
-            var fetched = FetchedBefore(folder, note);
             var next = note with
             {
-                Model = files.Model, Projector = files.Projector, ModelName = now.Name, Handler = own?.Handler, IsOwnModel = own is not null, Fetched = fetched,
-                UsersFiles = own is null ? note.UsersFiles : await Task.Run(() => UsersFiles(folder, note, own, fetched), ct).ConfigureAwait(false),
+                Model = files.Model, Projector = files.Projector, ModelName = now.Name, Handler = own?.Handler, IsOwnModel = own is not null, Thinks = thinks,
+                Fetched = OrNull(EngineRemoval.FetchedBefore(folder, note)),
                 Bytes = own is null ? await Task.Run(() => EngineFolder.Measure(folder, ct), ct).ConfigureAwait(false) : note.Bytes
             };
             ct.ThrowIfCancellationRequested();
@@ -123,7 +121,7 @@ internal sealed class ModelChanger(
             return (note, now with
             {
                 IsOver = true,
-                Problem = IsTooNew(why) ? TooNewText : full is not null ? EngineInstaller.SentenceOf(full) : problem?.Message ?? (isTried ? NotWrittenText : isTrying ? NoCaptionText : NotFetchedText)
+                Problem = IsTooNew(why) ? TooNewText : full is not null ? EngineInstaller.SentenceOf(full) : problem?.Message ?? (isTried ? NotWrittenText : isTrying || own is not null ? NoCaptionText : NotFetchedText)
             });
         }
 
@@ -139,34 +137,34 @@ internal sealed class ModelChanger(
             if (answer.Problem is { } problem) throw new EngineProblemException(problem);
 
             Report(new ModelChange(answer.Name, IsFetching: true, answer.BytesOfAll - answer.BytesToFetch, answer.BytesOfAll));
-            return await model.FetchAsync(answer, (done, all) => Report(now with { BytesDone = done, BytesOfAll = all }), ct).ConfigureAwait(false);
+
+            // Said before it arrives: Studio may be closed meanwhile, and the queue goes on at the next start.
+            var before = EngineRemoval.FetchedBefore(folder, note);
+            Remember([.. before, .. answer.ToFetch.Where(r => r.SizeBytes is not null).Select(r => new FetchedFile(r.FileName, r.SizeBytes!.Value, null))]);
+            var files = await model.FetchAsync(answer, (done, all) => Report(now with { BytesDone = done, BytesOfAll = all }), ct).ConfigureAwait(false);
+            string?[] arrived = [answer.FetchModel is null ? null : files.Model, answer.FetchProjector is null ? null : files.Projector];
+            if (answer.ToFetch.Count > 0) Remember([.. before, .. arrived.OfType<string>().Select(f => new FileInfo(f)).Where(f => f.Exists).Select(FetchedFile.Of)]);
+            return files;
+        }
+
+        // What cannot be noted is never offered for deletion, and that is all.
+        void Remember(List<FetchedFile> fetched)
+        {
+            try
+            {
+                note = note with { Fetched = OrNull(fetched) };
+                note.Write(folder);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                _log.Warning("The engine's note could not be written.", folder, ex);
+            }
         }
     }
+
+    private static IReadOnlyList<FetchedFile>? OrNull(IReadOnlyList<FetchedFile> files) => files.Count > 0 ? files : null;
 
     // llama.cpp's own words, for a model and for the part that sees. The node pack only says that it could not be loaded.
     private static bool IsTooNew(string why) =>
         why.Contains("unknown model architecture", StringComparison.OrdinalIgnoreCase) || why.Contains("unknown projector type", StringComparison.OrdinalIgnoreCase);
-
-    // By name, of the files Studio has put into the engine's folder. Which of them are in use is asked when it matters.
-    private static IReadOnlyList<string>? FetchedBefore(string folder, EngineNote note)
-    {
-        var models = EngineFolder.Models(folder);
-        var before = note is { IsOwnModel: false, ModelFiles: { } files } ? new[] { files.Model, files.Projector } : [];
-        List<string> names =
-        [
-            .. (note.Fetched ?? []).Concat(before.Where(f => string.Equals(Path.GetDirectoryName(f), models, StringComparison.OrdinalIgnoreCase)).Select(f => Path.GetFileName(f)))
-                .Except(note.UsersFiles ?? [], StringComparer.OrdinalIgnoreCase)
-        ];
-        return names.Count > 0 ? names : null;
-    }
-
-    // Of the files the user chose, those that lie where Studio fetches to, by whatever path he came to them, and that Studio did not put there.
-    private static IReadOnlyList<string>? UsersFiles(string folder, EngineNote note, ModelFiles own, IReadOnlyList<string>? fetched)
-    {
-        var chosen = new[] { FileIdentity.Of(own.Model), FileIdentity.Of(own.Projector) };
-        var models = new DirectoryInfo(EngineFolder.Models(folder));
-        var here = models.Exists ? models.EnumerateFiles().Where(f => FileIdentity.Of(f.FullName) is { } id && chosen.Contains(id)).Select(f => f.Name) : [];
-        List<string> names = [.. (note.UsersFiles ?? []).Concat(here.Except(fetched ?? [], StringComparer.OrdinalIgnoreCase)).Distinct(StringComparer.OrdinalIgnoreCase)];
-        return names.Count > 0 ? names : null;
-    }
 }

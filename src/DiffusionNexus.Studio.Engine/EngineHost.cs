@@ -312,7 +312,11 @@ internal sealed class EngineHost : IEngine, IDisposable
     {
         try
         {
-            var next = note with { Bytes = await Task.Run(() => EngineFolder.Measure(folder)).ConfigureAwait(false) };
+            // A name whose file is gone says nothing about the next file that gets it.
+            var next = await Task.Run(() => note with
+            {
+                Bytes = EngineFolder.Measure(folder), Fetched = EngineRemoval.FetchedBefore(folder, note) is { Count: > 0 } there ? there : null
+            }).ConfigureAwait(false);
             next.Write(folder);
             lock (_gate) _note = next;
             Set(s => s.Installed is { } installed ? s with { Installed = installed with { Bytes = next.Bytes } } : null);

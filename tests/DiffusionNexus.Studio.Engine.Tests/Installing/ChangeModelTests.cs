@@ -256,6 +256,31 @@ public sealed class ChangeModelTests : IDisposable
         _bench.Host.Current.Installed!.IsOwnModel.Should().BeFalse();
     }
 
+    // The caption came, so the card was not too full.
+    [Fact]
+    public async Task On_a_full_card_that_was_enough_the_note_is_what_did_not_work()
+    {
+        await _bench.InstalledAsync();
+        _bench.Memory.Answer = new CardMemory(1L << 30, [new MemoryUser("UnrealEditor", 26L << 30)]);
+        using (new FileStream(Path.Combine(_bench.Engine, EngineNote.FileName), FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            (await ChangedAsync(Own())).Problem.Should().Be("The model works, but Studio could not write into the engine's folder." + Kept);
+        }
+    }
+
+    // Its thoughts may be cut off at the longest answer, and nothing in the text says so then.
+    [Fact]
+    public async Task That_a_model_thinks_all_the_same_is_remembered()
+    {
+        await _bench.InstalledAsync();
+        _bench.Process.Comfy.Answer = (_, _) => new ComfyAnswer("Let me look.</think>\n\nA house.", null);
+
+        (await ChangedAsync(Own())).Caption.Should().Be("A house.");
+
+        _bench.Host.Current.Installed!.Model.Thinks.Should().BeTrue();
+        _bench.Note.ModelFiles!.Thinks.Should().BeTrue();
+    }
+
     // ---------- it is stopped ----------
 
     [Fact]
@@ -486,10 +511,158 @@ public sealed class ChangeModelTests : IDisposable
         Directory.GetFiles(models).Select(Path.GetFileName).Should().BeEquivalentTo(his);
         File.Exists(studios.Model).Should().BeFalse();
         if (isChosenByALink) Directory.Delete(_bench.Folder.At("Link"));
-
-        static ModelSize Size(int gigabytes, string model, string projector) =>
-            new(gigabytes, new Uri($"https://huggingface.co/a/b/resolve/main/{model}.gguf"), new Uri($"https://huggingface.co/a/b/resolve/main/{projector}.gguf"));
     }
+
+    // ---------- only what Studio has fetched, as it fetched it (review round 2) ----------
+
+    private string Models => Path.Combine(_bench.Comfy, "models", "LLM");
+
+    /// <summary>The user puts two files where Studio fetches to.</summary>
+    private ModelFiles Put(string model, string projector)
+    {
+        var files = new ModelFiles(Path.Combine(Models, model), Path.Combine(Models, projector)) { Handler = ModelKind.Qwen3 };
+        File.WriteAllBytes(files.Model, Gguf.Model());
+        File.WriteAllBytes(files.Projector, Gguf.Projector());
+        return files;
+    }
+
+    private async Task StayAsync(ModelFiles his)
+    {
+        (await _bench.Host.LookForUnusedModelAsync()).Should().BeNull();
+        await _bench.Host.RemoveUnusedModelAsync();
+        (File.Exists(his.Model), File.Exists(his.Projector)).Should().Be((true, true));
+    }
+
+    [Theory]
+    [InlineData(true), InlineData(false)]
+    public async Task Another_size_of_the_catalog_that_the_user_put_there_is_never_offered(bool isTried)
+    {
+        _bench.Sdk.Entry = _bench.Sdk.Entry! with { Sizes = [Size(8, "model", "mmproj"), Size(24, "model.Q8", "mmproj.Q8")] };
+        await _bench.InstalledAsync();
+        var his = Put("model.Q8.gguf", "mmproj.Q8.gguf");
+        if (isTried)
+        {
+            _bench.Process.Comfy.Answer = (_, _) => new ComfyAnswer("❌ no", null);
+            (await ChangedAsync(his)).Problem.Should().NotBeNull();
+        }
+
+        await StayAsync(his);
+        (await _bench.Host.LookAtContentsAsync()).OtherFiles.Should().Be(2);
+    }
+
+    // A backup, or a model of his own that kept the name.
+    [Theory]
+    [InlineData(true), InlineData(false)]
+    public async Task A_name_is_Studios_only_as_long_as_its_file_is_there(bool isDeletedByStudio)
+    {
+        HasSizes();
+        await _bench.InstalledAsync();
+        await ChangedAsync(Own());
+        if (isDeletedByStudio) (await _bench.Host.RemoveUnusedModelAsync()).Should().BeNull();
+        else Directory.Delete(Models, true);
+        Directory.CreateDirectory(Models);
+
+        var his = Put("model.gguf", "mmproj.gguf");
+        (await ChangedAsync(his)).Problem.Should().BeNull();
+        (await _bench.Host.LookAtContentsAsync()).OtherFiles.Should().Be(2);
+
+        (await ChangedAsync(Own())).Problem.Should().BeNull();
+        await StayAsync(his);
+    }
+
+    // The same name and even the same size: a model in the same quantization has it.
+    [Fact]
+    public async Task A_file_that_was_replaced_is_not_Studios_any_more()
+    {
+        HasSizes();
+        await _bench.InstalledAsync();
+        var studios = _bench.Host.Current.Installed!.Model;
+        await ChangedAsync(Own());
+        foreach (var file in new[] { studios.Model, studios.Projector })
+        {
+            File.WriteAllText(file, new string('x', (int)new FileInfo(file).Length));
+            File.SetLastWriteTimeUtc(file, DateTime.UtcNow.AddDays(-3));
+        }
+
+        await StayAsync(studios);
+    }
+
+    [Theory]
+    [InlineData(""), InlineData("LLM"), InlineData(@"models\configs"), InlineData(@"user\models"), InlineData(@"models\LLM")]
+    public async Task The_users_model_is_counted_as_the_users_wherever_it_lies(string place)
+    {
+        await _bench.InstalledAsync();
+        (await ChangedAsync(Own(folder: Path.Combine(@"DiffusionNexusEngine\ComfyUI", place)))).Problem.Should().BeNull();
+
+        (await _bench.Host.LookAtContentsAsync()).OtherFiles.Should().Be(2);
+    }
+
+    // 9 GB that nobody would find again: it was fetched, and then it did not work.
+    [Fact]
+    public async Task What_a_failed_way_back_has_fetched_can_be_deleted()
+    {
+        await _bench.InstalledAsync();
+        await ChangedAsync(Own());
+        await FetchedAnewAsync(new ComfyAnswer("❌ no", null));
+
+        (await _bench.Host.LookForUnusedModelAsync()).Should().Be(new UnusedModel("model", "model".Length + "projector".Length));
+        (await _bench.Host.RemoveUnusedModelAsync()).Should().BeNull();
+        Directory.GetFiles(Models).Should().BeEmpty();
+    }
+
+    // Studio was closed in the middle, and the list of downloads went on at its next start.
+    [Fact]
+    public async Task What_arrives_after_Studio_was_closed_is_known_by_its_size()
+    {
+        await _bench.InstalledAsync();
+        await ChangedAsync(Own());
+        Directory.Delete(Models, true);
+        _bench.Model.There = null;
+        _bench.Model.Bytes = 7;
+        var fetching = new TaskCompletionSource();
+        _bench.Model.While = (_, ct) =>
+        {
+            fetching.SetResult();
+            return Task.Delay(Timeout.Infinite, ct);
+        };
+        _bench.Host.ChangeModel(null);
+        await fetching.Task;
+        await _bench.Host.EndAsync();
+        Directory.CreateDirectory(Models);
+        File.WriteAllText(Path.Combine(Models, "model.gguf"), "arrived");
+
+        var host = _bench.Restart();
+        await host.StartAsync();
+
+        (await host.LookForUnusedModelAsync()).Should().Be(new UnusedModel("model", 7));
+        File.WriteAllText(Path.Combine(Models, "model.gguf"), "his own one");
+        (await host.LookForUnusedModelAsync()).Should().BeNull();
+    }
+
+    [Fact]
+    public async Task All_old_models_are_named()
+    {
+        await _bench.InstalledAsync();
+        await ChangedAsync(Own());
+        File.Move(Path.Combine(Models, "model.gguf"), Path.Combine(Models, "older.gguf"));
+        var note = _bench.Note;
+        (note with { Fetched = [FetchedFile.Of(new FileInfo(Path.Combine(Models, "older.gguf")))] }).Write(_bench.Engine);
+        await _bench.Restart().StartAsync();
+        await FetchedAnewAsync(new ComfyAnswer("❌ no", null));
+
+        (await _bench.Host.LookForUnusedModelAsync())!.Name.Should().Be("model, older");
+    }
+
+    private async Task FetchedAnewAsync(ComfyAnswer answer)
+    {
+        foreach (var file in new[] { "model.gguf", "mmproj.gguf" }) File.Delete(Path.Combine(Models, file));
+        _bench.Model.There = null;
+        _bench.Process.Comfy.Answer = (_, _) => answer;
+        (await ChangedAsync(null)).Problem.Should().NotBeNull();
+    }
+
+    private static ModelSize Size(int gigabytes, string model, string projector) =>
+        new(gigabytes, new Uri($"https://huggingface.co/a/b/resolve/main/{model}.gguf"), new Uri($"https://huggingface.co/a/b/resolve/main/{projector}.gguf"));
 
     // Studio's own files that the user picked by hand are still Studio's.
     [Fact]

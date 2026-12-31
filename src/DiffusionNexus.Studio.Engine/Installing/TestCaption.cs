@@ -18,8 +18,8 @@ internal sealed class TestCaption(IEngineProcess process, EngineCheck check, IGr
     /// minutes more.
     /// </summary>
     /// <param name="isFull">Told before the job begins: other programs hold the memory it needs.</param>
-    /// <returns>What it wrote.</returns>
-    public async Task<string> WriteAsync(ModelFiles files, string failed, Action<CardIsFull> isFull, ILogger log, CancellationToken ct)
+    /// <returns>What it wrote, and whether it thought before that.</returns>
+    public async Task<(string Text, bool Thinks)> WriteAsync(ModelFiles files, string failed, Action<CardIsFull> isFull, ILogger log, CancellationToken ct)
     {
         using var work = process.Work();
         var client = await process.NeedAsync(ct).ConfigureAwait(false);
@@ -43,6 +43,6 @@ internal sealed class TestCaption(IEngineProcess process, EngineCheck check, IGr
             log.Debug("The caption model could not be unloaded.", ex.Message);
         }
 
-        return text;
+        return (text, answer.HasThought);
     }
 }

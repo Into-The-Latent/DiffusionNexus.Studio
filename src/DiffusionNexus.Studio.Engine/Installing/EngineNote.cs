@@ -13,6 +13,20 @@ internal enum NoteEnd
     Done
 }
 
+/// <summary>A file as Studio has fetched it, or is about to.</summary>
+/// <param name="WrittenUtc">Null: it has not arrived as far as anybody knows. It is then known by the size Hugging Face named, and the queue may have given its name a number.</param>
+internal sealed record FetchedFile(string Name, long Length, DateTime? WrittenUtc)
+{
+    // What a copy to another kind of drive may change.
+    private static readonly TimeSpan Precision = TimeSpan.FromSeconds(2);
+
+    public static FetchedFile Of(FileInfo file) => new(file.Name, file.Length, file.LastWriteTimeUtc);
+
+    public bool Is(FileInfo file) => file.Length == Length && (WrittenUtc is { } written
+        ? file.Name.Equals(Name, StringComparison.OrdinalIgnoreCase) && (file.LastWriteTimeUtc - written).Duration() < Precision
+        : CaptionModel.IsNameOrSuffixed(file.Name, Name));
+}
+
 /// <summary>
 /// What Studio knows of its engine, in the engine's own folder: what is installed, and the step under way. A folder without it is not Studio's and is never
 /// deleted.
@@ -61,18 +75,19 @@ internal sealed record EngineNote
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool IsOwnModel { get; init; }
 
-    /// <summary>The names of the files Studio has fetched for the engine and does not use any more: a later catalog may not know them.</summary>
-    public IReadOnlyList<string>? Fetched { get; init; }
+    /// <summary>The model thinks although it is told not to.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Thinks { get; init; }
 
-    /// <summary>The names of the user's own files in the folder Studio fetches into, also after another model was chosen: a name of the catalog makes none of them Studio's.</summary>
-    public IReadOnlyList<string>? UsersFiles { get; init; }
+    /// <summary>What Studio has fetched into the engine's model folder. <b>Only this proves that a file there is Studio's:</b> the user may have put another one under any name there.</summary>
+    public IReadOnlyList<FetchedFile>? Fetched { get; init; }
 
     public string? ComfyVersion { get; init; }
 
     public long Bytes { get; init; }
 
     [JsonIgnore]
-    public ModelFiles? ModelFiles => Model is not null && Projector is not null ? new ModelFiles(Model, Projector) { Handler = Handler ?? ModelKind.Qwen3 } : null;
+    public ModelFiles? ModelFiles => Model is not null && Projector is not null ? new ModelFiles(Model, Projector) { Handler = Handler ?? ModelKind.Qwen3, Thinks = Thinks } : null;
 
     /// <returns>Null: there is none, or it is not Studio's.</returns>
     public static EngineNote? Read(string folder)
