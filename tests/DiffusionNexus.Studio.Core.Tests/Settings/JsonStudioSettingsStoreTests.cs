@@ -1428,7 +1428,18 @@ public class JsonStudioSettingsStoreTests : IDisposable
 
         (load.Settings.EngineFolder, load.Settings.CaptionDialog, load.WasReset).Should().Be((null, CaptionDialogSetting.Default, false));
         load.Settings.Channel.Should().Be(UpdateChannel.Preview);
-        CaptionDialogSetting.Default.Should().Be(new CaptionDialogSetting(CaptionStyles.All[0].Instruction, null, ""));
+        CaptionDialogSetting.Default.Should().Be(new CaptionDialogSetting(CaptionAsk.Default.Instruction, 200, ""));
+    }
+
+    // Whatever is chosen after it: a text somebody wrote himself is not lost (review round 1 of #161).
+    [Fact]
+    public async Task CaptionDialog_keeps_the_own_text()
+    {
+        await Store().SaveCaptionDialogAsync(CaptionDialogSetting.Default with { Own = "Say it.", OwnMostWords = 40 });
+        (await Store().LoadAsync()).Settings.CaptionDialog.Should().Be(CaptionDialogSetting.Default with { Own = "Say it.", OwnMostWords = 40 });
+
+        await Store().SaveCaptionDialogAsync(CaptionDialogSetting.Default);
+        (await Store().LoadAsync()).Settings.CaptionDialog.Own.Should().BeNull();
     }
 
     // One value nobody can read does not cost the others.

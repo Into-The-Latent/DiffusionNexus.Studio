@@ -327,7 +327,7 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
 - **Shared parts** (`Components/Shared/`, #36): `Dialog` (the one modal frame: every question that blocks the page uses it; one
   that goes busy keeps the keyboard focus inside itself, `dnShell.keepDialogFocus`, so Esc and Tab go on working),
   `PopMenu` (the "⋯" menu, one per page), `Toast` (what was just done; one per page, or two lie on top of each other),
-  `DropArea` (files from Explorer; with `OnRightPaths` it takes them in two halves, #113), `CaptionBox`, `WorkProgress` ("12 of 160"). A page that shows the disk looks again on
+  `DropArea` (files from Explorer; with `OnRightPaths` it takes them in two halves, #113), `CaptionBox` (as high as its text, by CSS alone), `WorkProgress` ("12 of 160"). A page that shows the disk looks again on
   `WindowFocus.Returned`.
 - **Mockups:** `Components/Mockups/` and `Mockups/` hold the sample-data pages. Every mock page shows
   "Mockup: sample data", and every mock button says "Mockup: this would …".
@@ -660,7 +660,7 @@ same format**: both apps work on them side by side. There is no database and no 
 - **Pictures dropped on the Datasets page** (#157, plan `docs/superpowers/plans/2026-12-31-drop-to-dataset.md`): `FilledDatasetDialog` makes a dataset of them with `NewDatasetDialog` and `AddPicturesDialog`.
   - **It looks before anything is made** (`DatasetImport.PlanAsync` without a version) and says what is there and what is left out. Without a picture or a video nothing can be created. The very same plan is then added, so the import's dialog covers the page from "Create" on.
   - What comes out of the folder of a version that is marked NSFW is NSFW (`NsfwFolders`), and the tick cannot be taken away.
-  - Everything that decides how the captions are written stands in the dialog (`How`): nobody sees the caption dialog here.
+  - Everything that decides how the captions are written is asked or said in the dialog (#161): nobody sees the caption dialog here. What was chosen is kept as that dialog's, so "Write again" does the same.
   - What the user ticked there (captions for the pictures without one, then the check) goes to the new version's page in `NewSetErrand`, **never in the address: a reload would write the captions again.** `VersionView.RunErrandAsync` takes it once and uses its own ways, so a full card asks as ever.
   - The check begins only when that very run of captions ended by itself (`_checkAfter`), or at once when no picture needs one, and never asks for the tagger's download: nobody would see the question.
   - A version that SFW mode hides keeps its errand until it is shown. A page that is left while the files arrive stops them, and the set says so when it is opened.
@@ -1223,6 +1223,15 @@ installs, starts, stops and removes a ComfyUI of its own; its first job is capti
   - `VersionView` takes a run over by comparing it with the state it saw last, and never writes the texts of a run it meets when it is opened: the files are right.
   - After a run, and when the dialog closes after a try, the model is taken out of the card's memory (`DoneTrying`).
 - **The caption dialog** opens as it was left (`StudioSettings.CaptionDialog`), in every dataset. The trigger word is not kept.
+- **How the captions are to be** (#161, plan `docs/superpowers/plans/2026-12-31-caption-choices.md`): `CaptionAsk` (Core) makes the instruction from what it is (character, style, concept, anything), sentences or tags,
+  and the ticks for what a character's captions name. `CaptionAskFields` asks it in the drop dialog and in "Write captions…".
+  - **Only the finished text is saved;** `CaptionAsk.Of` reads the choices back out of it, by making it again. So a change of a word in it makes the texts of older settings somebody's "own instruction": nothing is lost, but the ticks are.
+  - A dataset's category answers "What is it?" until the user has, and one that is taken back takes its answer along. An own instruction from last time stays until a choice or a category takes its place;
+    its text and its limit are kept beside the setting all the same (`CaptionDialogSetting.Own`, `OwnMostWords`). A text in the box takes their place only when it is left or kept, never per key, and never a blank one.
+  - **`WordLimit` knows whether the user typed the number.** Studio's own number (200 for sentences, 50 for tags) goes with the instruction it came with, a typed one stays, an emptied box too.
+  - What the engine is told to call a character (`CaptionAsk.PlainWords`: "woman", "man", …) is never proposed as a trigger word, in the captions and in the check.
+  - **A `select` that code moves is set by its `value`,** never by `selected` on an option: a browser takes no notice of that once the user has picked one, and bunit does not see it.
+  - **75 is no word limit of SDXL:** tokens, and one chunk of its text encoders. Of the programs AI-Toolkit cuts there. Whoever names a length says which program and which unit.
 - **SFW mode:** outside its own page a run has no name: "another dataset", in the footer only numbers. File names and texts are in the detail of the log's lines.
 - **Tests** use `FakeEngine` and `FakeCaptionWriter`; no test installs, starts or downloads anything. A real installation is a hand test and needs the owner's word.
 

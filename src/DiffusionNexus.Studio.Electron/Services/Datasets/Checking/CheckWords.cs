@@ -156,7 +156,7 @@ internal static class CheckWords
             CheckKind.Boilerplate => "“The image shows …” and the like say nothing about what is in it.",
             CheckKind.CutOff => "It ends in the middle of a sentence, and the others do not.",
             CheckKind.MixedStyle => "Some captions are tags and some are sentences. One style for all is easier to use later.",
-            CheckKind.LongCaptions => $"It reads about 75 tokens at a time, which is about {CheckRules.MostWords} words.",
+            CheckKind.LongCaptions => $"AI-Toolkit takes only the first 75 tokens of a caption for this model, about {CheckRules.MostWords} words, and leaves out the rest.",
             CheckKind.WrongCaption => (Tags(finding.Facts.Says), Tags(finding.Facts.Sees)) switch
             {
                 ("", "") => "What it says fits other pictures of this version better.",

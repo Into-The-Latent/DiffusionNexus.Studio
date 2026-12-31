@@ -28,10 +28,10 @@ public enum LoraKind
 /// <summary>What it is trained for. The names are in <c>.studio-check.json</c>.</summary>
 public enum TrainingModel
 {
-    /// <summary>SD 1.5: 512 px, and it reads about 75 tokens at a time.</summary>
+    /// <summary>SD 1.5: 512 px, and its text encoder reads chunks of 75 tokens (no words): AI-Toolkit takes only the first, ComfyUI all of them.</summary>
     Sd15,
 
-    /// <summary>SDXL, Pony, Illustrious: 1024 px, the same 75 tokens.</summary>
+    /// <summary>SDXL, Pony, Illustrious: 1024 px, the same chunks.</summary>
     Sdxl,
 
     /// <summary>Flux, Qwen, Z-Image and other newer ones: 1024 px, long captions.</summary>

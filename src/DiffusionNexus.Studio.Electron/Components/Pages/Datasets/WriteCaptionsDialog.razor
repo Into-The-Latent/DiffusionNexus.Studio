@@ -37,20 +37,23 @@
                 <p class="cw-quiet cw-videos">@(videos == 1 ? "1 video is" : $"{LibraryText.Number(videos)} videos are") left out: the engine looks at pictures only.</p>
             }
             <h4>How</h4>
-            <label class="dlg-field">Style
-                <select class="cw-style" @onchange="PickStyle">
+            <CaptionAskFields Value="_ask" IsUsed="IsMade" ValueChanged="Choose" />
+            <label class="dlg-field">Instruction
+                @* By its value, never by "selected" on an option: a browser takes no notice of that once the user has picked one. *@
+                <select class="cw-style" value="@StyleValue" @onchange="PickStyle">
+                    <option value="@MadeValue">Made from these choices</option>
                     @for (var i = 0; i < CaptionStyles.All.Count; i++)
                     {
-                        <option value="@i" selected="@(CaptionStyles.All[i].Name == Style)">@CaptionStyles.All[i].Name</option>
+                        <option value="@i">@CaptionStyles.All[i].Name</option>
                     }
-                    @if (_own is not null)
+                    @if (_own is not null || Style == CaptionStyles.Own)
                     {
-                        <option value="@OwnValue" selected="@(Style == CaptionStyles.Own)">@CaptionStyles.Own</option>
+                        <option value="@OwnValue">@CaptionStyles.Own</option>
                     }
                 </select>
             </label>
             <label class="dlg-field">What the engine is told
-                <textarea class="cw-instruction" rows="5" maxlength="@CaptionText.MostInstruction" value="@_instruction" @oninput="TellIt"></textarea>
+                <textarea class="cw-instruction" rows="5" maxlength="@CaptionText.MostInstruction" @bind:get="_instruction" @bind:set="TellIt" @bind:event="oninput"></textarea>
             </label>
             @if (_instruction.Length >= CaptionText.MostInstruction)
             {
@@ -61,7 +64,7 @@
                     <input type="text" class="cw-trigger" value="@_trigger" @onchange="@(e => _trigger = Text(e).Trim())" />
                 </label>
                 <label class="dlg-field">At most … words
-                    <input type="number" class="cw-most" min="1" step="10" placeholder="no limit" value="@_mostWords" @onchange="Limit" />
+                    <input type="number" class="cw-most" min="1" step="10" placeholder="no limit" @bind:get="Words" @bind:set="Limit" />
                 </label>
             </div>
             <label class="dlg-field">Words to leave out, with commas
@@ -114,6 +117,7 @@
     }
 
     private const string OwnValue = "own";
+    private const string MadeValue = "made";
 
     private static readonly (Choice Pick, string Name)[] Picks =
         [(Choice.WithoutCaption, "Without a caption"), (Choice.Selected, "Selected in the Images step"), (Choice.All, "All pictures")];
@@ -127,6 +131,9 @@
     /// <summary>What the dialog was left at.</summary>
     [Parameter, EditorRequired] public CaptionDialogSetting Setting { get; set; } = CaptionDialogSetting.Default;
 
+    /// <summary>It could not be read: <see cref="Setting"/> is a default, and nothing is saved over what the file holds.</summary>
+    [Parameter] public bool IsUnread { get; set; }
+
     [Parameter, EditorRequired] public EventCallback<CaptionChoice> OnWrite { get; set; }
 
     [Parameter, EditorRequired] public EventCallback OnClose { get; set; }
@@ -135,12 +142,18 @@
     private Choice _pick;
     private IReadOnlyList<DatasetPictureItem> _chosen = [];
     private string _instruction = "";
+
+    // What the choices stand at, also while the instruction is a style's or the user's own.
+    private CaptionAsk _ask = CaptionAsk.Default;
     private string _trigger = "";
-    private int? _mostWords;
+    private WordLimit _limit;
     private string _leaveOut = "";
 
-    // The user's own text, kept while they look at the styles.
-    private string? _own;
+    // Bound, so that a number nobody can use leaves the box, too.
+    private string? Words => _limit.Words?.ToString(CultureInfo.InvariantCulture);
+
+    // The user's own text with its limit, kept while they look at the others, and for the next time. The one in the box takes its place only when it is left or kept: until then it may be a slip.
+    private (string Text, WordLimit Limit)? _own;
 
     private DatasetPictureItem? _picture;
     private CancellationTokenSource? _try;
@@ -152,9 +165,14 @@
 
     private string Style => CaptionStyles.NameOf(_instruction);
 
+    private string StyleValue => IsMade ? MadeValue
+        : CaptionStyles.All.Select((s, i) => (s.Name, i)).FirstOrDefault(s => s.Name == Style, (Name: "", i: -1)) is { i: >= 0 } style ? style.i.ToString(CultureInfo.InvariantCulture) : OwnValue;
+
+    private bool IsMade => CaptionAsk.Of(_instruction) is not null;
+
     private bool HasInstruction => !string.IsNullOrWhiteSpace(_instruction);
 
-    private CaptionWish Wish => new(_instruction.Trim(), _trigger, _mostWords, _leaveOut);
+    private CaptionWish Wish => new(_instruction.Trim(), _trigger, _limit.Words, _leaveOut);
 
     // What a try can be made on: what will be written, or any picture when nothing will.
     private IReadOnlyList<DatasetPictureItem> Pictures => _chosen.Count > 0 ? _chosen : Of(Choice.All);
@@ -164,8 +182,10 @@
 
     protected override void OnInitialized()
     {
-        (_instruction, _mostWords, _leaveOut) = (Setting.Instruction, Setting.MostWords, Setting.LeaveOut);
-        if (Style == CaptionStyles.Own) _own = _instruction;
+        var ask = CaptionAsk.Of(Setting.Instruction);
+        (_instruction, _limit, _leaveOut) = (Setting.Instruction, WordLimit.Saved(ask, Setting.MostWords), Setting.LeaveOut);
+        if (ask is not null) _ask = ask;
+        if (Setting.Own is { } own) _own = (own, WordLimit.Saved(null, Setting.OwnMostWords));
         _trigger = CaptionChoice.TriggerOf(Items);
     }
 
@@ -194,19 +214,34 @@
 
     private void PickStyle(ChangeEventArgs e)
     {
+        RememberOwn();
         var value = Text(e);
-        if (value == OwnValue) _instruction = _own ?? _instruction;
-        else if (int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var i) && i < CaptionStyles.All.Count) _instruction = CaptionStyles.All[i].Instruction;
+        if (value == MadeValue) Choose(_ask);
+        else if (value == OwnValue && _own is { } own) (_instruction, _limit) = own;
+        else if (int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var i) && i < CaptionStyles.All.Count)
+        {
+            (_instruction, _limit) = (CaptionStyles.All[i].Instruction, _limit.For(null));
+        }
     }
 
-    private void TellIt(ChangeEventArgs e)
+    private void Choose(CaptionAsk ask)
     {
-        _instruction = Text(e);
-        if (Style == CaptionStyles.Own) _own = _instruction;
+        RememberOwn();
+        (_ask, _instruction, _limit) = (ask, ask.Instruction, _limit.For(ask));
     }
 
-    private void Limit(ChangeEventArgs e) =>
-        _mostWords = int.TryParse(Text(e), NumberStyles.None, CultureInfo.InvariantCulture, out var most) && most > 0 ? most : null;
+    private void RememberOwn()
+    {
+        if (Style == CaptionStyles.Own && HasInstruction) _own = (_instruction, _limit);
+    }
+
+    private void TellIt(string? text)
+    {
+        _instruction = text ?? "";
+        if (CaptionAsk.Of(_instruction) is { } ask) _ask = ask;
+    }
+
+    private void Limit(string? typed) => _limit = new WordLimit(CaptionChoice.WordsOf(typed), IsTyped: true);
 
     private static string Text(ChangeEventArgs e) => e.Value?.ToString() ?? "";
 
@@ -218,18 +253,12 @@
         await OnWrite.InvokeAsync(new CaptionChoice(_chosen, Wish));
     }
 
-    // For the next time the dialog opens. Not being able to keep it is no reason to write nothing.
-    private async Task KeepAsync()
+    // For the next time the dialog opens.
+    private Task KeepAsync()
     {
-        var setting = new CaptionDialogSetting(_instruction.Trim(), _mostWords, _leaveOut);
-        try
-        {
-            await Settings.SaveCaptionDialogAsync(setting);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
-        {
-            Logger.Warning("The settings of the caption dialog could not be saved", exception: ex);
-        }
+        RememberOwn();
+        return CaptionChoice.KeepAsync(Settings,
+            new CaptionDialogSetting(_instruction.Trim(), _limit.Words, _leaveOut) { Own = _own?.Text.Trim(), OwnMostWords = _own?.Limit.Words }, IsUnread, Logger);
     }
 
     // ---------- a try ----------

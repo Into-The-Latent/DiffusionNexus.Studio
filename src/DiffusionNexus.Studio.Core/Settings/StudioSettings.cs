@@ -69,12 +69,18 @@ public sealed record StudioSettings(
 }
 
 /// <summary>What the caption dialog was left at (#117). The trigger word is not in it: it belongs to a dataset.</summary>
-/// <param name="Instruction">The whole text, also a style's: which style it is follows from it.</param>
+/// <param name="Instruction">The whole text, also a style's or one made from the user's choices (<see cref="CaptionAsk"/>): which it is follows from it.</param>
 /// <param name="MostWords">Null: as many as the model likes.</param>
 /// <param name="LeaveOut">Words separated by commas.</param>
 public sealed record CaptionDialogSetting(string Instruction, int? MostWords, string LeaveOut)
 {
-    public static CaptionDialogSetting Default { get; } = new(CaptionStyles.All[0].Instruction, null, "");
+    /// <summary>The last text the user wrote himself, whatever is used now: a choice takes its place, and it would be lost (#161). Null: none.</summary>
+    public string? Own { get; init; }
+
+    /// <summary>Its <see cref="MostWords"/>.</summary>
+    public int? OwnMostWords { get; init; }
+
+    public static CaptionDialogSetting Default { get; } = new(CaptionAsk.Default.Instruction, CaptionAsk.Default.UsualWords, "");
 }
 
 /// <summary>How the Gallery lays its tiles out (#74).</summary>

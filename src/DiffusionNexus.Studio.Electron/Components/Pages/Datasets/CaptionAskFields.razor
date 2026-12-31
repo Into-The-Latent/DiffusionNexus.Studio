@@ -1,0 +1,54 @@
+@using DiffusionNexus.Studio.Core.Datasets
+
+@* How the captions are to be (#161): what it is, sentences or tags, and what the captions of a character name. The same where pictures are dropped and in "Write captions…". *@
+<div class="dlg-cols">
+    <label class="dlg-field">What is it?
+        <select class="ca-subject" value="@(IsUsed ? Value.Subject.ToString() : "")" @onchange="PickSubjectAsync">
+            @if (!IsUsed)
+            {
+                <option value="">Not used</option>
+            }
+            <option value="@CaptionSubject.Character">A character</option>
+            <option value="@CaptionSubject.Style">A style</option>
+            <option value="@CaptionSubject.Concept">A concept</option>
+            <option value="@CaptionSubject.Everything">Something else</option>
+        </select>
+    </label>
+    <label class="dlg-field">Written as
+        <select class="ca-form" value="@(IsUsed ? Value.Form.ToString() : "")" @onchange="PickFormAsync">
+            @if (!IsUsed)
+            {
+                <option value="">Not used</option>
+            }
+            <option value="@CaptionForm.Sentences">Sentences (newer models)</option>
+            <option value="@CaptionForm.Tags">Tags (SDXL, SD 1.5)</option>
+        </select>
+    </label>
+</div>
+@if (Value.Subject == CaptionSubject.Character)
+{
+    <fieldset class="ca-traits @(IsUsed ? null : "off")">
+        <legend>The captions name</legend>
+        @foreach (var (trait, name, _) in CaptionAsk.Traits)
+        {
+            <label class="ca-trait"><input type="checkbox" disabled="@(!IsUsed)" checked="@Value.Named.HasFlag(trait)" @onchange="e => ValueChanged.InvokeAsync(Value with { Named = e.Value is true ? Value.Named | trait : Value.Named & ~trait })" /> @name</label>
+        }
+    </fieldset>
+    <p class="ca-hint">@(Value.Named == CharacterTraits.None ? "Nothing is ticked: the captions will only say what kind of character it is."
+        : "What is not ticked is left out of the captions, so the LoRA learns it as part of the character.")</p>
+}
+
+@code {
+    [Parameter, EditorRequired] public CaptionAsk Value { get; set; } = CaptionAsk.Default;
+
+    /// <summary>The instruction is made from them. When it is another text they only say so, and stay where they are: somebody may be typing below them.</summary>
+    [Parameter] public bool IsUsed { get; set; } = true;
+
+    [Parameter, EditorRequired] public EventCallback<CaptionAsk> ValueChanged { get; set; }
+
+    private Task PickSubjectAsync(ChangeEventArgs e) =>
+        Enum.TryParse<CaptionSubject>(e.Value?.ToString(), out var subject) ? ValueChanged.InvokeAsync(Value with { Subject = subject }) : Task.CompletedTask;
+
+    private Task PickFormAsync(ChangeEventArgs e) =>
+        Enum.TryParse<CaptionForm>(e.Value?.ToString(), out var form) ? ValueChanged.InvokeAsync(Value with { Form = form }) : Task.CompletedTask;
+}

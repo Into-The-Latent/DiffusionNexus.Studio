@@ -159,7 +159,7 @@ Three weights:
 | Tags and sentences mixed | the few that differ from the rest | Note, see "The bar" |
 | Same caption on different pictures | on some: one row per caption, with its pictures | Look |
 | The same caption on all | the trigger word alone: a Note for the set, because some train that way on purpose. Any other text: one Look for the set | Note / Look |
-| Very long for the model | more than 60 words for SD 1.5 and SDXL, which read about 75 tokens at a time | Note, one for the set |
+| Very long for the model | more than 60 words for SD 1.5 and SDXL: AI-Toolkit takes only the first 75 tokens of a caption for them (ComfyUI reads on in chunks of 75) | Note, one for the set |
 | Few pictures | fewer than 10 | Note |
 
 Left out on purpose, each because the old one shows that it does harm or says nothing: "underexposed" by fixed limits (night scenes are wanted), the list

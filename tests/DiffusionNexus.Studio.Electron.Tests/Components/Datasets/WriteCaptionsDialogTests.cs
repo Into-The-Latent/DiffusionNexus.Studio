@@ -53,7 +53,9 @@ public class WriteCaptionsDialogTests : DatasetPagesContext
 
     private static string Instruction(IRenderedComponent<WriteCaptionsDialog> cut) => cut.Find(".cw-instruction").GetAttribute("value")!;
 
-    private static string Style(IRenderedComponent<WriteCaptionsDialog> cut) => cut.Find(".cw-style option[selected]").TextContent;
+    private static string Style(IRenderedComponent<WriteCaptionsDialog> cut) => cut.FindAll(".cw-style option").Single(o => o.GetAttribute("value") == cut.Find(".cw-style").GetAttribute("value")).TextContent;
+
+    private static string Most(IRenderedComponent<WriteCaptionsDialog> cut) => cut.Find(".cw-most").GetAttribute("value") ?? "";
 
     // Both want the whole card (#151). It is said and forbids nothing: there may be two cards.
     [Theory]
@@ -150,8 +152,8 @@ public class WriteCaptionsDialogTests : DatasetPagesContext
     public void AStyle_BringsItsText_AndAChangedTextIsAnOwnInstruction()
     {
         var cut = Open(Items(("a.png", null)));
-        Style(cut).Should().Be(CaptionStyles.All[0].Name);
-        cut.FindAll(".cw-style option").Should().HaveCount(7);
+        Style(cut).Should().Be("Made from these choices");
+        cut.FindAll(".cw-style option").Should().HaveCount(8);
 
         Do(cut, () => cut.Find(".cw-style").Change("1"));
         Instruction(cut).Should().Be(CaptionStyles.All[1].Instruction);
@@ -165,6 +167,184 @@ public class WriteCaptionsDialogTests : DatasetPagesContext
         Do(cut, () => cut.Find(".cw-style").Change("own"));
         Instruction(cut).Should().Be("Say what you see.");
     }
+
+    // ---------- the choices (#161) ----------
+
+    [Fact]
+    public void TheChoices_MakeTheInstruction_AndBringTheirWords()
+    {
+        var cut = Open(Items(("a.png", null)));
+        cut.Find(".cw-most").GetAttribute("value").Should().Be("200");
+        cut.FindAll(".ca-trait").Should().BeEmpty("only a character has traits");
+
+        Do(cut, () => cut.Find(".ca-subject").Change("Character"));
+        Do(cut, () => cut.Find(".ca-form").Change("Tags"));
+        Trait(cut, "Hair").HasAttribute("checked").Should().BeFalse();
+        Do(cut, () => Trait(cut, "Hair").Change(true));
+        Do(cut, () => Trait(cut, "Clothing").Change(false));
+
+        var ask = new CaptionAsk(CaptionSubject.Character, CaptionForm.Tags, (CaptionAsk.UsuallyNamed | CharacterTraits.Hair) & ~CharacterTraits.Clothing);
+        Instruction(cut).Should().Be(ask.Instruction);
+        Press(cut, "Write 1 caption");
+        _written.Single().Wish.Should().Be(new CaptionWish(ask.Instruction, "", 50, ""));
+        Settings.SavedCaptionDialogs.Should().Equal(new CaptionDialogSetting(ask.Instruction, 50, ""));
+    }
+
+    [Fact]
+    public void TheChoices_AreAsTheyWereLeft()
+    {
+        var ask = new CaptionAsk(CaptionSubject.Character, CaptionForm.Tags, CharacterTraits.Eyes);
+
+        var cut = Open(Items(("a.png", null)), setting: new CaptionDialogSetting(ask.Instruction, null, ""));
+
+        cut.Find(".ca-subject").GetAttribute("value").Should().Be("Character");
+        cut.Find(".ca-form").GetAttribute("value").Should().Be("Tags");
+        cut.FindAll(".ca-trait input").Count(i => i.HasAttribute("checked")).Should().Be(1);
+        (cut.Find(".cw-most").GetAttribute("value") ?? "").Should().BeEmpty("no limit was what the user wanted");
+    }
+
+    [Fact]
+    public void AChoice_TakesTheInstructionOver_AndTheOwnTextStaysToBePicked()
+    {
+        var cut = Open(Items(("a.png", null)), setting: new CaptionDialogSetting("Say it.", 40, ""));
+        Style(cut).Should().Be("Own instruction");
+
+        Do(cut, () => cut.Find(".ca-subject").Change("Style"));
+        Style(cut).Should().Be("Made from these choices");
+        Instruction(cut).Should().Be(new CaptionAsk(CaptionSubject.Style, CaptionForm.Sentences, CaptionAsk.UsuallyNamed).Instruction);
+        cut.Find(".cw-most").GetAttribute("value").Should().Be("40", "the user typed it");
+
+        Do(cut, () => cut.Find(".cw-style").Change("own"));
+        Instruction(cut).Should().Be("Say it.");
+        cut.Find(".cw-most").GetAttribute("value").Should().Be("40");
+    }
+
+    // "Use 300 words" and "at most 200" do not go together.
+    [Fact]
+    public void AStyle_DoesNotKeepTheWordsNobodyTyped()
+    {
+        var cut = Open(Items(("a.png", null)));
+
+        Do(cut, () => cut.Find(".cw-style").Change("4"));
+        (cut.Find(".cw-most").GetAttribute("value") ?? "").Should().BeEmpty();
+
+        Do(cut, () => cut.Find(".cw-style").Change("made"));
+        cut.Find(".cw-most").GetAttribute("value").Should().Be("200");
+        Instruction(cut).Should().Be(CaptionAsk.Default.Instruction);
+    }
+
+    // Review round 1: a number nobody has typed went from one text to the next.
+    [Fact]
+    public void ALimitNobodyTyped_GoesWithItsText()
+    {
+        var cut = Open(Items(("a.png", null)), setting: new CaptionDialogSetting("Say it.", null, ""));
+        Do(cut, () => cut.Find(".ca-subject").Change("Style"));
+        Most(cut).Should().Be("200");
+        Do(cut, () => cut.Find(".cw-style").Change("own"));
+        Most(cut).Should().BeEmpty("the own text had no limit");
+
+        // A changed text keeps its number, but the style after it does not get it.
+        Do(cut, () => cut.Find(".ca-form").Change("Tags"));
+        Do(cut, () => cut.Find(".cw-instruction").Input(Instruction(cut) + " In German."));
+        Most(cut).Should().Be("50");
+        Do(cut, () => cut.Find(".cw-style").Change("4"));
+        Most(cut).Should().BeEmpty();
+        Do(cut, () => cut.Find(".ca-form").Change("Sentences"));
+        Most(cut).Should().Be("200");
+        Do(cut, () => cut.Find(".cw-style").Change("own"));
+        Most(cut).Should().Be("50");
+    }
+
+    [Fact]
+    public void AnEmptiedLimit_StaysEmpty()
+    {
+        var cut = Open(Items(("a.png", null)));
+        Do(cut, () => cut.Find(".cw-most").Change(""));
+
+        Do(cut, () => cut.Find(".cw-style").Change("2"));
+        Do(cut, () => cut.Find(".cw-style").Change("made"));
+
+        Most(cut).Should().BeEmpty();
+    }
+
+    // The choices are not in force then, and must not look as if they were.
+    [Fact]
+    public void BesideAnotherText_TheChoicesSayTheyAreNotUsed()
+    {
+        var cut = Open(Items(("a.png", null)), setting: new CaptionDialogSetting(CaptionStyles.All[1].Instruction, null, ""));
+        foreach (var select in cut.FindAll(".ca-subject, .ca-form"))
+        {
+            select.GetAttribute("value").Should().BeNullOrEmpty();
+            select.QuerySelector("option")!.TextContent.Should().Be("Not used");
+        }
+
+        Do(cut, () => cut.Find(".ca-subject").Change("Character"));
+        cut.FindAll(".ca-subject option").Should().HaveCount(4);
+        Do(cut, () => cut.Find(".cw-instruction").Input("Say what you see."));
+        cut.FindAll(".ca-trait input").Should().HaveCount(12, "nothing moves under the hands of somebody who types").And.OnlyContain(i => i.HasAttribute("disabled"));
+    }
+
+    [Fact]
+    public void AnOwnText_IsKept_WhateverIsWrittenWith()
+    {
+        var setting = CaptionDialogSetting.Default with { Own = "Say it.", OwnMostWords = 40 };
+        var cut = Open(Items(("a.png", null)), setting: setting);
+        Do(cut, () => cut.Find(".cw-style").Change("own"));
+        Instruction(cut).Should().Be("Say it.");
+        Most(cut).Should().Be("40");
+        Do(cut, () => cut.Find(".cw-most").Change("200"));
+        Do(cut, () => cut.Find(".cw-most").Change("40"));
+        Do(cut, () => cut.Find(".cw-style").Change("made"));
+
+        Press(cut, "Write 1 caption");
+
+        Settings.SavedCaptionDialogs.Should().Equal(setting with { MostWords = 40 });
+    }
+
+    // Review round 2: one key too many in the box, and the text from before was gone.
+    [Theory]
+    [InlineData("x", null)]
+    [InlineData("", "Style")]
+    public void ASlipInTheBox_DoesNotCostTheOwnText(string typed, string? subject)
+    {
+        var setting = CaptionDialogSetting.Default with { Own = "Say it.", OwnMostWords = 40 };
+        var cut = Open(Items(("a.png", null)), setting: setting);
+
+        Do(cut, () => cut.Find(".cw-instruction").Input(typed.Length == 0 ? "" : setting.Instruction + typed));
+        Style(cut).Should().Be("Own instruction");
+        if (subject is null) Do(cut, () => cut.Find(".cw-instruction").Input(setting.Instruction));
+        else Do(cut, () => cut.Find(".ca-subject").Change(subject));
+        Press(cut, "Write 1 caption");
+
+        Settings.SavedCaptionDialogs.Should().ContainSingle().Which.Should().Match<CaptionDialogSetting>(s => s.Own == "Say it." && s.OwnMostWords == 40);
+    }
+
+    [Fact]
+    public void WithoutATick_TheDialogSaysThatNothingIsLeftToDescribe()
+    {
+        var cut = Open(Items(("a.png", null)), setting: new CaptionDialogSetting(new CaptionAsk(CaptionSubject.Character, CaptionForm.Tags, CharacterTraits.Pose).Instruction, 50, ""));
+        cut.Find(".ca-hint").TextContent.Should().StartWith("What is not ticked is left out");
+
+        Do(cut, () => Trait(cut, "Pose and action").Change(false));
+
+        cut.Find(".ca-hint").TextContent.Should().Be("Nothing is ticked: the captions will only say what kind of character it is.");
+    }
+
+    // What the file holds is not known then, and what is shown are defaults.
+    [Fact]
+    public void SettingsThatCouldNotBeRead_AreNotWrittenOver()
+    {
+        var cut = Render<WriteCaptionsDialog>(p => p.Add(d => d.Items, Items(("a.png", null))).Add(d => d.Selected, []).Add(d => d.Setting, CaptionDialogSetting.Default)
+            .Add(d => d.IsUnread, true).Add(d => d.OnWrite, choice => _written.Add(choice)).Add(d => d.OnClose, () => _closed++));
+
+        Press(cut, "Write 1 caption");
+
+        _written.Should().ContainSingle();
+        Settings.SavedCaptionDialogs.Should().BeEmpty();
+    }
+
+    private static IElement Trait(IRenderedComponent<WriteCaptionsDialog> cut, string name) =>
+        cut.FindAll(".ca-trait").Single(l => l.TextContent.Trim() == name).QuerySelector("input")!;
 
     [Fact]
     public void WithoutAnInstruction_NothingIsWritten()
@@ -201,7 +381,7 @@ public class WriteCaptionsDialogTests : DatasetPagesContext
         Press(cut, "Write 1 caption");
 
         _written.Single().Wish.Should().Be(new CaptionWish("Say it.", "sks", 60, "text, watermark"));
-        Settings.SavedCaptionDialogs.Should().Equal(new CaptionDialogSetting("Say it.", 60, "text, watermark"));
+        Settings.SavedCaptionDialogs.Should().Equal(new CaptionDialogSetting("Say it.", 60, "text, watermark") { Own = "Say it.", OwnMostWords = 60 });
     }
 
     [Theory]

@@ -50,6 +50,8 @@ public sealed class JsonStudioSettingsStore(string path, ILogger<JsonStudioSetti
     private const string CaptionInstructionKey = "instruction";
     private const string CaptionMostWordsKey = "mostWords";
     private const string CaptionLeaveOutKey = "leaveOut";
+    private const string CaptionOwnKey = "own";
+    private const string CaptionOwnMostWordsKey = "ownMostWords";
     private const string GalleryViewKey = "galleryView";
 
     // Inside galleryView.
@@ -238,6 +240,8 @@ public sealed class JsonStudioSettingsStore(string path, ILogger<JsonStudioSetti
             [CaptionInstructionKey] = setting.Instruction,
             [CaptionMostWordsKey] = setting.MostWords,
             [CaptionLeaveOutKey] = setting.LeaveOut,
+            [CaptionOwnKey] = setting.Own,
+            [CaptionOwnMostWordsKey] = setting.OwnMostWords,
         }, replaceUnusableFile: false, ct);
     }
 
@@ -581,12 +585,17 @@ public sealed class JsonStudioSettingsStore(string path, ILogger<JsonStudioSetti
 
         try
         {
+            var instruction = ReadText(dialog, CaptionInstructionKey);
             return new CaptionDialogSetting(
-                ReadText(dialog, CaptionInstructionKey) ?? defaults.Instruction,
-                dialog[CaptionMostWordsKey] is JsonValue most && most.GetValueKind() == JsonValueKind.Number && most.TryGetValue<int>(out var words) && words > 0
-                    ? words
-                    : defaults.MostWords,
-                ReadText(dialog, CaptionLeaveOutKey) ?? defaults.LeaveOut);
+                instruction ?? defaults.Instruction,
+                Words(CaptionMostWordsKey) ?? (instruction is null ? defaults.MostWords : null), // Saved without a limit.
+                ReadText(dialog, CaptionLeaveOutKey) ?? defaults.LeaveOut)
+            {
+                Own = ReadText(dialog, CaptionOwnKey),
+                OwnMostWords = Words(CaptionOwnMostWordsKey),
+            };
+
+            int? Words(string key) => dialog[key] is JsonValue most && most.GetValueKind() == JsonValueKind.Number && most.TryGetValue<int>(out var words) && words > 0 ? words : null;
         }
         catch (ArgumentException)
         {
