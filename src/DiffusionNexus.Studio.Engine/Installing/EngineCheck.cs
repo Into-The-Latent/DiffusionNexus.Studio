@@ -5,6 +5,7 @@ using DiffusionNexus.Studio.Core.Settings;
 using DiffusionNexus.Studio.Downloads;
 using DiffusionNexus.Studio.Engine.Catalog;
 using DiffusionNexus.Studio.Engine.Machine;
+using DiffusionNexus.Studio.Engine.Running;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -54,6 +55,15 @@ internal sealed class EngineCheck
         var verdict = CardVerdict.Of(answer);
         Volatile.Write(ref _lastCard, verdict);
         return (verdict, answer.Nvidia.Count);
+    }
+
+    /// <summary>How the engine in a folder is started on this PC. Throws <see cref="EngineProblemException"/> when its card cannot carry it, or does not answer.</summary>
+    public async Task<EngineStart> StartAsync(string folder, string inputFolder, CancellationToken ct)
+    {
+        var (card, count) = await CardAsync(ct).ConfigureAwait(false);
+        return card is { Fits: true, Card: { } it }
+            ? new EngineStart(EngineFolder.Python(folder), EngineFolder.Comfy(folder), inputFolder, it.Index, count)
+            : throw new EngineProblemException(card.Problem!);
     }
 
     /// <param name="folder">As the user chose it; null: Studio's own proposal.</param>

@@ -3,6 +3,7 @@ using DiffusionNexus.Studio.Core;
 using DiffusionNexus.Studio.Electron.Services.Downloads;
 using DiffusionNexus.Studio.Engine;
 using DiffusionNexus.Studio.Engine.Captions;
+using DiffusionNexus.Studio.Engine.Catalog;
 using DiffusionNexus.Studio.Engine.Running;
 
 namespace DiffusionNexus.Studio.Electron.Services.Engine;
@@ -39,6 +40,7 @@ internal static class EngineWords
         EngineStage.Installing => ("wait", "Is being installed"),
         EngineStage.Stopped => ("bad", "The installation stopped"),
         EngineStage.FolderGone => ("bad", "Its folder is not there"),
+        _ when state.IsChangingModel => ("wait", "Trying another model"),
         _ => state.Power switch
         {
             EnginePower.Starting => ("wait", "Starts…"),
@@ -58,6 +60,7 @@ internal static class EngineWords
         { Stage: EngineStage.Installing } => ("wait", $"Engine: installing, {state.Install?.Step ?? 1} of {InstallState.Steps}"),
         { Stage: EngineStage.Stopped } => ("bad", "Engine: the installation stopped"),
         { Stage: EngineStage.FolderGone } => ("bad", "Engine: its folder is not there"),
+        { IsChangingModel: true } => ("wait", "Engine: trying another model"),
         { Power: EnginePower.Starting } => ("wait", "Engine: starts…"),
         { Power: EnginePower.Stopping } => ("wait", "Engine: stops…"),
         { Power: EnginePower.On } => ("on", At(run) is { } at ? $"Engine: writing captions, {at.Number} of {at.Of}" : "Engine: on"),
@@ -72,6 +75,9 @@ internal static class EngineWords
         run is { End: CaptionRunEnd.None }
             ? (Math.Min(run.Entries.Count(e => e.Step is not (CaptionStep.Waiting or CaptionStep.Writing)) + 1, run.Entries.Count), run.Entries.Count)
             : null;
+
+    /// <summary>"Qwen3.5 · your own files".</summary>
+    public static string Kind(EngineInstalled engine) => $"{ModelKind.NameOf(engine.Model.Handler)} · {(engine.IsOwnModel ? "your own files" : "from Studio")}";
 
     /// <summary>"NVIDIA GeForce RTX 4080, 16 GB".</summary>
     public static string Card(GraphicsCard? card) => card is null ? "–" : $"{card.Name}, {card.Gigabytes} GB";

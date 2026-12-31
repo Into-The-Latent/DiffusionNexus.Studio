@@ -78,7 +78,14 @@
                 @if (_full is { } full)
                 {
                     <div class="out" role="alert">
-                        <p>The graphics card is nearly full: @SizeText.Of(full.Memory.FreeBytes) are free, about @SizeText.Of(full.NeededBytes) are needed. It would work, but take minutes.</p>
+                        @if (full.TooSmallCardBytes is { } all)
+                        {
+                            <p>The model needs about @SizeText.Of(full.NeededBytes) of the graphics card's memory, and the card has @SizeText.Of(all). It can work, but take minutes.</p>
+                        }
+                        else
+                        {
+                            <p>The graphics card is nearly full: @SizeText.Of(full.Memory.FreeBytes) are free, about @SizeText.Of(full.NeededBytes) are needed. It would work, but take minutes.</p>
+                        }
                         <button type="button" class="eng-btn" @onclick="() => TryAsync(anyway: true)">Try it anyway</button>
                     </div>
                 }

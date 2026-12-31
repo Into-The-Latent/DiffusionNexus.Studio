@@ -1,4 +1,5 @@
 using DiffusionNexus.Studio.Engine;
+using DiffusionNexus.Studio.Engine.Catalog;
 using DiffusionNexus.Studio.Engine.Running;
 
 namespace DiffusionNexus.Studio.Engine.Tests.Support;
@@ -63,6 +64,47 @@ internal sealed class FakeEngine : IEngine
     public void StopInstalling() => _ = Called("stop installing");
 
     public void FetchModel() => _ = Called("fetch model");
+
+    /// <summary>The model Studio brings along.</summary>
+    public Func<Task<ModelOffer>> ModelOffer { get; set; } = () => Task.FromResult(new ModelOffer("Qwen3-VL-8B-Caption.Q6_K", 0, @"X:\Fixture\Models", null));
+
+    public Task<ModelOffer> ModelOfferAsync(CancellationToken ct = default) => ModelOffer();
+
+    /// <summary>What two chosen files turn out to be.</summary>
+    public Func<string, string, Task<OwnModel>> LookAtModel { get; set; } = (model, projector) => Task.FromResult(new OwnModel(new ModelFiles(model, projector), 1L << 30, null));
+
+    public Task<OwnModel> LookAtModelAsync(string model, string projector, CancellationToken ct = default) => LookAtModel(model, projector);
+
+    /// <summary>What it was told to change to, in order; null: the one Studio brings along.</summary>
+    public List<ModelFiles?> ChangedTo { get; } = [];
+
+    public void ChangeModel(ModelFiles? own)
+    {
+        ChangedTo.Add(own);
+        _ = Called("change model");
+    }
+
+    public void StopChangingModel() => _ = Called("stop changing model");
+
+    public void DismissModelChange()
+    {
+        _ = Called("dismiss change");
+        Current = Current with { ModelChange = null };
+    }
+
+    public UnusedModel? Unused { get; set; }
+
+    /// <summary>Why it cannot be deleted.</summary>
+    public string? UnusedStays { get; set; }
+
+    public Task<UnusedModel?> LookForUnusedModelAsync(CancellationToken ct = default) => Task.FromResult(Unused);
+
+    public Task<string?> RemoveUnusedModelAsync(CancellationToken ct = default)
+    {
+        _ = Called("remove unused model");
+        if (UnusedStays is null) Unused = null;
+        return Task.FromResult(UnusedStays);
+    }
 
     public Task<EngineContents> LookAtContentsAsync(CancellationToken ct = default) => Task.FromResult(Contents);
 

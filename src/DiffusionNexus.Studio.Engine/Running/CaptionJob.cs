@@ -12,6 +12,11 @@ internal static class CaptionJob
     /// <summary>The nodes Studio uses. The installation asks the engine for each.</summary>
     public static readonly string[] Nodes = ["LoadImage", "SimpleQwenVLggufV2", "PreviewAny", "SimpleQwenUnload"];
 
+    private const string OnlyThoughtText = "It only thought, and wrote no text.";
+
+    // Qwen's way and that of most others, Gemma's, Kimi's and Mistral's.
+    private static readonly (string Begin, string End)[] Thoughts = [("<think>", "</think>"), ("<|channel>", "<channel|>"), ("◁think▷", "◁/think▷"), ("[THINK]", "[/THINK]")];
+
     private static readonly Lazy<string> Workflow = new(() =>
     {
         using var reader = new StreamReader(Resource("caption.json"));
@@ -30,11 +35,11 @@ internal static class CaptionJob
         var write = workflow["2"]!["inputs"]!;
         write["user_prompt"] = instruction;
         write["seed"] = seed;
-        write["config_override"] = new JsonObject
+        var config = new JsonObject
         {
             ["model_path"] = model.Model,
             ["mmproj_path"] = model.Projector,
-            ["chat_handler"] = "qwen3",
+            ["chat_handler"] = model.Handler,
             // The picture, the instruction and the answer together. Twice as much would not fit on a card with 8 GB.
             ["n_ctx"] = 4096,
             ["max_tokens"] = 1024,
@@ -43,7 +48,12 @@ internal static class CaptionJob
             ["repeat_penalty"] = 1.1,
             // Only then can it be interrupted while it writes.
             ["streaming_mode"] = true,
-        }.ToJsonString();
+        };
+
+        // Qwen3-VL has no such switch. The pack leaves it off by itself today; a caption needs none, and thinking takes minutes.
+        if (model.Handler != ModelKind.Qwen3) config["enable_thinking"] = false;
+        if (model.Handler == ModelKind.Qwen4) config["reasoning_effort"] = "off";
+        write["config_override"] = config.ToJsonString();
         return workflow;
     }
 
@@ -58,7 +68,8 @@ internal static class CaptionJob
     /// <summary>
     /// A description's answer: the node reports its own failures as the text ("❌ Inference failed: …", "[ERROR] …"), and none of them may become a caption.
     /// </summary>
-    public static ComfyAnswer Judge(ComfyAnswer answer)
+    /// <param name="thinks">The model is known to hide where its thoughts begin: without their end there is no caption. They are cut off at the longest answer, and nothing else says so.</param>
+    public static ComfyAnswer Judge(ComfyAnswer answer, bool thinks = false)
     {
         ArgumentNullException.ThrowIfNull(answer);
         if (answer.Error is not null) return answer;
@@ -66,7 +77,22 @@ internal static class CaptionJob
         var text = answer.Text?.Trim() ?? "";
         if (text.Length == 0) return new ComfyAnswer(null, "It wrote no text.");
         if (text.StartsWith('❌')) return new ComfyAnswer(null, text.TrimStart('❌', ' '));
-        return text.Split('\n')[0].Contains("[ERROR]", StringComparison.Ordinal) ? new ComfyAnswer(null, text) : new ComfyAnswer(text, null);
+        if (text.Split('\n')[0].Contains("[ERROR]", StringComparison.Ordinal)) return new ComfyAnswer(null, text);
+
+        // Some models think although they were told not to. Where the thoughts begin may stand in the question, so their end decides.
+        var (hidesThoughts, hasEnd) = (false, false);
+        foreach (var (begin, end) in Thoughts)
+        {
+            if (text.LastIndexOf(end, StringComparison.Ordinal) is >= 0 and var at)
+            {
+                hidesThoughts |= !text[..at].Contains(begin, StringComparison.Ordinal);
+                (text, hasEnd) = (text[(at + end.Length)..].Trim(), true);
+            }
+            else if (text.StartsWith(begin, StringComparison.Ordinal)) return new ComfyAnswer(null, OnlyThoughtText);
+        }
+
+        if (thinks && !hasEnd) return new ComfyAnswer(null, OnlyThoughtText);
+        return text.Length == 0 ? new ComfyAnswer(null, "It wrote no text.") : new ComfyAnswer(text, null) { HidesThoughts = hidesThoughts };
     }
 
     internal static Stream Resource(string name) =>

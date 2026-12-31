@@ -27,8 +27,6 @@ internal sealed class EngineInstaller(
 
     internal const string NotWrittenText = "The engine is there, but Studio could not write into its folder. The Console says why.";
 
-    private const string TestInstruction = "Describe this picture in one sentence.";
-
     /// <summary>What each step is called, on the page and in the log.</summary>
     internal static readonly IReadOnlyList<string> StepNames =
     [
@@ -37,6 +35,7 @@ internal sealed class EngineInstaller(
     ];
 
     private readonly ILogger _log = logger ?? NullLogger<EngineInstaller>.Instance;
+    private readonly TestCaption _test = new(process, check, memory, clock);
 
     /// <summary>Runs from where <paramref name="plan"/> says to the end, a failure or a stop. Never throws.</summary>
     /// <param name="folder">There already, with <paramref name="note"/> in it.</param>
@@ -60,7 +59,7 @@ internal sealed class EngineInstaller(
 
             var files = plan.FromStep == 7 && run.Note.ModelFiles is { } known && File.Exists(known.Model) && File.Exists(known.Projector) ? known : null;
             if (plan.FromStep <= 2) await InstallPartsAsync(run, entry, plan, ct).ConfigureAwait(false);
-            else process.Use(await StartOfAsync(folder, ct).ConfigureAwait(false));
+            else process.Use(await check.StartAsync(folder, inputFolder, ct).ConfigureAwait(false));
 
             if (files is null) files = await GetModelAsync(run, entry, ct).ConfigureAwait(false);
             await TryOutAsync(run, files, ct).ConfigureAwait(false);
@@ -153,8 +152,9 @@ internal sealed class EngineInstaller(
         _ => NoCaptionText,
     };
 
-    private static string SentenceOf(CardIsFull full) =>
-        $"The test caption did not work, and the graphics card is nearly full: {SizeText.Of(full.Memory.FreeBytes)} are free, about {SizeText.Of(full.NeededBytes)} are needed. "
+    internal static string SentenceOf(CardIsFull full) => full.TooSmallCardBytes is { } all
+        ? $"The test caption did not work. The model needs about {SizeText.Of(full.NeededBytes)} of the graphics card's memory, and the card has {SizeText.Of(all)}. The Console says why."
+        : $"The test caption did not work, and the graphics card is nearly full: {SizeText.Of(full.Memory.FreeBytes)} are free, about {SizeText.Of(full.NeededBytes)} are needed. "
         + "Close what you do not need and try it again.";
 
     private async Task InstallPartsAsync(Run run, EngineEntry entry, RetryPlan plan, CancellationToken ct)
@@ -181,7 +181,7 @@ internal sealed class EngineInstaller(
         await InstallWithSdkAsync(run, entry, ct).ConfigureAwait(false);
 
         // The proof that comes before 9 GB are fetched: the engine starts and knows what Studio will ask of it.
-        process.Use(await StartOfAsync(run.Folder, ct).ConfigureAwait(false));
+        process.Use(await check.StartAsync(run.Folder, inputFolder, ct).ConfigureAwait(false));
         var client = await process.NeedAsync(ct).ConfigureAwait(false);
         var missing = new List<string>();
         foreach (var node in CaptionJob.Nodes)
@@ -241,14 +241,6 @@ internal sealed class EngineInstaller(
         }
     }
 
-    private async Task<EngineStart> StartOfAsync(string folder, CancellationToken ct)
-    {
-        var (card, count) = await check.CardAsync(ct).ConfigureAwait(false);
-        return card is { Fits: true, Card: { } it }
-            ? new EngineStart(EngineFolder.Python(folder), EngineFolder.Comfy(folder), inputFolder, it.Index, count)
-            : throw new EngineProblemException(card.Problem!);
-    }
-
     private async Task<ModelFiles> GetModelAsync(Run run, EngineEntry entry, CancellationToken ct)
     {
         run.Begin(6);
@@ -258,8 +250,9 @@ internal sealed class EngineInstaller(
 
         var wasThere = answer.There is not null;
         run.Loaded(answer.BytesOfAll - answer.BytesToFetch, answer.BytesOfAll);
-        var files = await model.FetchAsync(answer, run.Loaded, ct).ConfigureAwait(false);
-        run.Write(run.Note with { Model = files.Model, Projector = files.Projector, ModelName = answer.Name });
+        run.Write(await FetchedFiles.SettleAsync(model, run.Folder, run.Note, run.Out).ConfigureAwait(false));
+        var files = await FetchedFiles.FetchAsync(model, answer, run.Note, fetched => run.Write(run.Note with { Fetched = fetched }), run.Loaded, ct).ConfigureAwait(false);
+        run.Write(run.Note with { Model = files.Model, Projector = files.Projector, ModelName = answer.Name, Handler = null, IsOwnModel = false, Thinks = false });
         run.End(wasThere ? "it is on this PC already" : SizeText.Of(answer.BytesOfAll), LogText.List([files.Model, files.Projector]));
         return files;
     }
@@ -267,34 +260,9 @@ internal sealed class EngineInstaller(
     private async Task TryOutAsync(Run run, ModelFiles files, CancellationToken ct)
     {
         run.Begin(7);
-        using var work = process.Work();
-        var client = await process.NeedAsync(ct).ConfigureAwait(false);
-
-        // It is tried all the same: a card that is always this full would never get an engine. Asked only now: an engine that does not start has other reasons.
-        if (check.LastCard?.Card is { } card && await memory.TooFullAsync(card, files, run.Out, ct).ConfigureAwait(false) is { } full) run.IsFull(full);
-
-        var seed = (uint)Random.Shared.NextInt64(1L << 32);
-        var answer = CaptionJob.Judge(await ComfyJobs.RunAsync(client, CaptionJob.Describe(CaptionJob.TestPicture, TestInstruction, seed, files), clock, ct).ConfigureAwait(false));
-
-        // "…" is a text as well, and no caption.
-        if (answer.Text is not { } text || !text.Any(char.IsLetter))
-            throw new EngineProblemException(NoCaptionText, string.Join('\n', new[] { answer.Error ?? answer.Text, process.LastLines }.OfType<string>()));
-
-        // The card's memory back. After a failure the engine is stopped, and with a model that hangs this would wait for five minutes more.
-        await UnloadAsync(run, client, ct).ConfigureAwait(false);
+        var (text, thinks) = await _test.WriteAsync(files, NoCaptionText, run.IsFull, run.Out, ct).ConfigureAwait(false);
+        if (thinks) run.Write(run.Note with { Thinks = true });
         run.End($"a test caption of {LogText.Count(CaptionText.Words(text), "word", "words")}", text);
-    }
-
-    private async Task UnloadAsync(Run run, IComfyClient client, CancellationToken ct)
-    {
-        try
-        {
-            await ComfyJobs.RunAsync(client, CaptionJob.Unload(), clock, ct).ConfigureAwait(false);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
-        {
-            run.Out.Debug("The caption model could not be unloaded.", ex.Message);
-        }
     }
 
     /// <summary>One installation: its step, for the note, the page and the log alike.</summary>

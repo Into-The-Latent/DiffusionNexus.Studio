@@ -1,5 +1,6 @@
 using DiffusionNexus.Studio.Core.Logging;
 using DiffusionNexus.Studio.Core.Settings;
+using DiffusionNexus.Studio.Engine.Catalog;
 using DiffusionNexus.Studio.Engine.Installing;
 using DiffusionNexus.Studio.Engine.Running;
 using Microsoft.Extensions.Logging;
@@ -14,6 +15,8 @@ internal sealed class EngineHost : IEngine, IDisposable
     internal const string NoNoteText = "Studio's engine is not in its folder any more.";
     internal const string ClosedText = "Studio was closed in the middle of the installation.";
     internal const string InstallingText = "The engine is being installed. Stop that first.";
+    internal const string ChangingText = "Another model is being tried out for the engine. Wait for it, or stop that first.";
+    internal const string NotRemovedModelText = "The old model could not be deleted. The Console says why.";
     internal const string AtWorkText = "The engine is at work. Wait for it, or stop that first.";
     internal const string FolderTakenText = "There is something in this folder now. Choose another one.";
     internal const string FolderNotMadeText = "The folder for the engine could not be made. The Console says why.";
@@ -22,13 +25,14 @@ internal sealed class EngineHost : IEngine, IDisposable
     private readonly EngineCheck _check;
     private readonly EngineInstaller _installer;
     private readonly EngineRemoval _removal;
+    private readonly ModelChanger _changer;
     private readonly IEngineProcess _process;
     private readonly IStudioSettingsStore _settings;
     private readonly string _inputFolder;
     private readonly TimeProvider _clock;
     private readonly ILogger _log;
 
-    // Guards the state and the start of an installation: _run is set while one goes.
+    // Guards the state and the start of an installation or of a change of the model: _run is set while one goes.
     private readonly Lock _gate = new();
     private readonly SemaphoreSlim _looking = new(1, 1);
     private EngineState _current = new(EngineStage.NotLooked, EnginePower.Off, null, null, null, null, null);
@@ -36,16 +40,19 @@ internal sealed class EngineHost : IEngine, IDisposable
     private Task _running = Task.CompletedTask;
     private EngineNote? _note;
 
+    // The old model is being deleted.
+    private bool _isTidying;
+
     // How many installations have begun.
     private int _runs;
     private volatile bool _isEnding;
 
     public EngineHost(
-        EngineCheck check, EngineInstaller installer, EngineRemoval removal, IEngineProcess process, IStudioSettingsStore settings, string inputFolder,
+        EngineCheck check, EngineInstaller installer, EngineRemoval removal, ModelChanger changer, IEngineProcess process, IStudioSettingsStore settings, string inputFolder,
         TimeProvider clock, ILogger<EngineHost>? logger = null)
     {
-        (_check, _installer, _removal, _process, _settings, _inputFolder, _clock, _log) =
-            (check, installer, removal, process, settings, inputFolder, clock, logger ?? NullLogger<EngineHost>.Instance);
+        (_check, _installer, _removal, _changer, _process, _settings, _inputFolder, _clock, _log) =
+            (check, installer, removal, changer, process, settings, inputFolder, clock, logger ?? NullLogger<EngineHost>.Instance);
         _process.Changed += PowerChanged;
     }
 
@@ -182,7 +189,7 @@ internal sealed class EngineHost : IEngine, IDisposable
                 : new InstallState(note.Step, new TimeSpan?[InstallState.Steps], _clock.GetUtcNow(), 0, 0, IsStopping: false)
             : null,
         Installed = stage == EngineStage.Ready && note?.ModelFiles is { } files
-            ? new EngineInstalled(folder!, note.Bytes, note.ComfyVersion, files, note.ModelName ?? "", File.Exists(files.Model) && File.Exists(files.Projector))
+            ? new EngineInstalled(folder!, note.Bytes, note.ComfyVersion, files, note.ModelName ?? "", File.Exists(files.Model) && File.Exists(files.Projector)) { IsOwnModel = note.IsOwnModel }
             : null,
     };
 
@@ -214,16 +221,119 @@ internal sealed class EngineHost : IEngine, IDisposable
 
     public void FetchModel()
     {
-        if (Current is { Stage: EngineStage.Ready, Folder: { } folder } && _note is { } note)
+        // The user's own is his to bring back: another one must not come in its place without a word.
+        if (Current is { Stage: EngineStage.Ready, Folder: { } folder } && _note is { IsOwnModel: false } note)
             Begin(folder, new RetryPlan(6, false, false), () => Task.FromResult(note));
     }
+
+    // ---------- another model ----------
+
+    public Task<ModelOffer> ModelOfferAsync(CancellationToken ct = default) =>
+        Current.Folder is { } folder && _note is { } note ? _changer.OfferAsync(folder, note, ct) : Task.FromResult(new ModelOffer("", 0, null, EngineProcess.NotInstalled));
+
+    public Task<OwnModel> LookAtModelAsync(string model, string projector, CancellationToken ct = default) => _changer.LookAsync(model, projector, ct);
+
+    public void ChangeModel(ModelFiles? own)
+    {
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        lock (_gate)
+        {
+            if (!IsFree || _current is not { Stage: EngineStage.Ready, Folder: { } folder } || _note is not { } note) return;
+
+            // As an installation: a look that is under way finds nothing that still holds, nothing else begins, and the end of Studio waits for it.
+            _run = new CancellationTokenSource();
+            _runs++;
+            var ct = _run.Token;
+            _running = Task.Run(async () =>
+            {
+                await started.Task.ConfigureAwait(false);
+                var (next, end) = await _changer.RunAsync(folder, note, own, change => Set(s => s with
+                {
+                    ModelChange = change with { IsStopping = s.ModelChange?.IsStopping == true },
+                }), ct).ConfigureAwait(false);
+                lock (_gate) (_run, _note) = (null, next);
+                Set(s => StateOf(s, EngineStage.Ready, folder, next, ProblemOf(_check.LastCard)) with { Card = _check.LastCard ?? s.Card, ModelChange = end });
+            }, CancellationToken.None);
+        }
+
+        // Before anything of it happens: whoever takes the engine from now on sees it.
+        Set(s => s with { ModelChange = new ModelChange(own?.Name ?? "", IsFetching: own is null, 0, 0), RemovalProblem = null });
+        started.SetResult();
+    }
+
+    public void StopChangingModel()
+    {
+        if (Set(s => s.IsChangingModel ? s with { ModelChange = s.ModelChange! with { IsStopping = true } } : null)) Cancel();
+    }
+
+    public void DismissModelChange() => Set(s => s.ModelChange is { IsOver: true } ? s with { ModelChange = null } : null);
+
+    public Task<UnusedModel?> LookForUnusedModelAsync(CancellationToken ct = default) =>
+        Current is { Stage: EngineStage.Ready, Folder: { } folder } && _note is { } note ? _removal.LookForUnusedAsync(folder, note, ct) : Task.FromResult<UnusedModel?>(null);
+
+    public async Task<string?> RemoveUnusedModelAsync(CancellationToken ct = default)
+    {
+        await _looking.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            string folder;
+            EngineNote note;
+            lock (_gate)
+            {
+                if (_current.IsChangingModel) return ChangingText;
+                if (!IsFree || _current is not { Stage: EngineStage.Ready, Folder: { } at } || _note is not { } known) return InstallingText;
+                (folder, note, _isTidying) = (at, known, true);
+            }
+
+            try
+            {
+                note = await _removal.SettleAsync(folder, note).ConfigureAwait(false);
+                var problem = await _removal.RemoveUnusedAsync(folder, note).ConfigureAwait(false);
+                await MeasureAsync(folder, note).ConfigureAwait(false);
+                return problem;
+            }
+            catch (Exception ex)
+            {
+                _log.Error("The engine's old model could not be deleted.", ex, folder);
+                return NotRemovedModelText;
+            }
+            finally
+            {
+                lock (_gate) _isTidying = false;
+            }
+        }
+        finally
+        {
+            _looking.Release();
+        }
+    }
+
+    // What the page says the engine takes. When that cannot be written it is only an old number.
+    private async Task MeasureAsync(string folder, EngineNote note)
+    {
+        try
+        {
+            var settled = await _removal.SettleAsync(folder, note).ConfigureAwait(false);
+            var next = await Task.Run(() => settled with { Bytes = EngineFolder.Measure(folder) }).ConfigureAwait(false);
+            next.Write(folder);
+            lock (_gate) _note = next;
+            Set(s => s.Installed is { } installed ? s with { Installed = installed with { Bytes = next.Bytes } } : null);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _log.Warning("The engine's note could not be written.", folder, ex);
+        }
+    }
+
+    // Under the lock: nothing is being done to the engine.
+    private bool IsFree => _run is null && !_isTidying && !_current.IsRemoving && !_isEnding;
 
     private void Begin(string folder, RetryPlan plan, Func<Task<EngineNote>> prepare)
     {
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         lock (_gate)
         {
-            if (_run is not null || _current.IsRemoving || _isEnding) return;
+            if (!IsFree) return;
 
             _run = new CancellationTokenSource();
             _runs++;
@@ -238,7 +348,7 @@ internal sealed class EngineHost : IEngine, IDisposable
         // On the caller's thread, so the page shows it at once; and before the first report of the installation.
         Set(s => s with
         {
-            Stage = EngineStage.Installing, Folder = folder, Problem = null, Installed = null, RemovalProblem = null,
+            Stage = EngineStage.Installing, Folder = folder, Problem = null, Installed = null, RemovalProblem = null, ModelChange = null,
             Install = new InstallState(plan.FromStep <= 2 ? 1 : plan.FromStep, new TimeSpan?[InstallState.Steps], _clock.GetUtcNow(), 0, 0, IsStopping: false),
         });
         started.SetResult();
@@ -285,7 +395,7 @@ internal sealed class EngineHost : IEngine, IDisposable
     {
         lock (_gate)
         {
-            if (_run is null) return;
+            if (_run is null || _current.IsChangingModel) return;
         }
 
         Set(s => s.Install is { } install ? s with { Install = install with { IsStopping = true } } : s);
@@ -310,7 +420,7 @@ internal sealed class EngineHost : IEngine, IDisposable
             string? inTheWay = null;
             Set(s =>
             {
-                inTheWay = _run is not null ? InstallingText : _process.HasWork ? AtWorkText : null;
+                inTheWay = s.IsChangingModel ? ChangingText : _run is not null ? InstallingText : _process.HasWork ? AtWorkText : null;
                 return s with { IsRemoving = inTheWay is null, RemovalProblem = inTheWay };
             });
             if (inTheWay is not null) return inTheWay;
@@ -350,7 +460,7 @@ internal sealed class EngineHost : IEngine, IDisposable
         Set(s =>
         {
             _note = null;
-            return StateOf(s, EngineStage.None, null, null, null);
+            return StateOf(s, EngineStage.None, null, null, null) with { ModelChange = null };
         });
         try
         {

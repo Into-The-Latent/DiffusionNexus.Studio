@@ -227,12 +227,21 @@ internal sealed class FakeModel : ICaptionModel
 {
     public const long Size = 9L << 30;
 
+    /// <summary>What Hugging Face says of the model's size.</summary>
+    public long Bytes { get; set; } = Size;
+
     /// <summary>Where it is already; null: it has to be fetched.</summary>
     public ModelFiles? There { get; set; }
 
     public string? Problem { get; set; }
 
     public int Fetches { get; private set; }
+
+    /// <summary>What is fetched.</summary>
+    public (byte[] Model, byte[] Projector) Content { get; set; } = ("model"u8.ToArray(), "projector"u8.ToArray());
+
+    /// <summary>What the list of downloads says has arrived in the engine's folder.</summary>
+    public List<string> Arrived { get; } = [];
 
     /// <summary>What happens while it is fetched.</summary>
     public Func<Action<long, long>, CancellationToken, Task>? While { get; set; }
@@ -245,9 +254,19 @@ internal sealed class FakeModel : ICaptionModel
 
     public Exception? ForgetFails { get; set; }
 
+    public Task<IReadOnlyList<string>> ArrivedAsync(string engineFolder, CancellationToken ct) => Task.FromResult<IReadOnlyList<string>>([.. Arrived]);
+
     public Task PauseAsync(string engineFolder, CancellationToken ct) => Did("paused", engineFolder, PauseFails);
 
-    public Task ForgetAsync(string engineFolder, CancellationToken ct) => Did("forgotten", engineFolder, ForgetFails);
+    /// <summary>The queue takes its time to forget.</summary>
+    public TaskCompletionSource? Forgetting { get; set; }
+
+    public async Task ForgetAsync(string engineFolder, CancellationToken ct)
+    {
+        if (ForgetFails is null) Arrived.Clear();
+        await Did("forgotten", engineFolder, ForgetFails);
+        if (Forgetting is { } slow) await slow.Task;
+    }
 
     private Task Did(string what, string engineFolder, Exception? fails)
     {
@@ -261,7 +280,7 @@ internal sealed class FakeModel : ICaptionModel
         if (There is null && File.Exists(Path.Combine(llm, "model.gguf"))) There = new ModelFiles(Path.Combine(llm, "model.gguf"), Path.Combine(llm, "mmproj.gguf"));
         return Task.FromResult(There is { } there
             ? new ModelAnswer(there.Model, there.Projector, null, null, Size, "Qwen3-VL-8B.Q8_0", null)
-            : new ModelAnswer(null, null, Problem is null ? Request("model.gguf", llm, Size) : null, null, Size, "Qwen3-VL-8B.Q8_0", Problem));
+            : new ModelAnswer(null, null, Problem is null ? Request("model.gguf", llm, Bytes) : null, Problem is null ? Request("mmproj.gguf", llm, 0) : null, Bytes, "Qwen3-VL-8B.Q8_0", Problem));
     }
 
     public async Task<ModelFiles> FetchAsync(ModelAnswer answer, Action<long, long> progress, CancellationToken ct)
@@ -273,8 +292,9 @@ internal sealed class FakeModel : ICaptionModel
         var folder = answer.ToFetch[0].TargetDirectory;
         Directory.CreateDirectory(folder);
         var files = new ModelFiles(Path.Combine(folder, "model.gguf"), Path.Combine(folder, "mmproj.gguf"));
-        File.WriteAllText(files.Model, "model");
-        File.WriteAllText(files.Projector, "projector");
+        File.WriteAllBytes(files.Model, Content.Model);
+        File.WriteAllBytes(files.Projector, Content.Projector);
+        Arrived.AddRange([files.Model, files.Projector]);
         return files;
     }
 

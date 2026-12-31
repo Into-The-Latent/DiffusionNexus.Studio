@@ -290,6 +290,17 @@ public class WriteCaptionsDialogTests : DatasetPagesContext
     }
 
     [Fact]
+    public void AModelLargerThanTheCard_IsSaidBeforeTheTry()
+    {
+        Writer.TooFull = () => Task.FromResult<CardIsFull?>(new CardIsFull(41 * EngineStates.GB, new CardMemory(30 * EngineStates.GB, [])) { TooSmallCardBytes = 32 * EngineStates.GB });
+        var cut = Open(Items(("a.png", null)));
+
+        Press(cut, "Try it on this one");
+
+        cut.WaitForAssertion(() => cut.Find(".cw-try").TextContent.Should().Contain("41.0 GB").And.Contain("the card has 32.0 GB").And.NotContain("nearly full"));
+    }
+
+    [Fact]
     public void ACardThatIsNearlyFull_IsSaidBeforeTheTry()
     {
         Writer.TooFull = () => Task.FromResult<CardIsFull?>(new CardIsFull(11 * EngineStates.GB, new CardMemory(3 * EngineStates.GB, [])));
