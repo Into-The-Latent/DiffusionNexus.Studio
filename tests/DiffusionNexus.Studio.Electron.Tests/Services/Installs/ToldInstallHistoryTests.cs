@@ -31,6 +31,9 @@ public sealed class ToldInstallHistoryTests : IDisposable
         _own.Changed += () => seen.Add(_history.ListAsync());
 
         var run = Begin();
+
+        // The SDK gives up replacing the record when somebody reads it for longer than half a second, and on a busy PC this read did.
+        await Task.WhenAll(seen);
         run.AppendLog(DateTimeOffset.Now, LogLevel.Info, "a line");
         run.Complete(End);
 
