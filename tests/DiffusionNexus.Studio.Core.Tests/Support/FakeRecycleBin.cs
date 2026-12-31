@@ -17,6 +17,10 @@ internal sealed class FakeRecycleBin : IRecycleBin, IDisposable
     public string ContentOf(string name) =>
         File.ReadAllText(Path.Combine(_folder, Taken.FindLastIndex(p => Path.GetFileName(p) == name).ToString(), name));
 
+    /// <summary>The names of the files in the last folder taken under this name.</summary>
+    public IEnumerable<string> FilesOf(string folder) =>
+        Directory.GetFiles(Path.Combine(_folder, Taken.FindLastIndex(p => Path.GetFileName(p) == folder).ToString(), folder)).Select(p => Path.GetFileName(p));
+
     public Task<bool> MoveAsync(string path, CancellationToken ct = default)
     {
         if (Refused.Contains(Path.GetFileName(path)) || (!File.Exists(path) && !Directory.Exists(path)))

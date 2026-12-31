@@ -6,6 +6,8 @@ namespace DiffusionNexus.Studio.Core.Datasets;
 public static class DatasetCaptions
 {
     private static readonly UTF8Encoding Strict8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+    private static readonly UnicodeEncoding Strict16 = new(bigEndian: false, byteOrderMark: false, throwOnInvalidBytes: true);
+    private static readonly UnicodeEncoding Strict16Big = new(bigEndian: true, byteOrderMark: false, throwOnInvalidBytes: true);
     private static readonly Encoding Western = CodePagesEncodingProvider.Instance.GetEncoding(1252) ?? Encoding.Latin1;
 
     /// <summary>
@@ -96,7 +98,14 @@ public static class DatasetCaptions
     }
 
     /// <summary>The caption as trainers read it: UTF-8 without a mark, words and line ends as they are.</summary>
-    internal static byte[] ReadAsUtf8(string mediaPath) => new UTF8Encoding(false).GetBytes(Decode(AtomicFile.ReadAllBytes(DatasetFiles.CaptionPath(mediaPath))));
+    /// <remarks>Throws <see cref="InvalidDataException"/> for what no text has: as UTF-8 it would look like one, and be learned.</remarks>
+    internal static byte[] ReadAsUtf8(string mediaPath)
+    {
+        var text = Decode(AtomicFile.ReadAllBytes(DatasetFiles.CaptionPath(mediaPath)), out var isGuess).TrimEnd('\0');
+        return text.Contains('\0') || (isGuess && text.Any(c => c is >= '\u0080' and < '\u00A0'))
+            ? throw new InvalidDataException("Studio cannot tell how its letters are written. Save it as UTF-8.")
+            : new UTF8Encoding(false).GetBytes(text);
+    }
 
     private static string? ReadFile(string path) => File.Exists(path) ? Decode(AtomicFile.ReadAllBytes(path)) : null;
 
@@ -104,34 +113,47 @@ public static class DatasetCaptions
 
     // UTF-8 or UTF-16 (Notepad's "Unicode"), with or without a mark, else Windows' Western encoding. Read as UTF-8 the
     // umlauts and quotes of the last two would turn into garbage, and the next save would make that permanent.
-    private static string Decode(byte[] bytes)
+    private static string Decode(byte[] bytes) => Decode(bytes, out _);
+
+    /// <param name="isGuess">It is none of the kinds that can be told: read as Western, which every file can be.</param>
+    private static string Decode(byte[] bytes, out bool isGuess)
     {
+        isGuess = false;
         foreach (var marked in new[] { Encoding.UTF8, Encoding.Unicode, Encoding.BigEndianUnicode })
         {
             var mark = marked.Preamble.Length;
             if (bytes.AsSpan().StartsWith(marked.Preamble)) return marked.GetString(bytes, mark, bytes.Length - mark);
         }
 
-        // UTF-16 without its mark: of ordinary letters every other byte is a zero. A single one in a text means nothing.
-        if (bytes.Length % 2 == 0 && bytes.AsSpan().Contains((byte)0))
-        {
-            var (even, odd) = (0, 0);
-            for (var i = 0; i < bytes.Length; i++)
-            {
-                if (bytes[i] == 0) _ = i % 2 == 0 ? even++ : odd++;
-            }
+        var plain = Strictly(Strict8, bytes);
+        if (Wide(bytes, isPlain: plain is not null) is { } wide) return wide;
 
-            if (Math.Min(even, odd) == 0 && Math.Max(even, odd) * 4 >= bytes.Length)
-                return (odd > 0 ? Encoding.Unicode : Encoding.BigEndianUnicode).GetString(bytes);
-        }
+        isGuess = plain is null;
+        return plain ?? Western.GetString(bytes);
+    }
 
+    // UTF-16 without its mark. Its letters are full of bytes no text has: zeros in English, others in Russian or Korean. One or two of them in a text mean nothing.
+    private static string? Wide(byte[] bytes, bool isPlain)
+    {
+        var (odd, zeros) = (bytes.Count(b => IsOdd((char)b)), bytes.Count(b => b == 0));
+        if (bytes.Length % 2 != 0 || !((odd * 4 >= bytes.Length && (odd > 1 || bytes.Length == 2)) || (!isPlain && zeros > 1))) return null;
+
+        // Both ways round it is mostly text. The one with more English letters, blanks and commas in it is the right one, else Windows' own.
+        return new[] { Strict16, Strict16Big }.Select(e => Strictly(e, bytes)).OfType<string>().Where(t => !t.TrimEnd('\0').Any(IsOdd))
+            .MaxBy(t => t.Count(c => c is >= ' ' and <= '~'));
+    }
+
+    private static bool IsOdd(char c) => c < ' ' && c is not ('\t' or '\r' or '\n');
+
+    private static string? Strictly(Encoding encoding, byte[] bytes)
+    {
         try
         {
-            return Strict8.GetString(bytes);
+            return encoding.GetString(bytes);
         }
         catch (DecoderFallbackException)
         {
-            return Western.GetString(bytes);
+            return null;
         }
     }
 }
