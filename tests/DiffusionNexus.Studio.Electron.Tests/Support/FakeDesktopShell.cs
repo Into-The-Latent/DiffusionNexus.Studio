@@ -29,6 +29,14 @@ internal sealed class FakeDesktopShell : IDesktopShell
         return Task.CompletedTask;
     }
 
+    public List<string> OpenedLocalPages { get; } = [];
+
+    public Task OpenLocalPageAsync(string address)
+    {
+        OpenedLocalPages.Add(address);
+        return Task.CompletedTask;
+    }
+
     public Task<string?> PickDatabaseFileAsync()
     {
         PickCalls++;

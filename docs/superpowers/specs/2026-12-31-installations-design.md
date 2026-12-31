@@ -1,0 +1,62 @@
+# Installations: the AI programs on this PC, registered, started and stopped
+
+Issue #166. Approved by the owner on 2026-12-31 with a mock-up ("Build it").
+
+## Why
+
+"Train with AI-Toolkit…" said that AI-Toolkit is not running, and nothing there could start it. The owner: "the usual approach in the old app was to
+register your AI toolkit and ComfyUI installations, and then this gets used."
+
+## What the user gets
+
+1. **Installer Manager → Installations** (the tab that was "planned", and the first one now): a row for each program with its name, what it is for, its folder and how it stands.
+   Start, or, while it runs, Open, "Show what it writes" and Stop. "⋯" has Edit…, Open folder, Use for training (an AI-Toolkit) and Remove from the list….
+2. **Add an installation:** a folder. Studio says what it is, proposes a name and what it is started with. Two ticks: "Use this one for training" (AI-Toolkit) and "Show its pictures in the Gallery".
+3. **The training window:** "Start AI-Toolkit", then it waits and goes on by itself. When none is registered: "Choose its folder…", which registers it and starts it.
+4. **The old app's installations** are offered once, in a line above the list. Nothing changes there.
+
+## How a program is run: the approaches
+
+| | When Studio closes or crashes | Its output | |
+|---|---|---|---|
+| **A. On its own, its output in a file** | Goes on. Studio knows it again at the next start | In Studio, also after a restart | **Chosen by the owner** |
+| B. A child of Studio's, as in the old app | Ends, and hours of training with it | In Studio | |
+| C. A black window of its own | Goes on | Only in that window | |
+
+AI-Toolkit's trainings are children of AI-Toolkit, so what happens to the one happens to the other.
+
+**How A works.** Windows' `CreateProcess` starts the program hidden, its output going straight into a file, and inside a *job object* with a name made of the installation's id. The job ends nothing by itself.
+The program holds a handle to it, so the name lives as long as the program does, and a Studio that is started later opens it by that name. So "does it run", "stop it" and "is it mine" are one question to Windows,
+also about whatever the program has started, and no process number is stored that could be another program's by then.
+
+## Decided
+
+- **Studio stops only what it has started.** A program that was started elsewhere is shown as running, without "Stop". For an AI-Toolkit that is known from its address (its port is fixed, so there can be only one); for the
+  others from a program that runs out of their folder.
+- **AI-Toolkit is started directly:** `npm run build_and_start` in its `ui` folder, with its Python environment, which is what its script does, without the second window and the browser page. Its script can be chosen all the same.
+- **Never offered as a start:** `F-This-Noise.bat` (ends every Node program on the PC) and scripts that update or install.
+- **Stopping an AI-Toolkit that trains is asked first.** So is one that cannot be asked whether it trains.
+- **Which AI-Toolkit trains** is the marked one, else the first in the list. The mark is of one entry only.
+- **The list is in the settings file** (`installations`). A kind this build does not know counts as "something else" and is kept.
+- **SFW mode:** what a program writes may name anything. Its page keeps it closed until "Show it", and closes it again when the mode is switched.
+- **Its output never goes into Studio's log**; the log says that a program was started, stopped or ended, the name and path as detail. What is shown of it has the keys Studio knows taken out.
+- Removing takes an entry off the list, never a file from the disk, and not while Studio's program of it runs.
+
+## Not now
+
+Updating, new installations, workloads, deleting from the disk, arguments of its own for a program, "Restart", a sign in the footer. "Default for its kind" for ComfyUI: nothing in Studio would use it yet.
+
+## As built
+
+- Tried on 2026-12-31 in the real app without a window, on scratch data and with made-up programs: a start, its page, what it writes, Studio ended by force and started again (the program ran on, was found and could be stopped with everything it had
+  started), an AI-Toolkit that ends before its page is there, and the start from the training window. **No real AI-Toolkit or ComfyUI was started.**
+- Found there: the page took two seconds at each opening, because Windows tries a closed port for so long. Now nobody is asked where nobody listens, and what is known shows at once.
+- The training window keeps its size while AI-Toolkit starts: it stands in the middle, and what grows moves everything under the mouse.
+- Known limit: AI-Toolkit may go on calling a training "running" that ended with it.
+- Review round 1 found that "Stop" could end the user's browser: ComfyUI and Forge open their page themselves, and when no browser was open, all of it belongs to them. A browser and what came of it is never ended now, and does not count.
+- An AI-Toolkit counts as running when somebody listens at its port, also when it is too busy to answer. The training window asks one that is there up to five times, a second apart.
+- Known limit: Python's `subprocess` does not hand the job's handle on. When everything that has it is gone, a program that was left behind is not found any more.
+- Known limit: a browser from the Microsoft Store does not say where it is, so it is not recognised.
+- Review round 2: what is taken over from the old app gets no script when nobody can tell which one starts it, and keeps the user's choice of the AI-Toolkit for training. While a busy AI-Toolkit is asked whether it trains, its row says so. A dialog whose button goes with its own click keeps the keyboard.
+- The list does not wait longer than 0.3 s for the old app's folders, which may be on a drive that is away.
+- Review round 3: the training window says that AI-Toolkit asks for a password, and looks again when the user comes back to Studio. An AI-Toolkit without its page and with unknown scripts only says at the start what is missing.

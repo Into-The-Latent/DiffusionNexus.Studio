@@ -47,10 +47,16 @@ public abstract class InstallerManagerContext : BunitContext
         Services.AddSingleton(Focus);
         Services.AddSingleton(Own);
         Services.AddSingleton<TimeProvider>(Clock);
-        Services.AddSingleton<ILogger<InstallerManagerPage>>(Log.For<InstallerManagerPage>());
+        Services.AddSingleton<ILogger<RunHistoryPage>>(Log.For<RunHistoryPage>());
         Services.AddSingleton<ILogger<InstallRunPage>>(Log.For<InstallRunPage>());
         Services.AddSingleton<ILogger<RunLogButtons>>(Log.For<RunLogButtons>());
+        AddMore();
         SetRendererInfo(new RendererInfo("Server", isInteractive: true));
+    }
+
+    /// <summary>For the services of a derived context: after the renderer's info is set, none can be added. It runs before that context's own constructor.</summary>
+    protected virtual void AddMore()
+    {
     }
 
     /// <summary>A run that ended an hour before the clock's noon after eleven minutes, unless the test says something else.</summary>

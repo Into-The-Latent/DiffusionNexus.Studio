@@ -1,0 +1,222 @@
+@implements IDisposable
+@using DiffusionNexus.Studio.Core.Installations
+@using DiffusionNexus.Studio.Core.Library
+@using DiffusionNexus.Studio.Electron.Services
+@using DiffusionNexus.Studio.Electron.Services.Installs
+@using DiffusionNexus.Studio.Electron.Services.Viewer
+@inject IInstallations Programs
+@inject IDesktopShell Desktop
+@inject TimeProvider Clock
+@inject WindowFocus Focus
+
+@* AI-Toolkit does not answer (#166): starts the one that is for training, or the one the user shows, and says when it is there. *@
+<div class="ts">
+    @if (Problem is not null && !_isWorking && _row is null or { State: ProgramState.Off })
+    {
+        <p class="dlg-error" role="alert">@Problem</p>
+    }
+    @if (_isWorking || _row?.State == ProgramState.Starting)
+    {
+        <p class="ts-big" role="status"><span class="cw-dot"></span>Starting AI-Toolkit…</p>
+        <p class="ts-quiet">It builds its page first, which can take a few minutes. This window goes on by itself when it is ready.</p>
+    }
+    else if (!_isKnown)
+    {
+        <p class="ts-quiet" role="status">Looking for it…</p>
+    }
+    else if (_row is { State: not ProgramState.Off } there)
+    {
+        <p class="ts-quiet" role="status">@(there.State == ProgramState.Stopping ? "It is being stopped." : _isAsking ? "It is running. Asking it…" : Refusal ?? "It is running, but it does not answer right now.")</p>
+    }
+    else
+    {
+        @if (Folder is null)
+        {
+            <p class="ts-quiet">Studio can start it for you when it knows where it is.</p>
+        }
+        else
+        {
+            <p class="ts-quiet">Studio can start it for you. It is the one in <b>@Folder</b>.</p>
+        }
+    }
+    @if (_error is not null)
+    {
+        <p class="dlg-error" role="alert">@_error</p>
+    }
+    else if (_row is { State: ProgramState.Off, Said: { } said })
+    {
+        <p class="dlg-error" role="alert">@said</p>
+    }
+    <div class="ts-acts">
+        @if (_isKnown && !_isWorking && _row is null or { State: ProgramState.Off })
+        {
+            @if (Folder is not null)
+            {
+                <button type="button" class="eng-btn go" disabled="@(_row is { CanStart: false })" @onclick="() => MeantAsync(StartAsync)">Start AI-Toolkit</button>
+            }
+            @if (_row is null or { Said: not null })
+            {
+                <button type="button" class="eng-btn @(Folder is null ? "go" : null)" @onclick="() => MeantAsync(ChooseAsync)">@(Folder is null ? "Choose its folder…" : "Choose another folder…")</button>
+            }
+        }
+        @if (_row is { HasOutput: true } row && (row.State != ProgramState.Off || row.Said is not null))
+        {
+            @* In Windows' own editor: another page of Studio's would take this window away, and what is written in it. *@
+            <button type="button" class="eng-btn" @onclick="() => MeantAsync(ShowOutputAsync)">@(row.State == ProgramState.Off ? "Show what it wrote" : "Show what it writes")</button>
+        }
+    </div>
+</div>
+
+@code {
+    private const int Tries = 5;
+
+    /// <summary>A folder Studio knows from elsewhere: it is proposed when there is none in the list and an AI-Toolkit is in it.</summary>
+    [Parameter] public string? Known { get; set; }
+
+    /// <summary>What the window has to say of it; not while it starts, or when it runs after all.</summary>
+    [Parameter] public string? Problem { get; set; }
+
+    /// <summary>What it answered, when it did and wanted nothing to do with Studio.</summary>
+    [Parameter] public string? Refusal { get; set; }
+
+    /// <summary>It answers now.</summary>
+    [Parameter, EditorRequired] public EventCallback OnReady { get; set; }
+
+    private InstallationRow? _row;
+    private string? _proposed, _error;
+    private bool _isKnown, _isWorking, _isAsking, _isDisposed;
+    private long _lastClick;
+    private readonly CancellationTokenSource _cancel = new();
+
+    private string? Folder => _row?.Installation.Folder ?? _proposed;
+
+    protected override async Task OnInitializedAsync()
+    {
+        Programs.Changed += OnChanged;
+        Focus.Returned += LookAgain;
+        await Programs.LookAsync();
+        if (Known is { } known && await Task.Run(() => IsStartable(InstallationFolder.Look(known)))) _proposed = known;
+        (_row, _isKnown) = (Row(), true);
+
+        // It got there while the window was opening.
+        if (IsThere) _ = AskAsync();
+    }
+
+    // It may have been closed or started elsewhere. What is new comes through Changed.
+    private void LookAgain() => _ = Programs.LookAsync();
+
+    private static bool IsStartable(FolderLook look) => look is { Kind: InstallationKind.AiToolkit, CanStart: true };
+
+    private bool IsThere => _row is { State: ProgramState.Running or ProgramState.Elsewhere };
+
+    // All of them have the same address: whichever runs is the one that answers.
+    private InstallationRow? Row() => Programs.Current.Rows.FirstOrDefault(r => r.Installation.Kind == InstallationKind.AiToolkit && r.State != ProgramState.Off) ?? Programs.ForTraining;
+
+    // Its page may be there a moment before it can say anything. A few times and not for ever: one that trains may be too busy for minutes.
+    private async Task AskAsync()
+    {
+        if (_isAsking) return;
+
+        _isAsking = true;
+        StateHasChanged();
+        try
+        {
+            for (var i = 0; i < Tries && IsThere && !_isDisposed; i++)
+            {
+                if (i > 0) await Task.Delay(TimeSpan.FromSeconds(1), Clock, _cancel.Token);
+                if (!_isDisposed) await OnReady.InvokeAsync();
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // It has answered, or the window was closed.
+        }
+        finally
+        {
+            _isAsking = false;
+        }
+
+        if (!_isDisposed) StateHasChanged();
+    }
+
+    private void OnChanged()
+    {
+        try
+        {
+            _ = InvokeAsync(async () =>
+            {
+                if (_isDisposed) return;
+
+                var wasThere = IsThere;
+                _row = Row();
+                StateHasChanged();
+                if (_isKnown && IsThere && !wasThere) await AskAsync();
+            });
+        }
+        catch (ObjectDisposedException) { }
+    }
+
+    // The buttons take each other's place: the second click of a double-click on "Start" would be one on what comes there.
+    private Task MeantAsync(Func<Task> action)
+    {
+        if (_lastClick != 0 && Clock.GetElapsedTime(_lastClick) < ViewerSession.MeantForTheOneBefore) return Task.CompletedTask;
+
+        _lastClick = Clock.GetTimestamp();
+        return action();
+    }
+
+    private async Task StartAsync()
+    {
+        _error = null;
+        if (_row is not null) await Programs.StartAsync(_row.Installation.Id);
+        else if (_proposed is { } folder) await AddAndStartAsync(folder);
+    }
+
+    private async Task ChooseAsync()
+    {
+        _error = null;
+        if (await Desktop.PickFolderAsync("Choose the folder of your AI-Toolkit") is { } folder) await AddAndStartAsync(folder);
+    }
+
+    private async Task AddAndStartAsync(string folder)
+    {
+        _isWorking = true;
+        StateHasChanged();
+        try
+        {
+            var look = await Task.Run(() => InstallationFolder.Look(folder));
+            if (!IsStartable(look))
+            {
+                _error = "There is no AI-Toolkit in this folder.";
+                return;
+            }
+
+            // The folder may be that of one in the list.
+            var id = Programs.Current.Rows.FirstOrDefault(r => r.Installation.Kind == InstallationKind.AiToolkit && FolderPaths.Same(r.Installation.Folder, folder))?.Installation.Id;
+            if (id is not null) await Programs.UseForTrainingAsync(id);
+            else id = await Programs.AddAsync(new Installation("", InstallationKinds.Name(look.Kind), folder, look.Kind, look.CanStartDirectly ? null : look.Best, IsForTraining: true));
+            await Programs.StartAsync(id);
+        }
+        catch (InstallationException ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _isWorking = false;
+        }
+    }
+
+    private async Task ShowOutputAsync()
+    {
+        if (_row is not null && Programs.OutputFileOf(_row.Installation.Id) is { } file) await Desktop.OpenTextFileAsync(file);
+    }
+
+    public void Dispose()
+    {
+        _isDisposed = true;
+        _cancel.Cancel();
+        Programs.Changed -= OnChanged;
+        Focus.Returned -= LookAgain;
+    }
+}

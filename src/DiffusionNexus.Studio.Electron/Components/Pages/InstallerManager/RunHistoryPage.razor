@@ -1,4 +1,4 @@
-@page "/installer-manager"
+@page "/installer-manager/history"
 @implements IDisposable
 @using DiffusionNexus.Installer.SDK.Models.History
 @using DiffusionNexus.Installer.SDK.Services.History
@@ -12,7 +12,7 @@
 @inject WindowFocus Focus
 @inject OwnInstallRuns Own
 @inject TimeProvider Clock
-@inject ILogger<InstallerManagerPage> Logger
+@inject ILogger<RunHistoryPage> Logger
 
 @* The install history both apps share (#25). What a row says and what a pill counts is the Installer SDK's, so that the two apps cannot word or count
    the same runs differently; this page is markup. *@
@@ -20,10 +20,7 @@
 <PageHeader Title="Installer Manager" />
 
 <div class="im-page">
-    <div class="im-tabs" role="tablist">
-        <button type="button" role="tab" aria-selected="false" disabled title="Start, update, repair or remove the installs on this PC. Comes in a later slice.">Installations<span class="tag">planned</span></button>
-        <button type="button" role="tab" aria-selected="true" class="on">History</button>
-    </div>
+    <InstallerTabs IsHistory />
     <p class="im-lead">Installs, updates and model downloads that were run on this PC, each with its full log.</p>
 
     @if (_entries is not { } entries)

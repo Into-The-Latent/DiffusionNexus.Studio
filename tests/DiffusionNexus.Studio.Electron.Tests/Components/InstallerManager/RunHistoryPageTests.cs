@@ -9,22 +9,22 @@ using Xunit;
 namespace DiffusionNexus.Studio.Electron.Tests.Components.InstallerManager;
 
 /// <summary>The Installer Manager's History tab (#25).</summary>
-public class InstallerManagerPageTests : InstallerManagerContext
+public class RunHistoryPageTests : InstallerManagerContext
 {
-    private IRenderedComponent<InstallerManagerPage> Page()
+    private IRenderedComponent<RunHistoryPage> Page()
     {
-        var cut = Render<InstallerManagerPage>();
+        var cut = Render<RunHistoryPage>();
         cut.WaitForState(() => cut.FindAll(".im-loading").Count == 0, PatientWaits.Guard);
         return cut;
     }
 
-    private static List<string> Rows(IRenderedComponent<InstallerManagerPage> cut) => [.. cut.FindAll(".im-run").Select(r => r.GetAttribute("data-id")!)];
+    private static List<string> Rows(IRenderedComponent<RunHistoryPage> cut) => [.. cut.FindAll(".im-run").Select(r => r.GetAttribute("data-id")!)];
 
-    private static List<string> Pills(IRenderedComponent<InstallerManagerPage> cut) => [.. cut.FindAll(".im-pills button").Select(b => b.TextContent.Trim())];
+    private static List<string> Pills(IRenderedComponent<RunHistoryPage> cut) => [.. cut.FindAll(".im-pills button").Select(b => b.TextContent.Trim())];
 
-    private static IElement Row(IRenderedComponent<InstallerManagerPage> cut, string id) => cut.Find($".im-run[data-id='{id}']");
+    private static IElement Row(IRenderedComponent<RunHistoryPage> cut, string id) => cut.Find($".im-run[data-id='{id}']");
 
-    private static Task Choose(IRenderedComponent<InstallerManagerPage> cut, string label) =>
+    private static Task Choose(IRenderedComponent<RunHistoryPage> cut, string label) =>
         cut.InvokeAsync(() => cut.FindAll(".im-pills button").Single(b => b.TextContent.Trim().StartsWith(label, StringComparison.Ordinal)).Click());
 
     [Fact]
@@ -33,8 +33,8 @@ public class InstallerManagerPageTests : InstallerManagerContext
         var cut = Page();
 
         cut.Find(".im-empty").TextContent.Should().Be("Nothing has been run yet.");
-        cut.Find(".im-tabs button.on").TextContent.Should().Be("History");
-        cut.FindAll(".im-tabs button")[0].HasAttribute("disabled").Should().BeTrue("managing the installs comes later");
+        cut.FindAll(".im-tabs a").Select(a => (a.TextContent, a.GetAttribute("href"), a.GetAttribute("aria-current"))).Should()
+            .Equal(("Installations", "installer-manager", null), ("History", "installer-manager/history", "page"));
     }
 
     // "Nothing" would be a claim before anybody has looked.
@@ -44,7 +44,7 @@ public class InstallerManagerPageTests : InstallerManagerContext
         var gate = new TaskCompletionSource();
         History.Gates.Enqueue(gate);
 
-        var cut = Render<InstallerManagerPage>();
+        var cut = Render<RunHistoryPage>();
         cut.Find(".im-loading").TextContent.Should().StartWith("Reading the history");
         cut.FindAll(".im-empty").Should().BeEmpty();
 
@@ -253,11 +253,11 @@ public class InstallerManagerPageTests : InstallerManagerContext
     {
         Reach.Gate = new TaskCompletionSource();
         History.Runs.Add(Run("a"));
-        var cut = Render<InstallerManagerPage>();
-        await Wait.Until(() => { Clock.Advance(InstallerManagerPage.Brief); return cut.FindAll(".im-run").Count == 1; }, "the list");
+        var cut = Render<RunHistoryPage>();
+        await Wait.Until(() => { Clock.Advance(RunHistoryPage.Brief); return cut.FindAll(".im-run").Count == 1; }, "the list");
 
         await cut.InvokeAsync(() => cut.Find(".im-open-folder").Click());
-        await Wait.Until(() => { Clock.Advance(InstallerManagerPage.Brief); return cut.FindAll(".im-folder").Count == 1; }, "the row's word");
+        await Wait.Until(() => { Clock.Advance(RunHistoryPage.Brief); return cut.FindAll(".im-folder").Count == 1; }, "the row's word");
         cut.Find(".im-folder").TextContent.Should().Be("Looking for the folder…");
         cut.Find(".im-open-folder").HasAttribute("disabled").Should().BeTrue();
         Reach.Looks.Should().Be(1, "it is being asked already");
@@ -274,8 +274,8 @@ public class InstallerManagerPageTests : InstallerManagerContext
         Reach.Gate = new TaskCompletionSource();
         Reach.Away.Add(@"Q:\ComfyUI");
         History.Runs.Add(Run("a", folder: @"Q:\ComfyUI"));
-        var cut = Render<InstallerManagerPage>();
-        await Wait.Until(() => { Clock.Advance(InstallerManagerPage.Brief); return cut.FindAll(".im-run").Count == 1; }, "the list");
+        var cut = Render<RunHistoryPage>();
+        await Wait.Until(() => { Clock.Advance(RunHistoryPage.Brief); return cut.FindAll(".im-run").Count == 1; }, "the list");
         cut.FindAll(".im-folder").Should().BeEmpty("nothing is known yet");
 
         Reach.Gate.SetResult();
@@ -288,8 +288,8 @@ public class InstallerManagerPageTests : InstallerManagerContext
     {
         Reach.Gate = new TaskCompletionSource();
         History.Runs.Add(Run("a"));
-        var cut = Render<InstallerManagerPage>();
-        await Wait.Until(() => { Clock.Advance(InstallerManagerPage.Brief); return cut.FindAll(".im-run").Count == 1; }, "the list");
+        var cut = Render<RunHistoryPage>();
+        await Wait.Until(() => { Clock.Advance(RunHistoryPage.Brief); return cut.FindAll(".im-run").Count == 1; }, "the list");
         var click = cut.InvokeAsync(() => cut.Find(".im-open-folder").ClickAsync(new()));
 
         await cut.InvokeAsync(cut.Instance.Dispose);

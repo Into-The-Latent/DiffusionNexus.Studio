@@ -30,9 +30,9 @@ public class DialogKeysTests
 
     private static readonly object[] ListAtTheEnds = [new { id = "above", stop = true }, new { id = "name" }, new { id = "below", stop = true }];
 
-    private static Task<Pressed> PressAsync(object[] fields, string focus, bool shift) =>
+    private static Task<Pressed> PressAsync(object[] fields, string focus, bool shift, bool goes = false) =>
         NodeScript.RunAsync<Pressed>(Path.Combine("Shell", "run-dialog-keys.js"), AppContext.BaseDirectory,
-            Path.Combine(StartUpScreenTests.FindProjectFolder(), "wwwroot", "shell.js"), JsonSerializer.Serialize(new { fields, focus, shift }));
+            Path.Combine(StartUpScreenTests.FindProjectFolder(), "wwwroot", "shell.js"), JsonSerializer.Serialize(new { fields, focus, shift, goes }));
 
     private sealed record Pressed(string First, bool Browser, string Focused);
 
@@ -67,6 +67,10 @@ public class DialogKeysTests
     [InlineData("below", false, "name")]
     [InlineData("below", true, null)]
     public async Task AListAtAnEnd_IsNoWayOut(string focus, bool shift, string? to) => Check(await PressAsync(ListAtTheEnds, focus, shift), "name", focus, to);
+
+    // A button that is gone after its own click. Without the focus inside neither Esc nor Tab reaches the dialog (#166).
+    [Fact]
+    public async Task WhenWhatHadTheFocusGoes_TheDialogHasIt() => (await PressAsync(NoneChosen, "go", shift: false, goes: true)).Focused.Should().Be("dialog");
 
     // to: null leaves it to the browser, which has a field of the dialog that way.
     private static void Check(Pressed pressed, string first, string focus, string? to) => pressed.Should().Be(new Pressed(first, to is null, to ?? focus));

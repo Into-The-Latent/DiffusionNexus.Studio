@@ -20,7 +20,7 @@
 <PageHeader Title="Installer Manager" />
 
 <div class="im-page">
-    <a class="im-back" href="installer-manager">← Back to History</a>
+    <a class="im-back" href="installer-manager/history">← Back to History</a>
     @if (!_isRead)
     {
         <LibraryWaiting Class="im-loading" Text="Reading the run" />
@@ -152,7 +152,7 @@
         if (entry is not null)
         {
             var asked = _folders.AskAsync([entry.Record.TargetFolder], Redraw);
-            if (!_isRead) await Task.WhenAny(asked, Task.Delay(InstallerManagerPage.Brief, Clock));
+            if (!_isRead) await Task.WhenAny(asked, Task.Delay(RunHistoryPage.Brief, Clock));
         }
 
         // Another run was asked for while this one was read.

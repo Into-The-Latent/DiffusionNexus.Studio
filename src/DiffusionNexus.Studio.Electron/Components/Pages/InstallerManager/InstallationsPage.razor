@@ -1,0 +1,348 @@
+@page "/installer-manager"
+@implements IDisposable
+@using DiffusionNexus.Studio.Core.Installations
+@using DiffusionNexus.Studio.Electron.Components.Pages.LoraViewer
+@using DiffusionNexus.Studio.Electron.Services
+@using DiffusionNexus.Studio.Electron.Services.Installs
+@using DiffusionNexus.Studio.Electron.Services.Viewer
+@inject IInstallations Programs
+@inject IOldInstallations Old
+@inject IDesktopShell Desktop
+@inject NavigationManager Navigation
+@inject WindowFocus Focus
+@inject TimeProvider Clock
+
+@* The user's AI programs (#166). How each of them stands is the service's to know; this page is markup and questions. *@
+<PageTitle>DiffusionNexus Studio</PageTitle>
+<PageHeader Title="Installer Manager" />
+
+<div class="im-page">
+    <InstallerTabs />
+    <div class="in-head">
+        <p class="im-lead">The AI programs on this PC that Studio can start for you. They go on running when Studio is closed.</p>
+        <button type="button" class="eng-btn go" disabled="@(!_state.IsKnown)" @onclick="() => (_isDialogOpen, _edited) = (true, null)">+ Add an installation</button>
+    </div>
+    @if (_state.Problem is { } problem)
+    {
+        <p class="in-problem" role="alert">@problem</p>
+    }
+    @if (_problem is not null)
+    {
+        <p class="in-problem" role="alert">@_problem</p>
+    }
+
+    @if (!_isRead)
+    {
+        <LibraryWaiting Class="im-loading" Text="Looking at your programs" />
+    }
+    else
+    {
+        @if (_old.Count > 0)
+        {
+            <div class="in-old">
+                <span><b>The old DiffusionNexus knows @(_old.Count == 1 ? "1 installation" : $"{_old.Count} installations").</b> Studio can take @(_old.Count == 1 ? "it" : "them") over. Nothing changes there.@if (_old.Where(o => o.IsOtherScript).Select(o => $"{o.Installation.Name} ({o.Installation.Script})").ToList() is { Count: > 0 } others)
+                    {
+                        <span class="in-others"> Started with another script than there, which Studio did not find: @string.Join(", ", others).</span>
+                    }@if (_old.Where(o => o.IsWithoutScript).Select(o => o.Installation.Name).ToList() is { Count: > 0 } unsure)
+                    {
+                        <span class="in-unsure"> Studio cannot tell what starts @string.Join(", ", unsure): you say so afterwards.</span>
+                    }</span>
+                <button type="button" class="eng-btn go" disabled="@_isTaking" @onclick="() => MeantAsync(TakeOverAsync)">Take @(_old.Count == 1 ? "it" : "them") over</button>
+                <button type="button" class="eng-btn" disabled="@_isTaking" @onclick="() => MeantAsync(DismissAsync)">No, thanks</button>
+            </div>
+        }
+        @if (_state.Rows.Count == 0 && _state.IsKnown)
+        {
+            <p class="im-empty">No programs yet. Add the folder of your AI-Toolkit or your ComfyUI, and Studio can start it.</p>
+        }
+        @foreach (var row in _state.Rows)
+        {
+            var (id, installation) = (row.Installation.Id, row.Installation);
+            <article class="im-run in-row" @key="id" data-id="@id">
+                <div class="in-icon" aria-hidden="true">@Icon(installation.Kind)</div>
+                <div class="im-what">
+                    <div>
+                        <b>@installation.Name</b><span class="im-kind">@InstallationKinds.Purpose(installation.Kind)</span>
+                        @if (id == Programs.ForTraining?.Installation.Id)
+                        {
+                            <span class="in-star" title="&quot;Train with AI-Toolkit…&quot; uses this one">★ For training</span>
+                        }
+                    </div>
+                    <div class="li-path">@installation.Folder</div>
+                    <div class="im-outcome" role="status">
+                        <span class="im-badge @Look(row.State)">@Word(row.State)</span>
+                        <span class="im-message">@(_asked.Contains(id) ? "Asking it whether a training is running…" : Message(row))</span>
+                    </div>
+                </div>
+                <div class="im-acts">
+                    @if (row.State == ProgramState.Off)
+                    {
+                        @if (row is { Said: not null, HasOutput: true })
+                        {
+                            <button type="button" class="eng-btn" @onclick="() => Meant(() => ShowOutput(id))">Show what it wrote</button>
+                        }
+                        <button type="button" class="eng-btn go" disabled="@(!row.CanStart)" @onclick="() => MeantAsync(() => Programs.StartAsync(id))">Start</button>
+                    }
+                    else
+                    {
+                        @if (row.Address is { } address)
+                        {
+                            <button type="button" class="eng-btn go" title="Opens @address in your browser" @onclick="() => MeantAsync(() => Desktop.OpenLocalPageAsync(address))">Open</button>
+                        }
+                        @if (row.State != ProgramState.Elsewhere)
+                        {
+                            <button type="button" class="eng-btn" @onclick="() => Meant(() => ShowOutput(id))">Show what it writes</button>
+                            <button type="button" class="eng-btn" disabled="@(row.State == ProgramState.Stopping || _asked.Contains(id))" @onclick="() => MeantAsync(() => StopAsync(row))">Stop</button>
+                        }
+                    }
+                    <button type="button" class="eng-btn" aria-label="More about @installation.Name" @onclick="e => OpenMenu(e, row)">⋯</button>
+                </div>
+            </article>
+        }
+        <p class="in-note">Studio's own engine, which writes the captions, has its own page: <a href="engine">Engine</a>.</p>
+    }
+</div>
+
+<PopMenu @ref="_menu" />
+
+@if (_isDialogOpen)
+{
+    <InstallationDialog Edited="_edited" HasTraining="Programs.ForTraining is not null" OnDone="CloseDialog" OnCancel="CloseDialog" />
+}
+@if (_stopped is { } stopped)
+{
+    <Dialog Title="@($"Stop {stopped.Row.Installation.Name}?")" ConfirmLabel="Stop it" Danger OnConfirm="() => StopNowAsync(stopped.Row)" OnCancel="() => _stopped = null">
+        <p>@(stopped.IsTraining ? "A training is running in it, and ends with it." : "It does not say whether a training is running in it. One that does ends with it.") What the training has saved so far stays.</p>
+    </Dialog>
+}
+@if (_removed is { } removed)
+{
+    <Dialog Title="@($"Remove {removed.Name} from the list?")" ConfirmLabel="Remove" OnConfirm="() => RemoveAsync(removed)" OnCancel="() => _removed = null">
+        <p>Nothing is deleted from the disk. You can add it again at any time.</p>
+    </Dialog>
+}
+
+@code {
+    private static readonly TimeSpan Brief = TimeSpan.FromMilliseconds(300);
+
+    private InstallationsState _state = InstallationsState.Empty;
+    private IReadOnlyList<OldInstallation> _old = [];
+    private PopMenu _menu = default!;
+    private bool _isRead, _isDisposed, _isDialogOpen, _isTaking;
+    private string? _problem;
+    private Installation? _edited, _removed;
+    private (InstallationRow Row, bool IsTraining)? _stopped;
+
+    // Those that are being asked whether they train: a busy one takes up to ten seconds for it.
+    private readonly HashSet<string> _asked = [];
+    private long _lastClick;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!RendererInfo.IsInteractive) return;
+
+        Programs.Changed += OnChanged;
+        Focus.Returned += LookAgain;
+
+        // What is known is there at once; what the look finds comes through Changed.
+        var look = Programs.LookAsync();
+        if (!Programs.Current.IsKnown) await look;
+
+        // The old app's folders may be on a drive that sleeps, or is away. The list does not wait for that.
+        var old = Old.FindAsync();
+        if (!old.IsCompleted) await Task.WhenAny(old, Task.Delay(Brief, Clock));
+        var isLate = !old.IsCompleted;
+        (_state, _isRead) = (Programs.Current, true);
+        if (isLate) StateHasChanged();
+        _old = await old;
+
+        // It pushes the rows down: a click that is on its way was meant for what stood there.
+        if (isLate && _old.Count > 0) _lastClick = Clock.GetTimestamp();
+    }
+
+    private static string Icon(InstallationKind kind) => kind switch
+    {
+        InstallationKind.AiToolkit => "AI",
+        InstallationKind.ComfyUi => "CU",
+        InstallationKind.Forge => "FO",
+        InstallationKind.Automatic1111 => "A1",
+        InstallationKind.Fooocus => "FC",
+        InstallationKind.InvokeAi => "IN",
+        InstallationKind.SwarmUi => "SW",
+        InstallationKind.FluxGym => "FG",
+        _ => "?"
+    };
+
+    private static string? Look(ProgramState state) => state switch
+    {
+        ProgramState.Running or ProgramState.Elsewhere => "ok",
+        ProgramState.Starting or ProgramState.Stopping => "warn",
+        _ => null
+    };
+
+    private static string Word(ProgramState state) => state switch
+    {
+        ProgramState.Off => "Not running",
+        ProgramState.Elsewhere => "Running",
+        _ => state.ToString()
+    };
+
+    private static string? Message(InstallationRow row) => row.State == ProgramState.Off ? string.Join(" ", new[] { row.Said, row.WhyNoStart }.OfType<string>()) : row.Said ?? row.State switch
+    {
+        ProgramState.Starting => row.Installation.Kind == InstallationKind.AiToolkit ? "AI-Toolkit builds its page first, which can take a few minutes." : "It can be opened when its page answers.",
+        ProgramState.Running => row.Address,
+        ProgramState.Elsewhere => "It was started outside Studio, so it is stopped there too.",
+        _ => null
+    };
+
+    private void OnChanged()
+    {
+        try
+        {
+            _ = InvokeAsync(() =>
+            {
+                if (_isDisposed) return;
+
+                _state = Programs.Current;
+                StateHasChanged();
+            });
+        }
+        catch (ObjectDisposedException) { }
+    }
+
+    // It hears of what is new through Changed.
+    private void LookAgain() => _ = Programs.LookAsync();
+
+    // A row's buttons change under the mouse: the second click of a double-click on "Start" would be one on "Stop".
+    private Task MeantAsync(Func<Task> action)
+    {
+        if (_lastClick != 0 && Clock.GetElapsedTime(_lastClick) < ViewerSession.MeantForTheOneBefore) return Task.CompletedTask;
+
+        _lastClick = Clock.GetTimestamp();
+        return action();
+    }
+
+    private void Meant(Action action) => MeantAsync(() =>
+    {
+        action();
+        return Task.CompletedTask;
+    });
+
+    private void ShowOutput(string id) => Navigation.NavigateTo($"installer-manager/programs/{id}");
+
+    private void OpenMenu(MouseEventArgs e, InstallationRow row)
+    {
+        var installation = row.Installation;
+        var isToolkit = installation.Kind == InstallationKind.AiToolkit;
+        List<PopMenuItem> items =
+        [
+            Item("Edit…", () => (_isDialogOpen, _edited) = (true, installation)),
+            new("Open folder", () => Desktop.OpenFolderAsync(installation.Folder))
+        ];
+        if (isToolkit && Programs.ForTraining?.Installation.Id != installation.Id) items.Add(new("Use for training", () => TryAsync(() => Programs.UseForTrainingAsync(installation.Id))));
+        if (row is { State: ProgramState.Off, HasOutput: true, Said: null }) items.Add(Item("Show what it wrote", () => ShowOutput(installation.Id)));
+        if (row.State is ProgramState.Off or ProgramState.Elsewhere) items.Add(Item("Remove from the list…", () => _removed = installation));
+        _menu.Open(e, [.. items]);
+    }
+
+    // The menu draws itself after a click, not the page.
+    private PopMenuItem Item(string label, Action run) => new(label, () =>
+    {
+        run();
+        StateHasChanged();
+        return Task.CompletedTask;
+    });
+
+    private async Task StopAsync(InstallationRow row)
+    {
+        var id = row.Installation.Id;
+        if (row.Installation.Kind == InstallationKind.AiToolkit)
+        {
+            if (!_asked.Add(id)) return;
+
+            bool? trains;
+            try
+            {
+                trains = await Programs.TrainsAsync(id);
+            }
+            finally
+            {
+                _asked.Remove(id);
+            }
+
+            if (trains is not false)
+            {
+                // It may have ended while it was asked.
+                if (Programs.Current.Rows.Any(r => r.Installation.Id == id && r.State is ProgramState.Starting or ProgramState.Running)) _stopped = (row, trains == true);
+                return;
+            }
+        }
+
+        await Programs.StopAsync(id);
+    }
+
+    private Task StopNowAsync(InstallationRow row)
+    {
+        _stopped = null;
+        return Programs.StopAsync(row.Installation.Id);
+    }
+
+    private Task RemoveAsync(Installation installation)
+    {
+        _removed = null;
+        return TryAsync(() => Programs.RemoveAsync(installation.Id));
+    }
+
+    private async Task TryAsync(Func<Task> change)
+    {
+        _problem = null;
+        try
+        {
+            await change();
+        }
+        catch (InstallationException ex)
+        {
+            _problem = ex.Message;
+        }
+
+        StateHasChanged();
+    }
+
+    private async Task TakeOverAsync()
+    {
+        _isTaking = true;
+        try
+        {
+            await TryAsync(async () =>
+            {
+                // The one the user has here stays the one for training.
+                var hasTraining = Programs.ForTraining is not null;
+                foreach (var old in _old) await Programs.AddAsync(hasTraining ? old.Installation with { IsForTraining = false } : old.Installation);
+                await Old.SettleAsync();
+                _old = [];
+            });
+
+            // Some may be in the list by now.
+            if (_old.Count > 0) _old = await Old.FindAsync();
+        }
+        finally
+        {
+            _isTaking = false;
+        }
+    }
+
+    private Task DismissAsync() => TryAsync(async () =>
+    {
+        await Old.SettleAsync();
+        _old = [];
+    });
+
+    private void CloseDialog() => _isDialogOpen = false;
+
+    public void Dispose()
+    {
+        _isDisposed = true;
+        Programs.Changed -= OnChanged;
+        Focus.Returned -= LookAgain;
+    }
+}

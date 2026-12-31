@@ -1393,6 +1393,45 @@ public class JsonStudioSettingsStoreTests : IDisposable
         File.ReadAllText(SettingsPath).Should().Be("{ broken");
     }
 
+    // ---------- the installations (#166) ----------
+
+    [Fact]
+    public async Task Installations_round_trip_and_a_kind_of_a_newer_studio_stays_as_it_is()
+    {
+        WriteFile("""{"channel":"Preview","installations":[{"id":"a","name":"New","folder":"X:\\New","kind":"FromTheFuture"}],"futureKey":1}""");
+
+        var after = await Store().EditInstallationsAsync(list => [.. list, new InstallationSetting("b", "Mine", @"X:\Mine", "AiToolkit", null, true)]);
+        await Store().SaveOldInstallationsSettledAsync();
+
+        InstallationSetting[] expected = [new("a", "New", @"X:\New", "FromTheFuture"), new("b", "Mine", @"X:\Mine", "AiToolkit", null, true)];
+        after.Should().Equal(expected);
+        var settings = (await Store().LoadAsync()).Settings;
+        settings.Installations.Should().Equal(expected);
+        settings.OldInstallationsSettled.Should().BeTrue();
+        (settings.Channel, JsonNode.Parse(File.ReadAllText(SettingsPath))!["futureKey"]!.GetValue<int>()).Should().Be((UpdateChannel.Preview, 1));
+    }
+
+    [Theory]
+    [InlineData("""{"channel":"Preview"}""")]
+    [InlineData("""{"channel":"Preview","installations":"no","oldInstallationsSettled":"yes"}""")]
+    [InlineData("""{"channel":"Preview","installations":[{"id":"a"}]}""")]
+    public async Task Installations_missing_or_unusable_are_none_without_a_reset(string content)
+    {
+        WriteFile(content);
+
+        var load = await Store().LoadAsync();
+
+        load.Settings.Installations.Should().BeEmpty();
+        (load.Settings.OldInstallationsSettled, load.WasReset).Should().Be((false, false));
+    }
+
+    [Fact]
+    public async Task An_edit_of_the_installations_that_changes_nothing_writes_nothing()
+    {
+        (await Store().EditInstallationsAsync(_ => null)).Should().BeEmpty();
+        File.Exists(SettingsPath).Should().BeFalse();
+    }
+
     // ---------- the engine and the caption dialog (#117) ----------
 
     [Fact]

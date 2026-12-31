@@ -15,7 +15,6 @@
 @inject IDatasetList List
 @inject IContentModeService Mode
 @inject IStudioSettingsStore Settings
-@inject IDesktopShell Desktop
 @inject WindowFocus Focus
 @inject ILogger<TrainDialog> Logger
 
@@ -23,19 +22,19 @@
 <Dialog Title="@($"Train {Dataset.Name}, V{Version.Number}")" ConfirmLabel="Start" Summary="@Summary" Busy="@_busy" ConfirmDisabled="@(!CanStart)" OnConfirm="StartAsync" OnCancel="Cancel">
     @if (_offer is null)
     {
-        if (_problem is null)
+        if (_problem is null && !_isSilent)
         {
             <p class="tr-asking" role="status">Asking AI-Toolkit…</p>
         }
         else
         {
-            <p class="dlg-error" role="alert">@_problem.Message</p>
-            @if (_problem.Problem == ToolkitProblem.NotThere)
+            @if (_isSilent)
             {
-                <p class="tr-start">Start it, then come back here. @if (_folder is not null)
-                    {
-                        <button type="button" class="text-button" @onclick="() => Desktop.OpenFolderAsync(_folder)">Open its folder</button>
-                    }</p>
+                @Starter(_problem?.Message ?? _silence)
+            }
+            else
+            {
+                <p class="dlg-error" role="alert">@_problem!.Message</p>
             }
             <button type="button" class="text-button" @onclick="AskAsync">Try again</button>
         }
@@ -112,6 +111,10 @@
             <p class="tr-note">@note</p>
         }
         <p class="dlg-error" role="alert">@string.Join(" ", new[] { _error, WhyNot }.OfType<string>())</p>
+        @if (_isSilent)
+        {
+            @Starter(null)
+        }
     }
     @if (_offer is not null && _offer.Jobs.Count - Jobs.Count is > 0 and var hidden)
     {
@@ -143,6 +146,10 @@
     private TrainingOffer? _offer;
     private ToolkitException? _problem;
     private bool _asking;
+
+    // It does not answer. Also while it is asked again: what starts it stays on the screen.
+    private bool _isSilent;
+    private string? _silence;
     private string? _folder;
 
     // The jobs of versions SFW mode hides.
@@ -268,6 +275,8 @@
         _cancel.Cancel();
     }
 
+    private RenderFragment Starter(string? problem) => @<ToolkitStarter Problem="@problem" Refusal="@(_problem is { Problem: not ToolkitProblem.NotThere } refused ? refused.Message : null)" Known="@_folder" OnReady="AskAsync" />;
+
     private static string Of(ChangeEventArgs e) => e.Value?.ToString() ?? "";
 
     private static bool HasCaption(DatasetItem item) => !string.IsNullOrWhiteSpace(item.Caption);
@@ -284,7 +293,7 @@
             var offer = await Trainings.OfferAsync(_cancel.Token);
             var state = List.Current;
             (_nsfw, _isUnsure) = await Task.Run(() => TrainingJobs.OfNsfwVersions(offer.Jobs, state.Datasets ?? []), _cancel.Token);
-            _offer = offer;
+            (_offer, _isSilent) = (offer, false);
 
             // "It is not running" is over, whoever said it.
             if (_error is not null && _error == before?.Message) _error = null;
@@ -293,7 +302,8 @@
         }
         catch (ToolkitException ex)
         {
-            _problem = ex;
+            // One that has just been started may refuse at first. The part that waits for it stays, and asks again.
+            (_problem, _isSilent, _silence) = (ex, _isSilent || ex.Problem == ToolkitProblem.NotThere, ex.Message);
         }
         catch (OperationCanceledException)
         {

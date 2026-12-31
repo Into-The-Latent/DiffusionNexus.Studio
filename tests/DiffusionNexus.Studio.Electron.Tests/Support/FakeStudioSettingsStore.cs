@@ -216,6 +216,21 @@ internal sealed class FakeStudioSettingsStore : IStudioSettingsStore
     public Task SaveDatasetsFlattenedAsync(bool flattened, CancellationToken ct = default) =>
         Save(Settings with { DatasetsFlattened = flattened });
 
+    public async Task<IReadOnlyList<InstallationSetting>> EditInstallationsAsync(
+        Func<IReadOnlyList<InstallationSetting>, IReadOnlyList<InstallationSetting>?> edit, CancellationToken ct = default)
+    {
+        IReadOnlyList<InstallationSetting> after = [];
+        await SaveAfterGate(settings =>
+        {
+            var next = edit(settings.Installations);
+            after = next is null ? settings.Installations : [.. next];
+            return next is null ? null : settings with { Installations = after };
+        }, "installations", ct);
+        return after;
+    }
+
+    public Task SaveOldInstallationsSettledAsync(CancellationToken ct = default) => Save(Settings with { OldInstallationsSettled = true });
+
     public Task SaveAiToolkitFolderAsync(string path, CancellationToken ct = default) => Save(Settings with { AiToolkitFolder = path });
 
     public Task SaveDatasetFolderAsync(string path, CancellationToken ct = default) =>
