@@ -48,6 +48,8 @@ public class ChangeModelTests : EngineContext
         Click(cut, "Change…");
         cut.WaitForAssertion(() => cut.FindAll(".dlg .tr-runs").Should().ContainSingle(), PatientWaits.Guard);
         Render<SetUpEngineDialog>().FindAll(".tr-runs").Should().ContainSingle();
+        Page(EngineStates.Stopped(5, "why")).FindAll(".tr-runs").Should().ContainSingle("\"Try again\" ends with a test caption");
+        Render<CaptionEngineBlock>().FindAll(".tr-runs").Should().ContainSingle();
     }
 
     // ---------- the page ----------

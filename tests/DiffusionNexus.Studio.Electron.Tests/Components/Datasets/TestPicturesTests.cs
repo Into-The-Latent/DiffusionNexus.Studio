@@ -292,6 +292,83 @@ public class TestPicturesTests : DatasetPagesContext
         OpenPictures().FindAll(".tp tbody th").Select(Text).Should().Equal("sks in a cafe", "sks in the rain");
     }
 
+    // Review round 2. The mouse and the arrow keys go on in the viewer; the table says where he was.
+    [Fact]
+    public void ThePictureThatWasLookedAtLast_IsMarked()
+    {
+        Pictures(250);
+        Pictures(500);
+        var cut = OpenPictures();
+        cut.FindAll(".tp-pic.on").Should().BeEmpty();
+        Do(cut, () => cut.Find(".tp-pic").Click());
+
+        Do(cut, () => Viewer!.Next());
+
+        cut.WaitForAssertion(() => cut.FindAll(".tp-pic.on").Should().ContainSingle().Which.GetAttribute("title").Should().Be("Step 250 · sks in a cafe"), PatientWaits.Guard);
+        Do(cut, () => Services.GetRequiredService<DockedViewerHost>().Session!.Close());
+        cut.FindAll(".tp-pic.on").Should().ContainSingle();
+    }
+
+    // One of several: the viewer goes on, and says nothing of SFW mode.
+    [Fact]
+    public void AnOpenPictureThatIsGone_IsLeftWithoutAWord()
+    {
+        Pictures(250);
+        Pictures(500);
+        var cut = OpenPictures();
+        Do(cut, () => cut.Find(".tp-pic").Click());
+
+        File.Delete(Path.Combine(_output, "samples", "1000__000000500_0.jpg"));
+        LookAgain(cut);
+
+        cut.WaitForAssertion(() => cut.FindAll(".tp-pic").Should().HaveCount(3), PatientWaits.Guard);
+        Do(cut, () =>
+        {
+            Viewer!.Items.Should().HaveCount(3);
+            Viewer.HiddenNote.Should().BeNull();
+            Viewer.Current.Should().NotBeNull();
+        });
+    }
+
+    // AI-Toolkit is just writing the last file: its step is not known yet.
+    [Fact]
+    public void AStepThatIsKnownLater_CountsAsAdded()
+    {
+        MadeLora.Save(_output, "Robot_V1");
+        Pictures(3000);
+        TrainingFile.NoteAdded(Folder, "new", new AddedLora(3000, "x"));
+        var cut = OpenPictures();
+        Heads(cut).Should().Equal("Step 3,000 Add…");
+
+        MadeLora.Save(_output, "Robot_V1", step: 3000);
+        LookAgain(cut);
+
+        cut.WaitForAssertion(() => Heads(cut).Should().Equal("Step 3,000 In your LoRAs"), PatientWaits.Guard);
+    }
+
+    [Fact]
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    public void WhileTheFolderCannotBeRead_WhatWasKnownStays()
+    {
+        Pictures(250);
+        var cut = OpenPictures();
+        Do(cut, () => cut.Find(".tp-pic").Click());
+        var open = Viewer!.Current;
+
+        using (var denied = DeniedFolder.Create(Path.Combine(_output, "samples")))
+        {
+            if (denied is null) return; // This user may read everything.
+            LookAgain(cut);
+            cut.WaitForAssertion(() => cut.FindAll("p.tp-none").Should().ContainSingle(), PatientWaits.Guard);
+            cut.FindAll(".tp-pic").Should().HaveCount(2);
+            Viewer.Current.Should().BeSameAs(open);
+        }
+
+        LookAgain(cut);
+        cut.WaitForAssertion(() => cut.FindAll("p.tp-none").Should().BeEmpty(), PatientWaits.Guard);
+        cut.FindAll(".tp-pic").Should().HaveCount(2);
+    }
+
     [Fact]
     public void WhenAllPicturesAreGone_TheViewerDoesNotBlameSfwMode()
     {
@@ -304,6 +381,8 @@ public class TestPicturesTests : DatasetPagesContext
         LookAgain(cut);
 
         cut.WaitForAssertion(() => cut.FindAll(".tp-pic").Should().BeEmpty(), PatientWaits.Guard);
-        (viewer.EmptyText, viewer.HiddenNote).Should().Be(("The test pictures are not there any more.", null));
+
+        // The table draws itself while the viewer is being told: on the page's thread both are done.
+        Do(cut, () => (viewer.EmptyText, viewer.HiddenNote).Should().Be(("The test pictures are not there any more.", null)));
     }
 }

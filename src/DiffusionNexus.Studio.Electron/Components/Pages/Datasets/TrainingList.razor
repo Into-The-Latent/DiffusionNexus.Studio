@@ -105,6 +105,7 @@
     private bool _lookAtAll;
     private int _reads;
     private string? _fileProblem;
+    private bool _isUnread;
     private string? _lookProblem;
     private string? _problem;
 
@@ -120,10 +121,13 @@
         if (_read == (Folder, Started)) return;
 
         if (_read?.Folder != Folder) (_all, _known, _stopping, _adding, _shown, _lookProblem, _problem) = ([], [], null, null, null, null, null);
+
+        // A finished one may go on by now, and what the footer knows of it is older.
+        _lookAtAll |= _read?.Folder != Folder;
         _read = (Folder, Started);
         if (!await ReadAsync()) return;
 
-        TakeOver(isFresh: _fileProblem is null);
+        TakeOver(isFresh: !_isUnread);
 
         _timer ??= Clock.CreateTimer(_ => _ = InvokeAsync(LookAsync), null, Every, Every);
         await LookAsync();
@@ -139,7 +143,7 @@
         // One that was removed since then would come back.
         if (number != _reads) return true;
 
-        _fileProblem = kept.Problem;
+        (_fileProblem, _isUnread) = (kept.Problem, kept.IsUnread);
         if (!kept.IsUnread) _all = [.. kept.Trainings.Reverse()];
         return true;
     }

@@ -4460,6 +4460,14 @@ html, body {
     border: 1px solid transparent;
 }
 
+.train .tp-table button.tp-pic.on {
+    border-color: var(--accent);
+}
+
+.tp-pic:focus-visible {
+    outline-offset: -3px; /* outside it, the head and the prompts would cover it */
+}
+
 .tp-pic .ds-thumb img {
     object-fit: contain;
 }
@@ -8577,7 +8585,8 @@ button.rp-title:hover {
     cursor: pointer;
 }
 
-.tr-runs {
+.tr-runs,
+.dlg-body p.tr-runs {
     margin: 0 0 10px;
     color: #f0b35e;
 }
