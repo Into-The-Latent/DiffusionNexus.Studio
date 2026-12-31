@@ -23,8 +23,15 @@ internal static class CardRoom
         }
 
         // What the engine holds since its start is a part of what it needs.
-        var needed = Length(files.Model) + Length(files.Projector) + BesideTheModel - now.EngineBytes;
+        var all = Length(files.Model) + Length(files.Projector) + BesideTheModel;
+        var needed = all - now.EngineBytes;
         if (now.FreeBytes >= needed) return null;
+
+        if (all > card.MemoryBytes)
+        {
+            log.Warning($"The model is larger than the graphics card ({SizeText.Of(card.MemoryBytes)}, about {SizeText.Of(all)} needed)");
+            return new CardIsFull(all, now) { TooSmallCardBytes = card.MemoryBytes };
+        }
 
         log.Warning($"The graphics card is nearly full ({SizeText.Of(now.FreeBytes)} free, about {SizeText.Of(needed)} needed)",
             LogText.List(now.Programs.Select(p => $"{p.Program}: {SizeText.Of(p.Bytes)}")));

@@ -412,6 +412,22 @@ public class DatasetCaptionsTests : DatasetPagesContext
     // ---------- the card ----------
 
     [Fact]
+    public void AModelLargerThanTheCard_IsAskedAbout_WithoutAdviceThatCannotHelp()
+    {
+        Writer.TooFull = () => Task.FromResult<CardIsFull?>(new CardIsFull(41 * EngineStates.GB,
+            new CardMemory(30 * EngineStates.GB, [new MemoryUser("Game.exe", 1 * EngineStates.GB)])) { TooSmallCardBytes = 32 * EngineStates.GB });
+        var cut = Page();
+        Press(cut, "Write captions…");
+        cut.WaitForAssertion(() => cut.FindAll(".dlg").Should().ContainSingle());
+        Press(cut, "Write 2 captions");
+
+        cut.WaitForAssertion(() => cut.Find(".dlg h3").TextContent.Should().Be("The model is larger than the graphics card"));
+        cut.Find(".dlg").TextContent.Should().Contain("about 41.0 GB").And.Contain("the card has 32.0 GB").And.NotContain("Close what").And.NotContain("Game.exe");
+        Press(cut, "Write anyway");
+        cut.WaitForAssertion(() => Writer.Orders.Should().ContainSingle());
+    }
+
+    [Fact]
     public void ACardThatIsNearlyFull_IsAskedAbout_WithWhatHoldsIt()
     {
         Writer.TooFull = () => Task.FromResult<CardIsFull?>(new CardIsFull(11 * EngineStates.GB,

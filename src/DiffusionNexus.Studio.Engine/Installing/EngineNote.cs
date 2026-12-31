@@ -64,6 +64,9 @@ internal sealed record EngineNote
     /// <summary>The names of the files Studio has fetched for the engine and does not use any more: a later catalog may not know them.</summary>
     public IReadOnlyList<string>? Fetched { get; init; }
 
+    /// <summary>The names of the user's own files in the folder Studio fetches into, also after another model was chosen: a name of the catalog makes none of them Studio's.</summary>
+    public IReadOnlyList<string>? UsersFiles { get; init; }
+
     public string? ComfyVersion { get; init; }
 
     public long Bytes { get; init; }

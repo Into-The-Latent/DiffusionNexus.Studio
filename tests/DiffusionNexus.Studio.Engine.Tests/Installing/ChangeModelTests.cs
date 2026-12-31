@@ -1,3 +1,4 @@
+using DiffusionNexus.Studio.Engine.Captions;
 using DiffusionNexus.Studio.Engine.Catalog;
 using DiffusionNexus.Studio.Engine.Installing;
 using DiffusionNexus.Studio.Engine.Machine;
@@ -202,6 +203,45 @@ public sealed class ChangeModelTests : IDisposable
             "The test caption did not work, and the graphics card is nearly full: 1.0 GB are free, about 1.5 GB are needed. Close what you do not need and try it again.");
     }
 
+    // Closing programs never helps then.
+    [Fact]
+    public async Task A_model_larger_than_the_card_that_fails_says_so()
+    {
+        await _bench.InstalledAsync();
+        _bench.Memory.Answer = new CardMemory(30L << 30, []);
+        _bench.Process.Comfy.Answer = (_, _) => new ComfyAnswer("❌ Inference failed: Failed to load model from file", null);
+
+        (await ChangedAsync(TooLarge())).Problem.Should().Be(
+            "The test caption did not work. The model needs about 41.5 GB of the graphics card's memory, and the card has 32.0 GB. The Console says why.");
+    }
+
+    [Fact]
+    public async Task A_model_larger_than_the_card_is_asked_about_as_that()
+    {
+        await _bench.InstalledAsync();
+        (await ChangedAsync(TooLarge())).Problem.Should().BeNull();
+        var card = _bench.Host.Current.Card!.Card!;
+        var files = _bench.Host.Current.Installed!.Model;
+
+        _bench.Memory.Answer = new CardMemory(25L << 30, []) { EngineBytes = 5L << 30 };
+        var full = await _bench.Memory.TooFullAsync(card, files, _bench.Log.For<ChangeModelTests>(), default);
+        full!.TooSmallCardBytes.Should().Be(card.MemoryBytes);
+        full.NeededBytes.Should().BeGreaterThan(41L << 30, "what the engine holds already is a part of it");
+
+        File.WriteAllBytes(files.Model, Gguf.Model());
+        _bench.Memory.Answer = new CardMemory(1L << 30, []);
+        (await _bench.Memory.TooFullAsync(card, files, _bench.Log.For<ChangeModelTests>(), default))!.TooSmallCardBytes.Should().BeNull();
+    }
+
+    private ModelFiles TooLarge()
+    {
+        var own = Own();
+        Sparse.Make(own.Model, 40L << 30, 0);
+        using var stream = File.OpenWrite(own.Model);
+        stream.Write(Gguf.Model("qwen35"));
+        return own;
+    }
+
     [Fact]
     public async Task A_note_that_cannot_be_written_keeps_the_old_model()
     {
@@ -399,6 +439,72 @@ public sealed class ChangeModelTests : IDisposable
 
         Directory.GetFiles(models).Should().HaveCount(2);
         Directory.Delete(_bench.Folder.At("Link"));
+    }
+
+    // Whether they are the files that lie there cannot be told then.
+    [Fact]
+    public async Task While_the_model_in_use_cannot_be_reached_nothing_is_deleted()
+    {
+        HasSizes();
+        await _bench.InstalledAsync();
+        var models = Path.Combine(_bench.Comfy, "models", "LLM");
+        File.WriteAllBytes(Path.Combine(models, "model.gguf"), Gguf.Model());
+        File.WriteAllBytes(Path.Combine(models, "mmproj.gguf"), Gguf.Projector());
+        await Links.MakeAsync(_bench.Folder.At("Link"), models);
+        (await ChangedAsync(new ModelFiles(_bench.Folder.At("Link", "model.gguf"), _bench.Folder.At("Link", "mmproj.gguf")))).Problem.Should().BeNull();
+        Directory.Delete(_bench.Folder.At("Link"));
+
+        (await _bench.Host.LookForUnusedModelAsync()).Should().BeNull();
+        await _bench.Host.RemoveUnusedModelAsync();
+
+        Directory.GetFiles(models).Should().HaveCount(2);
+    }
+
+    // The same file in another size, from where Studio would fetch it on another PC: the name alone says nothing about who put it there.
+    [Theory]
+    [InlineData(false), InlineData(true)]
+    public async Task The_users_files_stay_the_users_also_under_a_name_of_the_catalog(bool isChosenByALink)
+    {
+        _bench.Sdk.Entry = _bench.Sdk.Entry! with { Sizes = [Size(8, "model", "mmproj"), Size(24, "model.Q8", "mmproj.Q8")] };
+        await _bench.InstalledAsync();
+        var studios = _bench.Host.Current.Installed!.Model;
+        var models = Path.Combine(_bench.Comfy, "models", "LLM");
+        var his = new[] { "model.Q8.gguf", "mmproj.Q8.gguf" };
+        File.WriteAllBytes(Path.Combine(models, his[0]), Gguf.Model());
+        File.WriteAllBytes(Path.Combine(models, his[1]), Gguf.Projector());
+        if (isChosenByALink) await Links.MakeAsync(_bench.Folder.At("Link"), models);
+        var from = isChosenByALink ? _bench.Folder.At("Link") : models;
+
+        (await ChangedAsync(new ModelFiles(Path.Combine(from, his[0]), Path.Combine(from, his[1])))).Problem.Should().BeNull();
+        (await _bench.Host.LookAtContentsAsync()).OtherFiles.Should().Be(2);
+
+        (await ChangedAsync(Own())).Problem.Should().BeNull();
+        (await _bench.Host.LookAtContentsAsync()).OtherFiles.Should().Be(2);
+        (await _bench.Host.LookForUnusedModelAsync())!.Bytes.Should().Be("model".Length + "projector".Length);
+        await _bench.Host.RemoveUnusedModelAsync();
+
+        Directory.GetFiles(models).Select(Path.GetFileName).Should().BeEquivalentTo(his);
+        File.Exists(studios.Model).Should().BeFalse();
+        if (isChosenByALink) Directory.Delete(_bench.Folder.At("Link"));
+
+        static ModelSize Size(int gigabytes, string model, string projector) =>
+            new(gigabytes, new Uri($"https://huggingface.co/a/b/resolve/main/{model}.gguf"), new Uri($"https://huggingface.co/a/b/resolve/main/{projector}.gguf"));
+    }
+
+    // Studio's own files that the user picked by hand are still Studio's.
+    [Fact]
+    public async Task What_Studio_fetched_does_not_become_the_users_by_being_chosen()
+    {
+        HasSizes();
+        await _bench.InstalledAsync();
+        var studios = _bench.Host.Current.Installed!.Model;
+        File.WriteAllBytes(studios.Model, Gguf.Model());
+        File.WriteAllBytes(studios.Projector, Gguf.Projector());
+
+        (await ChangedAsync(studios with { Handler = ModelKind.Qwen3 })).Problem.Should().BeNull();
+        (await ChangedAsync(Own())).Problem.Should().BeNull();
+
+        (await _bench.Host.LookForUnusedModelAsync()).Should().NotBeNull();
     }
 
     [Fact]

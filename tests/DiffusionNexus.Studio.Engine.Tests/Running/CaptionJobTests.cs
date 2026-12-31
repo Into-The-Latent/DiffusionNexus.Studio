@@ -59,6 +59,9 @@ public sealed class CaptionJobTests
     [InlineData("It is a house.\n</think>\nA red house.", "A red house.", null)]
     [InlineData("<think>It is a house, or", null, "It only thought, and wrote no text.")]
     [InlineData("<think>It is a house.</think>", null, "It wrote no text.")]
+    [InlineData("<|channel>thought\nIt is a house.<channel|>A red house.", "A red house.", null)]
+    [InlineData("<|channel>thought\n<channel|><|channel>thought\nA house.<channel|>\nA red house.", "A red house.", null)]
+    [InlineData("<|channel>thought\nIt is a house, or", null, "It only thought, and wrote no text.")]
     [InlineData("A sign that says <think> in red.", "A sign that says <think> in red.", null)]
     public void What_a_model_thinks_is_no_caption(string answer, string? text, string? error) =>
         CaptionJob.Judge(new ComfyAnswer(answer, null)).Should().Be(new ComfyAnswer(text, error));

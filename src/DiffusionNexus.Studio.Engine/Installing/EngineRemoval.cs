@@ -32,13 +32,14 @@ internal sealed partial class EngineRemoval(IEngineSdk sdk, ICaptionModel model,
         {
             var packs = entry is null ? null : EngineFolder.NodePacksOf(entry).ToHashSet(StringComparer.OrdinalIgnoreCase);
             var models = EngineFolder.Models(folder);
-            var fetched = Fetched(entry, EngineNote.Read(folder));
+            var note = EngineNote.Read(folder);
+            var fetched = Fetched(entry, note);
             long parts = 0, model = 0, others = 0;
             var count = 0;
             foreach (var file in EngineFolder.Files(folder))
             {
                 ct.ThrowIfCancellationRequested();
-                if (string.Equals(file.DirectoryName, models, StringComparison.OrdinalIgnoreCase) && CaptionModel.IsFetched(file.Name, fetched))
+                if (string.Equals(file.DirectoryName, models, StringComparison.OrdinalIgnoreCase) && CaptionModel.IsFetched(file.Name, fetched) && !IsTheUsers(file.Name, note))
                 {
                     model += EngineFolder.Bytes(file);
                 }
@@ -58,6 +59,8 @@ internal sealed partial class EngineRemoval(IEngineSdk sdk, ICaptionModel model,
             return new EngineContents(folder, found, count, others);
         }, ct).ConfigureAwait(false);
     }
+
+    private static bool IsTheUsers(string name, EngineNote? note) => note?.UsersFiles?.Contains(name, StringComparer.OrdinalIgnoreCase) == true;
 
     // An older entry may have had another model. The user's own is theirs, wherever it lies.
     private static List<string> Fetched(EngineEntry? entry, EngineNote? note)
@@ -138,10 +141,14 @@ internal sealed partial class EngineRemoval(IEngineSdk sdk, ICaptionModel model,
         }
 
         FileIdentity?[] used = note.ModelFiles is { } it ? [FileIdentity.Of(it.Model), FileIdentity.Of(it.Projector)] : [];
+
+        // The user's model is out of reach: it may be one of these files, by another path.
+        if (note.IsOwnModel && used.Contains(null)) return [];
+
         var names = Fetched(entry, note);
         return
         [
-            .. models.EnumerateFiles().Where(f => !f.Attributes.HasFlag(FileAttributes.ReparsePoint) && CaptionModel.IsFetched(f.Name, names)
+            .. models.EnumerateFiles().Where(f => !f.Attributes.HasFlag(FileAttributes.ReparsePoint) && CaptionModel.IsFetched(f.Name, names) && !IsTheUsers(f.Name, note)
                 && !f.FullName.Equals(note.Model, StringComparison.OrdinalIgnoreCase) && !f.FullName.Equals(note.Projector, StringComparison.OrdinalIgnoreCase)
                 && FileIdentity.Of(f.FullName) is { } id && !used.Contains(id))
         ];

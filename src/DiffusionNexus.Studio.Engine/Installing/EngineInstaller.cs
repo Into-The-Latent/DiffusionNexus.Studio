@@ -152,8 +152,9 @@ internal sealed class EngineInstaller(
         _ => NoCaptionText,
     };
 
-    internal static string SentenceOf(CardIsFull full) =>
-        $"The test caption did not work, and the graphics card is nearly full: {SizeText.Of(full.Memory.FreeBytes)} are free, about {SizeText.Of(full.NeededBytes)} are needed. "
+    internal static string SentenceOf(CardIsFull full) => full.TooSmallCardBytes is { } all
+        ? $"The test caption did not work. The model needs about {SizeText.Of(full.NeededBytes)} of the graphics card's memory, and the card has {SizeText.Of(all)}. The Console says why."
+        : $"The test caption did not work, and the graphics card is nearly full: {SizeText.Of(full.Memory.FreeBytes)} are free, about {SizeText.Of(full.NeededBytes)} are needed. "
         + "Close what you do not need and try it again.";
 
     private async Task InstallPartsAsync(Run run, EngineEntry entry, RetryPlan plan, CancellationToken ct)

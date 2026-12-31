@@ -1,4 +1,5 @@
 using DiffusionNexus.Studio.Core.Datasets;
+using DiffusionNexus.Studio.Core.Files;
 using DiffusionNexus.Studio.Core.Logging;
 using DiffusionNexus.Studio.Engine.Captions;
 using DiffusionNexus.Studio.Engine.Catalog;
@@ -90,9 +91,11 @@ internal sealed class ModelChanger(
             var caption = await _test.WriteAsync(files, NoCaptionText, found => full = found, _log, ct).ConfigureAwait(false);
             (isTrying, isTried) = (false, true);
 
+            var fetched = FetchedBefore(folder, note);
             var next = note with
             {
-                Model = files.Model, Projector = files.Projector, ModelName = now.Name, Handler = own?.Handler, IsOwnModel = own is not null, Fetched = FetchedBefore(folder, note),
+                Model = files.Model, Projector = files.Projector, ModelName = now.Name, Handler = own?.Handler, IsOwnModel = own is not null, Fetched = fetched,
+                UsersFiles = own is null ? note.UsersFiles : await Task.Run(() => UsersFiles(folder, note, own, fetched), ct).ConfigureAwait(false),
                 Bytes = own is null ? await Task.Run(() => EngineFolder.Measure(folder, ct), ct).ConfigureAwait(false) : note.Bytes
             };
             ct.ThrowIfCancellationRequested();
@@ -152,8 +155,18 @@ internal sealed class ModelChanger(
         List<string> names =
         [
             .. (note.Fetched ?? []).Concat(before.Where(f => string.Equals(Path.GetDirectoryName(f), models, StringComparison.OrdinalIgnoreCase)).Select(f => Path.GetFileName(f)))
-                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .Except(note.UsersFiles ?? [], StringComparer.OrdinalIgnoreCase)
         ];
+        return names.Count > 0 ? names : null;
+    }
+
+    // Of the files the user chose, those that lie where Studio fetches to, by whatever path he came to them, and that Studio did not put there.
+    private static IReadOnlyList<string>? UsersFiles(string folder, EngineNote note, ModelFiles own, IReadOnlyList<string>? fetched)
+    {
+        var chosen = new[] { FileIdentity.Of(own.Model), FileIdentity.Of(own.Projector) };
+        var models = new DirectoryInfo(EngineFolder.Models(folder));
+        var here = models.Exists ? models.EnumerateFiles().Where(f => FileIdentity.Of(f.FullName) is { } id && chosen.Contains(id)).Select(f => f.Name) : [];
+        List<string> names = [.. (note.UsersFiles ?? []).Concat(here.Except(fetched ?? [], StringComparer.OrdinalIgnoreCase)).Distinct(StringComparer.OrdinalIgnoreCase)];
         return names.Count > 0 ? names : null;
     }
 }

@@ -12,6 +12,9 @@ internal static class CaptionJob
     /// <summary>The nodes Studio uses. The installation asks the engine for each.</summary>
     public static readonly string[] Nodes = ["LoadImage", "SimpleQwenVLggufV2", "PreviewAny", "SimpleQwenUnload"];
 
+    // Qwen's way and that of most others, and Gemma's.
+    private static readonly (string Begin, string End)[] Thoughts = [("<think>", "</think>"), ("<|channel>", "<channel|>")];
+
     private static readonly Lazy<string> Workflow = new(() =>
     {
         using var reader = new StreamReader(Resource("caption.json"));
@@ -74,9 +77,12 @@ internal static class CaptionJob
         if (text.Split('\n')[0].Contains("[ERROR]", StringComparison.Ordinal)) return new ComfyAnswer(null, text);
 
         // Some models think although they were told not to. Where the thoughts begin may stand in the question, so their end decides.
-        const string Thinks = "<think>", HasThought = "</think>";
-        if (text.LastIndexOf(HasThought, StringComparison.Ordinal) is >= 0 and var end) text = text[(end + HasThought.Length)..].Trim();
-        else if (text.StartsWith(Thinks, StringComparison.Ordinal)) return new ComfyAnswer(null, "It only thought, and wrote no text.");
+        foreach (var (thinks, hasThought) in Thoughts)
+        {
+            if (text.LastIndexOf(hasThought, StringComparison.Ordinal) is >= 0 and var end) text = text[(end + hasThought.Length)..].Trim();
+            else if (text.StartsWith(thinks, StringComparison.Ordinal)) return new ComfyAnswer(null, "It only thought, and wrote no text.");
+        }
+
         return text.Length == 0 ? new ComfyAnswer(null, "It wrote no text.") : new ComfyAnswer(text, null);
     }
 

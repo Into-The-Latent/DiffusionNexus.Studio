@@ -1089,13 +1089,15 @@ installs, starts, stops and removes a ComfyUI of its own; its first job is capti
     that is turned off or the end of Studio leaves the old one. Studio never copies, moves or deletes the user's files; the removal counts them as his, wherever they lie.
   - `ModelFiles.Handler` says how the node pack talks to a model. **The file's own header decides it** (`GgufFile`, `ModelKind.Of`: `general.architecture`), never its name; an unknown one takes
     the pack's general way. `GgufFile` reads 1 MB at most and trusts no length in it. A kind the pack learns is a row in `ModelKind`.
-  - **Thinking is off, and what a model thinks all the same never gets into a caption** (`CaptionJob.Judge`: the text after the last `</think>`). Qwen3-VL's job has no such switch and stays as it was.
+  - **Thinking is off, and what a model thinks all the same never gets into a caption** (`CaptionJob.Judge`: the text after the last `</think>`, or `<channel|>`, which is Gemma's). Qwen3-VL's job has no such switch and stays as it was.
   - `EngineState.ModelChange` tells how it goes, and how it ended until the user has read that; the `Stage` stays `Ready`. **While one goes nothing else has the engine:** no captions, no removal, no second
     change; and it does not begin while the engine has work. Whoever adds something that uses the engine asks `IsChangingModel`.
   - Whether a model **sees** cannot be told by a program: one that does not writes a text as well. So the page shows the test caption beside what the test picture shows.
   - "Fetch it" is for Studio's own model alone. A user's that is gone leads to "Change…".
   - The old model is deleted only on a click, and only files Studio has fetched (by name: the catalog's, and `EngineNote.Fetched` for those a later catalog does not know) in the engine's model folder that are
-    not the engine's by any path (`FileIdentity`).
+    not the engine's by any path (`FileIdentity`). **A name of the catalog does not make a file Studio's:** the user may have put it there. The note has the names of the ones the user chose
+    there (`EngineNote.UsersFiles`), also after a change away from them. While the user's model cannot be reached, nothing is offered: it may be one of these files.
+  - A model larger than the card is told apart from a card that others fill (`CardIsFull.TooSmallCardBytes`): "Close what you do not need" cannot help then.
 - **Processes:** every program Studio starts for it is in `ChildProcesses` (a job object): it ends with Studio, also after a crash. `Add` also takes
   what the program has started before it could be added: Windows does that only for later ones, and an environment's python.exe starts the real one at once. Exceptions are the setup
   programs of Git and of Microsoft's runtime, which must not be killed halfway. The engine starts when something needs it (`IEngineProcess.NeedAsync`), listens on
