@@ -103,7 +103,17 @@
 
         // Another check, or other settings, is another list. But not under the hands of somebody who is typing in one of its boxes.
         var isAnother = _seen is null || !Equals(_seen.Record.Last, View.Record.Last) || _seen.Record.Settings != View.Record.Settings;
-        _rows = isAnother && !_isTyping ? CheckRows.Of(View, _filter) : CheckRows.Merge(_rows, View, Items, _filter);
+        if (isAnother && !_isTyping)
+        {
+            // Another picture may be under the mouse now.
+            if (_seen is not null) _lastAnswer = Clock.GetTimestamp();
+            _rows = CheckRows.Of(View, _filter);
+        }
+        else
+        {
+            _rows = CheckRows.Merge(_rows, View, Items, _filter);
+        }
+
         _seen = View;
         _counts = Enum.GetValues<CheckFilter>().ToDictionary(f => f, f => CheckRows.Of(View, f).Count);
     }
@@ -114,7 +124,7 @@
         _rows = CheckRows.Of(View, filter);
     }
 
-    // The second click of a double-click meets another button, or another row: it is not an answer.
+    // The second click of a double-click meets another button, or another row, and so does the first one right after a list came: it is not an answer.
     private bool IsMeant()
     {
         if (_lastAnswer != 0 && Clock.GetElapsedTime(_lastAnswer) < ViewerSession.MeantForTheOneBefore) return false;

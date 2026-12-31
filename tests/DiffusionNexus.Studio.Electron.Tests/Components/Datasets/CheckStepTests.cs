@@ -465,6 +465,27 @@ public class CheckStepTests : DatasetPagesContext
         Rows(cut)[0].QuerySelectorAll("textarea").Should().ContainSingle();
     }
 
+    // The mouse was on its way to a button of the row that was there.
+    [Theory]
+    [InlineData("👎 Trash"), InlineData("It's fine")]
+    public void ACheckThatEndsUnderTheMouse_TakesNoAnswerForAnotherPicture(string button)
+    {
+        WasChecked(Small);
+        var cut = Page();
+        Press(cut, "Check again");
+        var result = Result((name, good) => name is "01.png" or "03.png" ? good with { Width = 300, Height = 300 } : good);
+        CheckFile.Change(Folder, _ => result);
+        Checks.End(result);
+        _clock.Advance(TimeSpan.FromSeconds(1));
+        cut.WaitForAssertion(() => Rows(cut).Should().HaveCount(2), PatientWaits.Guard);
+
+        Do(cut, () => Rows(cut)[0].QuerySelectorAll("button").Single(b => b.TextContent.Trim() == button).Click());
+        State(Rows(cut)[0]).Should().Be("");
+
+        Press(cut, button, row: 0);
+        State(Rows(cut)[0]).Should().NotBe("");
+    }
+
     // Review Focus 5.
     [Fact]
     public void ACaptionThatCannotBeRead_IsNoMissingOne()
