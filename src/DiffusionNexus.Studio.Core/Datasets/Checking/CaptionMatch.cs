@@ -1,5 +1,6 @@
 using System.Numerics;
 using System.Runtime.CompilerServices;
+using System.Text;
 
 namespace DiffusionNexus.Studio.Core.Datasets.Checking;
 
@@ -15,7 +16,7 @@ public enum CaptionFit
 }
 
 /// <summary>What was found of one caption.</summary>
-/// <param name="Says">Words of it that the tagger does not see in the picture, the least likely first. Only for one that does not fit.</param>
+/// <param name="Says">Words that stand together in it and that the tagger does not see in the picture, the least likely first. Only for one that does not fit.</param>
 /// <param name="Sees">What the tagger sees in the picture and the caption does not say, what sets it apart first. Only for one that does not fit.</param>
 public sealed record CaptionJudgement(string Picture, CaptionFit Fit, IReadOnlyList<string> Says, IReadOnlyList<string> Sees);
 
@@ -32,7 +33,7 @@ public static class CaptionMatch
     /// <summary>The share of the other pictures its own one has to be better than.</summary>
     public const double LeastShare = 0.75;
 
-    /// <summary>A caption with so many words the tagger knows, and on average so little of them in the picture, is not about it.</summary>
+    /// <summary>A caption that says so many things the tagger knows, and on average so little of them is in the picture, is not about it.</summary>
     private const int LeastUnseen = 4;
     private const double Unseen = 0.005;
 
@@ -80,10 +81,14 @@ public static class CaptionMatch
         public WordParts(IReadOnlyList<string> words)
         {
             Of = [.. words.Select(w => w.Length > 2 ? WordsOf(w).ToArray() : [])];
+            Phrases = [.. words.Select(w => string.Join("", PhrasesOf(w)))];
             StartingWith = Enumerable.Range(0, Of.Length).Where(w => Of[w].Length > 0).ToLookup(w => Of[w][0], StringComparer.Ordinal);
         }
 
         public string[][] Of { get; }
+
+        /// <summary>As <see cref="PhrasesOf"/> has a caption, so that the one can be looked for in the other.</summary>
+        public string[] Phrases { get; }
 
         public ILookup<string, int> StartingWith { get; }
     }
@@ -133,12 +138,17 @@ public static class CaptionMatch
             var said = WordsOf(caption);
             int[] known = [.. said.SelectMany(s => _parts.StartingWith[s]).Where(w => _parts.Of[w].All(said.Contains)).Order()];
             int[] named = [.. known.Where(w => _against[w] is not null)];
+
+            // "Blue eyes and white hair" has the words of "blue hair" and does not say it.
+            var phrases = PhrasesOf(caption);
+            int[] together = [.. known.Where(w => phrases.Exists(p => p.Contains(_parts.Phrases[w], StringComparison.Ordinal)))];
             var seen = _scores.Of(_names[own])!;
             if (named.Count(w => _spread[w] > LeastSpread) < LeastWords)
             {
                 // One of quite another dataset has nothing to be compared by: none of these pictures has any of it. The tagger's words begin with the most common ones.
-                return known.Length >= LeastUnseen && known.Average(w => (double)seen[w]) < Unseen
-                    ? new CaptionJudgement(_names[own], CaptionFit.Wrong, Named(known), Seen())
+                var things = Things(together);
+                return things.Count >= LeastUnseen && things.Average(t => t.Max(w => (double)seen[w])) < Unseen
+                    ? new CaptionJudgement(_names[own], CaptionFit.Wrong, Named(together), Seen())
                     : new CaptionJudgement(_names[own], CaptionFit.CannotSay, [], []);
             }
 
@@ -160,21 +170,36 @@ public static class CaptionMatch
 
             return new CaptionJudgement(
                 _names[own], fits[own] < 0 ? CaptionFit.Wrong : CaptionFit.Doubtful,
-                Named(named.Where(w => (double)seen[w] < NotSeen).OrderBy(w => seen[w])),
+                Named(together.Where(w => _against[w] is not null && (double)seen[w] < NotSeen).OrderBy(w => seen[w])),
                 Seen());
 
             List<string> Seen() =>
                 Named(Enumerable.Range(0, seen.Length).Where(w => _against[w] is not null && (double)seen[w] >= IsSeen && Array.BinarySearch(named, w) < 0).OrderByDescending(w => _against[w]![own]));
         }
 
-        // "shirt" and "white shirt" are one thing to say.
+        // "shirt" and "white shirt" are one thing to say, and so are "1girl" to "6+girls".
+        private bool IsOneThing(int a, int b) => _parts.Of[a].All(_parts.Of[b].Contains) || _parts.Of[b].All(_parts.Of[a].Contains);
+
+        // The longest first: "white shirt" and "white hair" are two, whatever "white" by itself is.
+        private List<List<int>> Things(int[] which)
+        {
+            List<List<int>> things = [];
+            foreach (var w in which.OrderByDescending(w => _parts.Of[w].Length))
+            {
+                if (things.Find(t => IsOneThing(t[0], w)) is { } thing) thing.Add(w);
+                else things.Add([w]);
+            }
+
+            return things;
+        }
+
         private List<string> Named(IEnumerable<int> which)
         {
             List<int> chosen = [];
             foreach (var w in which)
             {
                 if (chosen.Count == MostToName) break;
-                if (!chosen.Exists(c => _parts.Of[c].All(_parts.Of[w].Contains) || _parts.Of[w].All(_parts.Of[c].Contains))) chosen.Add(w);
+                if (!chosen.Exists(c => IsOneThing(c, w))) chosen.Add(w);
             }
 
             return [.. chosen.Select(w => _scores.Words[w].Replace('_', ' '))];
@@ -206,6 +231,36 @@ public static class CaptionMatch
         }
 
         return words;
+    }
+
+    // What may stand between two words that belong together: "holding a sword", "a hand on her hip".
+    private static readonly HashSet<string> Small = new(StringComparer.Ordinal) { "a", "an", "the", "her", "his", "their", "its" };
+
+    /// <summary>
+    /// The same words in their order, each between two blanks, a text for each part that a sign ends: words that belong together stand beside each other in one of them.
+    /// </summary>
+    private static List<string> PhrasesOf(string text)
+    {
+        List<string> phrases = [];
+        var phrase = new StringBuilder();
+        for (var i = 0; i <= text.Length; i++)
+        {
+            if (i == text.Length || !(char.IsAsciiLetterOrDigit(text[i]) || char.IsWhiteSpace(text[i]) || text[i] is '-' or '_' or '\'' or '’' or '+'))
+            {
+                if (phrase.Length > 0) phrases.Add(phrase.ToString());
+                phrase.Clear();
+                continue;
+            }
+
+            if (!char.IsAsciiLetter(text[i])) continue;
+
+            var start = i;
+            while (i < text.Length && char.IsAsciiLetter(text[i])) i++;
+            var word = text[start..i--].ToLowerInvariant();
+            if (!Small.Contains(word)) phrase.Append(' ').Append(Singular(word)).Append(' ');
+        }
+
+        return phrases;
     }
 
     private static string Singular(string word) =>

@@ -201,10 +201,10 @@ public sealed class DatasetChecksTests : IDisposable
         await RunAsync();
         Record.Pairs.Should().ContainSingle();
 
-        using var restarted = new DatasetChecks(new DatasetReader());
+        using var restarted = New();
         using (new FileStream(Path.Combine(Folder, "c.png"), FileMode.Open, FileAccess.Read, FileShare.None))
         {
-            restarted.Start(Version, LoraKind.Character).Should().BeTrue();
+            restarted.Start(Version, LoraKind.Character, withTagger: false).Should().BeTrue();
             await Wait.Until(() => restarted.Current!.End != CheckEnd.None, "the end of the check");
         }
 
@@ -212,7 +212,7 @@ public sealed class DatasetChecksTests : IDisposable
         Record.Pictures.Keys.Should().BeEquivalentTo("a.png", "b.png");
         Record.Pairs.Should().BeEmpty();
 
-        restarted.Start(Version, LoraKind.Character).Should().BeTrue();
+        restarted.Start(Version, LoraKind.Character, withTagger: false).Should().BeTrue();
         await Wait.Until(() => restarted.Current!.End != CheckEnd.None, "the end of the next check");
         Record.Pictures.Should().HaveCount(3);
         Record.Pairs.Should().ContainSingle();

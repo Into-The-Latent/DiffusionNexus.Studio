@@ -379,7 +379,7 @@ Built as planned in `docs/superpowers/plans/2026-12-31-dataset-check-captions.md
 | Cannot be judged | 80 of 786, most of them in two sets |
 | The caption of the neighbour in the set | 65 % found, 40 % as Look |
 | The caption of a picture further away | 81 % found, 56 % as Look |
-| The caption of another dataset, 1,560 tried | 64 % found, 49 % as Look (46 % and 32 % without the rule below) |
+| The caption of another dataset, 1,560 tried | 63 % found, 49 % as Look (46 % and 32 % without the rule below) |
 | A changed colour | 70 % found; 1 good caption named |
 | Writing drawn into a picture | 28 % found; 3 pictures named as they are |
 | Judging a set of 60 | 3 ms |
@@ -395,7 +395,9 @@ Built as planned in `docs/superpowers/plans/2026-12-31-dataset-check-captions.md
 **Different from the design**
 
 - **A caption whose words are in no picture of the set** could not be judged at first: there is nothing to compare it by. That is just what happens to files in the wrong folder. Such a caption is *surely wrong* when it has
-  at least 4 words the tagger knows and their average score in its picture is under 0.005. The limit was set by the bar: 0.01 found 67 % and named 9 good captions as Look, one more than allowed. It was set and measured on the same 20 sets; the two
+  at least 4 things the tagger knows and their average score in its picture is under 0.005. What counts is what the caption says, not how many of the tagger's words are in it: "a girl" is one thing and not the six
+  from "1girl" to "6+girls", and "blue hair" is not said by "blue eyes and white hair", because its words do not stand together there (review round 2; with words instead of things it found one point more). A caption
+  in another language is judged by it only when four of its words happen to be English ones too. The limit was set by the bar: 0.01 found 67 % and named 9 good captions as Look, one more than allowed. It was set and measured on the same 20 sets; the two
   halves of them differ by 2 points.
 - The quick result stands on the page while the tagger works, and the same check gets its captions' findings at the end: one line in the history, no second check.
 - The scores stay in `cache\checks`, so only new and changed pictures are looked at again.
