@@ -744,10 +744,11 @@ public class DropToDatasetTests : DatasetPagesContext
     [Fact]
     public async Task WhatWasSaidAtCreate_Holds_WhenTheEngineComesMeanwhile()
     {
-        TheEngine.Current = EngineStates.None;
         var letGo = await HoldAsync();
         var cut = Overview();
         Drop(cut, _pictures);
+        TheEngine.Current = EngineStates.None;
+        cut.WaitForAssertion(() => cut.FindAll(".nd-no-captions").Should().ContainSingle(), PatientWaits.Guard);
         Press(cut, "Create");
         cut.WaitForAssertion(() => cut.Find(".dlg h3").TextContent.Should().Be("Add to Robot, V1"), PatientWaits.Guard);
 
@@ -755,7 +756,7 @@ public class DropToDatasetTests : DatasetPagesContext
         letGo.SetResult();
         await Wait.Until(() => Address.StartsWith("datasets/", StringComparison.Ordinal), "the new dataset to be opened");
 
-        Address.Should().EndWith("step=images");
+        Address.Should().EndWith("step=captions");
         await SettledAsync(cut);
         Writer.Calls.Should().BeEmpty();
     }

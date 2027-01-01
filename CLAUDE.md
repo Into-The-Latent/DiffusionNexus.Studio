@@ -662,7 +662,7 @@ same format**: both apps work on them side by side. There is no database and no 
 - **Pictures dropped on the Datasets page** (#157, plan `docs/superpowers/plans/2026-12-31-drop-to-dataset.md`): `FilledDatasetDialog` makes a dataset of them with `NewDatasetDialog` and `AddPicturesDialog`.
   - **It looks before anything is made** (`DatasetImport.PlanAsync` without a version) and says what is there and what is left out. Without a picture or a video nothing can be created. The very same plan is then added, so the import's dialog covers the page from "Create" on.
   - What comes out of the folder of a version that is marked NSFW is NSFW (`NsfwFolders`), and the tick cannot be taken away.
-  - "Also create captions" is off at every drop (#172, the owner's wish), and the check's tick comes with it unless every picture has a caption.
+  - "Also create captions" is off at every drop (#172, the owner's wish), and the check's tick comes with it unless every picture has a caption. The set opens on its Captions step only when they were asked for.
   - Everything that decides how the captions are written is asked or said in the dialog (#161): nobody sees the caption dialog here. What was chosen is kept as that dialog's, so "Recaption" does the same.
   - **It and "Write captions…" have one size whatever is in them** (#164, plan `docs/superpowers/plans/2026-12-31-drop-window.md`): they stand in the middle, so a window that grows moves everything under the
     mouse. What grows scrolls inside. Every field and choice there has a `title` that says what it is; a new one needs it too (`EveryChoice_SaysWhatItIs`).
