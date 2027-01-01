@@ -48,7 +48,7 @@
                     }
                     else
                     {
-                        <label class="dlg-check" title="Studio's caption model looks at each picture and writes what it sees. You can change every caption afterwards."><input type="checkbox" data-opt="captions" checked="@_isToWrite" @onchange="e => _isToWrite = e.Value is true" /> Write a caption for @(WithoutCaption == Pictures ? "every picture" : $"the {LibraryText.Number(WithoutCaption)} without one")</label>
+                        <label class="dlg-check" title="Studio's caption model looks at each picture and writes what it sees. You can change every caption afterwards."><input type="checkbox" data-opt="captions" checked="@_isToWrite" @onchange="e => _isToWrite = e.Value is true" /> Also create captions@(WithoutCaption == Pictures ? "" : $" for the {LibraryText.Number(WithoutCaption)} without one")</label>
                         @if (_isToWrite)
                         {
                             <div class="nd-more">
@@ -130,7 +130,7 @@ else
     private bool _hasChosenSubject;
     private bool _hasChosenSource;
     private string? _category;
-    private bool _isToWrite = true;
+    private bool _isToWrite; // Off at every drop: only when the user asks for them (#172).
     private bool _isToCheck = true;
     private string _trigger = "";
     private Dataset? _made;
@@ -327,6 +327,6 @@ else
         var problem = _isGone && _result is not { Cancelled: false } ? $"The page was left while the files were being added, so not all of them are here. {done.Message}. {done.Problem}".TrimEnd() : done.Problem;
         Errand.Leave(folder, new NewSetTask(done.Message, problem, isToWrite ? CaptionChoice.WishOf(Chosen, _trigger.Trim()) : null, isToCheck));
         if (_isGone) _ = List.RefreshAsync();
-        else await OnDone.InvokeAsync((_made, isToWrite || isFilled && !_couldWrite && WithoutCaption > 0 ? "captions" : isToCheck ? "check" : "images"));
+        else await OnDone.InvokeAsync((_made, isFilled && _isToWrite && WithoutCaption > 0 ? "captions" : isToCheck ? "check" : "images"));
     }
 }
