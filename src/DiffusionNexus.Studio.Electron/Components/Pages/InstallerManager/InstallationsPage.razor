@@ -11,16 +11,17 @@
 @inject NavigationManager Navigation
 @inject WindowFocus Focus
 @inject TimeProvider Clock
+@inject IJSRuntime JS
 
 @* The user's AI programs (#166). How each of them stands is the service's to know; this page is markup and questions. *@
 <PageTitle>DiffusionNexus Studio</PageTitle>
 <PageHeader Title="Installer Manager" />
 
-<div class="im-page">
+<div class="im-page in-page">
     <InstallerTabs />
     <div class="in-head">
         <p class="im-lead">The AI programs on this PC that Studio can start for you. They go on running when Studio is closed.</p>
-        <button type="button" class="eng-btn go" disabled="@(!_state.IsKnown)" @onclick="() => (_isDialogOpen, _edited) = (true, null)">+ Add an installation</button>
+        <button type="button" class="eng-btn go" disabled="@(!_state.IsKnown)" @onclick="() => (_isDialogOpen, _edited) = (true, null)">+ Add Existing</button>
     </div>
     @if (_state.Problem is { } problem)
     {
@@ -55,50 +56,62 @@
         {
             <p class="im-empty">No programs yet. Add the folder of your AI-Toolkit or your ComfyUI, and Studio can start it.</p>
         }
-        @foreach (var row in _state.Rows)
-        {
-            var (id, installation) = (row.Installation.Id, row.Installation);
-            <article class="im-run in-row" @key="id" data-id="@id">
-                <div class="in-icon" aria-hidden="true">@Icon(installation.Kind)</div>
-                <div class="im-what">
-                    <div>
-                        <b>@installation.Name</b><span class="im-kind">@InstallationKinds.Purpose(installation.Kind)</span>
-                        @if (id == Programs.ForTraining?.Installation.Id)
-                        {
-                            <span class="in-star" title="&quot;Train with AI-Toolkit…&quot; uses this one">★ For training</span>
-                        }
+        <div class="in-cards">
+            @foreach (var row in _state.Rows)
+            {
+                var (id, installation) = (row.Installation.Id, row.Installation);
+                var isOn = row.State is ProgramState.Starting or ProgramState.Running or ProgramState.Stopping;
+                <article class="in-card @(row.State is ProgramState.Running or ProgramState.Elsewhere ? "on" : isOn ? "busy" : null)" @key="id" data-id="@id" aria-label="@installation.Name">
+                    <div class="in-top">
+                        <div class="in-logo"><img src="@LogoOf(installation.Kind)" alt="" width="120" height="120" draggable="false" title="@InstallationKinds.Name(installation.Kind): @InstallationKinds.Purpose(installation.Kind).ToLowerInvariant()" /></div>
+                        <div class="in-info">
+                            <div class="in-title">
+                                <b title="@installation.Name">@installation.Name</b>
+                                <button type="button" class="in-sign" aria-label="More about @installation.Name" title="More" @onclick="e => OpenMenu(e, row)">⋮</button>
+                            </div>
+                            <div class="in-path" title="@installation.Folder">@installation.Folder</div>
+                            <div class="in-version" title="@(row.Version is null ? null : "The version its folder has")">@row.Version</div>
+                            <div class="in-line">
+                                @if (id == Programs.ForTraining?.Installation.Id)
+                                {
+                                    <span class="in-star" title="&quot;Train with AI-Toolkit…&quot; uses this one">★ For training</span>
+                                }
+                                <button type="button" class="in-sign" aria-label="Settings of @installation.Name" title="Settings" @onclick="() => Meant(() => (_isDialogOpen, _edited) = (true, installation))">⚙</button>
+                            </div>
+                            <div class="in-line in-run">
+                                @if (isOn)
+                                {
+                                    var isBusy = row.State == ProgramState.Stopping || _asked.Contains(id);
+                                    <button type="button" class="in-stop" disabled="@isBusy" @onclick="() => MeantAsync(() => EndAsync(row, isRestart: false))">Stop</button>
+                                    <button type="button" class="in-restart" disabled="@isBusy" @onclick="() => MeantAsync(() => EndAsync(row, isRestart: true))">Restart</button>
+                                }
+                            </div>
+                        </div>
                     </div>
-                    <div class="li-path">@installation.Folder</div>
-                    <div class="im-outcome" role="status">
-                        <span class="im-badge @Look(row.State)">@Word(row.State)</span>
-                        <span class="im-message">@(_asked.Contains(id) ? "Asking it whether a training is running…" : Message(row))</span>
-                    </div>
-                </div>
-                <div class="im-acts">
-                    @if (row.State == ProgramState.Off)
+                    @if (row is { IsMissing: true, State: ProgramState.Off })
                     {
-                        @if (row is { Said: not null, HasOutput: true })
-                        {
-                            <button type="button" class="eng-btn" @onclick="() => Meant(() => ShowOutput(id))">Show what it wrote</button>
-                        }
-                        <button type="button" class="eng-btn go" disabled="@(!row.CanStart)" @onclick="() => MeantAsync(() => Programs.StartAsync(id))">Start</button>
+                        <div class="in-said in-missing" role="status" title="@installation.Folder">Folder not found</div>
                     }
                     else
                     {
-                        @if (row.Address is { } address)
-                        {
-                            <button type="button" class="eng-btn go" title="Opens @address in your browser" @onclick="() => MeantAsync(() => Desktop.OpenLocalPageAsync(address))">Open</button>
-                        }
-                        @if (row.State != ProgramState.Elsewhere)
-                        {
-                            <button type="button" class="eng-btn" @onclick="() => Meant(() => ShowOutput(id))">Show what it writes</button>
-                            <button type="button" class="eng-btn" disabled="@(row.State == ProgramState.Stopping || _asked.Contains(id))" @onclick="() => MeantAsync(() => StopAsync(row))">Stop</button>
-                        }
+                        var message = _asked.Contains(id) ? "Asking it whether a training is running…" : Message(row);
+                        <div class="in-said" role="status" title="@message"><span class="im-badge @Look(row.State)">@Word(row.State)</span> <span class="im-message">@message</span></div>
                     }
-                    <button type="button" class="eng-btn" aria-label="More about @installation.Name" @onclick="e => OpenMenu(e, row)">⋯</button>
-                </div>
-            </article>
-        }
+                    @* One button for all states: it keeps the keyboard focus when it becomes another one. *@
+                    <button type="button" class="in-main @(isOn ? "console" : row.State == ProgramState.Elsewhere ? "web" : "launch")" @ref="_main[id]" disabled="@(row.State == ProgramState.Off ? !row.CanStart : row is { State: ProgramState.Elsewhere, Address: null })" @onclick="() => MeantAsync(() => MainAsync(row))">@(isOn ? "Console" : row.State == ProgramState.Off ? "Launch" : row.Address is null ? "Started outside Studio" : "Open Web UI")</button>
+                    <div class="in-foot">
+                        @if (row is { State: ProgramState.Running, Address: { } address })
+                        {
+                            <button type="button" class="in-link web" title="Opens @address in your browser" @onclick="() => MeantAsync(() => Desktop.OpenLocalPageAsync(address))">Open Web UI</button>
+                        }
+                        else if (row is { State: ProgramState.Off, HasOutput: true })
+                        {
+                            <button type="button" class="in-link" title="What it wrote when it ran last" @onclick="() => Meant(() => ShowOutput(id))">Console</button>
+                        }
+                    </div>
+                </article>
+            }
+        </div>
         <p class="in-note">Studio's own engine, which writes the captions, has its own page: <a href="engine">Engine</a>.</p>
     }
 </div>
@@ -111,7 +124,8 @@
 }
 @if (_stopped is { } stopped)
 {
-    <Dialog Title="@($"Stop {stopped.Row.Installation.Name}?")" ConfirmLabel="Stop it" Danger OnConfirm="() => StopNowAsync(stopped.Row)" OnCancel="() => _stopped = null">
+    <Dialog Title="@($"{(stopped.IsRestart ? "Restart" : "Stop")} {stopped.Row.Installation.Name}?")" ConfirmLabel="@(stopped.IsRestart ? "Restart it" : "Stop it")" Danger
+            OnConfirm="() => EndNowAsync(stopped.Row, stopped.IsRestart)" OnCancel="() => _stopped = null">
         <p>@(stopped.IsTraining ? "A training is running in it, and ends with it." : "It does not say whether a training is running in it. One that does ends with it.") What the training has saved so far stays.</p>
     </Dialog>
 }
@@ -131,7 +145,8 @@
     private bool _isRead, _isDisposed, _isDialogOpen, _isTaking;
     private string? _problem;
     private Installation? _edited, _removed;
-    private (InstallationRow Row, bool IsTraining)? _stopped;
+    private (InstallationRow Row, bool IsTraining, bool IsRestart)? _stopped;
+    private readonly Dictionary<string, ElementReference> _main = [];
 
     // Those that are being asked whether they train: a busy one takes up to ten seconds for it.
     private readonly HashSet<string> _asked = [];
@@ -160,18 +175,15 @@
         if (isLate && _old.Count > 0) _lastClick = Clock.GetTimestamp();
     }
 
-    private static string Icon(InstallationKind kind) => kind switch
+    internal static string LogoOf(InstallationKind kind) => $"img/programs/{kind switch
     {
-        InstallationKind.AiToolkit => "AI",
-        InstallationKind.ComfyUi => "CU",
-        InstallationKind.Forge => "FO",
-        InstallationKind.Automatic1111 => "A1",
-        InstallationKind.Fooocus => "FC",
-        InstallationKind.InvokeAi => "IN",
-        InstallationKind.SwarmUi => "SW",
-        InstallationKind.FluxGym => "FG",
-        _ => "?"
-    };
+        InstallationKind.AiToolkit => "ai-toolkit.webp",
+        InstallationKind.ComfyUi => "comfyui.webp",
+        InstallationKind.Forge => "forge.webp",
+        InstallationKind.Automatic1111 => "automatic1111.webp",
+        InstallationKind.Fooocus => "fooocus.webp",
+        _ => "other.svg"
+    }}";
 
     private static string? Look(ProgramState state) => state switch
     {
@@ -213,7 +225,7 @@
     // It hears of what is new through Changed.
     private void LookAgain() => _ = Programs.LookAsync();
 
-    // A row's buttons change under the mouse: the second click of a double-click on "Start" would be one on "Stop".
+    // A card's buttons change under the mouse: the second click of a double-click on "Launch" would be one on "Console".
     private Task MeantAsync(Func<Task> action)
     {
         if (_lastClick != 0 && Clock.GetElapsedTime(_lastClick) < ViewerSession.MeantForTheOneBefore) return Task.CompletedTask;
@@ -228,6 +240,15 @@
         return Task.CompletedTask;
     });
 
+    private Task MainAsync(InstallationRow row)
+    {
+        if (row.State == ProgramState.Off) return Programs.StartAsync(row.Installation.Id);
+        if (row.State == ProgramState.Elsewhere) return row.Address is { } address ? Desktop.OpenLocalPageAsync(address) : Task.CompletedTask;
+
+        ShowOutput(row.Installation.Id);
+        return Task.CompletedTask;
+    }
+
     private void ShowOutput(string id) => Navigation.NavigateTo($"installer-manager/programs/{id}");
 
     private void OpenMenu(MouseEventArgs e, InstallationRow row)
@@ -236,11 +257,10 @@
         var isToolkit = installation.Kind == InstallationKind.AiToolkit;
         List<PopMenuItem> items =
         [
-            Item("Edit…", () => (_isDialogOpen, _edited) = (true, installation)),
+            Item("Settings…", () => (_isDialogOpen, _edited) = (true, installation)),
             new("Open folder", () => Desktop.OpenFolderAsync(installation.Folder))
         ];
         if (isToolkit && Programs.ForTraining?.Installation.Id != installation.Id) items.Add(new("Use for training", () => TryAsync(() => Programs.UseForTrainingAsync(installation.Id))));
-        if (row is { State: ProgramState.Off, HasOutput: true, Said: null }) items.Add(Item("Show what it wrote", () => ShowOutput(installation.Id)));
         if (row.State is ProgramState.Off or ProgramState.Elsewhere) items.Add(Item("Remove from the list…", () => _removed = installation));
         _menu.Open(e, [.. items]);
     }
@@ -253,7 +273,7 @@
         return Task.CompletedTask;
     });
 
-    private async Task StopAsync(InstallationRow row)
+    private async Task EndAsync(InstallationRow row, bool isRestart)
     {
         var id = row.Installation.Id;
         if (row.Installation.Kind == InstallationKind.AiToolkit)
@@ -273,18 +293,31 @@
             if (trains is not false)
             {
                 // It may have ended while it was asked.
-                if (Programs.Current.Rows.Any(r => r.Installation.Id == id && r.State is ProgramState.Starting or ProgramState.Running)) _stopped = (row, trains == true);
+                if (Programs.Current.Rows.Any(r => r.Installation.Id == id && r.State is ProgramState.Starting or ProgramState.Running)) _stopped = (row, trains == true, isRestart);
                 return;
             }
         }
 
-        await Programs.StopAsync(id);
+        await EndNowAsync(row, isRestart);
     }
 
-    private Task StopNowAsync(InstallationRow row)
+    private async Task EndNowAsync(InstallationRow row, bool isRestart)
     {
         _stopped = null;
-        return Programs.StopAsync(row.Installation.Id);
+        var id = row.Installation.Id;
+        await (isRestart ? Programs.RestartAsync(id) : Programs.StopAsync(id));
+
+        // The button that was clicked is gone, and the keyboard focus with it.
+        if (_isDisposed || !_main.TryGetValue(id, out var main)) return;
+
+        try
+        {
+            await JS.InvokeVoidAsync("dnShell.focusIfNone", main);
+        }
+        catch (Exception ex) when (ex is JSException or JSDisconnectedException)
+        {
+            // The card has gone meanwhile, or the window is closing.
+        }
     }
 
     private Task RemoveAsync(Installation installation)

@@ -25,15 +25,16 @@ public sealed class InstallationsPageTests : InstallationsContext
         return cut;
     }
 
-    private static IElement Row(IRenderedComponent<InstallationsPage> cut, string id) => cut.Find($".in-row[data-id='{id}']");
+    private static IElement Row(IRenderedComponent<InstallationsPage> cut, string id) => cut.Find($".in-card[data-id='{id}']");
 
-    private static string[] Buttons(IRenderedComponent<InstallationsPage> cut, string id) => [.. Row(cut, id).QuerySelectorAll("button").Select(b => b.TextContent.Trim())];
+    // Without the two that are on every card.
+    private static string[] Buttons(IRenderedComponent<InstallationsPage> cut, string id) => [.. Row(cut, id).QuerySelectorAll("button").Select(b => b.TextContent.Trim()).Where(t => t is not ("⋮" or "⚙"))];
 
     private static string Badge(IRenderedComponent<InstallationsPage> cut, string id) => Row(cut, id).QuerySelector(".im-badge")!.TextContent;
 
     private async Task Menu(IRenderedComponent<InstallationsPage> cut, string id, string? choose = null)
     {
-        await Click(cut, "⋯", $".in-row[data-id='{id}']");
+        await Click(cut, "⋮", $".in-card[data-id='{id}']");
         if (choose is not null) await Click(cut, choose, ".pop");
     }
 
@@ -51,21 +52,98 @@ public sealed class InstallationsPageTests : InstallationsContext
     {
         var id = await AddToolkit();
         var cut = Page();
-        Row(cut, id).TextContent.Should().Contain("Trainer").And.Contain("Trains LoRAs").And.Contain("For training").And.Contain(Path.Combine(Root, "Trainer"));
-        (Badge(cut, id), string.Join("|", Buttons(cut, id))).Should().Be(("Not running", "Start|⋯"));
+        Row(cut, id).TextContent.Should().Contain("Trainer").And.Contain("For training").And.Contain(Path.Combine(Root, "Trainer"));
+        (Badge(cut, id), string.Join("|", Buttons(cut, id))).Should().Be(("Not running", "Launch"));
 
-        await Click(cut, "Start");
+        await Click(cut, "Launch");
         cut.WaitForAssertion(() => Badge(cut, id).Should().Be("Starting"), PatientWaits.Guard);
-        Buttons(cut, id).Should().Equal("Show what it writes", "Stop", "⋯");
+        Buttons(cut, id).Should().Equal("Stop", "Restart", "Console");
         Row(cut, id).TextContent.Should().Contain("AI-Toolkit builds its page first, which can take a few minutes.");
 
         Pages.Answering.Add(ToolkitPage);
         await Later(1);
         cut.WaitForAssertion(() => Badge(cut, id).Should().Be("Running"), PatientWaits.Guard);
-        Buttons(cut, id).Should().Equal("Open", "Show what it writes", "Stop", "⋯");
+        Buttons(cut, id).Should().Equal("Stop", "Restart", "Console", "Open Web UI");
         Row(cut, id).TextContent.Should().Contain(ToolkitPage);
-        await Click(cut, "Open");
+        await Click(cut, "Open Web UI");
         Desktop.OpenedLocalPages.Should().Equal(ToolkitPage);
+    }
+
+    [Fact]
+    public async Task ACard_HasTheLogo_TheVersion_AndALightAroundWhatRuns()
+    {
+        var (toolkit, comfy) = (await AddToolkit(), await AddComfy());
+        var other = await Sut.AddAsync(new Installation("", "Mine", Folder("Mine", "go.bat"), InstallationKind.Other, "go.bat"));
+        Directory.CreateDirectory(Path.Combine(Root, "Comfy", ".git"));
+        File.WriteAllText(Path.Combine(Root, "Comfy", ".git", "HEAD"), new string('a', 40));
+        Programs.Running.Add(toolkit);
+        Pages.Answering.Add(ToolkitPage);
+        var cut = Page();
+
+        string? Logo(string id) => Row(cut, id).QuerySelector(".in-logo img")!.GetAttribute("src");
+        (Logo(toolkit), Logo(comfy), Logo(other)).Should().Be(("img/programs/ai-toolkit.webp", "img/programs/comfyui.webp", "img/programs/other.svg"));
+        cut.WaitForAssertion(() => Row(cut, comfy).QuerySelector(".in-version")!.TextContent.Should().Be("aaaaaaa"), PatientWaits.Guard);
+        Row(cut, other).QuerySelector(".in-version")!.TextContent.Should().BeEmpty();
+        Row(cut, toolkit).ClassList.Should().Contain("on");
+        Row(cut, comfy).ClassList.Should().NotContain("on");
+    }
+
+    // A name without a picture would be a hole in the card.
+    [Fact]
+    public void EveryLogo_IsThere()
+    {
+        var root = AppContext.BaseDirectory;
+        while (!File.Exists(Path.Combine(root, "DiffusionNexus.Studio.slnx"))) root = Path.GetDirectoryName(root)!;
+        Enum.GetValues<InstallationKind>().Select(k => Path.Combine(root, "src", "DiffusionNexus.Studio.Electron", "wwwroot", InstallationsPage.LogoOf(k))).Should().OnlyContain(l => File.Exists(l));
+    }
+
+    [Fact]
+    public async Task AFolderThatIsGone_IsABandAcrossTheCard()
+    {
+        var id = await AddComfy();
+        Directory.Delete(Path.Combine(Root, "Comfy"), recursive: true);
+        var cut = Page();
+        cut.WaitForAssertion(() => Row(cut, id).QuerySelector(".in-missing")!.TextContent.Should().Be("Folder not found"), PatientWaits.Guard);
+        Row(cut, id).QuerySelector(".in-main")!.HasAttribute("disabled").Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task ARestart_StartsItAnew()
+    {
+        var id = await AddComfy();
+        var cut = Page();
+        await Click(cut, "Launch");
+        cut.WaitForAssertion(() => Badge(cut, id).Should().Be("Starting"), PatientWaits.Guard);
+        await Click(cut, "Restart");
+        cut.WaitForAssertion(() => Programs.Starts.Should().HaveCount(2), PatientWaits.Guard);
+        cut.WaitForAssertion(() => Badge(cut, id).Should().Be("Starting"), PatientWaits.Guard);
+        cut.FindAll(".dlg").Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task ARestartThatEndsATraining_IsAskedFirst()
+    {
+        var id = await AddToolkit();
+        Programs.Running.Add(id);
+        Pages.Answering.Add(ToolkitPage);
+        Toolkit.Jobs.Add(FakeAiToolkit.Job("r", "secret_name", ToolkitStatus.Running));
+        var cut = Page();
+
+        await Click(cut, "Restart");
+        cut.WaitForAssertion(() => cut.Find(".dlg h3").TextContent.Should().Be("Restart Trainer?"), PatientWaits.Guard);
+        cut.Find(".dlg").TextContent.Should().Contain("A training is running in it, and ends with it.");
+        Programs.Starts.Should().BeEmpty();
+        await Click(cut, "Restart it", ".dlg");
+        cut.WaitForAssertion(() => Programs.Starts.Should().ContainSingle(), PatientWaits.Guard);
+    }
+
+    [Fact]
+    public async Task TheGear_OpensTheSettings()
+    {
+        await AddComfy();
+        var cut = Page();
+        await Click(cut, "⚙");
+        cut.WaitForElement(".dlg .in-name", PatientWaits.Guard).GetAttribute("value").Should().Be("Comfy");
     }
 
     // One that takes its time to answer holds nobody up.
@@ -85,13 +163,13 @@ public sealed class InstallationsPageTests : InstallationsContext
         cut.WaitForAssertion(() => Badge(cut, id).Should().Be("Running"), PatientWaits.Guard);
     }
 
-    // "Stop" appears where "Start" was.
+    // "Console" appears where "Launch" was.
     [Fact]
     public async Task ADoubleClickOnStart_DoesNotStopItAgain()
     {
         var id = await AddToolkit();
         var cut = Page();
-        await Click(cut, "Start");
+        await Click(cut, "Launch");
         cut.WaitForAssertion(() => Badge(cut, id).Should().Be("Starting"), PatientWaits.Guard);
         await cut.InvokeAsync(() => Button(cut, "Stop").ClickAsync(new()));
         Badge(cut, id).Should().Be("Starting");
@@ -103,14 +181,14 @@ public sealed class InstallationsPageTests : InstallationsContext
     {
         var id = await AddComfy();
         var cut = Page();
-        await Click(cut, "Start");
+        await Click(cut, "Launch");
         cut.WaitForAssertion(() => Badge(cut, id).Should().Be("Starting"), PatientWaits.Guard);
         Programs.Running.Clear();
         await Later(5);
 
         cut.WaitForAssertion(() => Row(cut, id).TextContent.Should().Contain("It ended before its page was there."), PatientWaits.Guard);
-        Buttons(cut, id).Should().Equal("Show what it wrote", "Start", "⋯");
-        await Click(cut, "Show what it wrote");
+        Buttons(cut, id).Should().Equal("Launch", "Console");
+        await Click(cut, "Console");
         Services.GetRequiredService<NavigationManager>().Uri.Should().EndWith($"installer-manager/programs/{id}");
     }
 
@@ -203,18 +281,18 @@ public sealed class InstallationsPageTests : InstallationsContext
         Old.Until = found.Task;
         Old.Found.Add(new OldInstallation(new("", "Old Comfy", Folder("OC", "run.bat"), InstallationKind.ComfyUi, "run.bat")));
         var cut = Render<InstallationsPage>();
-        cut.FindAll(".in-row").Should().BeEmpty();
+        cut.FindAll(".in-card").Should().BeEmpty();
         Clock.Advance(TimeSpan.FromSeconds(1));
-        cut.WaitForAssertion(() => cut.FindAll(".in-row").Should().ContainSingle(), PatientWaits.Guard);
+        cut.WaitForAssertion(() => cut.FindAll(".in-card").Should().ContainSingle(), PatientWaits.Guard);
 
         found.SetResult();
         cut.WaitForAssertion(() => cut.FindAll(".in-old").Should().ContainSingle(), PatientWaits.Guard);
 
         // It has pushed the row down under the mouse.
-        await cut.InvokeAsync(() => Button(cut, "Start").ClickAsync(new()));
+        await cut.InvokeAsync(() => Button(cut, "Launch").ClickAsync(new()));
         await cut.InvokeAsync(() => Button(cut, "No, thanks").ClickAsync(new()));
         (Programs.Starts.Count, Old.Settled).Should().Be((0, 0));
-        await Click(cut, "Start");
+        await Click(cut, "Launch");
         Programs.Starts.Should().ContainSingle();
     }
 
@@ -238,7 +316,7 @@ public sealed class InstallationsPageTests : InstallationsContext
     {
         Desktop.PickedFolder = Folder("Mine", "alpha.bat", "beta.bat");
         var cut = Page();
-        await Click(cut, "+ Add an installation");
+        await Click(cut, "+ Add Existing");
         await Click(cut, "Choose…");
         cut.WaitForAssertion(() => cut.Find(".dlg").TextContent.Should().Contain("Choose what it is started with."), PatientWaits.Guard);
         cut.Find(".dlg-go").HasAttribute("disabled").Should().BeTrue();
@@ -268,7 +346,7 @@ public sealed class InstallationsPageTests : InstallationsContext
         var id = await AddToolkit();
         Pages.Answering.Add(ToolkitPage);
         var cut = Page();
-        cut.WaitForAssertion(() => (Badge(cut, id), string.Join("|", Buttons(cut, id))).Should().Be(("Running", "Open|⋯")), PatientWaits.Guard);
+        cut.WaitForAssertion(() => (Badge(cut, id), string.Join("|", Buttons(cut, id))).Should().Be(("Running", "Open Web UI")), PatientWaits.Guard);
         Row(cut, id).TextContent.Should().Contain("It was started outside Studio, so it is stopped there too.");
     }
 
@@ -278,7 +356,7 @@ public sealed class InstallationsPageTests : InstallationsContext
         var (first, second) = (await AddToolkit("A"), await AddToolkit("B"));
         Programs.Running.Add(first);
         var cut = Page();
-        Row(cut, second).QuerySelectorAll("button").First().HasAttribute("disabled").Should().BeTrue();
+        Row(cut, second).QuerySelector(".in-main")!.HasAttribute("disabled").Should().BeTrue();
         Row(cut, second).TextContent.Should().Contain("Another AI-Toolkit is running").And.NotContain("For training");
 
         await Menu(cut, second, "Use for training");
@@ -292,7 +370,7 @@ public sealed class InstallationsPageTests : InstallationsContext
         var id = await AddComfy();
         var cut = Page();
         await Menu(cut, id);
-        cut.FindAll(".pop button").Select(b => b.TextContent).Should().Equal("Edit…", "Open folder", "Remove from the list…");
+        cut.FindAll(".pop button").Select(b => b.TextContent).Should().Equal("Settings…", "Open folder", "Remove from the list…");
         await Click(cut, "Open folder", ".pop");
         Desktop.OpenedFolders.Should().Equal(Path.Combine(Root, "Comfy"));
 
@@ -310,7 +388,7 @@ public sealed class InstallationsPageTests : InstallationsContext
         Programs.Running.Add(id);
         var cut = Page();
         await Menu(cut, id);
-        cut.FindAll(".pop button").Select(b => b.TextContent).Should().Equal("Edit…", "Open folder");
+        cut.FindAll(".pop button").Select(b => b.TextContent).Should().Equal("Settings…", "Open folder");
     }
 
     // ---------- adding and editing ----------
@@ -320,7 +398,7 @@ public sealed class InstallationsPageTests : InstallationsContext
     {
         Desktop.PickedFolder = ToolkitFolder();
         var cut = Page();
-        await Click(cut, "+ Add an installation");
+        await Click(cut, "+ Add Existing");
         Button(cut, "Add", ".dlg").HasAttribute("disabled").Should().BeTrue("there is no folder yet");
         await Click(cut, "Choose…", ".dlg");
 
@@ -340,7 +418,7 @@ public sealed class InstallationsPageTests : InstallationsContext
     {
         await AddToolkit();
         var cut = Page();
-        await Click(cut, "+ Add an installation");
+        await Click(cut, "+ Add Existing");
         cut.Find(".in-folder").Change(Folder("C", "run_nvidia_gpu.bat", "run_cpu.bat", "update.bat", @"ComfyUI\output\x.png", @"python_embeded\python.exe"));
 
         cut.WaitForAssertion(() => cut.Find(".in-known").TextContent.Should().Be("✓ This is a ComfyUI."), PatientWaits.Guard);
@@ -363,7 +441,7 @@ public sealed class InstallationsPageTests : InstallationsContext
     {
         Folder("Empty", "readme.txt");
         var cut = Page();
-        await Click(cut, "+ Add an installation");
+        await Click(cut, "+ Add Existing");
         cut.Find(".in-folder").Change(Path.Combine(Root, name));
         cut.WaitForAssertion(() => cut.Find(".dlg-sum.warn").TextContent.Should().Be(sentence), PatientWaits.Guard);
         Button(cut, "Add", ".dlg").HasAttribute("disabled").Should().BeTrue();
@@ -373,7 +451,7 @@ public sealed class InstallationsPageTests : InstallationsContext
     public async Task OneThatStudioDoesNotKnow_CanBeAddedAllTheSame()
     {
         var cut = Page();
-        await Click(cut, "+ Add an installation");
+        await Click(cut, "+ Add Existing");
         cut.Find(".in-folder").Change(Folder("Own", "go.bat"));
         cut.WaitForAssertion(() => cut.Find(".in-known").TextContent.Should().Be("Studio does not know this program. It can start and stop it all the same."), PatientWaits.Guard);
         cut.Find(".in-name").GetAttribute("value").Should().Be("Own");
@@ -386,7 +464,7 @@ public sealed class InstallationsPageTests : InstallationsContext
     {
         await AddComfy("C");
         var cut = Page();
-        await Click(cut, "+ Add an installation");
+        await Click(cut, "+ Add Existing");
         cut.Find(".in-folder").Change(Path.Combine(Root, "C"));
         cut.WaitForElement(".in-known", PatientWaits.Guard);
         await Click(cut, "Add", ".dlg");
@@ -399,7 +477,7 @@ public sealed class InstallationsPageTests : InstallationsContext
         var id = await AddComfy();
         File.Move(Path.Combine(Root, "Comfy", "run.bat"), Path.Combine(Root, "Comfy", "new.bat"));
         var cut = Page();
-        await Menu(cut, id, "Edit…");
+        await Menu(cut, id, "Settings…");
         cut.WaitForAssertion(() => cut.FindAll(".in-script option").Select(o => o.TextContent).Should().Equal("run.bat (not there any more)", "new.bat"), PatientWaits.Guard);
         cut.Find(".in-folder").HasAttribute("readonly").Should().BeTrue();
         cut.Find(".in-name").Change("Renamed");
@@ -415,7 +493,7 @@ public sealed class InstallationsPageTests : InstallationsContext
     {
         var id = await Sut.AddAsync(new Installation("", "Mine", Folder("Mine", "update_and_run.bat", "run.bat"), InstallationKind.Other, "update_and_run.bat"));
         var cut = Page();
-        await Menu(cut, id, "Edit…");
+        await Menu(cut, id, "Settings…");
         cut.WaitForAssertion(() => cut.FindAll(".in-script option").Select(o => o.TextContent).Should().Equal("update_and_run.bat", "run.bat"), PatientWaits.Guard);
     }
 

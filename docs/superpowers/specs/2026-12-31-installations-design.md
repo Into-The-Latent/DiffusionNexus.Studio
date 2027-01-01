@@ -44,7 +44,7 @@ also about whatever the program has started, and no process number is stored tha
 
 ## Not now
 
-Updating, new installations, workloads, deleting from the disk, arguments of its own for a program, "Restart", a sign in the footer. "Default for its kind" for ComfyUI: nothing in Studio would use it yet.
+Updating, new installations, workloads, deleting from the disk, arguments of its own for a program, a sign in the footer. "Default for its kind" for ComfyUI: nothing in Studio would use it yet.
 
 ## As built
 
@@ -60,3 +60,12 @@ Updating, new installations, workloads, deleting from the disk, arguments of its
 - Review round 2: what is taken over from the old app gets no script when nobody can tell which one starts it, and keeps the user's choice of the AI-Toolkit for training. While a busy AI-Toolkit is asked whether it trains, its row says so. A dialog whose button goes with its own click keeps the keyboard.
 - The list does not wait longer than 0.3 s for the old app's folders, which may be on a drive that is away.
 - Review round 3: the training window says that AI-Toolkit asks for a password, and looks again when the user comes back to Studio. An AI-Toolkit without its page and with unknown scripts only says at the start what is missing.
+
+## As built: the cards (issue 168)
+
+The owner on 2027-01-01, with the first build in front of them: "It looks terrible", "I want the old layout". So the rows became the old app's cards, with its logos (256 px, `wwwroot/img/programs`) and its words: "Launch", "Console", "Open Web UI", "+ Add Existing".
+
+- 400 px wide, as many as fit; in a window under about 1,110 px two that share the room, one when a panel takes it. Each part of a card has a fixed height, so a card is 274 px high in every state (measured: off, starting, running, elsewhere, ended, folder gone).
+- Green around what runs, amber while it starts or stops. The main button is one element for all states, so the keyboard focus stays on it.
+- New: "Restart", which asks about a training as "Stop" does; the version, read from git's own files (the tag of the commit, else branch and commit); "Folder not found".
+- Left out until something is behind them: "New Installation", "Workloads", "Delete from Disk".
