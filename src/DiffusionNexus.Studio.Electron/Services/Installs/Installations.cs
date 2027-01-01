@@ -15,7 +15,7 @@ public sealed class Installations : IInstallations, IDisposable
     // AddressIn needs the start of the output, the page its end.
     private const int MostRead = 900_000;
 
-    private static readonly TimeSpan WhileStarting = TimeSpan.FromSeconds(1), WhileRunning = TimeSpan.FromSeconds(5), SaidFor = TimeSpan.FromSeconds(10), ForTheAddress = TimeSpan.FromMilliseconds(500);
+    private static readonly TimeSpan WhileStarting = TimeSpan.FromSeconds(1), WhileRunning = TimeSpan.FromSeconds(5), SaidFor = TimeSpan.FromSeconds(10), Going = TimeSpan.FromMinutes(2), ForTheAddress = TimeSpan.FromMilliseconds(500);
 
     private readonly IStudioSettingsStore _store;
     private readonly IStartedPrograms _programs;
@@ -38,8 +38,11 @@ public sealed class Installations : IInstallations, IDisposable
     private readonly Dictionary<string, ProgramState> _asked = [];
     private readonly Dictionary<string, string> _said = [];
 
-    // Since when it is said that they could not be ended.
+    // Since when it is said that they could not be ended, or not be started anew.
     private readonly Dictionary<string, long> _notEnded = [];
+
+    // When Studio has ended them.
+    private readonly Dictionary<string, long> _ended = [];
 
     // Those that run because of Studio; the value is their page once it has answered, "" when that is at an address Studio does not open. A program that is busy may not answer later on, and runs all the same.
     private readonly Dictionary<string, string?> _mine = [];
@@ -60,7 +63,7 @@ public sealed class Installations : IInstallations, IDisposable
     private readonly HashSet<string> _restarting = [];
     private IReadOnlyList<Installation> _list = [];
     private string? _problem;
-    private bool _isKnown, _isDisposed;
+    private bool _isKnown, _isDisposed, _isGoing;
     private InstallationsState _current = InstallationsState.Empty;
     private Task _work = Task.CompletedTask;
 
@@ -74,8 +77,8 @@ public sealed class Installations : IInstallations, IDisposable
         (_store, _programs, _pages, _toolkit, _gallery, _secrets, _outputs) = (store, programs, pages, toolkit, gallery, secrets, outputs);
         (_isInPath, _log) = (isInPath ?? IsInPath, logger ?? NullLogger<Installations>.Instance);
         _clock = clock;
-        _lookAtFolder = lookAtFolder ?? (folder => Directory.Exists(folder) ? new FolderFacts(true, GitVersion.Of(folder)) : new FolderFacts(false, null));
-        _timer = clock.CreateTimer(_ => { lock (_gate) _work = LookAsync(isWhole: false); }, null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+        _lookAtFolder = lookAtFolder ?? (folder => Directory.Exists(folder) ? new FolderFacts(true, GitVersion.Of(folder, KindAt(folder))) : new FolderFacts(false, null));
+        _timer = clock.CreateTimer(_ => { lock (_gate) _work = LookAsync(_isGoing); }, null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
     }
 
     public InstallationsState Current => Volatile.Read(ref _current);
@@ -223,6 +226,7 @@ public sealed class Installations : IInstallations, IDisposable
                 {
                     _mine.Remove(id);
                     _new.Remove(id);
+                    _ended[id] = _clock.GetTimestamp();
                 }
                 else (_said[id], _notEnded[id]) = ("It could not be ended. Try again in a moment.", _clock.GetTimestamp());
             }
@@ -235,7 +239,16 @@ public sealed class Installations : IInstallations, IDisposable
 
     public async Task RestartAsync(string id)
     {
-        if (StateOf(id) is not (ProgramState.Starting or ProgramState.Running)) return;
+        if (Current.Rows.FirstOrDefault(r => r.Installation.Id == id) is not { State: ProgramState.Starting or ProgramState.Running, Installation: var installation }) return;
+
+        // It would be ended, and could not be started any more.
+        await Task.Run(() => LookNow(installation.Folder)).ConfigureAwait(false);
+        if (Current.Rows.FirstOrDefault(r => r.Installation.Id == id) is { IsMissing: true })
+        {
+            lock (_gate) (_said[id], _notEnded[id]) = ("It was not restarted: its folder is not there right now.", _clock.GetTimestamp());
+            Publish();
+            return;
+        }
 
         lock (_gate)
         {
@@ -261,11 +274,13 @@ public sealed class Installations : IInstallations, IDisposable
 
         if (isTaken)
         {
-            lock (_gate) _said[id] = "It was stopped and not started again: something still uses its address. Try again in a moment.";
-            _log.Warning("A program was stopped and not started again: something still uses its address.");
+            var what = installation.Kind == InstallationKind.AiToolkit ? "something still uses its address" : "something still runs from its folder";
+            lock (_gate) _said[id] = $"It was stopped and not started again: {what}. Try again in a moment.";
+            _log.Warning($"A program was stopped and not started again: {what}.");
         }
 
         Publish();
+        if (isTaken) LookLater();
         await StartAsync(id).ConfigureAwait(false);
     }
 
@@ -331,6 +346,11 @@ public sealed class Installations : IInstallations, IDisposable
         .Any(folder => folder.IndexOfAny(Path.GetInvalidPathChars()) < 0 && File.Exists(Path.Combine(folder.Trim('"'), program)));
 
     private ProgramState? StateOf(string id) => Current.Rows.FirstOrDefault(r => r.Installation.Id == id)?.State;
+
+    private InstallationKind KindAt(string folder)
+    {
+        lock (_gate) return _list.FirstOrDefault(i => FolderPaths.Same(i.Folder, folder))?.Kind ?? InstallationKind.Other;
+    }
 
     private void LookAtFolders(IReadOnlyList<Installation> list)
     {
@@ -557,7 +577,9 @@ public sealed class Installations : IInstallations, IDisposable
         {
             if (_isDisposed) return;
 
-            var next = _current.Rows.Any(r => r.State == ProgramState.Starting) ? WhileStarting : _mine.Count > 0 ? WhileRunning : Timeout.InfiniteTimeSpan;
+            // What is left of one Studio has just ended looks as if somebody else had started it, and goes by itself.
+            _isGoing = _current.Rows.Any(r => r.State == ProgramState.Elsewhere && _ended.TryGetValue(r.Installation.Id, out var since) && _clock.GetElapsedTime(since) < Going);
+            var next = _current.Rows.Any(r => r.State == ProgramState.Starting) ? WhileStarting : _mine.Count > 0 || _isGoing ? WhileRunning : Timeout.InfiniteTimeSpan;
             _timer.Change(next, Timeout.InfiniteTimeSpan);
         }
     }

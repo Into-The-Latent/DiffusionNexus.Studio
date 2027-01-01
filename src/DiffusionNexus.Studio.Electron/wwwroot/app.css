@@ -9488,7 +9488,9 @@ button.rp-title:hover {
 .im-page {
     container-type: inline-size;
     max-width: 1140px;
-    margin: 0 auto;
+
+    /* All at the left: the tabs stand still from page to page. */
+    margin: 0;
     padding: 0 18px 30px;
     font-size: 13px;
 }
@@ -9822,7 +9824,6 @@ button.rp-title:hover {
 /* The old app's cards (#168). Each part has its height, filled or not: nothing may move under the mouse when a program's state changes. */
 .im-page.in-page {
     max-width: none;
-    margin: 0;
 }
 
 .in-cards {

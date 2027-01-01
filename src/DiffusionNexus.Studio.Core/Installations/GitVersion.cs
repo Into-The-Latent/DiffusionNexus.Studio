@@ -8,11 +8,13 @@ public static partial class GitVersion
 {
     /// <param name="folder">The installation's folder; its git may be in a folder of its package.</param>
     /// <returns>"v0.50.0", "main @ 1a2b3c4" or "1a2b3c4".</returns>
-    public static string? Of(string folder)
+    public static string? Of(string folder, InstallationKind kind)
     {
         try
         {
-            return new[] { folder, InstallationFolder.ToolkitRoot(folder), InstallationFolder.ProgramRoot(folder), Path.Combine(folder, "ComfyUI") }.OfType<string>().Select(GitOf).FirstOrDefault(g => g is not null) is { } git ? Read(git) : null;
+            // One folder may hold several programs.
+            string?[] folders = kind == InstallationKind.AiToolkit ? [folder, InstallationFolder.ToolkitRoot(folder)] : [folder, Path.Combine(folder, "ComfyUI"), InstallationFolder.ProgramRoot(folder)];
+            return folders.OfType<string>().Select(f => GitOf(f)).FirstOrDefault(g => g is not null) is { } git ? Read(git) : null;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or System.Security.SecurityException)
         {

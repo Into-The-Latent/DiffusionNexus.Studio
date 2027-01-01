@@ -20,7 +20,7 @@ public sealed class GitVersionTests : IDisposable
         File.WriteAllText(file, text);
     }
 
-    private string? Version => GitVersion.Of(_root);
+    private string? Version => GitVersion.Of(_root, InstallationKind.ComfyUi);
 
     [Fact]
     public void ABranch_IsSaidWithItsCommit()
@@ -144,6 +144,19 @@ public sealed class GitVersionTests : IDisposable
         Version.Should().BeNull();
     }
 
+    // One folder for all AI programs.
+    [Theory]
+    [InlineData(InstallationKind.AiToolkit, "1111111")]
+    [InlineData(InstallationKind.ComfyUi, "2222222")]
+    public void OfSeveralProgramsInOneFolder_ItIsThatOfItsKind(InstallationKind kind, string version)
+    {
+        Write(@"ai-toolkit\run.py", "");
+        Write(@"ai-toolkit\toolkit\x", "");
+        Write(@"ai-toolkit\.git\HEAD", One);
+        Write(@"ComfyUI\.git\HEAD", Two);
+        GitVersion.Of(_root, kind).Should().Be(version);
+    }
+
     [Fact]
-    public void AFolderThatIsNotThere_HasNone() => GitVersion.Of(Path.Combine(_root, "gone")).Should().BeNull();
+    public void AFolderThatIsNotThere_HasNone() => GitVersion.Of(Path.Combine(_root, "gone"), InstallationKind.ComfyUi).Should().BeNull();
 }

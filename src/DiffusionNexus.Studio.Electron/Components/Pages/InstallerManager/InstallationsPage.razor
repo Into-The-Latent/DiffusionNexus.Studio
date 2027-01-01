@@ -63,7 +63,7 @@
                 var isOn = row.State is ProgramState.Starting or ProgramState.Running or ProgramState.Stopping;
                 <article class="in-card @(row.State is ProgramState.Running or ProgramState.Elsewhere ? "on" : isOn ? "busy" : null)" @key="id" data-id="@id" aria-label="@installation.Name">
                     <div class="in-top">
-                        <div class="in-logo"><img src="@LogoOf(installation.Kind)" alt="@InstallationKinds.Name(installation.Kind)" width="120" height="120" draggable="false" title="@InstallationKinds.Name(installation.Kind): @InstallationKinds.Purpose(installation.Kind).ToLowerInvariant()" />
+                        <div class="in-logo"><img src="@LogoOf(installation.Kind)" alt="@InstallationKinds.Name(installation.Kind)" width="120" height="120" draggable="false" title="@InstallationKinds.Name(installation.Kind): @InstallationKinds.Purpose(installation.Kind)" />
                             @if (installation.Kind != InstallationKind.Other && LogoOf(installation.Kind) == LogoOf(InstallationKind.Other))
                             {
                                 <span class="in-kind" aria-hidden="true">@InstallationKinds.Name(installation.Kind)</span>

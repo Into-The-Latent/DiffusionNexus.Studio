@@ -68,7 +68,8 @@ The owner on 2027-01-01, with the first build in front of them: "It looks terrib
 - 400 px wide, as many as fit; in a window under about 1,110 px two that share the room, one when a panel takes it. Each part of a card has a fixed height, so a card is 289 px high in every state (measured: off, starting, running, elsewhere, ended, folder gone).
 - Green around what runs, amber while it starts or stops. The main button is one element for all states, so the keyboard focus stays on it.
 - New: "Restart", which asks about a training as "Stop" does; the version, read from git's own files (the tag of the commit when it names a version, else branch and commit; also of a one-click package, whose program lies one folder deeper, and of a worktree); "Folder not found".
-- After review round 1: a restart whose address stays taken says that it was stopped and not started again; while it waits for the address it is "Stopping", not "started outside Studio". A folder that is asked for while it is looked at is looked at once more, and a start looks again itself.
+- After review round 1: a restart whose address stays taken says that it was stopped and not started again; while it waits for the address it is "Stopping", not "started outside Studio". A folder that is asked for while it is looked at is looked at once more, and a start from the training window looks again itself.
+- After review round 2: what is left of a program that Studio has ended is looked at for two minutes more, so the card gets its "Launch" back by itself. A restart whose folder is gone ends nothing. All pages of the Installer Manager stand at the left, so its tabs do not move.
 - InvokeAI, SwarmUI and FluxGym have no logo of their own: their name stands on the shared picture.
 - Known limit: an annotated tag that git has not packed is not read; then it is branch and commit.
 - Left out until something is behind them: "New Installation", "Workloads", "Delete from Disk".

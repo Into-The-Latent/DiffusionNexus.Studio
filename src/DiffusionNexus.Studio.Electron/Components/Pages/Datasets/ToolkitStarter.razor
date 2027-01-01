@@ -45,7 +45,7 @@
     }
     else if (_row is { State: ProgramState.Off } off && (off.Said ?? off.WhyNoStart) is not null)
     {
-        <p class="dlg-error" role="alert">@string.Join(" ", new[] { off.Said, off.WhyNoStart }.OfType<string>())</p>
+        <p class="dlg-error" role="alert">@string.Join(" ", new[] { off.IsMissing ? null : off.Said, off.WhyNoStart }.OfType<string>())</p>
     }
     <div class="ts-acts">
         @if (_isKnown && !_isWorking && _row is null or { State: ProgramState.Off })
