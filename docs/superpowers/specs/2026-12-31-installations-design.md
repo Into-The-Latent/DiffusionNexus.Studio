@@ -65,7 +65,10 @@ Updating, new installations, workloads, deleting from the disk, arguments of its
 
 The owner on 2027-01-01, with the first build in front of them: "It looks terrible", "I want the old layout". So the rows became the old app's cards, with its logos (256 px, `wwwroot/img/programs`) and its words: "Launch", "Console", "Open Web UI", "+ Add Existing".
 
-- 400 px wide, as many as fit; in a window under about 1,110 px two that share the room, one when a panel takes it. Each part of a card has a fixed height, so a card is 274 px high in every state (measured: off, starting, running, elsewhere, ended, folder gone).
+- 400 px wide, as many as fit; in a window under about 1,110 px two that share the room, one when a panel takes it. Each part of a card has a fixed height, so a card is 289 px high in every state (measured: off, starting, running, elsewhere, ended, folder gone).
 - Green around what runs, amber while it starts or stops. The main button is one element for all states, so the keyboard focus stays on it.
-- New: "Restart", which asks about a training as "Stop" does; the version, read from git's own files (the tag of the commit, else branch and commit); "Folder not found".
+- New: "Restart", which asks about a training as "Stop" does; the version, read from git's own files (the tag of the commit when it names a version, else branch and commit; also of a one-click package, whose program lies one folder deeper, and of a worktree); "Folder not found".
+- After review round 1: a restart whose address stays taken says that it was stopped and not started again; while it waits for the address it is "Stopping", not "started outside Studio". A folder that is asked for while it is looked at is looked at once more, and a start looks again itself.
+- InvokeAI, SwarmUI and FluxGym have no logo of their own: their name stands on the shared picture.
+- Known limit: an annotated tag that git has not packed is not read; then it is branch and commit.
 - Left out until something is behind them: "New Installation", "Workloads", "Delete from Disk".
