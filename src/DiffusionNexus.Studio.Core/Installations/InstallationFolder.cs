@@ -73,15 +73,19 @@ public static partial class InstallationFolder
         catch (ArgumentException) { return false; }
     }
 
-    private static InstallationKind KindOf(string folder)
+    /// <summary>Where the program itself is: in this folder, or in the only one of its folders that holds one Studio knows, as in the installer's and the one-click packages. Null: nobody can tell.</summary>
+    public static string? ProgramRoot(string folder)
     {
-        if (ByRepository(folder) is not InstallationKind.Other and var known) return known;
-        if (ByFiles(folder) is not InstallationKind.Other and var seen) return seen;
+        if (!IsThere(folder)) return null;
+        if (OwnKind(folder) != InstallationKind.Other) return folder;
 
-        // A folder around it, as the installer makes one for AI-Toolkit. One around several is none of them.
-        var below = FoldersOf(folder).Select(f => ByRepository(f) is not InstallationKind.Other and var k ? k : ByFiles(f)).Where(k => k != InstallationKind.Other).Take(2).ToList();
-        return below.Count == 1 ? below[0] : InstallationKind.Other;
+        var below = FoldersOf(folder).Where(f => OwnKind(f) != InstallationKind.Other).Take(2).ToList();
+        return below.Count == 1 ? below[0] : null;
     }
+
+    private static InstallationKind KindOf(string folder) => ProgramRoot(folder) is { } root ? OwnKind(root) : InstallationKind.Other;
+
+    private static InstallationKind OwnKind(string folder) => ByRepository(folder) is not InstallationKind.Other and var known ? known : ByFiles(folder);
 
     private static InstallationKind ByRepository(string folder)
     {

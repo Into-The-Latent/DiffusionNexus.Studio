@@ -9621,6 +9621,7 @@ button.rp-title:hover {
 .im-page {
     container-type: inline-size;
     max-width: 1140px;
+    margin: 0 auto;
     padding: 0 18px 30px;
     font-size: 13px;
 }
@@ -9954,6 +9955,7 @@ button.rp-title:hover {
 /* The old app's cards (#168). Each part has its height, filled or not: nothing may move under the mouse when a program's state changes. */
 .im-page.in-page {
     max-width: none;
+    margin: 0;
 }
 
 .in-cards {
@@ -10000,6 +10002,7 @@ button.rp-title:hover {
 }
 
 .in-logo {
+    position: relative;
     flex: none;
     box-sizing: border-box;
     width: 128px;
@@ -10012,6 +10015,17 @@ button.rp-title:hover {
 .in-logo img {
     display: block;
     border-radius: 5px;
+}
+
+/* Several kinds share the picture without a name of its own. */
+.in-kind {
+    position: absolute;
+    right: 8px;
+    bottom: 10px;
+    left: 8px;
+    font-size: 12px;
+    font-weight: 600;
+    text-align: center;
 }
 
 .in-info {
@@ -10119,11 +10133,11 @@ button.rp-title:hover {
 
 .in-said {
     display: -webkit-box;
-    height: 38px;
-    margin: 10px 0 8px;
+    height: 57px;
+    margin: 10px 0 4px;
     overflow: hidden;
     -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
+    -webkit-line-clamp: 3;
     color: #c4c4c4;
     font-size: 12px;
     line-height: 19px;

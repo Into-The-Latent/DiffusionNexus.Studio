@@ -12,7 +12,7 @@ public static partial class GitVersion
     {
         try
         {
-            return new[] { folder, InstallationFolder.ToolkitRoot(folder), Path.Combine(folder, "ComfyUI") }.OfType<string>().Select(GitOf).FirstOrDefault(g => g is not null) is { } git ? Read(git) : null;
+            return new[] { folder, InstallationFolder.ToolkitRoot(folder), InstallationFolder.ProgramRoot(folder), Path.Combine(folder, "ComfyUI") }.OfType<string>().Select(GitOf).FirstOrDefault(g => g is not null) is { } git ? Read(git) : null;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or System.Security.SecurityException)
         {
@@ -34,6 +34,9 @@ public static partial class GitVersion
         const string Branch = "ref: refs/heads/";
         if (TextOf(Path.Combine(git, "HEAD")) is not { } head) return null;
 
+        // A worktree has its own HEAD, and the branches and tags of the one it belongs to.
+        if (TextOf(Path.Combine(git, "commondir")) is { Length: > 0 } common) git = Path.Combine(git, common);
+
         var packed = Packed(git);
         var branch = head.StartsWith(Branch, StringComparison.Ordinal) && !head.Contains("..", StringComparison.Ordinal) ? head[Branch.Length..] : null;
         var commit = branch is null ? head : TextOf(Path.Combine(git, "refs", "heads", branch.Replace('/', Path.DirectorySeparatorChar))) ?? packed.GetValueOrDefault($"refs/heads/{branch}");
@@ -53,8 +56,9 @@ public static partial class GitVersion
             foreach (var file in Directory.EnumerateFiles(loose, "*", SearchOption.AllDirectories)) all[Path.GetRelativePath(loose, file).Replace('\\', '/')] = TextOf(file) ?? "";
         }
 
-        return all.Where(t => t.Value == commit).Select(t => t.Key).OrderByDescending(t => t.StartsWith('v') && t.Length > 1 && char.IsDigit(t[1]))
-            .ThenByDescending(t => t, StringComparer.Create(CultureInfo.InvariantCulture, CompareOptions.NumericOrdering)).FirstOrDefault();
+        // "latest" is no version, and may be at another commit tomorrow. Of "v2.0.0-RC" and "v2.0.0" the second one came out.
+        return all.Where(t => t.Value == commit).Select(t => t.Key).Where(t => VersionName().IsMatch(t))
+            .OrderByDescending(t => t.Split('-')[0], StringComparer.Create(CultureInfo.InvariantCulture, CompareOptions.NumericOrdering)).ThenBy(t => t.Length).FirstOrDefault();
     }
 
     // "<commit> <name>", and under an annotated tag "^<the commit it is about>".
@@ -78,4 +82,7 @@ public static partial class GitVersion
 
     [GeneratedRegex("^(?:[0-9a-f]{40}|[0-9a-f]{64})$")]
     private static partial Regex Commit();
+
+    [GeneratedRegex("^v?[0-9]", RegexOptions.IgnoreCase)]
+    private static partial Regex VersionName();
 }

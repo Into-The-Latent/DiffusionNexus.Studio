@@ -47,7 +47,7 @@ public sealed class GitVersionTests : IDisposable
         Version.Should().Be("v0.50.0");
     }
 
-    // The line after an annotated tag names the commit it is about.
+    // The line after an annotated tag names the commit it is about. One that git has not packed is in an object nobody reads here: then the branch is said.
     [Fact]
     public void APackedTag_CountsByTheCommitItIsAbout()
     {
@@ -86,7 +86,44 @@ public sealed class GitVersionTests : IDisposable
         Version.Should().Be("1111111");
     }
 
-    // A worktree and a submodule have a file there.
+    // The one-click packages: "webui" beside "system", "Fooocus" beside "python_embeded".
+    [Theory]
+    [InlineData("webui", "https://github.com/lllyasviel/stable-diffusion-webui-forge.git")]
+    [InlineData("Fooocus", "https://github.com/lllyasviel/Fooocus")]
+    public void AProgramThatIsKnownByItsRepository_IsFoundInItsPackage(string below, string address)
+    {
+        Write(below + @"\.git\config", $"[remote \"origin\"]\n\turl = {address}\n");
+        Write(below + @"\.git\HEAD", One);
+        Directory.CreateDirectory(Path.Combine(_root, "system"));
+        Version.Should().Be("1111111");
+    }
+
+    [Theory]
+    [InlineData("v2.0.0-RC", "v2.0.0", "v2.0.0")]
+    [InlineData("0.9.5-Beta", "0.9.4", "0.9.5-Beta")]
+    [InlineData("latest", "previous", "1111111")]
+    public void OfTwoTags_TheReleaseIsSaid_AndNoneThatIsNoVersion(string one, string other, string said)
+    {
+        Write(@".git\HEAD", One);
+        foreach (var tag in new[] { one, other }) Write(@".git\refs\tags\" + tag, One);
+        Version.Should().Be(said);
+    }
+
+    // Its branches and tags are in the folder of the one it belongs to.
+    [Fact]
+    public void AWorktree_IsReadWithTheGitItBelongsTo()
+    {
+        Write(".git", "gitdir: main/.git/worktrees/mine\n");
+        Write(@"main\.git\worktrees\mine\HEAD", "ref: refs/heads/mine\n");
+        Write(@"main\.git\worktrees\mine\commondir", "../..\n");
+        Write(@"main\.git\refs\heads\mine", One);
+        Version.Should().Be("mine @ 1111111");
+
+        Write(@"main\.git\refs\tags\v1.2.0", One);
+        Version.Should().Be("v1.2.0");
+    }
+
+    // A submodule has a file there.
     [Fact]
     public void AGitFolderElsewhere_IsFollowed()
     {

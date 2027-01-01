@@ -86,6 +86,37 @@ public sealed class InstallationsPageTests : InstallationsContext
         Row(cut, other).QuerySelector(".in-version")!.TextContent.Should().BeEmpty();
         Row(cut, toolkit).ClassList.Should().Contain("on");
         Row(cut, comfy).ClassList.Should().NotContain("on");
+
+        // A long one is cut in the card.
+        Row(cut, comfy).QuerySelector(".in-version")!.GetAttribute("title").Should().Be("aaaaaaa, as its folder says");
+        Row(cut, comfy).QuerySelector(".in-logo img")!.GetAttribute("alt").Should().Be("ComfyUI");
+    }
+
+    // Several share the picture without a name of its own.
+    [Fact]
+    public async Task OneWithoutALogoOfItsOwn_SaysWhatItIs()
+    {
+        var (invoke, mine) = (
+            await Sut.AddAsync(new Installation("", "A", Folder("A", "go.bat"), InstallationKind.InvokeAi, "go.bat")),
+            await Sut.AddAsync(new Installation("", "B", Folder("B", "go.bat"), InstallationKind.Other, "go.bat")));
+        var comfy = await AddComfy();
+        var cut = Page();
+        Row(cut, invoke).QuerySelector(".in-kind")!.TextContent.Should().Be("InvokeAI");
+        Row(cut, mine).QuerySelectorAll(".in-kind").Should().BeEmpty();
+        Row(cut, comfy).QuerySelectorAll(".in-kind").Should().BeEmpty();
+    }
+
+    // The keyboard focus of a button that goes is given to the one that stays.
+    [Fact]
+    public async Task AfterAStop_TheFocusIsGivenToTheMainButton()
+    {
+        var id = await AddComfy();
+        var cut = Page();
+        await Click(cut, "Launch");
+        cut.WaitForAssertion(() => Badge(cut, id).Should().Be("Starting"), PatientWaits.Guard);
+        await Click(cut, "Stop");
+        cut.WaitForAssertion(() => JSInterop.Invocations["dnShell.focusIfNone"].Should().ContainSingle(), PatientWaits.Guard);
+        Badge(cut, id).Should().Be("Not running");
     }
 
     [Fact]
@@ -204,7 +235,7 @@ public sealed class InstallationsPageTests : InstallationsContext
         cut.WaitForAssertion(() => Badge(cut, id).Should().Be("Running"), PatientWaits.Guard);
     }
 
-    // "Console" appears where "Launch" was.
+    // "Console" takes the place of "Launch", and "Stop" is there as soon as it starts.
     [Fact]
     public async Task ADoubleClickOnStart_DoesNotStopItAgain()
     {
