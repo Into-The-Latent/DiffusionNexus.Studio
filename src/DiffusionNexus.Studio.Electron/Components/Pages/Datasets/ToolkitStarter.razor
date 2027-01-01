@@ -21,7 +21,7 @@
     }
     @if (_isWorking || _row?.State == ProgramState.Starting)
     {
-        <p class="ts-big" role="status"><span class="cw-dot"></span>Starting AI-Toolkit…@(_row?.Start?.Seconds is > 0 and var seconds ? $" {ProgramWords.For(seconds)}" : null)</p>
+        <p class="ts-big"><span role="status"><span class="cw-dot"></span>Starting AI-Toolkit…</span>@(_row?.Start?.Seconds is > 0 and var seconds ? $" {ProgramWords.For(seconds)}" : null)</p>
         <p class="ts-quiet">It builds its page first, which can take a few minutes. This window goes on by itself when it is ready.</p>
         @if (_row?.Start is { } start && ProgramWords.Progress(start, Mode.Mode == ContentMode.Sfw) is { } progress)
         {

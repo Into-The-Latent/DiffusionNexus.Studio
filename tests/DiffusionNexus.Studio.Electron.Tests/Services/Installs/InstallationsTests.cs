@@ -130,6 +130,19 @@ public sealed class InstallationsTests : IDisposable
         Row(id).HasFailed.Should().BeFalse("it is tried again");
     }
 
+    // Nobody had looked at it since: another Studio, or a console that was closed.
+    [Fact]
+    public async Task SinceWhenNothingIsNew_IsWhatTheFileSays()
+    {
+        var id = await AddComfy();
+        await _sut.StartAsync(id);
+        Write(id, "one\n");
+        File.SetLastWriteTimeUtc(_sut.OutputFileOf(id)!, _clock.GetUtcNow().UtcDateTime.AddHours(-2));
+        (await _sut.ReadOutputAsync(id))!.QuietSeconds.Should().Be(7200);
+        _clock.Advance(TimeSpan.FromSeconds(5));
+        (await _sut.ReadOutputAsync(id))!.QuietSeconds.Should().Be(7205);
+    }
+
     [Fact]
     public async Task OneThatCouldNotBeStarted_HasFailed()
     {
@@ -797,6 +810,16 @@ public sealed class InstallationsTests : IDisposable
         var end = (await _sut.ReadOutputAsync(id))!.End;
         end.Text.Should().EndWith("line 399999");
         (end.Lines, end.IsWhole).Should().Be((1000, false));
+
+        // Cut in the middle of a key, and not yet written to its end.
+        File.WriteAllText(_sut.OutputFileOf(id)!, "x geheimnis-1234" + string.Concat(Enumerable.Repeat("\r\n0123456789", 24_999)) + "\r\n01\r\n" + "key geheimnis-12");
+        end = (await _sut.ReadOutputAsync(id))!.End;
+        end.Text.Should().EndWith("key ***").And.NotContain("eimnis");
+        end.Text.Split(Environment.NewLine)[0].Should().Be("0123456789");
+
+        // All of it one line.
+        File.WriteAllText(_sut.OutputFileOf(id)!, new string('.', 400_000));
+        (await _sut.ReadOutputAsync(id))!.End.Text.Length.Should().BeGreaterThan(200_000);
 
         (await _sut.ReadOutputAsync(@"..\x")).Should().BeNull();
         _sut.OutputFileOf(@"..\x").Should().BeNull();

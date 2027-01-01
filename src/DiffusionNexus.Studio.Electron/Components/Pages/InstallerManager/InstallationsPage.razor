@@ -12,6 +12,7 @@
 @inject IOldInstallations Old
 @inject IDesktopShell Desktop
 @inject ConsolePanelState Panel
+@inject ProgramEnding Ending
 @inject IContentModeService Mode
 @inject WindowFocus Focus
 @inject TimeProvider Clock
@@ -90,9 +91,9 @@
                             <div class="in-line in-run">
                                 @if (isOn)
                                 {
-                                    var isBusy = row.State == ProgramState.Stopping || _end?.IsAsking(id) == true;
-                                    <button type="button" class="in-stop" disabled="@isBusy" @onclick="() => MeantAsync(() => _end!.EndAsync(row, isRestart: false))">Stop</button>
-                                    <button type="button" class="in-restart" disabled="@isBusy" @onclick="() => MeantAsync(() => _end!.EndAsync(row, isRestart: true))">Restart</button>
+                                    var isBusy = row.State == ProgramState.Stopping || Ending.IsAsking(id);
+                                    <button type="button" class="in-stop" disabled="@isBusy" @onclick="() => MeantAsync(() => Ending.EndAsync(row, isRestart: false))">Stop</button>
+                                    <button type="button" class="in-restart" disabled="@isBusy" @onclick="() => MeantAsync(() => Ending.EndAsync(row, isRestart: true))">Restart</button>
                                 }
                             </div>
                         </div>
@@ -103,8 +104,9 @@
                     }
                     else
                     {
-                        var message = _end?.IsAsking(id) == true ? "Asking it whether a training is running…" : Message(row);
-                        <div class="in-said" role="status" title="@message"><span class="im-badge @ProgramWords.Look(row)">@ProgramWords.Of(row)</span> <span class="im-message">@message</span></div>
+                        var message = Ending.IsAsking(id) ? "Asking it whether a training is running…" : Message(row);
+                        @* What changes every second is not read out. *@
+                        <div class="in-said" title="@message"><span class="im-badge @ProgramWords.Look(row)" role="status">@ProgramWords.Of(row)</span> <span class="im-message" role="@(row.State == ProgramState.Starting ? null : "status")">@message</span></div>
                     }
                     @* One button for all states: it keeps the keyboard focus when it becomes another one. *@
                     <button type="button" class="in-main @(isOn ? "console" : row.State == ProgramState.Elsewhere ? "web" : "launch")" @ref="_main[id]" disabled="@(row.State == ProgramState.Off ? !row.CanStart : row is { State: ProgramState.Elsewhere, Address: null })" @onclick="() => MeantAsync(() => MainAsync(row))">@(isOn ? "Console" : row.State == ProgramState.Off ? "Launch" : row.Address is null ? "Started outside Studio" : "Open Web UI")</button>
@@ -131,7 +133,6 @@
 {
     <InstallationDialog Edited="_edited" HasTraining="Programs.ForTraining is not null" OnDone="CloseDialog" OnCancel="CloseDialog" />
 }
-<ProgramEnd @ref="_end" OnEnded="FocusAsync" OnAsking="StateHasChanged" />
 @if (_removed is { } removed)
 {
     <Dialog Title="@($"Remove {removed.Name} from the list?")" ConfirmLabel="Remove" OnConfirm="() => RemoveAsync(removed)" OnCancel="() => _removed = null">
@@ -148,7 +149,6 @@
     private bool _isRead, _isDisposed, _isDialogOpen, _isTaking;
     private string? _problem;
     private Installation? _edited, _removed;
-    private ProgramEnd? _end;
     private readonly Dictionary<string, ElementReference> _main = [];
     private long _lastClick;
 
@@ -158,6 +158,8 @@
 
         Programs.Changed += OnChanged;
         Mode.Changed += OnChanged;
+        Ending.Changed += StateHasChanged;
+        Ending.Ended += OnEnded;
         Focus.Returned += LookAgain;
 
         // What is known is there at once; what the look finds comes through Changed.
@@ -273,6 +275,8 @@
         return Task.CompletedTask;
     });
 
+    private void OnEnded(string id) => _ = InvokeAsync(() => FocusAsync(id));
+
     private async Task FocusAsync(string id)
     {
         // The button that was clicked is gone, and the keyboard focus with it.
@@ -345,6 +349,8 @@
         _isDisposed = true;
         Programs.Changed -= OnChanged;
         Mode.Changed -= OnChanged;
+        Ending.Changed -= StateHasChanged;
+        Ending.Ended -= OnEnded;
         Focus.Returned -= LookAgain;
     }
 }

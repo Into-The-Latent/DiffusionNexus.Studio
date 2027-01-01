@@ -84,3 +84,4 @@ The owner on 2027-01-01, after a start that took its minute: "maybe it's doing s
 - SFW mode: the console opens all the same and says how much was written and when last; the lines come after "Show it". The card says "It is writing: 79 KB so far."
 - The training window keeps its place above the console, which lies dimmed behind it. So it has the time and the last line itself.
 - Looked at on 2027-01-02 in a browser at 1,000 and 1,280 px in both modes, with a made-up program that writes 1,500 lines at once.
+- After review round 1: a key of which only the first half is written yet is hidden too. "The last of it … ago" is what the file says, also when nobody had looked for hours. The question before a training is ended is the window's, not the card's or the tile's. A tile is as wide whatever its program does, so nothing moves under the mouse. What changes every second is not read out by a screen reader.

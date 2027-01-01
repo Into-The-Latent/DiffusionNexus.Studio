@@ -19,7 +19,7 @@
     @if (_isRead && !IsClosed && _text is not null)
     {
         <div class="con-tools">
-            <CopyButton Class="con-copy" Text="@_toCopy" Title="Copies what is shown here" />
+            <CopyButton Class="con-copy" Text="@_toCopy" IsGrowing Title="Copies what is shown here" />
             <button type="button" class="con-file" title="Opens it in Windows' own editor" @onclick="OpenFileAsync">Open the whole file</button>
         </div>
     }
@@ -27,7 +27,7 @@
 @if (IsClosed)
 {
     <div class="con-list con-closed">
-        <p class="con-empty">Closed in SFW mode: a program may write anything, also names and prompts. @(_text is { Bytes: > 0 } text ? $"It has written {SizeText.Of(text.Bytes)} so far, the last of it {ProgramWords.For(text.QuietSeconds)} ago." : _isRead ? "It has not written anything yet." : null)</p>
+        <p class="con-empty">Closed in SFW mode: a program may write anything, also names and prompts. @(_text is { Bytes: > 0 } text ? $"It has written {SizeText.Of(text.Bytes)}{(IsRunning ? $" so far, the last of it {ProgramWords.For(text.QuietSeconds)} ago" : null)}." : _isRead ? "It has not written anything yet." : null)</p>
         <button type="button" class="con-show" @onclick="() => _isOpen = true">Show it</button>
     </div>
 }
@@ -63,7 +63,7 @@ else
     private string _toCopy = "";
     private ITimer? _timer;
     private ElementReference _list;
-    private ProgramState? _readIn;
+    private InstallationRow? _readFor;
     private bool _isRead, _isReading, _isOwed, _isOpen, _isFollowing, _isDisposed;
 
     private bool IsRunning => Row.State is ProgramState.Starting or ProgramState.Running or ProgramState.Stopping;
@@ -80,7 +80,7 @@ else
             start.QuietSeconds >= 10 ? $"nothing new for {ProgramWords.For(start.QuietSeconds)}" : null
         }.OfType<string>()),
         { State: ProgramState.Running } => Row.Address,
-        { State: ProgramState.Elsewhere } => "It was started outside Studio, so what it writes is there too.",
+        { State: ProgramState.Elsewhere } => $"It was started outside Studio, so what it writes is there too.{(_text is { Bytes: > 0 } ? " This is from the last time Studio started it." : null)}",
         _ => null
     };
 
@@ -93,9 +93,10 @@ else
     // Its last words come with its end.
     protected override Task OnParametersSetAsync()
     {
-        if (_readIn == Row.State) return Task.CompletedTask;
+        // One that has ended as fast as it was started looks the same as before. While it runs the timer reads.
+        if (ReferenceEquals(_readFor, Row) || IsRunning && _readFor?.State == Row.State) return Task.CompletedTask;
 
-        _readIn = Row.State;
+        _readFor = Row;
         return ReadAsync();
     }
 

@@ -157,4 +157,20 @@ public class LogSecretsTests
 
         _secrets.Redact("my-plain-key").Should().Be("***");
     }
+
+    // What a program is writing right now (#170).
+    [Theory]
+    [InlineData("the key geheimnis-12", "the key ***")]
+    [InlineData("the key gehe", "the key ***")]
+    [InlineData("the key geh", "the key geh")]
+    [InlineData("the key geheimnis-1234", "the key ***")]
+    [InlineData("geheimnis and more", "geheimnis and more")]
+    [InlineData("token hf_abc", "token ***")]
+    [InlineData("model hf_abc.safetensors", "model hf_abc.safetensors")]
+    public void TheFirstHalfOfAKey_AtTheEndOfATextThatIsStillWritten_GoesToo(string text, string shown)
+    {
+        var secrets = new LogSecrets();
+        secrets.Register("geheimnis-1234");
+        secrets.RedactUnfinished(text).Should().Be(shown);
+    }
 }

@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Text;
 using DiffusionNexus.Studio.Core.Installations;
 using DiffusionNexus.Studio.Core.Library;
@@ -19,7 +20,7 @@ public sealed class Installations : IInstallations, IDisposable
     private const int MostShown = 300_000;
 
     // For the last line alone, every second.
-    private const int LastRead = 16_000, LongestLine = 300;
+    private const int LastRead = 16_000, LongestLine = 300, LongestKey = 1_000;
 
     private static readonly TimeSpan WhileStarting = TimeSpan.FromSeconds(1), WhileRunning = TimeSpan.FromSeconds(5), SaidFor = TimeSpan.FromSeconds(10), Going = TimeSpan.FromMinutes(2), ForTheAddress = TimeSpan.FromMilliseconds(500);
 
@@ -58,6 +59,7 @@ public sealed class Installations : IInstallations, IDisposable
     private readonly HashSet<string> _elsewhere = [];
     private readonly HashSet<string> _written = [];
     private readonly HashSet<string> _failed = [];
+    private readonly ConcurrentDictionary<string, FirstOfARow> _unread = [];
 
     // When this Studio started them, and what is known of a start that goes on.
     private readonly Dictionary<string, long> _startedAt = [];
@@ -338,13 +340,15 @@ public sealed class Installations : IInstallations, IDisposable
 
         try
         {
-            var (text, isCut, length) = EndOf(path, MostShown);
+            var (text, isCut, length, written) = EndOf(path, MostShown, hasOneLine: true);
             var end = RunLogEnd.ToShow(text);
-            return new ProgramText(isCut && end.IsWhole ? end with { All = end.All + 1 } : end, length, QuietSince(id, length));
+            _unread.GetOrAdd(id, _ => new FirstOfARow()).Worked();
+            return new ProgramText(isCut && end.IsWhole ? end with { All = end.All + 1 } : end, length, QuietSince(id, length, written));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            _log.Warning("What a program writes could not be read.", path, ex);
+            // It is tried again every second.
+            if (_unread.GetOrAdd(id, _ => new FirstOfARow()).Failed()) _log.Warning("What a program writes could not be read.", path, ex);
             return null;
         }
     });
@@ -568,9 +572,9 @@ public sealed class Installations : IInstallations, IDisposable
     {
         try
         {
-            var (text, _, length) = EndOf(FileOf(id), LastRead);
+            var (text, _, length, written) = EndOf(FileOf(id), LastRead);
             var last = text.Split('\n').Select(l => l.Trim()).LastOrDefault(l => l.Length > 0);
-            QuietSince(id, length);
+            QuietSince(id, length, written);
 
             // None in the part that was read: the one before it is still the last.
             lock (_gate) _lastLines[id] = (last is null ? _lastLines.GetValueOrDefault(id) : last.Length > LongestLine ? last[..LongestLine] : last)?.TrimEnd();
@@ -581,22 +585,34 @@ public sealed class Installations : IInstallations, IDisposable
         }
     }
 
-    // In seconds.
-    private int QuietSince(string id, long length)
+    // In seconds. The file says when it was written: nobody may have looked for hours. From then on the clock that nobody sets counts.
+    private int QuietSince(string id, long length, DateTime written)
     {
         lock (_gate)
         {
-            if (!_sizes.TryGetValue(id, out var known) || known.Bytes != length) _sizes[id] = known = (length, _clock.GetTimestamp());
+            if (!_sizes.TryGetValue(id, out var known) || known.Bytes != length)
+            {
+                var ago = Math.Max(0, (_clock.GetUtcNow().UtcDateTime - written).TotalSeconds);
+                _sizes[id] = known = (length, _clock.GetTimestamp() - (long)(ago * _clock.TimestampFrequency));
+            }
+
             return (int)_clock.GetElapsedTime(known.Since).TotalSeconds;
         }
     }
 
     // As it is shown: cleaned, and without keys. What was cut may have been in the middle of one.
-    private (string Text, bool IsCut, long Length) EndOf(string path, int most)
+    /// <param name="hasOneLine">When all of it is one line, its end is shown too.</param>
+    private (string Text, bool IsCut, long Length, DateTime Written) EndOf(string path, int most, bool hasOneLine = false)
     {
-        var (text, isCut, length) = Read(path, fromEnd: true, most);
-        if (isCut) text = text[(text.IndexOfAny(['\n', '\r']) is >= 0 and var at ? at + 1 : text.Length)..];
-        return (_secrets.Redact(ProgramOutput.Clean(text)) ?? "", isCut, length);
+        var (text, isCut, length, written) = Read(path, fromEnd: true, most);
+        if (isCut)
+        {
+            var at = text.IndexOfAny(['\n', '\r']);
+            if (at >= 0 && at < text.Length - 2) text = text[(at + (text[at] == '\r' && text[at + 1] == '\n' ? 2 : 1))..];
+            else text = hasOneLine && text.Length > LongestKey ? text[LongestKey..] : "";
+        }
+
+        return (_secrets.RedactUnfinished(ProgramOutput.Clean(text)), isCut, length, written);
     }
 
     private void LookElsewhere(IReadOnlyList<Installation> list)
@@ -621,14 +637,14 @@ public sealed class Installations : IInstallations, IDisposable
     }
 
     // Shared with the program, which goes on writing.
-    private static (string Text, bool IsCut, long Length) Read(string path, bool fromEnd, int most)
+    private static (string Text, bool IsCut, long Length, DateTime Written) Read(string path, bool fromEnd, int most)
     {
         using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
         var length = file.Length;
         if (fromEnd && length > most) file.Position = length - most;
         var bytes = new byte[Math.Min(length, most)];
         var count = file.ReadAtLeast(bytes, bytes.Length, throwOnEndOfStream: false);
-        return (Encoding.UTF8.GetString(bytes, 0, count), length > most, length);
+        return (Encoding.UTF8.GetString(bytes, 0, count), length > most, length, File.GetLastWriteTimeUtc(file.SafeFileHandle));
     }
 
     private void LookLater()

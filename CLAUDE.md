@@ -1274,7 +1274,8 @@ installs, starts, stops and removes a ComfyUI of its own; its first job is capti
   card and the training window say how long it has been starting and its last line (`StartProgress`, `ProgramWords`). From 60 s without anything new they say that too. One that ended before its page was there is "Failed".
   - **In SFW mode the last line is never shown, in no place:** only how much it has written. Whoever shows something of a program's output goes through `ProgramWords.Progress` or `ProgramView`.
   - The console reads the last 300,000 bytes once a second while it is open. Its lines keep their numbers (`ProgramView.Gone`), so what is marked in them stays when older ones go.
-  - Stop and Restart with the question about a training are `ProgramEnd` alone, for the cards and the tiles.
+  - Stop and Restart with the question about a training go through `ProgramEnding` alone (one per window), for the cards and the tiles; its dialog is the layout's (`ProgramEnd`), because the console may be closed while AI-Toolkit takes its time to answer.
+  - The end of what is still being written may be the first half of a key: `LogSecrets.RedactUnfinished`, never `Redact`, for a text that grows.
 - The old app's installations are offered once (`OldInstallations`, by the rule of `OldAppFolder`); its database is only read. "No, thanks" is for good.
 - "Open the whole file" and the training window's "Show what it writes" open the file in Windows' editor, whole and in both modes: outside Studio, as "Open folder" does. The console lies behind the training window, so that window says itself how the start goes.
 - Taking one off the list deletes nothing but Studio's file of what it wrote.

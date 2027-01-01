@@ -5391,7 +5391,8 @@ html, body {
     font-weight: 600;
 }
 
-.con-top button {
+.con-tiles button,
+.con-top > .con-close {
     padding: 2px 7px;
     border: 0;
     background: none;
@@ -5400,7 +5401,7 @@ html, body {
     cursor: pointer;
 }
 
-.con-top button:disabled {
+.con-tiles button:disabled {
     opacity: .4;
     cursor: default;
 }
@@ -5441,6 +5442,19 @@ html, body {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+}
+
+/* Room for three: what is in it changes with the program's state. */
+.con-signs {
+    flex: none;
+    width: 78px;
+    display: flex;
+}
+
+.con-tiles .con-sign {
+    width: 26px;
+    padding: 2px 0;
+    text-align: center;
 }
 
 .con-sign:hover:not(:disabled),

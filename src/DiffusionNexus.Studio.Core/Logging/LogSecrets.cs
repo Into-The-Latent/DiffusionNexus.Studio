@@ -75,6 +75,21 @@ public sealed partial class LogSecrets
         return text.Length <= rest ? Hidden : text[..^rest];
     }
 
+    /// <summary>The same for the end of a text somebody is still writing (#170): the first half of a key at its very end goes too, which <see cref="Redact"/> does not know for one.</summary>
+    public string RedactUnfinished(string text)
+    {
+        text = Redact(text) ?? "";
+        foreach (var value in _values)
+        {
+            for (var length = Math.Min(value.Length - 1, text.Length); length >= ShortestSecret; length--)
+            {
+                if (text.AsSpan().EndsWith(value.AsSpan(0, length), StringComparison.Ordinal)) return text[..^length] + Hidden;
+            }
+        }
+
+        return Unfinished().Replace(text, Hidden);
+    }
+
     /// <summary>
     /// Registers the token Electron.NET hands to this process on its command line (<c>/electronAuthToken=…</c>): with it anybody on this PC
     /// could speak to Electron.
@@ -93,6 +108,10 @@ public sealed partial class LogSecrets
             if (token.Length >= ShortestElectronToken) Register(token);
         }
     }
+
+    // A token of Hugging Face nobody has registered.
+    [GeneratedRegex(@"\bhf_[A-Za-z0-9]+\z", RegexOptions.CultureInvariant)]
+    private static partial Regex Unfinished();
 
     // "%2B" in an address.
     [GeneratedRegex("%[0-9A-F]{2}", RegexOptions.CultureInvariant)]

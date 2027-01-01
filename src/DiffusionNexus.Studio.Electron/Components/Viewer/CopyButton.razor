@@ -15,6 +15,9 @@
 
     [Parameter] public string Class { get; set; } = "copy";
 
+    /// <summary>More is written to the text all the time: what was copied is still said.</summary>
+    [Parameter] public bool IsGrowing { get; set; }
+
     // What the button says of the text it was clicked for; null: nothing.
     private string? _said;
     private string? _about;
@@ -23,7 +26,7 @@
     // Another picture's text on the same button was not copied.
     protected override void OnParametersSet()
     {
-        if (_about != Text) (_said, _about) = (null, null);
+        if (!IsGrowing && _about != Text) (_said, _about) = (null, null);
     }
 
     private async Task CopyAsync()
@@ -40,7 +43,7 @@
             said = "Not copied";
         }
 
-        if (text != Text) return;
+        if (!IsGrowing && text != Text) return;
 
         (_said, _about) = (said, text);
         _timer?.Dispose();
