@@ -43,7 +43,7 @@
         {
             <label class="dlg-field">
                 Started with
-                <select class="in-script" @key="_scripts" value="@(_script ?? "?")" title="What Studio runs when you click Start" @onchange="@(e => _script = e.Value as string is { } chosen && chosen != "?" ? chosen : null)">
+                <select class="in-script" @key="_scripts" value="@(_script ?? "?")" title="What Studio runs when you click Launch" @onchange="@(e => _script = e.Value as string is { } chosen && chosen != "?" ? chosen : null)">
                     @if (_script is null)
                     {
                         <option value="?">Choose…</option>

@@ -179,6 +179,19 @@ public sealed class InstallationsPageTests : InstallationsContext
         Row(cut, id).QuerySelector(".in-main")!.HasAttribute("disabled").Should().BeTrue();
     }
 
+    // It runs on, and how it is matters more.
+    [Fact]
+    public async Task AFolderThatIsGoneWhileItRuns_DoesNotHideHowItIs()
+    {
+        var id = await AddComfy();
+        Programs.Running.Add(id);
+        Directory.Delete(Path.Combine(Root, "Comfy"), recursive: true);
+        var cut = Page();
+        cut.WaitForAssertion(() => Services.GetRequiredService<IInstallations>().Current.Rows.Single().IsMissing.Should().BeTrue(), PatientWaits.Guard);
+        Badge(cut, id).Should().Be("Starting");
+        Row(cut, id).QuerySelector(".in-missing").Should().BeNull();
+    }
+
     [Fact]
     public async Task ARestart_StartsItAnew()
     {
@@ -319,6 +332,7 @@ public sealed class InstallationsPageTests : InstallationsContext
         var stop = Click(cut, "Stop");
         cut.WaitForAssertion(() => Row(cut, id).QuerySelector(".im-message")!.TextContent.Should().Be("Asking it whether a training is running…"), PatientWaits.Guard);
         Button(cut, "Stop").HasAttribute("disabled").Should().BeTrue();
+        Button(cut, "Restart").HasAttribute("disabled").Should().BeTrue();
 
         if (!stillRuns)
         {
