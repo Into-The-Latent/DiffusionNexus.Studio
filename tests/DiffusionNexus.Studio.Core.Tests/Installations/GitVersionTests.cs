@@ -1,0 +1,112 @@
+using DiffusionNexus.Studio.Core.Installations;
+using FluentAssertions;
+using Xunit;
+
+namespace DiffusionNexus.Studio.Core.Tests.Installations;
+
+/// <summary>Which version an installation is, read from git's own files (#168).</summary>
+public sealed class GitVersionTests : IDisposable
+{
+    private const string One = "1111111aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", Two = "2222222bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+    private readonly string _root = Directory.CreateTempSubdirectory("dnx-git-").FullName;
+
+    public void Dispose() => Directory.Delete(_root, recursive: true);
+
+    private void Write(string path, string text)
+    {
+        var file = Path.Combine(_root, path);
+        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+        File.WriteAllText(file, text);
+    }
+
+    private string? Version => GitVersion.Of(_root);
+
+    [Fact]
+    public void ABranch_IsSaidWithItsCommit()
+    {
+        Write(@".git\HEAD", "ref: refs/heads/main\n");
+        Write(@".git\refs\heads\main", One + "\n");
+        Version.Should().Be("main @ 1111111");
+    }
+
+    [Fact]
+    public void ABranchThatGitHasPacked_IsFoundToo()
+    {
+        Write(@".git\HEAD", "ref: refs/heads/feature/x\n");
+        Write(@".git\packed-refs", $"# pack-refs with: peeled fully-peeled sorted \n{Two} refs/heads/main\n{One} refs/heads/feature/x\n");
+        Version.Should().Be("feature/x @ 1111111");
+    }
+
+    [Fact]
+    public void ACommitWithATag_IsCalledByIt()
+    {
+        Write(@".git\HEAD", One + "\n");
+        Write(@".git\refs\tags\v0.49.3", Two + "\n");
+        Write(@".git\refs\tags\v0.50.0", One + "\n");
+        Version.Should().Be("v0.50.0");
+    }
+
+    // The line after an annotated tag names the commit it is about.
+    [Fact]
+    public void APackedTag_CountsByTheCommitItIsAbout()
+    {
+        Write(@".git\HEAD", "ref: refs/heads/master\n");
+        Write(@".git\packed-refs", $"{One} refs/heads/master\n{Two} refs/tags/v1.9.0\n{Two} refs/tags/v1.10.0\n^{One}\n");
+        Version.Should().Be("v1.10.0");
+    }
+
+    [Fact]
+    public void OfSeveralTags_TheHighestVersionIsSaid()
+    {
+        Write(@".git\HEAD", One);
+        foreach (var tag in new[] { "latest", "v0.9.2", "v0.10.0" }) Write(@".git\refs\tags\" + tag, One);
+        Version.Should().Be("v0.10.0");
+    }
+
+    [Fact]
+    public void ACommitWithoutAName_IsSaidShort()
+    {
+        Write(@".git\HEAD", One);
+        Version.Should().Be("1111111");
+    }
+
+    [Theory]
+    [InlineData("ComfyUI")]
+    [InlineData("ai-toolkit")]
+    public void AProgramInAFolderOfItsPackage_IsFound(string below)
+    {
+        if (below == "ai-toolkit")
+        {
+            Write(@"ai-toolkit\run.py", "");
+            Directory.CreateDirectory(Path.Combine(_root, below, "toolkit"));
+        }
+
+        Write(below + @"\.git\HEAD", One);
+        Version.Should().Be("1111111");
+    }
+
+    // A worktree and a submodule have a file there.
+    [Fact]
+    public void AGitFolderElsewhere_IsFollowed()
+    {
+        Write(".git", "gitdir: there/git\n");
+        Write(@"there\git\HEAD", One);
+        Version.Should().Be("1111111");
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("ref: refs/heads/main")]
+    [InlineData("ref: ../../../secret")]
+    [InlineData("<b>no commit</b>")]
+    public void WhatCannotBeTold_IsNotSaid(string? head)
+    {
+        if (head is not null) Write(@".git\HEAD", head);
+        Version.Should().BeNull();
+    }
+
+    [Fact]
+    public void AFolderThatIsNotThere_HasNone() => GitVersion.Of(Path.Combine(_root, "gone")).Should().BeNull();
+}

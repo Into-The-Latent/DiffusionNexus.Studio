@@ -15,7 +15,7 @@ public sealed class Installations : IInstallations, IDisposable
     // AddressIn needs the start of the output, the page its end.
     private const int MostRead = 900_000;
 
-    private static readonly TimeSpan WhileStarting = TimeSpan.FromSeconds(1), WhileRunning = TimeSpan.FromSeconds(5), SaidFor = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan WhileStarting = TimeSpan.FromSeconds(1), WhileRunning = TimeSpan.FromSeconds(5), SaidFor = TimeSpan.FromSeconds(10), ForTheAddress = TimeSpan.FromMilliseconds(500);
 
     private readonly IStudioSettingsStore _store;
     private readonly IStartedPrograms _programs;
@@ -25,6 +25,7 @@ public sealed class Installations : IInstallations, IDisposable
     private readonly LogSecrets _secrets;
     private readonly string _outputs;
     private readonly Func<string, bool> _isInPath;
+    private readonly Func<string, FolderFacts> _lookAtFolder;
     private readonly ILogger _log;
     private readonly TimeProvider _clock;
     private readonly ITimer _timer;
@@ -47,6 +48,10 @@ public sealed class Installations : IInstallations, IDisposable
     private readonly HashSet<string> _new = [];
     private readonly HashSet<string> _elsewhere = [];
     private readonly HashSet<string> _written = [];
+
+    // By the folder, which may be on a drive that does not answer: it is asked beside everything else, and once at a time.
+    private readonly Dictionary<string, FolderFacts> _folders = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, Task> _foldersAsked = new(StringComparer.OrdinalIgnoreCase);
     private IReadOnlyList<Installation> _list = [];
     private string? _problem;
     private bool _isKnown, _isDisposed;
@@ -55,13 +60,15 @@ public sealed class Installations : IInstallations, IDisposable
 
     /// <param name="outputs">The folder for what the programs write.</param>
     /// <param name="isInPath">Whether Windows finds a program of this name.</param>
+    /// <param name="lookAtFolder">For tests: what a look at a folder says.</param>
     public Installations(
         IStudioSettingsStore store, IStartedPrograms programs, ILocalPages pages, IAiToolkit toolkit, GalleryFolderChanges gallery, TimeProvider clock, LogSecrets secrets, string outputs,
-        Func<string, bool>? isInPath = null, ILogger<Installations>? logger = null)
+        Func<string, bool>? isInPath = null, ILogger<Installations>? logger = null, Func<string, FolderFacts>? lookAtFolder = null)
     {
         (_store, _programs, _pages, _toolkit, _gallery, _secrets, _outputs) = (store, programs, pages, toolkit, gallery, secrets, outputs);
         (_isInPath, _log) = (isInPath ?? IsInPath, logger ?? NullLogger<Installations>.Instance);
         _clock = clock;
+        _lookAtFolder = lookAtFolder ?? (folder => Directory.Exists(folder) ? new FolderFacts(true, GitVersion.Of(folder)) : new FolderFacts(false, null));
         _timer = clock.CreateTimer(_ => { lock (_gate) _work = LookAsync(isWhole: false); }, null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
     }
 
@@ -76,6 +83,12 @@ public sealed class Installations : IInstallations, IDisposable
     internal Task Settled
     {
         get { lock (_gate) return _work; }
+    }
+
+    /// <summary>For tests: the folders have been looked at.</summary>
+    internal Task FoldersSettled
+    {
+        get { lock (_gate) return Task.WhenAll(_foldersAsked.Values); }
     }
 
     public Task LookAsync() => LookAsync(isWhole: true);
@@ -211,6 +224,22 @@ public sealed class Installations : IInstallations, IDisposable
         }).ConfigureAwait(false);
     }
 
+    public async Task RestartAsync(string id)
+    {
+        if (StateOf(id) is not (ProgramState.Starting or ProgramState.Running)) return;
+
+        await StopAsync(id).ConfigureAwait(false);
+
+        // Right after its end its address may still be taken, and then it looks as if another one were running.
+        for (var tries = 0; StateOf(id) == ProgramState.Elsewhere && tries < 10; tries++)
+        {
+            await Task.Delay(ForTheAddress, _clock).ConfigureAwait(false);
+            await LookAsync().ConfigureAwait(false);
+        }
+
+        await StartAsync(id).ConfigureAwait(false);
+    }
+
     public async Task<bool?> TrainsAsync(string id)
     {
         lock (_gate)
@@ -266,6 +295,34 @@ public sealed class Installations : IInstallations, IDisposable
     private static bool IsInPath(string program) =>
         (Environment.GetEnvironmentVariable("PATH") ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
         .Any(folder => folder.IndexOfAny(Path.GetInvalidPathChars()) < 0 && File.Exists(Path.Combine(folder.Trim('"'), program)));
+
+    private ProgramState? StateOf(string id) => Current.Rows.FirstOrDefault(r => r.Installation.Id == id)?.State;
+
+    private void LookAtFolders(IReadOnlyList<Installation> list)
+    {
+        lock (_gate)
+        {
+            foreach (var folder in list.Select(i => i.Folder).Where(f => !_foldersAsked.ContainsKey(f)).Distinct(StringComparer.OrdinalIgnoreCase).ToList()) _foldersAsked[folder] = Task.Run(() => LookAtFolder(folder));
+        }
+    }
+
+    private void LookAtFolder(string folder)
+    {
+        try
+        {
+            var facts = _lookAtFolder(folder);
+            lock (_gate) _folders[folder] = facts;
+            Publish();
+        }
+        catch (Exception ex)
+        {
+            _log.Warning("The folder of an installation could not be looked at.", folder, ex);
+        }
+        finally
+        {
+            lock (_gate) _foldersAsked.Remove(folder);
+        }
+    }
 
     private string FileOf(string id) => Path.Combine(_outputs, $"{id}.txt");
 
@@ -330,7 +387,11 @@ public sealed class Installations : IInstallations, IDisposable
             IReadOnlyList<Installation> list;
             lock (_gate) list = _list;
             foreach (var installation in list) await AskAsync(installation).ConfigureAwait(false);
-            if (isWhole) LookElsewhere(list);
+            if (isWhole)
+            {
+                LookElsewhere(list);
+                LookAtFolders(list);
+            }
         }
         catch (Exception ex)
         {
@@ -471,11 +532,14 @@ public sealed class Installations : IInstallations, IDisposable
             : _elsewhere.Contains(id) ? ProgramState.Elsewhere
             : ProgramState.Off;
         var isToolkit = installation.Kind == InstallationKind.AiToolkit;
+        var facts = _folders.GetValueOrDefault(installation.Folder);
+        var isMissing = facts is { IsThere: false };
         return new InstallationRow(
             installation, state, state == ProgramState.Running ? page is "" ? null : page : state == ProgramState.Elsewhere && isToolkit ? AiToolkitClient.Address : null,
             state != ProgramState.Elsewhere ? _said.GetValueOrDefault(id) ?? (state == ProgramState.Running && page is "" ? "Its page is not at this PC's own address. What it writes says where it is." : null)
                 : isToolkit && _list.Count(i => i.Kind == InstallationKind.AiToolkit) > 1 ? "An AI-Toolkit is running that was started outside Studio. Studio cannot tell which one it is." : null,
-            !isToolkit && installation.Script is null ? "Say first what it is started with: “⋯”, then “Edit…”."
-                : isToolkit && toolkitThatRuns is not null && toolkitThatRuns != id ? "Another AI-Toolkit is running, and both use the same address." : null, _written.Contains(id));
+            isMissing ? "Its folder is not there right now."
+                : !isToolkit && installation.Script is null ? "Say first what it is started with: click “⚙”."
+                : isToolkit && toolkitThatRuns is not null && toolkitThatRuns != id ? "Another AI-Toolkit is running, and both use the same address." : null, _written.Contains(id), isMissing, facts?.Version);
     }
 }

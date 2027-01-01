@@ -33,7 +33,7 @@ public sealed class InstallationsTests : IDisposable
         Directory.Delete(_root, recursive: true);
     }
 
-    private Installations New() => new(_store, _programs, _pages, _toolkit, _gallery, _clock, _log.Secrets, Path.Combine(_root, "out"), _ => true, _log.For<Installations>());
+    private Installations New(Func<string, FolderFacts>? look = null) => new(_store, _programs, _pages, _toolkit, _gallery, _clock, _log.Secrets, Path.Combine(_root, "out"), _ => true, _log.For<Installations>(), look);
 
     private string Folder(string name, params string[] files)
     {
@@ -58,6 +58,106 @@ public sealed class InstallationsTests : IDisposable
     {
         _clock.Advance(TimeSpan.FromSeconds(seconds));
         await _sut.Settled;
+    }
+
+    // ---------- its folder (#168) ----------
+
+    [Fact]
+    public async Task TheVersion_AndAFolderThatIsGone_AreKnown()
+    {
+        var id = await AddComfy();
+        Directory.CreateDirectory(Path.Combine(_root, "Comfy", ".git"));
+        File.WriteAllText(Path.Combine(_root, "Comfy", ".git", "HEAD"), new string('a', 40));
+        await _sut.LookAsync();
+        await _sut.FoldersSettled;
+        (Row(id).Version, Row(id).IsMissing, Row(id).CanStart).Should().Be(("aaaaaaa", false, true));
+
+        Directory.Delete(Path.Combine(_root, "Comfy"), recursive: true);
+        await _sut.LookAsync();
+        await _sut.FoldersSettled;
+        (Row(id).Version, Row(id).IsMissing, Row(id).CanStart, Row(id).WhyNoStart).Should().Be((null, true, false, "Its folder is not there right now."));
+    }
+
+    // A network drive that is away answers after many seconds.
+    [Fact]
+    public async Task AFolderThatDoesNotAnswer_HoldsNobodyUp_AndIsAskedOnce()
+    {
+        var answer = new TaskCompletionSource();
+        var asked = 0;
+        using var sut = New(_ =>
+        {
+            Interlocked.Increment(ref asked);
+            answer.Task.Wait();
+            return new FolderFacts(true, "v1");
+        });
+        var id = await sut.AddAsync(new Installation("", "Comfy", Folder("Comfy", "run.bat"), InstallationKind.ComfyUi, "run.bat"));
+        await sut.LookAsync();
+        await sut.StartAsync(id);
+        (sut.Current.Rows[0].State, sut.Current.Rows[0].Version).Should().Be((ProgramState.Starting, null));
+
+        answer.SetResult();
+        await sut.FoldersSettled;
+        (sut.Current.Rows[0].Version, asked).Should().Be(("v1", 1));
+    }
+
+    // ---------- restart (#168) ----------
+
+    [Fact]
+    public async Task ARestart_EndsIt_AndStartsItAgain()
+    {
+        var id = await AddToolkit();
+        _programs.Ended = _pages.Answering.Clear;
+        await _sut.StartAsync(id);
+        _pages.Answering.Add(ToolkitPage);
+        await Later(1);
+        Row(id).State.Should().Be(ProgramState.Running);
+
+        await _sut.RestartAsync(id);
+
+        (Row(id).State, _programs.Starts.Count).Should().Be((ProgramState.Starting, 2));
+    }
+
+    // Windows gives the address free a moment after the program has ended.
+    [Fact]
+    public async Task ARestart_WaitsForTheAddress()
+    {
+        var id = await AddToolkit();
+        await _sut.StartAsync(id);
+        _pages.Answering.Add(ToolkitPage);
+        await Later(1);
+
+        var restart = _sut.RestartAsync(id);
+        await Wait.Until(() => Row(id).State == ProgramState.Elsewhere && _clock.Timers > 0, "the restart to wait");
+        _programs.Starts.Should().ContainSingle();
+        _pages.Answering.Clear();
+        while (!restart.IsCompleted)
+        {
+            _clock.Advance(TimeSpan.FromMilliseconds(500));
+            await Task.Delay(5);
+        }
+
+        (Row(id).State, _programs.Starts.Count).Should().Be((ProgramState.Starting, 2));
+    }
+
+    [Fact]
+    public async Task ARestart_StartsNothing_WhenItCouldNotBeEnded()
+    {
+        var id = await AddToolkit();
+        await _sut.StartAsync(id);
+        _programs.CannotEnd = true;
+
+        await _sut.RestartAsync(id);
+
+        _programs.Starts.Should().ContainSingle();
+        Row(id).Said.Should().Be("It could not be ended. Try again in a moment.");
+    }
+
+    [Fact]
+    public async Task ARestart_OfOneThatDoesNotRun_IsNothing()
+    {
+        var id = await AddToolkit();
+        await _sut.RestartAsync(id);
+        _programs.Starts.Should().BeEmpty();
     }
 
     // ---------- the list ----------
@@ -363,7 +463,7 @@ public sealed class InstallationsTests : IDisposable
     public async Task OneWithoutAScript_CannotBeStarted_AndSaysWhatToDo()
     {
         var id = await _sut.AddAsync(new Installation("", "Comfy", Folder("Comfy", "a.bat"), InstallationKind.ComfyUi, null));
-        (Row(id).CanStart, Row(id).WhyNoStart).Should().Be((false, "Say first what it is started with: “⋯”, then “Edit…”."));
+        (Row(id).CanStart, Row(id).WhyNoStart).Should().Be((false, "Say first what it is started with: click “⚙”."));
         await _sut.ChangeAsync(id, "Comfy", InstallationKind.ComfyUi, "a.bat");
         Row(id).CanStart.Should().BeTrue();
     }

@@ -1,0 +1,81 @@
+using System.Globalization;
+using System.Text.RegularExpressions;
+
+namespace DiffusionNexus.Studio.Core.Installations;
+
+/// <summary>Which version an installation is, as its git says (#168). Only git's own files are read: no program is started for it. What cannot be told is null.</summary>
+public static partial class GitVersion
+{
+    /// <param name="folder">The installation's folder; its git may be in a folder of its package.</param>
+    /// <returns>"v0.50.0", "main @ 1a2b3c4" or "1a2b3c4".</returns>
+    public static string? Of(string folder)
+    {
+        try
+        {
+            return new[] { folder, InstallationFolder.ToolkitRoot(folder), Path.Combine(folder, "ComfyUI") }.OfType<string>().Select(GitOf).FirstOrDefault(g => g is not null) is { } git ? Read(git) : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or System.Security.SecurityException)
+        {
+            return null;
+        }
+    }
+
+    private static string? GitOf(string folder)
+    {
+        var git = Path.Combine(folder, ".git");
+        if (Directory.Exists(git)) return git;
+
+        const string Elsewhere = "gitdir:";
+        return TextOf(git) is { } text && text.StartsWith(Elsewhere, StringComparison.Ordinal) && Path.Combine(folder, text[Elsewhere.Length..].Trim()) is var there && Directory.Exists(there) ? there : null;
+    }
+
+    private static string? Read(string git)
+    {
+        const string Branch = "ref: refs/heads/";
+        if (TextOf(Path.Combine(git, "HEAD")) is not { } head) return null;
+
+        var packed = Packed(git);
+        var branch = head.StartsWith(Branch, StringComparison.Ordinal) && !head.Contains("..", StringComparison.Ordinal) ? head[Branch.Length..] : null;
+        var commit = branch is null ? head : TextOf(Path.Combine(git, "refs", "heads", branch.Replace('/', Path.DirectorySeparatorChar))) ?? packed.GetValueOrDefault($"refs/heads/{branch}");
+        if (commit is null || !Commit().IsMatch(commit)) return null;
+
+        return TagOf(git, commit, packed) ?? (branch is null ? commit[..7] : $"{branch} @ {commit[..7]}");
+    }
+
+    private static string? TagOf(string git, string commit, Dictionary<string, string> packed)
+    {
+        const string Tags = "refs/tags/";
+        var loose = Path.Combine(git, "refs", "tags");
+        var all = packed.Where(p => p.Key.StartsWith(Tags, StringComparison.Ordinal)).ToDictionary(p => p.Key[Tags.Length..], p => p.Value);
+        if (Directory.Exists(loose))
+        {
+            // One that lies there by itself is the newer one.
+            foreach (var file in Directory.EnumerateFiles(loose, "*", SearchOption.AllDirectories)) all[Path.GetRelativePath(loose, file).Replace('\\', '/')] = TextOf(file) ?? "";
+        }
+
+        return all.Where(t => t.Value == commit).Select(t => t.Key).OrderByDescending(t => t.StartsWith('v') && t.Length > 1 && char.IsDigit(t[1]))
+            .ThenByDescending(t => t, StringComparer.Create(CultureInfo.InvariantCulture, CompareOptions.NumericOrdering)).FirstOrDefault();
+    }
+
+    // "<commit> <name>", and under an annotated tag "^<the commit it is about>".
+    private static Dictionary<string, string> Packed(string git)
+    {
+        Dictionary<string, string> all = [];
+        var path = Path.Combine(git, "packed-refs");
+        if (!File.Exists(path)) return all;
+
+        string? last = null;
+        foreach (var line in File.ReadLines(path))
+        {
+            if (line.StartsWith('^') && last is not null) all[last] = line[1..].Trim();
+            else if (!line.StartsWith('#') && line.IndexOf(' ') is > 0 and var at) all[last = line[(at + 1)..].Trim()] = line[..at];
+        }
+
+        return all;
+    }
+
+    private static string? TextOf(string file) => new FileInfo(file) is { Exists: true, Length: < 10_000 } ? File.ReadAllText(file).Trim() : null;
+
+    [GeneratedRegex("^(?:[0-9a-f]{40}|[0-9a-f]{64})$")]
+    private static partial Regex Commit();
+}

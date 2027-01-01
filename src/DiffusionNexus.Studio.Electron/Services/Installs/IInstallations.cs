@@ -22,10 +22,15 @@ public enum ProgramState
 /// <param name="Said">Why it did not start, or that it has ended by itself.</param>
 /// <param name="WhyNoStart">What is in the way of a start.</param>
 /// <param name="HasOutput">It was started before, and what it wrote is there.</param>
-public sealed record InstallationRow(Installation Installation, ProgramState State, string? Address = null, string? Said = null, string? WhyNoStart = null, bool HasOutput = false)
+/// <param name="IsMissing">Its folder is not there right now.</param>
+/// <param name="Version">What its git says; null: nobody can tell, or nobody has looked yet.</param>
+public sealed record InstallationRow(Installation Installation, ProgramState State, string? Address = null, string? Said = null, string? WhyNoStart = null, bool HasOutput = false, bool IsMissing = false, string? Version = null)
 {
     public bool CanStart => State == ProgramState.Off && WhyNoStart is null;
 }
+
+/// <summary>What a look at an installation's folder says.</summary>
+public sealed record FolderFacts(bool IsThere, string? Version);
 
 /// <param name="IsKnown">False: nobody has looked yet.</param>
 /// <param name="Problem">Why the list could not be read; the rows are as they were known before.</param>
@@ -67,6 +72,9 @@ public interface IInstallations
 
     /// <summary>Ends what Studio has started, and nothing else.</summary>
     Task StopAsync(string id);
+
+    /// <summary>Ends it and starts it again. When it cannot be ended, nothing is started.</summary>
+    Task RestartAsync(string id);
 
     /// <summary>Whether this AI-Toolkit, which runs, has a training on the graphics card; null: it does not say. One this Studio has started and whose page was never there has none.</summary>
     Task<bool?> TrainsAsync(string id);
