@@ -130,6 +130,19 @@ public sealed class InstallationsTests : IDisposable
         Row(id).HasFailed.Should().BeFalse("it is tried again");
     }
 
+    // Nobody had looked at it since: another Studio, or a console that was closed.
+    [Fact]
+    public async Task SinceWhenNothingIsNew_IsWhatTheFileSays()
+    {
+        var id = await AddComfy();
+        await _sut.StartAsync(id);
+        Write(id, "one\n");
+        File.SetLastWriteTimeUtc(_sut.OutputFileOf(id)!, _clock.GetUtcNow().UtcDateTime.AddHours(-2));
+        (await _sut.ReadOutputAsync(id))!.QuietSeconds.Should().Be(7200);
+        _clock.Advance(TimeSpan.FromSeconds(5));
+        (await _sut.ReadOutputAsync(id))!.QuietSeconds.Should().Be(7205);
+    }
+
     [Fact]
     public async Task OneThatCouldNotBeStarted_HasFailed()
     {
@@ -221,6 +234,15 @@ public sealed class InstallationsTests : IDisposable
         var restart = _sut.RestartAsync(id);
         await Wait.Until(() => !_programs.Running.Contains(id) && Row(id).State == ProgramState.Stopping, "the restart to wait");
         _programs.Starts.Should().ContainSingle();
+
+        // Not at the first try.
+        for (var tries = 0; tries < 3; tries++)
+        {
+            _clock.Advance(TimeSpan.FromMilliseconds(500));
+            await Task.Delay(50);
+        }
+
+        restart.IsCompleted.Should().BeFalse();
         _pages.Answering.Clear();
         while (!restart.IsCompleted)
         {
@@ -255,12 +277,58 @@ public sealed class InstallationsTests : IDisposable
         Row(id).Said.Should().Be("It was stopped and not started again: something still uses its address. Try again in a moment.");
         lock (seen) seen.Take(seen.Count - 1).Should().OnlyContain(s => s == ProgramState.Stopping, "nobody else had started it");
 
+        // Review round 2: nobody looked any more, and the card had no button to try again with.
         _pages.Answering.Clear();
-        await _sut.LookAsync();
+        await Later(5);
         (Row(id).State, Row(id).CanStart).Should().Be((ProgramState.Off, true));
         Row(id).Said.Should().StartWith("It was stopped and not started again");
         await _sut.StartAsync(id);
         Row(id).Said.Should().BeNull();
+    }
+
+    // Of any other program it is not the address.
+    [Fact]
+    public async Task ARestartWhoseFolderIsStillInUse_SaysThat()
+    {
+        var id = await AddComfy();
+        await _sut.StartAsync(id);
+        _programs.Elsewhere.Add(Row(id).Installation.Folder);
+        var restart = _sut.RestartAsync(id);
+        while (!restart.IsCompleted)
+        {
+            _clock.Advance(TimeSpan.FromMilliseconds(500));
+            await Task.WhenAny(restart, Task.Delay(5));
+        }
+
+        Row(id).Said.Should().Be("It was stopped and not started again: something still runs from its folder. Try again in a moment.");
+    }
+
+    // It would be ended, and could not be started any more.
+    [Fact]
+    public async Task ARestartOfOneWhoseFolderIsGone_EndsNothing()
+    {
+        var id = await AddComfy();
+        await _sut.StartAsync(id);
+        Directory.Delete(Path.Combine(_root, "Comfy"), recursive: true);
+
+        await _sut.RestartAsync(id);
+
+        _programs.Running.Should().Contain(id);
+        Row(id).Said.Should().Be("It was not restarted: its folder is not there right now.");
+    }
+
+    // What was said of Studio's own run is not about the one somebody else has started since.
+    [Fact]
+    public async Task WhatWasSaid_GoesWhenSomebodyElseStartsIt()
+    {
+        var id = await AddComfy();
+        await _sut.StartAsync(id);
+        _programs.Running.Clear();
+        await _sut.LookAsync();
+        Row(id).Said.Should().NotBeNull();
+        _programs.Elsewhere.Add(Row(id).Installation.Folder);
+        await _sut.LookAsync();
+        (Row(id).State, Row(id).Said).Should().Be((ProgramState.Elsewhere, null));
     }
 
     // Review round 1: a drive that came back while a slow look was on its way stayed "not found".
@@ -742,6 +810,16 @@ public sealed class InstallationsTests : IDisposable
         var end = (await _sut.ReadOutputAsync(id))!.End;
         end.Text.Should().EndWith("line 399999");
         (end.Lines, end.IsWhole).Should().Be((1000, false));
+
+        // Cut in the middle of a key, and not yet written to its end.
+        File.WriteAllText(_sut.OutputFileOf(id)!, "x geheimnis-1234" + string.Concat(Enumerable.Repeat("\r\n0123456789", 24_999)) + "\r\n01\r\n" + "key geheimnis-12");
+        end = (await _sut.ReadOutputAsync(id))!.End;
+        end.Text.Should().EndWith("key ***").And.NotContain("eimnis");
+        end.Text.Split(Environment.NewLine)[0].Should().Be("0123456789");
+
+        // All of it one line.
+        File.WriteAllText(_sut.OutputFileOf(id)!, new string('.', 400_000));
+        (await _sut.ReadOutputAsync(id))!.End.Text.Length.Should().BeGreaterThan(200_000);
 
         (await _sut.ReadOutputAsync(@"..\x")).Should().BeNull();
         _sut.OutputFileOf(@"..\x").Should().BeNull();

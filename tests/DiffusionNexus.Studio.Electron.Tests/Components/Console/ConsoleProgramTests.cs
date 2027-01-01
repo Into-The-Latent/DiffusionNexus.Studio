@@ -3,9 +3,11 @@ using DiffusionNexus.Studio.Core.Content;
 using DiffusionNexus.Studio.Core.Logging;
 using DiffusionNexus.Studio.Electron.Components.Console;
 using DiffusionNexus.Studio.Electron.Services.Console;
+using DiffusionNexus.Studio.Electron.Services.Installs;
 using DiffusionNexus.Studio.Electron.Tests.Components.InstallerManager;
 using DiffusionNexus.Studio.Electron.Tests.Support;
 using FluentAssertions;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace DiffusionNexus.Studio.Electron.Tests.Components.Console;
@@ -172,11 +174,168 @@ public sealed class ConsoleProgramTests : InstallationsContext
 
         Toolkit.Jobs.Add(FakeAiToolkit.Job("r", "x", DiffusionNexus.Studio.Core.Training.ToolkitStatus.Running));
         await Sign("Stop Trainer");
-        cut.WaitForAssertion(() => cut.Find(".dlg").TextContent.Should().Contain("A training is running in it"), PatientWaits.Guard);
-        await Click(cut, "Stop it", ".dlg");
+        Question.WaitForAssertion(() => Question.Find(".dlg").TextContent.Should().Contain("A training is running in it"), PatientWaits.Guard);
+        await Click(Question, "Stop it", ".dlg");
         await Sut.Settled;
         Drawn(() => Signs().Should().Equal("Launch Trainer"), cut);
     }
+
+    // Review round 1 (#170): the tile and the card did not know of each other, and the older "Stop it" ended the fresh start.
+    [Fact]
+    public async Task WhileItIsAsked_NobodyElseCanAsk_AndTheQuestionComesAlsoWhenTheConsoleIsClosed()
+    {
+        var id = await AddToolkit();
+        Programs.Running.Add(id);
+        Pages.Answering.Add(ToolkitPage);
+        Toolkit.Jobs.Add(FakeAiToolkit.Job("r", "x", DiffusionNexus.Studio.Core.Training.ToolkitStatus.Running));
+        var answer = new TaskCompletionSource();
+        Toolkit.Until = answer.Task;
+        var cut = Drawer();
+        Drawn(() => cut.Find("[aria-label='Stop Trainer']").HasAttribute("disabled").Should().BeFalse(), cut);
+        Clock.Advance(TimeSpan.FromMilliseconds(500));
+        var stop = cut.InvokeAsync(() => cut.Find("[aria-label='Stop Trainer']").ClickAsync(new()));
+        cut.WaitForAssertion(() => cut.Find("[aria-label='Restart Trainer']").HasAttribute("disabled").Should().BeTrue(), PatientWaits.Guard);
+
+        var ending = Services.GetRequiredService<ProgramEnding>();
+        await cut.InvokeAsync(() => ending.EndAsync(Sut.Current.Rows.Single(), isRestart: true));
+        cut.Instance.Dispose();
+        await cut.InvokeAsync(answer.SetResult);
+        await stop;
+
+        Question.FindAll(".dlg h3").Should().ContainSingle().Which.TextContent.Should().Be("Stop Trainer?");
+        await Click(Question, "Cancel", ".dlg");
+        Question.FindAll(".dlg").Should().BeEmpty();
+        ending.IsAsking(id).Should().BeFalse();
+        Programs.Running.Should().Contain(id);
+    }
+
+    // The signs take each other's place.
+    [Fact]
+    public async Task ADoubleClickOnATile_StopsNothing()
+    {
+        var id = await AddComfy();
+        var cut = Drawer();
+        Clock.Advance(TimeSpan.FromSeconds(1));
+        await cut.InvokeAsync(() => cut.Find("[aria-label='Launch Comfy']").ClickAsync(new()));
+        cut.WaitForAssertion(() => cut.FindAll("[aria-label='Stop Comfy']").Should().ContainSingle(), PatientWaits.Guard);
+        await cut.InvokeAsync(() => cut.Find("[aria-label='Stop Comfy']").ClickAsync(new()));
+        Programs.Running.Should().Contain(id);
+    }
+
+    [Fact]
+    public async Task TheKeyboard_StaysOnItsTile_AndATileOutOfSightIsShown()
+    {
+        var id = await AddComfy();
+        var cut = Drawer();
+        Clock.Advance(TimeSpan.FromSeconds(1));
+        await cut.InvokeAsync(() => cut.Find("[aria-label='Launch Comfy']").ClickAsync(new()));
+        JSInterop.Invocations["dnShell.focusIfNone"].Should().ContainSingle();
+        JSInterop.Invocations["dnShell.scrollIntoView"].Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task ItsLines_AreFollowed_AndStudiosAgainAfterThem()
+    {
+        var id = await AddComfy();
+        Programs.Writes = "one\n";
+        await Sut.StartAsync(id);
+        var cut = Drawer();
+        int Follows() => JSInterop.Invocations["dnShell.followEnd"].Count;
+        Follows().Should().Be(1);
+        await Click(cut, "Comfy");
+        cut.WaitForAssertion(() => Follows().Should().Be(2), PatientWaits.Guard);
+        await Click(cut, "Comfy");
+        cut.WaitForAssertion(() => Follows().Should().Be(3), PatientWaits.Guard);
+    }
+
+    // It begins and ends between two draws: the row looks the same before and after.
+    [Fact]
+    public async Task OneThatEndsAtOnce_ShowsWhatItWroteThisTime()
+    {
+        var id = await AddComfy();
+        Programs.Writes = "the first time\n";
+        await Sut.StartAsync(id);
+        Programs.Running.Clear();
+        await Sut.LookAsync();
+        var cut = Drawer(id);
+        cut.WaitForAssertion(() => Text(cut).Should().Be("the first time"), PatientWaits.Guard);
+
+        Programs.Writes = "the second time\n";
+        await Sut.StartAsync(id);
+        Programs.Running.Clear();
+        await Sut.LookAsync();
+        Drawn(() => Text(cut).Should().Be("the second time"), cut);
+    }
+
+    [Fact]
+    public async Task OfOneStartedOutsideStudio_TheOldLinesAreSaidToBeOld()
+    {
+        var id = await AddComfy();
+        Programs.Writes = "long ago\n";
+        await Sut.StartAsync(id);
+        Programs.Running.Clear();
+        await Sut.LookAsync();
+        Programs.Elsewhere.Add(Sut.Current.Rows.Single().Installation.Folder);
+        var cut = Drawer(id);
+        cut.WaitForAssertion(() => cut.Find(".con-more-state").TextContent.Should().Be("It was started outside Studio, so what it writes is there too. This is from the last time Studio started it."), PatientWaits.Guard);
+    }
+
+    // For one that is over the seconds would stand still.
+    [Fact]
+    public async Task InSfwMode_OneThatIsOver_HasNoTime()
+    {
+        var id = await AddComfy();
+        Programs.Writes = "one\n";
+        await Sut.StartAsync(id);
+        Programs.Running.Clear();
+        await Sut.LookAsync();
+        Mode.Mode = ContentMode.Sfw;
+        var cut = Drawer(id);
+        cut.WaitForAssertion(() => cut.Find(".con-closed").TextContent.Should().Contain("It has written 4 B."), PatientWaits.Guard);
+    }
+
+    [Fact]
+    public async Task AFileInUse_IsNoEmptyOne_AndIsSaidOnce()
+    {
+        var id = await AddComfy();
+        Programs.Writes = "one\n";
+        await Sut.StartAsync(id);
+        var cut = Drawer(id);
+        cut.WaitForAssertion(() => Text(cut).Should().Be("one"), PatientWaits.Guard);
+        using (File.Open(Sut.OutputFileOf(id)!, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            for (var i = 0; i < 5; i++) (await Sut.ReadOutputAsync(id)).Should().BeNull();
+            await Later(1);
+        }
+
+        Text(cut).Should().Be("one");
+        Log.Log.Lines.Count(l => l.Message == "What a program writes could not be read.").Should().Be(1);
+    }
+
+    [Fact]
+    public async Task WhatWasCopied_IsSaid_AlsoWhenMoreIsWritten()
+    {
+        var id = await AddComfy();
+        Programs.Writes = "one\n";
+        await Sut.StartAsync(id);
+        var cut = Drawer(id);
+        cut.WaitForAssertion(() => Text(cut).Should().Be("one"), PatientWaits.Guard);
+        await Click(cut, "Copy");
+        Write(id, "two\n");
+        Clock.Advance(ProgramView.Every);
+        cut.WaitForAssertion(() => Text(cut).Should().Contain("two"), PatientWaits.Guard);
+        cut.Find(".con-copy").TextContent.Should().Be("Copied");
+    }
+
+    [Theory]
+    [InlineData("a b c", "a b c d", 0)]
+    [InlineData("a b c", "b c d", 1)]
+    [InlineData("a b c", "b cc d", 1)]
+    [InlineData("a b c", "x y", 2)]
+    [InlineData("a a a b", "a a b c", 1)]
+    [InlineData("", "a", 0)]
+    public void TheLinesThatAreGone_AreCounted(string old, string now, int gone) =>
+        ProgramView.Gone(old.Split(' ', StringSplitOptions.RemoveEmptyEntries), now.Split(' ')).Should().Be(gone);
 
     [Fact]
     public async Task OneThatIsTakenOffTheList_GivesWayToStudiosLog()

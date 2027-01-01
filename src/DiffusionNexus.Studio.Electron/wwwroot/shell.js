@@ -793,6 +793,10 @@ window.dnShell = (() => {
 
         // What had the focus is gone from the page (the star of a tile that left the Gallery's grid, #77), and the keys would reach
         // nobody. Nothing happens when the user has gone somewhere else meanwhile.
+        scrollIntoView(element) {
+            if (element) element.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        },
+
         focusIfNone(element) {
             const focused = document.activeElement;
             if (element && (!focused || focused === document.body)) element.focus({ preventScroll: true });
@@ -917,7 +921,7 @@ window.dnShell = (() => {
                 // Cleared, never full, or shorter by now: there is no scrolling that would say it.
                 if (isAtEnd()) atEnd = true;
                 follow();
-            }).observe(list, { childList: true, subtree: true });
+            }).observe(list, { childList: true, subtree: true, characterData: true });
             new ResizeObserver(follow).observe(list);
             follow();
         },

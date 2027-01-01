@@ -41,6 +41,7 @@ public class ShellTests : BunitContext
         Services.AddScoped<DiffusionNexus.Studio.Electron.Services.Downloads.DownloadPrompt>();
         Services.AddScoped<DiffusionNexus.Studio.Electron.Services.Downloads.DownloadsPanelState>();
         Services.AddScoped<DiffusionNexus.Studio.Electron.Services.Console.ConsolePanelState>();
+        Services.AddScoped<DiffusionNexus.Studio.Electron.Services.Installs.ProgramEnding>();
         Services.AddSingleton<StudioLog>();
         Services.AddSingleton(NoInstallations.It);
         Services.AddSingleton<DiffusionNexus.Studio.Electron.Services.Training.ITrainingWatch>(new FakeTrainingWatch());

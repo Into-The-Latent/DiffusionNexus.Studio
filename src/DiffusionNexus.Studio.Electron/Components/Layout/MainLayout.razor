@@ -77,6 +77,8 @@
         <DownloadDialog @key="ask" Ask="ask" OnClose="Prompt.Close" OnAdded="OnDownloadsAdded" />
     }
 
+    <DiffusionNexus.Studio.Electron.Components.Installs.ProgramEnd />
+
     @* What the shell just did (downloads added). Pages keep their own notices; this one sits above them. *@
     <Toast @ref="_toast" Class="shell" />
 </div>

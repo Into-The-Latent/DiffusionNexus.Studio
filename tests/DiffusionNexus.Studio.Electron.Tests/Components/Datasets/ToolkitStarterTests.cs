@@ -139,7 +139,7 @@ public sealed class ToolkitStarterTests : DatasetPagesContext
         cut.Find(".ts-big").TextContent.Should().MatchRegex(@"Starting AI-Toolkit… \d+ s");
 
         await cut.InvokeAsync(() => Mode.SetModeAsync(DiffusionNexus.Studio.Core.Content.ContentMode.Sfw));
-        cut.Find(".ts").TextContent.Should().NotContain("Compiled");
+        cut.Markup.Should().NotContain("Compiled", "nor in a tooltip");
     }
 
     [Fact]

@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Text;
 using DiffusionNexus.Studio.Core.Installations;
 using DiffusionNexus.Studio.Core.Library;
@@ -19,9 +20,9 @@ public sealed class Installations : IInstallations, IDisposable
     private const int MostShown = 300_000;
 
     // For the last line alone, every second.
-    private const int LastRead = 16_000, LongestLine = 300;
+    private const int LastRead = 16_000, LongestLine = 300, LongestKey = 1_000;
 
-    private static readonly TimeSpan WhileStarting = TimeSpan.FromSeconds(1), WhileRunning = TimeSpan.FromSeconds(5), SaidFor = TimeSpan.FromSeconds(10), ForTheAddress = TimeSpan.FromMilliseconds(500);
+    private static readonly TimeSpan WhileStarting = TimeSpan.FromSeconds(1), WhileRunning = TimeSpan.FromSeconds(5), SaidFor = TimeSpan.FromSeconds(10), Going = TimeSpan.FromMinutes(2), ForTheAddress = TimeSpan.FromMilliseconds(500);
 
     private readonly IStudioSettingsStore _store;
     private readonly IStartedPrograms _programs;
@@ -44,8 +45,11 @@ public sealed class Installations : IInstallations, IDisposable
     private readonly Dictionary<string, ProgramState> _asked = [];
     private readonly Dictionary<string, string> _said = [];
 
-    // Since when it is said that they could not be ended.
+    // Since when it is said that they could not be ended, or not be started anew.
     private readonly Dictionary<string, long> _notEnded = [];
+
+    // When Studio has ended them.
+    private readonly Dictionary<string, long> _ended = [];
 
     // Those that run because of Studio; the value is their page once it has answered, "" when that is at an address Studio does not open. A program that is busy may not answer later on, and runs all the same.
     private readonly Dictionary<string, string?> _mine = [];
@@ -55,6 +59,7 @@ public sealed class Installations : IInstallations, IDisposable
     private readonly HashSet<string> _elsewhere = [];
     private readonly HashSet<string> _written = [];
     private readonly HashSet<string> _failed = [];
+    private readonly ConcurrentDictionary<string, FirstOfARow> _unread = [];
 
     // When this Studio started them, and what is known of a start that goes on.
     private readonly Dictionary<string, long> _startedAt = [];
@@ -74,7 +79,7 @@ public sealed class Installations : IInstallations, IDisposable
     private readonly HashSet<string> _restarting = [];
     private IReadOnlyList<Installation> _list = [];
     private string? _problem;
-    private bool _isKnown, _isDisposed;
+    private bool _isKnown, _isDisposed, _isGoing;
     private InstallationsState _current = InstallationsState.Empty;
     private Task _work = Task.CompletedTask;
 
@@ -88,8 +93,8 @@ public sealed class Installations : IInstallations, IDisposable
         (_store, _programs, _pages, _toolkit, _gallery, _secrets, _outputs) = (store, programs, pages, toolkit, gallery, secrets, outputs);
         (_isInPath, _log) = (isInPath ?? IsInPath, logger ?? NullLogger<Installations>.Instance);
         _clock = clock;
-        _lookAtFolder = lookAtFolder ?? (folder => Directory.Exists(folder) ? new FolderFacts(true, GitVersion.Of(folder)) : new FolderFacts(false, null));
-        _timer = clock.CreateTimer(_ => { lock (_gate) _work = LookAsync(isWhole: false); }, null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+        _lookAtFolder = lookAtFolder ?? (folder => Directory.Exists(folder) ? new FolderFacts(true, GitVersion.Of(folder, KindAt(folder))) : new FolderFacts(false, null));
+        _timer = clock.CreateTimer(_ => { lock (_gate) _work = LookAsync(_isGoing); }, null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
     }
 
     public InstallationsState Current => Volatile.Read(ref _current);
@@ -247,6 +252,7 @@ public sealed class Installations : IInstallations, IDisposable
                 {
                     _mine.Remove(id);
                     _new.Remove(id);
+                    _ended[id] = _clock.GetTimestamp();
                 }
                 else (_said[id], _notEnded[id]) = ("It could not be ended. Try again in a moment.", _clock.GetTimestamp());
             }
@@ -259,7 +265,16 @@ public sealed class Installations : IInstallations, IDisposable
 
     public async Task RestartAsync(string id)
     {
-        if (StateOf(id) is not (ProgramState.Starting or ProgramState.Running)) return;
+        if (Current.Rows.FirstOrDefault(r => r.Installation.Id == id) is not { State: ProgramState.Starting or ProgramState.Running, Installation: var installation }) return;
+
+        // It would be ended, and could not be started any more.
+        await Task.Run(() => LookNow(installation.Folder)).ConfigureAwait(false);
+        if (Current.Rows.FirstOrDefault(r => r.Installation.Id == id) is { IsMissing: true })
+        {
+            lock (_gate) (_said[id], _notEnded[id]) = ("It was not restarted: its folder is not there right now.", _clock.GetTimestamp());
+            Publish();
+            return;
+        }
 
         lock (_gate)
         {
@@ -285,11 +300,13 @@ public sealed class Installations : IInstallations, IDisposable
 
         if (isTaken)
         {
-            lock (_gate) _said[id] = "It was stopped and not started again: something still uses its address. Try again in a moment.";
-            _log.Warning("A program was stopped and not started again: something still uses its address.");
+            var what = installation.Kind == InstallationKind.AiToolkit ? "something still uses its address" : "something still runs from its folder";
+            lock (_gate) _said[id] = $"It was stopped and not started again: {what}. Try again in a moment.";
+            _log.Warning($"A program was stopped and not started again: {what}.");
         }
 
         Publish();
+        if (isTaken) LookLater();
         await StartAsync(id).ConfigureAwait(false);
     }
 
@@ -323,13 +340,15 @@ public sealed class Installations : IInstallations, IDisposable
 
         try
         {
-            var (text, isCut, length) = EndOf(path, MostShown);
+            var (text, isCut, length, written) = EndOf(path, MostShown, hasOneLine: true);
             var end = RunLogEnd.ToShow(text);
-            return new ProgramText(isCut && end.IsWhole ? end with { All = end.All + 1 } : end, length, QuietSince(id, length));
+            _unread.GetOrAdd(id, _ => new FirstOfARow()).Worked();
+            return new ProgramText(isCut && end.IsWhole ? end with { All = end.All + 1 } : end, length, QuietSince(id, length, written));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            _log.Warning("What a program writes could not be read.", path, ex);
+            // It is tried again every second.
+            if (_unread.GetOrAdd(id, _ => new FirstOfARow()).Failed()) _log.Warning("What a program writes could not be read.", path, ex);
             return null;
         }
     });
@@ -352,6 +371,11 @@ public sealed class Installations : IInstallations, IDisposable
         .Any(folder => folder.IndexOfAny(Path.GetInvalidPathChars()) < 0 && File.Exists(Path.Combine(folder.Trim('"'), program)));
 
     private ProgramState? StateOf(string id) => Current.Rows.FirstOrDefault(r => r.Installation.Id == id)?.State;
+
+    private InstallationKind KindAt(string folder)
+    {
+        lock (_gate) return _list.FirstOrDefault(i => FolderPaths.Same(i.Folder, folder))?.Kind ?? InstallationKind.Other;
+    }
 
     private void LookAtFolders(IReadOnlyList<Installation> list)
     {
@@ -548,9 +572,9 @@ public sealed class Installations : IInstallations, IDisposable
     {
         try
         {
-            var (text, _, length) = EndOf(FileOf(id), LastRead);
+            var (text, _, length, written) = EndOf(FileOf(id), LastRead);
             var last = text.Split('\n').Select(l => l.Trim()).LastOrDefault(l => l.Length > 0);
-            QuietSince(id, length);
+            QuietSince(id, length, written);
 
             // None in the part that was read: the one before it is still the last.
             lock (_gate) _lastLines[id] = (last is null ? _lastLines.GetValueOrDefault(id) : last.Length > LongestLine ? last[..LongestLine] : last)?.TrimEnd();
@@ -561,22 +585,34 @@ public sealed class Installations : IInstallations, IDisposable
         }
     }
 
-    // In seconds.
-    private int QuietSince(string id, long length)
+    // In seconds. The file says when it was written: nobody may have looked for hours. From then on the clock that nobody sets counts.
+    private int QuietSince(string id, long length, DateTime written)
     {
         lock (_gate)
         {
-            if (!_sizes.TryGetValue(id, out var known) || known.Bytes != length) _sizes[id] = known = (length, _clock.GetTimestamp());
+            if (!_sizes.TryGetValue(id, out var known) || known.Bytes != length)
+            {
+                var ago = Math.Max(0, (_clock.GetUtcNow().UtcDateTime - written).TotalSeconds);
+                _sizes[id] = known = (length, _clock.GetTimestamp() - (long)(ago * _clock.TimestampFrequency));
+            }
+
             return (int)_clock.GetElapsedTime(known.Since).TotalSeconds;
         }
     }
 
     // As it is shown: cleaned, and without keys. What was cut may have been in the middle of one.
-    private (string Text, bool IsCut, long Length) EndOf(string path, int most)
+    /// <param name="hasOneLine">When all of it is one line, its end is shown too.</param>
+    private (string Text, bool IsCut, long Length, DateTime Written) EndOf(string path, int most, bool hasOneLine = false)
     {
-        var (text, isCut, length) = Read(path, fromEnd: true, most);
-        if (isCut) text = text[(text.IndexOfAny(['\n', '\r']) is >= 0 and var at ? at + 1 : text.Length)..];
-        return (_secrets.Redact(ProgramOutput.Clean(text)) ?? "", isCut, length);
+        var (text, isCut, length, written) = Read(path, fromEnd: true, most);
+        if (isCut)
+        {
+            var at = text.IndexOfAny(['\n', '\r']);
+            if (at >= 0 && at < text.Length - 2) text = text[(at + (text[at] == '\r' && text[at + 1] == '\n' ? 2 : 1))..];
+            else text = hasOneLine && text.Length > LongestKey ? text[LongestKey..] : "";
+        }
+
+        return (_secrets.RedactUnfinished(ProgramOutput.Clean(text)), isCut, length, written);
     }
 
     private void LookElsewhere(IReadOnlyList<Installation> list)
@@ -601,14 +637,14 @@ public sealed class Installations : IInstallations, IDisposable
     }
 
     // Shared with the program, which goes on writing.
-    private static (string Text, bool IsCut, long Length) Read(string path, bool fromEnd, int most)
+    private static (string Text, bool IsCut, long Length, DateTime Written) Read(string path, bool fromEnd, int most)
     {
         using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
         var length = file.Length;
         if (fromEnd && length > most) file.Position = length - most;
         var bytes = new byte[Math.Min(length, most)];
         var count = file.ReadAtLeast(bytes, bytes.Length, throwOnEndOfStream: false);
-        return (Encoding.UTF8.GetString(bytes, 0, count), length > most, length);
+        return (Encoding.UTF8.GetString(bytes, 0, count), length > most, length, File.GetLastWriteTimeUtc(file.SafeFileHandle));
     }
 
     private void LookLater()
@@ -617,7 +653,9 @@ public sealed class Installations : IInstallations, IDisposable
         {
             if (_isDisposed) return;
 
-            var next = _current.Rows.Any(r => r.State == ProgramState.Starting) ? WhileStarting : _mine.Count > 0 ? WhileRunning : Timeout.InfiniteTimeSpan;
+            // What is left of one Studio has just ended looks as if somebody else had started it, and goes by itself.
+            _isGoing = _current.Rows.Any(r => r.State == ProgramState.Elsewhere && _ended.TryGetValue(r.Installation.Id, out var since) && _clock.GetElapsedTime(since) < Going);
+            var next = _current.Rows.Any(r => r.State == ProgramState.Starting) ? WhileStarting : _mine.Count > 0 || _isGoing ? WhileRunning : Timeout.InfiniteTimeSpan;
             _timer.Change(next, Timeout.InfiniteTimeSpan);
         }
     }
