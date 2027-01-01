@@ -43,7 +43,7 @@
     {
         <p class="dlg-error" role="alert">@_error</p>
     }
-    else if (_row is { State: ProgramState.Off, Said: { } said })
+    else if (_row is { State: ProgramState.Off } off && (off.Said ?? off.WhyNoStart) is { } said)
     {
         <p class="dlg-error" role="alert">@said</p>
     }
@@ -54,7 +54,7 @@
             {
                 <button type="button" class="eng-btn go" disabled="@(_row is { CanStart: false })" @onclick="() => MeantAsync(StartAsync)">Start AI-Toolkit</button>
             }
-            @if (_row is null or { Said: not null })
+            @if (_row is null or { Said: not null } or { IsMissing: true })
             {
                 <button type="button" class="eng-btn @(Folder is null ? "go" : null)" @onclick="() => MeantAsync(ChooseAsync)">@(Folder is null ? "Choose its folder…" : "Choose another folder…")</button>
             }

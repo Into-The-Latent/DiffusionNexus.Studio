@@ -284,8 +284,7 @@ public sealed class ToolkitStarterTests : DatasetPagesContext
         await Add();
         Directory.Delete(Path.Combine(Fixture.Other, "Trainer"), recursive: true);
         var cut = OpenDialog();
-        Press(cut, "Start AI-Toolkit");
-        Says(cut, "Its folder is not there.");
+        Says(cut, "Its folder is not there right now.");
         Shell.PickedFolder = ToolkitFolder("Moved");
         Press(cut, "Choose another folder…");
         Says(cut, "Starting AI-Toolkit…");
