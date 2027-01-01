@@ -80,7 +80,7 @@ public sealed class InstallationsTests : IDisposable
 
     // A network drive that is away answers after many seconds.
     [Fact]
-    public async Task AFolderThatDoesNotAnswer_HoldsNobodyUp_AndIsAskedOnce()
+    public async Task AFolderThatDoesNotAnswer_HoldsNobodyUp_AndIsAskedOnceAtATime()
     {
         var answer = new TaskCompletionSource();
         var asked = 0;
@@ -93,11 +93,11 @@ public sealed class InstallationsTests : IDisposable
         var id = await sut.AddAsync(new Installation("", "Comfy", Folder("Comfy", "run.bat"), InstallationKind.ComfyUi, "run.bat"));
         await sut.LookAsync();
         await sut.StartAsync(id);
-        (sut.Current.Rows[0].State, sut.Current.Rows[0].Version).Should().Be((ProgramState.Starting, null));
+        (sut.Current.Rows[0].State, sut.Current.Rows[0].Version, asked).Should().Be((ProgramState.Starting, null, 1));
 
         answer.SetResult();
         await sut.FoldersSettled;
-        (sut.Current.Rows[0].Version, asked).Should().Be(("v1", 1));
+        (sut.Current.Rows[0].Version, asked).Should().Be(("v1", 2), "the looks that came meanwhile are one");
     }
 
     // ---------- restart (#168) ----------
@@ -127,7 +127,7 @@ public sealed class InstallationsTests : IDisposable
         await Later(1);
 
         var restart = _sut.RestartAsync(id);
-        await Wait.Until(() => Row(id).State == ProgramState.Elsewhere && _clock.Timers > 0, "the restart to wait");
+        await Wait.Until(() => !_programs.Running.Contains(id) && Row(id).State == ProgramState.Stopping, "the restart to wait");
         _programs.Starts.Should().ContainSingle();
         _pages.Answering.Clear();
         while (!restart.IsCompleted)
@@ -137,6 +137,77 @@ public sealed class InstallationsTests : IDisposable
         }
 
         (Row(id).State, _programs.Starts.Count).Should().Be((ProgramState.Starting, 2));
+    }
+
+    // Review round 1: it was stopped and not started, without a word.
+    [Fact]
+    public async Task ARestartWhoseAddressStaysTaken_SaysSo()
+    {
+        var id = await AddToolkit();
+        await _sut.StartAsync(id);
+        _pages.Answering.Add(ToolkitPage);
+        await Later(1);
+
+        var seen = new List<ProgramState>();
+        _sut.Changed += () => { lock (seen) seen.Add(Row(id).State); };
+        var restart = _sut.RestartAsync(id);
+        while (!restart.IsCompleted)
+        {
+            _clock.Advance(TimeSpan.FromMilliseconds(500));
+            await Task.WhenAny(restart, Task.Delay(5));
+        }
+
+        await restart;
+        _programs.Starts.Should().ContainSingle();
+        Row(id).State.Should().Be(ProgramState.Elsewhere);
+        Row(id).Said.Should().Be("It was stopped and not started again: something still uses its address. Try again in a moment.");
+        lock (seen) seen.Take(seen.Count - 1).Should().OnlyContain(s => s == ProgramState.Stopping, "nobody else had started it");
+
+        _pages.Answering.Clear();
+        await _sut.LookAsync();
+        (Row(id).State, Row(id).CanStart).Should().Be((ProgramState.Off, true));
+        Row(id).Said.Should().StartWith("It was stopped and not started again");
+        await _sut.StartAsync(id);
+        Row(id).Said.Should().BeNull();
+    }
+
+    // Review round 1: a drive that came back while a slow look was on its way stayed "not found".
+    [Fact]
+    public async Task AFolderAskedForWhileItIsLookedAt_IsLookedAtOnceMore()
+    {
+        var first = new TaskCompletionSource();
+        var looks = 0;
+        using var sut = New(_ =>
+        {
+            if (Interlocked.Increment(ref looks) > 1) return new FolderFacts(true, null);
+
+            first.Task.Wait();
+            return new FolderFacts(false, null);
+        });
+        var id = await sut.AddAsync(new Installation("", "Comfy", Folder("Comfy", "run.bat"), InstallationKind.ComfyUi, "run.bat"));
+        await sut.LookAsync();
+        await sut.LookAsync();
+        var settled = sut.FoldersSettled;
+        first.SetResult();
+        await settled;
+        (sut.Current.Rows.Single(r => r.Installation.Id == id).IsMissing, looks).Should().Be((false, 2));
+    }
+
+    [Fact]
+    public async Task AFolderThatIsBack_CanBeStartedAtOnce()
+    {
+        var isThere = false;
+        using var sut = New(_ => new FolderFacts(isThere, null));
+        var id = await sut.AddAsync(new Installation("", "Comfy", Folder("Comfy", "run.bat"), InstallationKind.ComfyUi, "run.bat"));
+        await sut.FoldersSettled;
+        sut.Current.Rows.Single().CanStart.Should().BeFalse();
+
+        await sut.StartAsync(id);
+        _programs.Starts.Should().BeEmpty();
+
+        isThere = true;
+        await sut.StartAsync(id);
+        _programs.Starts.Should().ContainSingle();
     }
 
     [Fact]

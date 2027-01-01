@@ -63,14 +63,19 @@
                 var isOn = row.State is ProgramState.Starting or ProgramState.Running or ProgramState.Stopping;
                 <article class="in-card @(row.State is ProgramState.Running or ProgramState.Elsewhere ? "on" : isOn ? "busy" : null)" @key="id" data-id="@id" aria-label="@installation.Name">
                     <div class="in-top">
-                        <div class="in-logo"><img src="@LogoOf(installation.Kind)" alt="" width="120" height="120" draggable="false" title="@InstallationKinds.Name(installation.Kind): @InstallationKinds.Purpose(installation.Kind).ToLowerInvariant()" /></div>
+                        <div class="in-logo"><img src="@LogoOf(installation.Kind)" alt="@InstallationKinds.Name(installation.Kind)" width="120" height="120" draggable="false" title="@InstallationKinds.Name(installation.Kind): @InstallationKinds.Purpose(installation.Kind).ToLowerInvariant()" />
+                            @if (installation.Kind != InstallationKind.Other && LogoOf(installation.Kind) == LogoOf(InstallationKind.Other))
+                            {
+                                <span class="in-kind" aria-hidden="true">@InstallationKinds.Name(installation.Kind)</span>
+                            }
+                        </div>
                         <div class="in-info">
                             <div class="in-title">
                                 <b title="@installation.Name">@installation.Name</b>
                                 <button type="button" class="in-sign" aria-label="More about @installation.Name" title="More" @onclick="e => OpenMenu(e, row)">⋮</button>
                             </div>
                             <div class="in-path" title="@installation.Folder">@installation.Folder</div>
-                            <div class="in-version" title="@(row.Version is null ? null : "The version its folder has")">@row.Version</div>
+                            <div class="in-version" title="@(row.Version is null ? null : $"{row.Version}, as its folder says")">@row.Version</div>
                             <div class="in-line">
                                 @if (id == Programs.ForTraining?.Installation.Id)
                                 {
