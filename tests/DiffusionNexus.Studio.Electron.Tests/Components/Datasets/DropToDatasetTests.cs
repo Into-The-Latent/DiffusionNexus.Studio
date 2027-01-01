@@ -1013,6 +1013,24 @@ public class DropToDatasetTests : DatasetPagesContext
         cut.WaitForAssertion(() => Writer.Orders.Should().ContainSingle(), PatientWaits.Guard);
     }
 
+    // Issue 176: it was deleted before anybody looked at it, and another one has its name.
+    [Fact]
+    public async Task AnotherSetOfThatName_GetsNoCaptions()
+    {
+        Mode.Mode = ContentMode.Sfw;
+        var cut = await CreateAsync(c => Do(c, () => c.Find(".dlg input[data-opt=nsfw]").Change(true)));
+        cut.WaitForAssertion(() => cut.Find(".ds-surface-title").TextContent.Should().Contain("hidden by SFW mode"), PatientWaits.Guard);
+
+        Directory.Move(Fixture.PathOf("Robot"), Path.Combine(Fixture.Other, "deleted"));
+        Fixture.Picture(@"Robot\V1\other.png");
+        await Services.GetRequiredService<IDatasetList>().RefreshAsync();
+        Do(cut, () => Mode.SetModeAsync(ContentMode.Nsfw).GetAwaiter().GetResult());
+
+        cut.WaitForAssertion(() => cut.Markup.Should().Contain("other"), PatientWaits.Guard);
+        await SettledAsync(cut);
+        (Writer.Calls.Count, Checks.Started.Count, cut.FindAll(".toast").Count).Should().Be((0, 0, 0));
+    }
+
     [Fact]
     public void SingleFiles_ProposeNoName_AndASecondDropChangesNothing()
     {
