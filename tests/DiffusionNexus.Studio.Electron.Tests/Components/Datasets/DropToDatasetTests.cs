@@ -110,13 +110,14 @@ public class DropToDatasetTests : DatasetPagesContext
             c.Find(".dlg input[data-opt=captions]").HasAttribute("checked").Should().BeFalse();
             c.FindAll(".nd-more").Should().BeEmpty();
             c.FindAll(".dlg input[data-opt=check]").Should().BeEmpty("it would only list the missing captions");
+            Do(c, () => c.Find(".nd-category").Change("0"));
         }, withCaptions: false);
 
         cut.WaitForAssertion(() => cut.Find(".toast").TextContent.Should().Contain("2 added"), PatientWaits.Guard);
         await SettledAsync(cut);
         (Writer.Calls.Count, Checks.Started.Count).Should().Be((0, 0));
         Address.Should().EndWith("step=images");
-        Settings.SavedCaptionDialogs.Should().BeEmpty();
+        Settings.SavedCaptionDialogs.Should().BeEmpty("a category says how captions are to be, and none were asked for");
     }
 
     [Fact]
