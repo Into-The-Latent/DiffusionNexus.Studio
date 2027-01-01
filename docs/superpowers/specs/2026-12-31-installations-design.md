@@ -72,3 +72,14 @@ The owner on 2027-01-01, with the first build in front of them: "It looks terrib
 - InvokeAI, SwarmUI and FluxGym have no logo of their own: their name stands on the shared picture.
 - Known limit: an annotated tag that git has not packed is not read; then it is branch and commit.
 - Left out until something is behind them: "New Installation", "Workloads", "Delete from Disk".
+
+## As built: what a program writes, live (issue 170)
+
+The owner on 2027-01-01, after a start that took its minute: "maybe it's doing something, but I can't see anything". As in the old app, a start opens the console at the foot of the window with that program's output.
+
+- The console has a tile for each installation with its state and Launch, Stop, Restart and Open Web UI; Studio's own log is the first one. The page a program's output had is gone.
+- It follows what is new until the user scrolls up. It shows the end of a long file (300,000 bytes, 1,000 lines), and "Open the whole file" the rest.
+- The card says for how long it has been starting, and the last line. Three starts that look different without a click: one that works (its line changes, then "Running"), one that ends ("Failed", and its last lines stay in the console), one that writes nothing ("Nothing new for 1 min 10 s").
+- SFW mode: the console opens all the same and says how much was written and when last; the lines come after "Show it". The card says "It is writing: 79 KB so far."
+- The training window keeps its place above the console, which lies dimmed behind it. So it has the time and the last line itself.
+- Looked at on 2027-01-02 in a browser at 1,000 and 1,280 px in both modes, with a made-up program that writes 1,500 lines at once.
