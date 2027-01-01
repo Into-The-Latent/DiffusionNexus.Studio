@@ -88,6 +88,47 @@ public sealed class InstallationsPageTests : InstallationsContext
         Row(cut, comfy).ClassList.Should().NotContain("on");
     }
 
+    [Fact]
+    public async Task AStart_OpensTheConsole_Once()
+    {
+        var id = await AddComfy();
+        var cut = Page();
+        await Click(cut, "Launch");
+        (Panel.IsOpen, Panel.Program).Should().Be((true, id));
+
+        Panel.Toggle();
+        for (var i = 0; i < 5; i++) await Later(1);
+        Panel.IsOpen.Should().BeFalse("the user has closed it");
+
+        await Click(cut, "Restart");
+        cut.WaitForAssertion(() => Panel.IsOpen.Should().BeTrue("that is another start"), PatientWaits.Guard);
+    }
+
+    [Fact]
+    public async Task ACard_SaysHowItsStartGoes()
+    {
+        var id = await AddComfy();
+        var cut = Page();
+        await Click(cut, "Launch");
+        string Said() => Row(cut, id).QuerySelector(".in-said")!.TextContent;
+        cut.WaitForAssertion(() => Said().Should().Contain("It can be opened when its page answers."), PatientWaits.Guard);
+
+        File.AppendAllText(Sut.OutputFileOf(id)!, "Loading a naughty model\n");
+        for (var i = 0; i < 3; i++) await Later(1);
+        cut.WaitForAssertion(() => Said().Should().Contain("3 s").And.Contain("Loading a naughty model"), PatientWaits.Guard);
+
+        await cut.InvokeAsync(() => Mode.SetModeAsync(DiffusionNexus.Studio.Core.Content.ContentMode.Sfw));
+        Said().Should().NotContain("naughty").And.Contain("It is writing: 24 B so far.");
+
+        for (var i = 0; i < 62; i++) await Later(1);
+        cut.WaitForAssertion(() => Said().Should().MatchRegex(@"Nothing new for 1 min \d+ s\."), PatientWaits.Guard);
+
+        Programs.Running.Clear();
+        await Later(1);
+        cut.WaitForAssertion(() => Badge(cut, id).Should().Be("Failed"), PatientWaits.Guard);
+        Row(cut, id).QuerySelector(".im-badge")!.ClassList.Should().Contain("bad");
+    }
+
     // A name without a picture would be a hole in the card.
     [Fact]
     public void EveryLogo_IsThere()
@@ -189,7 +230,7 @@ public sealed class InstallationsPageTests : InstallationsContext
         cut.WaitForAssertion(() => Row(cut, id).TextContent.Should().Contain("It ended before its page was there."), PatientWaits.Guard);
         Buttons(cut, id).Should().Equal("Launch", "Console");
         await Click(cut, "Console");
-        Services.GetRequiredService<NavigationManager>().Uri.Should().EndWith($"installer-manager/programs/{id}");
+        (Panel.IsOpen, Panel.Program).Should().Be((true, id));
     }
 
     [Theory]

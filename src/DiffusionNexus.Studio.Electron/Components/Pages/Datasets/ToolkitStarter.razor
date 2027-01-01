@@ -1,10 +1,14 @@
 @implements IDisposable
+@using DiffusionNexus.Studio.Core.Content
 @using DiffusionNexus.Studio.Core.Installations
 @using DiffusionNexus.Studio.Core.Library
 @using DiffusionNexus.Studio.Electron.Services
+@using DiffusionNexus.Studio.Electron.Services.Console
 @using DiffusionNexus.Studio.Electron.Services.Installs
 @using DiffusionNexus.Studio.Electron.Services.Viewer
 @inject IInstallations Programs
+@inject ConsolePanelState Panel
+@inject IContentModeService Mode
 @inject IDesktopShell Desktop
 @inject TimeProvider Clock
 @inject WindowFocus Focus
@@ -17,8 +21,12 @@
     }
     @if (_isWorking || _row?.State == ProgramState.Starting)
     {
-        <p class="ts-big" role="status"><span class="cw-dot"></span>Starting AI-Toolkit…</p>
+        <p class="ts-big" role="status"><span class="cw-dot"></span>Starting AI-Toolkit…@(_row?.Start?.Seconds is > 0 and var seconds ? $" {ProgramWords.For(seconds)}" : null)</p>
         <p class="ts-quiet">It builds its page first, which can take a few minutes. This window goes on by itself when it is ready.</p>
+        @if (_row?.Start is { } start && ProgramWords.Progress(start, Mode.Mode == ContentMode.Sfw) is { } progress)
+        {
+            <p class="ts-line" title="@progress">@progress</p>
+        }
     }
     else if (!_isKnown)
     {
@@ -93,6 +101,7 @@
     protected override async Task OnInitializedAsync()
     {
         Programs.Changed += OnChanged;
+        Mode.Changed += OnChanged;
         Focus.Returned += LookAgain;
         await Programs.LookAsync();
         if (Known is { } known && await Task.Run(() => IsStartable(InstallationFolder.Look(known)))) _proposed = known;
@@ -168,7 +177,11 @@
     private async Task StartAsync()
     {
         _error = null;
-        if (_row is not null) await Programs.StartAsync(_row.Installation.Id);
+        if (_row is not null)
+        {
+            Panel.OpenProgram(_row.Installation.Id);
+            await Programs.StartAsync(_row.Installation.Id);
+        }
         else if (_proposed is { } folder) await AddAndStartAsync(folder);
     }
 
@@ -195,6 +208,7 @@
             var id = Programs.Current.Rows.FirstOrDefault(r => r.Installation.Kind == InstallationKind.AiToolkit && FolderPaths.Same(r.Installation.Folder, folder))?.Installation.Id;
             if (id is not null) await Programs.UseForTrainingAsync(id);
             else id = await Programs.AddAsync(new Installation("", InstallationKinds.Name(look.Kind), folder, look.Kind, look.CanStartDirectly ? null : look.Best, IsForTraining: true));
+            Panel.OpenProgram(id);
             await Programs.StartAsync(id);
         }
         catch (InstallationException ex)
@@ -217,6 +231,7 @@
         _isDisposed = true;
         _cancel.Cancel();
         Programs.Changed -= OnChanged;
+        Mode.Changed -= OnChanged;
         Focus.Returned -= LookAgain;
     }
 }

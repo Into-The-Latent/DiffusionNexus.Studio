@@ -60,6 +60,98 @@ public sealed class InstallationsTests : IDisposable
         await _sut.Settled;
     }
 
+    // ---------- what happens while it starts (#170) ----------
+
+    private void Write(string id, string text) => File.AppendAllText(_sut.OutputFileOf(id)!, text);
+
+    [Fact]
+    public async Task AStart_SaysHowLongItTakes_AndWhatWasWrittenLast()
+    {
+        var id = await AddToolkit();
+        await _sut.StartAsync(id);
+        Row(id).Start.Should().Be(new StartProgress(0, 0, 0, null));
+
+        Write(id, "Building\r\n\u001b[32mCompiled 12 pages\u001b[0m\r\n\r\n");
+        await Later(1);
+        Row(id).Start.Should().Be(new StartProgress(1, 40, 0, "Compiled 12 pages"));
+
+        for (var i = 0; i < 65; i++) await Later(1);
+        Row(id).Start.Should().Be(new StartProgress(66, 40, 65, "Compiled 12 pages"));
+
+        _pages.Answering.Add(ToolkitPage);
+        await Later(1);
+        (Row(id).State, Row(id).Start).Should().Be((ProgramState.Running, null));
+    }
+
+    // Nobody knows when it was begun.
+    [Fact]
+    public async Task OneThatAnEarlierStudioStarted_HasNoTime_ButItsLastLine()
+    {
+        var id = await AddToolkit();
+        await _sut.StartAsync(id);
+        Write(id, "one\ntwo");
+        using var next = New();
+        await next.LookAsync();
+        next.Current.Rows[0].Start.Should().BeEquivalentTo(new { Seconds = (int?)null, LastLine = "two" });
+    }
+
+    [Fact]
+    public async Task ItsLastLine_HasNoKey_AndIsNeverAWholeBook()
+    {
+        var id = await AddComfy();
+        await _sut.StartAsync(id);
+        _log.Secrets.Register("sk-very-secret-value");
+        Write(id, "key sk-very-secret-value " + new string('x', 5000) + "\n");
+        await Later(1);
+        Row(id).Start!.LastLine.Should().StartWith("key ").And.NotContain("secret").And.HaveLength(300);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task OneThatEndedBeforeItsPageWasThere_HasFailed_OneThatRanHasNot(bool isEarly)
+    {
+        var id = await AddToolkit();
+        await _sut.StartAsync(id);
+        if (!isEarly)
+        {
+            _pages.Answering.Add(ToolkitPage);
+            await Later(1);
+        }
+
+        _programs.Running.Clear();
+        _pages.Answering.Clear();
+        await _sut.LookAsync();
+
+        (Row(id).State, Row(id).HasFailed).Should().Be((ProgramState.Off, isEarly));
+        if (!isEarly) return;
+
+        await _sut.StartAsync(id);
+        Row(id).HasFailed.Should().BeFalse("it is tried again");
+    }
+
+    [Fact]
+    public async Task OneThatCouldNotBeStarted_HasFailed()
+    {
+        var id = await AddToolkit();
+        _programs.StartError = new InstallationException("no");
+        await _sut.StartAsync(id);
+        Row(id).HasFailed.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task WhatItWrote_IsReadWithHowMuch_AndSinceWhenNothingIsNew()
+    {
+        var id = await AddComfy();
+        await _sut.StartAsync(id);
+        Write(id, "one\n");
+        (await _sut.ReadOutputAsync(id))!.Should().BeEquivalentTo(new { Bytes = 4L, QuietSeconds = 0 });
+        _clock.Advance(TimeSpan.FromSeconds(90));
+        (await _sut.ReadOutputAsync(id))!.QuietSeconds.Should().Be(90);
+        Write(id, "two\n");
+        (await _sut.ReadOutputAsync(id))!.Should().BeEquivalentTo(new { Bytes = 8L, QuietSeconds = 0 });
+    }
+
     // ---------- its folder (#168) ----------
 
     [Fact]
@@ -573,10 +665,10 @@ public sealed class InstallationsTests : IDisposable
 
         _programs.Writes = "\u001b[32mfirst\u001b[0m\nkey geheimnis-1234\n";
         await _sut.StartAsync(id);
-        (await _sut.ReadOutputAsync(id))!.Should().BeEquivalentTo(new RunLogEnd("first" + Environment.NewLine + "key ***", 2, 2));
+        (await _sut.ReadOutputAsync(id))!.End.Should().BeEquivalentTo(new RunLogEnd("first" + Environment.NewLine + "key ***", 2, 2));
 
         File.WriteAllText(_sut.OutputFileOf(id)!, string.Concat(Enumerable.Range(0, 400_000).Select(i => $"line {i}\n")));
-        var end = (await _sut.ReadOutputAsync(id))!;
+        var end = (await _sut.ReadOutputAsync(id))!.End;
         end.Text.Should().EndWith("line 399999");
         (end.Lines, end.IsWhole).Should().Be((1000, false));
 

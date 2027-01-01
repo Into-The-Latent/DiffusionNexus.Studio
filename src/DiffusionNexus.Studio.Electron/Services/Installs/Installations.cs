@@ -12,8 +12,14 @@ namespace DiffusionNexus.Studio.Electron.Services.Installs;
 /// <remarks>Whether a program runs is Windows' answer at every look and never remembered as a fact: it may have been started by a Studio that is closed by now, and ended while none was open.</remarks>
 public sealed class Installations : IInstallations, IDisposable
 {
-    // AddressIn needs the start of the output, the page its end.
+    // AddressIn needs the start of the output.
     private const int MostRead = 900_000;
+
+    // What the console shows, which reads it every second while the program runs: a thousand lines are seldom more.
+    private const int MostShown = 300_000;
+
+    // For the last line alone, every second.
+    private const int LastRead = 16_000, LongestLine = 300;
 
     private static readonly TimeSpan WhileStarting = TimeSpan.FromSeconds(1), WhileRunning = TimeSpan.FromSeconds(5), SaidFor = TimeSpan.FromSeconds(10), ForTheAddress = TimeSpan.FromMilliseconds(500);
 
@@ -48,6 +54,14 @@ public sealed class Installations : IInstallations, IDisposable
     private readonly HashSet<string> _new = [];
     private readonly HashSet<string> _elsewhere = [];
     private readonly HashSet<string> _written = [];
+    private readonly HashSet<string> _failed = [];
+
+    // When this Studio started them, and what is known of a start that goes on.
+    private readonly Dictionary<string, long> _startedAt = [];
+    private readonly Dictionary<string, string?> _lastLines = [];
+
+    // How much they have written, and since when it is not more.
+    private readonly Dictionary<string, (long Bytes, long Since)> _sizes = [];
 
     // By the folder, which may be on a drive that does not answer: it is asked beside everything else, and once at a time.
     private readonly Dictionary<string, FolderFacts> _folders = new(StringComparer.OrdinalIgnoreCase);
@@ -157,6 +171,10 @@ public sealed class Installations : IInstallations, IDisposable
 
             _said.Remove(id);
             _mine.Remove(id);
+            _failed.Remove(id);
+            _startedAt.Remove(id);
+            _lastLines.Remove(id);
+            _sizes.Remove(id);
         }
 
         Publish();
@@ -180,13 +198,19 @@ public sealed class Installations : IInstallations, IDisposable
             lock (_gate)
             {
                 _asked.Remove(id);
-                if (why is not null) _said[id] = why;
+                if (why is not null)
+                {
+                    _said[id] = why;
+                    _failed.Add(id);
+                }
 
                 // Known from here on, so that its end is noticed also when it comes before the first look.
                 if (isStarted)
                 {
                     _mine[id] = null;
                     _new.Add(id);
+                    _startedAt[id] = _clock.GetTimestamp();
+                    _sizes[id] = (0, _startedAt[id]);
                 }
             }
 
@@ -259,18 +283,15 @@ public sealed class Installations : IInstallations, IDisposable
 
     public string? OutputFileOf(string id) => Current.Rows.Any(r => r.Installation.Id == id) && File.Exists(FileOf(id)) ? FileOf(id) : null;
 
-    public Task<RunLogEnd?> ReadOutputAsync(string id) => Task.Run(() =>
+    public Task<ProgramText?> ReadOutputAsync(string id) => Task.Run(() =>
     {
         if (OutputFileOf(id) is not { } path) return null;
 
         try
         {
-            var (text, isCut) = Read(path, fromEnd: true);
-
-            // What was cut may have been in the middle of a key.
-            if (isCut) text = text[(text.IndexOfAny(['\n', '\r']) is >= 0 and var at ? at + 1 : text.Length)..];
-            var end = RunLogEnd.ToShow(_secrets.Redact(ProgramOutput.Clean(text)) ?? "");
-            return isCut && end.IsWhole ? end with { All = end.All + 1 } : end;
+            var (text, isCut, length) = EndOf(path, MostShown);
+            var end = RunLogEnd.ToShow(text);
+            return new ProgramText(isCut && end.IsWhole ? end with { All = end.All + 1 } : end, length, QuietSince(id, length));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -438,7 +459,9 @@ public sealed class Installations : IInstallations, IDisposable
                 _notEnded.Remove(id);
                 if (!_mine.Remove(id, out var was) || _asked.ContainsKey(id)) return;
 
-                _said[id] = was is null && installation.Kind != InstallationKind.Other ? "It ended before its page was there." : "It has ended.";
+                var isEarly = was is null && installation.Kind != InstallationKind.Other;
+                _said[id] = isEarly ? "It ended before its page was there." : "It has ended.";
+                if (isEarly) _failed.Add(id);
                 _log.Info("A program has ended by itself.", installation.Name);
                 return;
             }
@@ -452,7 +475,9 @@ public sealed class Installations : IInstallations, IDisposable
         // "" is looked at again: the line may have been of something else in it.
         if (page is not (null or "")) return;
 
-        var output = installation.Kind == InstallationKind.AiToolkit || !hasOutput ? "" : Read(FileOf(id), fromEnd: false).Text;
+        if (page is null && hasOutput) ReadLastLine(id);
+
+        var output = installation.Kind == InstallationKind.AiToolkit || !hasOutput ? "" : Read(FileOf(id), fromEnd: false, MostRead).Text;
         var address = ProgramOutput.AddressIn(output, installation.Kind);
         if (address is null)
         {
@@ -468,6 +493,41 @@ public sealed class Installations : IInstallations, IDisposable
             _mine[id] = address;
             _new.Remove(id);
         }
+    }
+
+    private void ReadLastLine(string id)
+    {
+        try
+        {
+            var (text, _, length) = EndOf(FileOf(id), LastRead);
+            var last = text.Split('\n').Select(l => l.Trim()).LastOrDefault(l => l.Length > 0);
+            QuietSince(id, length);
+
+            // None in the part that was read: the one before it is still the last.
+            lock (_gate) _lastLines[id] = (last is null ? _lastLines.GetValueOrDefault(id) : last.Length > LongestLine ? last[..LongestLine] : last)?.TrimEnd();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // The next look comes in a second.
+        }
+    }
+
+    // In seconds.
+    private int QuietSince(string id, long length)
+    {
+        lock (_gate)
+        {
+            if (!_sizes.TryGetValue(id, out var known) || known.Bytes != length) _sizes[id] = known = (length, _clock.GetTimestamp());
+            return (int)_clock.GetElapsedTime(known.Since).TotalSeconds;
+        }
+    }
+
+    // As it is shown: cleaned, and without keys. What was cut may have been in the middle of one.
+    private (string Text, bool IsCut, long Length) EndOf(string path, int most)
+    {
+        var (text, isCut, length) = Read(path, fromEnd: true, most);
+        if (isCut) text = text[(text.IndexOfAny(['\n', '\r']) is >= 0 and var at ? at + 1 : text.Length)..];
+        return (_secrets.Redact(ProgramOutput.Clean(text)) ?? "", isCut, length);
     }
 
     private void LookElsewhere(IReadOnlyList<Installation> list)
@@ -488,14 +548,14 @@ public sealed class Installations : IInstallations, IDisposable
     }
 
     // Shared with the program, which goes on writing.
-    private static (string Text, bool IsCut) Read(string path, bool fromEnd)
+    private static (string Text, bool IsCut, long Length) Read(string path, bool fromEnd, int most)
     {
         using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
         var length = file.Length;
-        if (fromEnd && length > MostRead) file.Position = length - MostRead;
-        var bytes = new byte[Math.Min(length, MostRead)];
+        if (fromEnd && length > most) file.Position = length - most;
+        var bytes = new byte[Math.Min(length, most)];
         var count = file.ReadAtLeast(bytes, bytes.Length, throwOnEndOfStream: false);
-        return (Encoding.UTF8.GetString(bytes, 0, count), length > MostRead);
+        return (Encoding.UTF8.GetString(bytes, 0, count), length > most, length);
     }
 
     private void LookLater()
@@ -540,6 +600,15 @@ public sealed class Installations : IInstallations, IDisposable
                 : isToolkit && _list.Count(i => i.Kind == InstallationKind.AiToolkit) > 1 ? "An AI-Toolkit is running that was started outside Studio. Studio cannot tell which one it is." : null,
             isMissing ? "Its folder is not there right now."
                 : !isToolkit && installation.Script is null ? "Say first what it is started with: click “⚙”."
-                : isToolkit && toolkitThatRuns is not null && toolkitThatRuns != id ? "Another AI-Toolkit is running, and both use the same address." : null, _written.Contains(id), isMissing, facts?.Version);
+                : isToolkit && toolkitThatRuns is not null && toolkitThatRuns != id ? "Another AI-Toolkit is running, and both use the same address." : null, _written.Contains(id), isMissing, facts?.Version,
+            state == ProgramState.Starting ? StartOf(id) : null, state == ProgramState.Off && _failed.Contains(id));
+    }
+
+    // Whole seconds: rows are compared, and the same is not published twice.
+    private StartProgress StartOf(string id)
+    {
+        var isKnown = _sizes.TryGetValue(id, out var size);
+        return new StartProgress(_startedAt.TryGetValue(id, out var at) ? (int)_clock.GetElapsedTime(at).TotalSeconds : null,
+            size.Bytes, isKnown ? (int)_clock.GetElapsedTime(size.Since).TotalSeconds : 0, _lastLines.GetValueOrDefault(id));
     }
 }

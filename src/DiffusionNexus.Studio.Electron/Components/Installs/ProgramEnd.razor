@@ -1,0 +1,68 @@
+@using DiffusionNexus.Studio.Core.Installations
+@using DiffusionNexus.Studio.Electron.Services.Console
+@using DiffusionNexus.Studio.Electron.Services.Installs
+@inject IInstallations Programs
+@inject ConsolePanelState Panel
+
+@* "Stop" and "Restart" of one of the user's programs, for whoever has the buttons (#168, #170): an AI-Toolkit may be training, so it is asked first. *@
+@if (_stopped is { } stopped)
+{
+    <Dialog Title="@($"{(stopped.IsRestart ? "Restart" : "Stop")} {stopped.Row.Installation.Name}?")" ConfirmLabel="@(stopped.IsRestart ? "Restart it" : "Stop it")" Danger
+            OnConfirm="() => EndNowAsync(stopped.Row.Installation.Id, stopped.IsRestart)" OnCancel="() => _stopped = null">
+        <p>@(stopped.IsTraining ? "A training is running in it, and ends with it." : "It does not say whether a training is running in it. One that does ends with it.") What the training has saved so far stays.</p>
+    </Dialog>
+}
+
+@code {
+    /// <summary>It was ended or begun anew, by its id: the button that was clicked is gone.</summary>
+    [Parameter] public EventCallback<string> OnEnded { get; set; }
+
+    /// <summary><see cref="IsAsking"/> changed.</summary>
+    [Parameter] public EventCallback OnAsking { get; set; }
+
+    private (InstallationRow Row, bool IsTraining, bool IsRestart)? _stopped;
+
+    // Those that are being asked whether they train: a busy one takes up to ten seconds for it.
+    private readonly HashSet<string> _asked = [];
+
+    public bool IsAsking(string id) => _asked.Contains(id);
+
+    public async Task EndAsync(InstallationRow row, bool isRestart)
+    {
+        var id = row.Installation.Id;
+        if (row.Installation.Kind == InstallationKind.AiToolkit)
+        {
+            if (!_asked.Add(id)) return;
+
+            bool? trains;
+            try
+            {
+                await OnAsking.InvokeAsync();
+                trains = await Programs.TrainsAsync(id);
+            }
+            finally
+            {
+                _asked.Remove(id);
+            }
+
+            if (trains is not false)
+            {
+                // It may have ended while it was asked.
+                if (Programs.Current.Rows.Any(r => r.Installation.Id == id && r.State is ProgramState.Starting or ProgramState.Running)) _stopped = (row, trains == true, isRestart);
+                StateHasChanged();
+                return;
+            }
+        }
+
+        await EndNowAsync(id, isRestart);
+    }
+
+    private async Task EndNowAsync(string id, bool isRestart)
+    {
+        _stopped = null;
+        StateHasChanged();
+        if (isRestart) Panel.OpenProgram(id);
+        await (isRestart ? Programs.RestartAsync(id) : Programs.StopAsync(id));
+        await OnEnded.InvokeAsync(id);
+    }
+}

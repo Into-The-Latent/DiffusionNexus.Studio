@@ -3,9 +3,11 @@
 @using DiffusionNexus.Studio.Core.Logging
 @using DiffusionNexus.Studio.Electron.Services
 @using DiffusionNexus.Studio.Electron.Services.Console
+@using DiffusionNexus.Studio.Electron.Services.Installs
 @inject StudioLog Log
 @inject LogFile File
 @inject ConsolePanelState Panel
+@inject IInstallations Programs
 @inject IContentModeService ContentModes
 @inject IClipboard Clipboard
 @inject IDesktopShell Desktop
@@ -14,50 +16,74 @@
 @inject IJSRuntime JS
 
 @* The Unified Console (#99): what every feature is doing, in a drawer above the footer on every page. In SFW mode the screen shows the
-   messages only, which hold no name (the owner, 2026-12-23); the details are in the log file and in an export. *@
+   messages only, which hold no name (the owner, 2026-12-23); the details are in the log file and in an export.
+   Above it a tile for each of the user's programs (#170): what one of them writes takes the place of Studio's lines and is never among them. *@
 @{
-    var showsDetails = ShowsDetails;
-    var matching = Matching();
-    _shown = matching.Count > MostRows ? matching.GetRange(matching.Count - MostRows, MostRows) : matching;
-    var older = matching.Count - _shown.Count;
+    var programs = Programs.Current;
+    var program = programs.Rows.FirstOrDefault(r => r.Installation.Id == Panel.Program);
 }
 <section class="console" aria-label="Console">
-    <div class="con-bar">
-        <h2>Console</h2>
-        <div class="con-levels" role="group" aria-label="Levels shown">
-            @foreach (var (level, label) in Levels)
+    @if (programs.Rows.Count > 0)
+    {
+        <div class="con-top">
+            <h2>Console</h2>
+            <ProgramTiles Rows="programs.Rows" Shown="@(program?.Installation.Id)" />
+            @CloseButton
+        </div>
+    }
+    @if (program is not null)
+    {
+        <ProgramView @key="program.Installation.Id" Row="program" />
+    }
+    else
+    {
+        var showsDetails = ShowsDetails;
+        var matching = Matching();
+        _shown = matching.Count > MostRows ? matching.GetRange(matching.Count - MostRows, MostRows) : matching;
+        var older = matching.Count - _shown.Count;
+        <div class="con-bar">
+            @if (programs.Rows.Count == 0)
             {
-                var isOn = Panel.Shows(level);
-                <button type="button" class="@(isOn ? "on" : null)" aria-pressed="@(isOn ? "true" : "false")" @onclick="() => Panel.ToggleLevel(level)">@label</button>
+                <h2>Console</h2>
+            }
+            <div class="con-levels" role="group" aria-label="Levels shown">
+                @foreach (var (level, label) in Levels)
+                {
+                    var isOn = Panel.Shows(level);
+                    <button type="button" class="@(isOn ? "on" : null)" aria-pressed="@(isOn ? "true" : "false")" @onclick="() => Panel.ToggleLevel(level)">@label</button>
+                }
+            </div>
+            <div class="con-tools">
+                <button type="button" class="con-clear" title="Empties the list and starts the counts at 0. The log file keeps everything." @onclick="Clear">Clear</button>
+                <button type="button" class="con-copy" title="Copies the lines shown here" disabled="@(_shown.Count == 0)" @onclick="CopyAsync">Copy</button>
+                <button type="button" class="con-export" title="Saves the lines at these levels, with their details, as a text file" disabled="@_isExporting" @onclick="ExportAsync">Export…</button>
+                <button type="button" class="con-folder" @onclick="OpenFolderAsync">Open log folder</button>
+            </div>
+            <span class="con-said" role="status">@_said</span>
+            @if (!showsDetails)
+            {
+                <span class="con-sfw">Details are hidden in SFW mode. They are in the log file and in an export.</span>
+            }
+            @if (programs.Rows.Count == 0)
+            {
+                @CloseButton
             }
         </div>
-        <div class="con-tools">
-            <button type="button" class="con-clear" title="Empties the list and starts the counts at 0. The log file keeps everything." @onclick="Clear">Clear</button>
-            <button type="button" class="con-copy" title="Copies the lines shown here" disabled="@(_shown.Count == 0)" @onclick="CopyAsync">Copy</button>
-            <button type="button" class="con-export" title="Saves the lines at these levels, with their details, as a text file" disabled="@_isExporting" @onclick="ExportAsync">Export…</button>
-            <button type="button" class="con-folder" @onclick="OpenFolderAsync">Open log folder</button>
+        <div class="con-list" tabindex="0" role="log" aria-live="off" aria-label="Lines" @ref="_list">
+            @if (older > 0)
+            {
+                <p class="con-older">@(LogText.Count(older, "older line is", "older lines are")) not shown here. An export holds @(older == 1 ? "it" : "them").</p>
+            }
+            @foreach (var line in _shown)
+            {
+                <ConsoleRow @key="line.Number" Line="line" Zone="Clock.LocalTimeZone" ShowDetails="showsDetails" IsOpen="_open.Contains(line.Number)" OnToggle="ToggleDetails" />
+            }
+            @if (_shown.Count == 0)
+            {
+                <p class="con-empty">@(_lines == 0 ? "No lines." : "No lines at the levels that are switched on.")</p>
+            }
         </div>
-        <span class="con-said" role="status">@_said</span>
-        @if (!showsDetails)
-        {
-            <span class="con-sfw">Details are hidden in SFW mode. They are in the log file and in an export.</span>
-        }
-        <button type="button" class="con-close" title="Close" aria-label="Close the console" @onclick="Panel.Toggle">✕</button>
-    </div>
-    <div class="con-list" tabindex="0" role="log" aria-live="off" aria-label="Lines" @ref="_list">
-        @if (older > 0)
-        {
-            <p class="con-older">@(LogText.Count(older, "older line is", "older lines are")) not shown here. An export holds @(older == 1 ? "it" : "them").</p>
-        }
-        @foreach (var line in _shown)
-        {
-            <ConsoleRow @key="line.Number" Line="line" Zone="Clock.LocalTimeZone" ShowDetails="showsDetails" IsOpen="_open.Contains(line.Number)" OnToggle="ToggleDetails" />
-        }
-        @if (_shown.Count == 0)
-        {
-            <p class="con-empty">@(_lines == 0 ? "No lines." : "No lines at the levels that are switched on.")</p>
-        }
-    </div>
+    }
 </section>
 
 @code {
@@ -76,10 +102,13 @@
     private string? _said;
     private bool _isExporting;
     private ElementReference _list;
+    private bool _isFollowing;
     private RedrawLimit? _redraw;
 
     /// <summary>How often it was drawn, for the test of the limit.</summary>
     internal int Renders { get; private set; }
+
+    private RenderFragment CloseButton => @<button type="button" class="con-close" title="Close" aria-label="Close the console" @onclick="Panel.Toggle">✕</button>;
 
     private bool ShowsDetails => ContentModes.Mode == ContentMode.Nsfw;
 
@@ -96,12 +125,20 @@
         Log.Changed += _redraw.Ask;
         Panel.Changed += Redraw;
         ContentModes.Changed += OnModeChanged;
+        Programs.Changed += _redraw.Ask;
+        _ = Programs.LookAsync();
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
         Renders++;
-        if (firstRender) await JS.InvokeVoidAsync("dnShell.followEnd", _list);
+
+        // The list is another element each time it takes the place of a program's output.
+        var isThere = Programs.Current.Rows.All(r => r.Installation.Id != Panel.Program);
+        if (isThere == _isFollowing) return;
+
+        _isFollowing = isThere;
+        if (isThere) await JS.InvokeVoidAsync("dnShell.followEnd", _list);
     }
 
     private void Redraw()
@@ -195,7 +232,12 @@
 
     public void Dispose()
     {
-        if (_redraw is not null) Log.Changed -= _redraw.Ask;
+        if (_redraw is not null)
+        {
+            Log.Changed -= _redraw.Ask;
+            Programs.Changed -= _redraw.Ask;
+        }
+
         _redraw?.Dispose();
         Panel.Changed -= Redraw;
         ContentModes.Changed -= OnModeChanged;

@@ -1,0 +1,63 @@
+@using DiffusionNexus.Studio.Electron.Components.Installs
+@using DiffusionNexus.Studio.Electron.Services
+@using DiffusionNexus.Studio.Electron.Services.Console
+@using DiffusionNexus.Studio.Electron.Services.Installs
+@using DiffusionNexus.Studio.Electron.Services.Viewer
+@inject IInstallations Programs
+@inject ConsolePanelState Panel
+@inject IDesktopShell Desktop
+@inject TimeProvider Clock
+
+@* Studio's own log and each of the user's programs (#170), as the old app's console had them: a click shows only that one, a second click Studio's again. *@
+<div class="con-tiles" role="group" aria-label="What the console shows">
+    <div class="con-tile">
+        <button type="button" class="con-pick" aria-pressed="@(Shown is null ? "true" : "false")" title="Studio's own log" @onclick="() => Panel.Show(null)">Studio</button>
+    </div>
+    @foreach (var row in Rows)
+    {
+        var (id, name) = (row.Installation.Id, row.Installation.Name);
+        var isBusy = row.State == ProgramState.Stopping || _end?.IsAsking(id) == true;
+        <div class="con-tile" @key="id" data-id="@id">
+            <button type="button" class="con-pick" aria-pressed="@(Shown == id ? "true" : "false")" title="@name: @ProgramWords.Of(row).ToLowerInvariant()" @onclick="() => Panel.Show(Shown == id ? null : id)"><span class="con-dot @ProgramWords.Look(row)"></span>@name</button>
+            @if (row.State == ProgramState.Off)
+            {
+                <button type="button" class="con-sign" aria-label="Launch @name" title="@(row.WhyNoStart ?? "Launch")" disabled="@(!row.CanStart)" @onclick="() => MeantAsync(() => StartAsync(id))">▶</button>
+            }
+            else if (row.State != ProgramState.Elsewhere)
+            {
+                <button type="button" class="con-sign" aria-label="Stop @name" title="Stop" disabled="@isBusy" @onclick="() => MeantAsync(() => _end!.EndAsync(row, isRestart: false))">■</button>
+                <button type="button" class="con-sign" aria-label="Restart @name" title="Restart" disabled="@isBusy" @onclick="() => MeantAsync(() => _end!.EndAsync(row, isRestart: true))">↻</button>
+            }
+            @if (row is { State: ProgramState.Running or ProgramState.Elsewhere, Address: { } address })
+            {
+                <button type="button" class="con-sign" aria-label="Open Web UI of @name" title="Open Web UI" @onclick="() => MeantAsync(() => Desktop.OpenLocalPageAsync(address))">↗</button>
+            }
+        </div>
+    }
+</div>
+<ProgramEnd @ref="_end" OnAsking="StateHasChanged" />
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<InstallationRow> Rows { get; set; } = [];
+
+    /// <summary>The program that is shown; null: Studio's own log.</summary>
+    [Parameter] public string? Shown { get; set; }
+
+    private ProgramEnd? _end;
+    private long _lastClick;
+
+    // The signs take each other's place under the mouse, as on the cards.
+    private Task MeantAsync(Func<Task> action)
+    {
+        if (_lastClick != 0 && Clock.GetElapsedTime(_lastClick) < ViewerSession.MeantForTheOneBefore) return Task.CompletedTask;
+
+        _lastClick = Clock.GetTimestamp();
+        return action();
+    }
+
+    private Task StartAsync(string id)
+    {
+        Panel.Show(id);
+        return Programs.StartAsync(id);
+    }
+}

@@ -2,8 +2,10 @@ using AngleSharp.Dom;
 using Bunit;
 using DiffusionNexus.Studio.Core.Content;
 using DiffusionNexus.Studio.Core.Installations;
+using DiffusionNexus.Studio.Core.Logging;
 using DiffusionNexus.Studio.Core.Settings;
 using DiffusionNexus.Studio.Core.Training;
+using DiffusionNexus.Studio.Electron.Services.Console;
 using DiffusionNexus.Studio.Electron.Services.Installs;
 using DiffusionNexus.Studio.Electron.Tests.Support;
 using Microsoft.AspNetCore.Components;
@@ -30,6 +32,10 @@ public abstract class InstallationsContext : InstallerManagerContext
 
     internal FakeOldInstallations Old { get; } = new();
 
+    internal ConsolePanelState Panel { get; } = new();
+
+    internal StudioLog StudioLines { get; } = new();
+
     internal Installations Sut { get; private set; } = null!;
 
     protected override void AddMore()
@@ -39,6 +45,9 @@ public abstract class InstallationsContext : InstallerManagerContext
         Services.AddSingleton<IInstallations>(Sut);
         Services.AddSingleton<IContentModeService>(Mode);
         Services.AddSingleton<IOldInstallations>(Old);
+        Services.AddSingleton(Panel);
+        Services.AddSingleton(StudioLines);
+        Services.AddSingleton(new LogFile(StudioLines, new LogSecrets(), Path.Combine(Root, "logs"), TimeProvider.System));
     }
 
     protected override void Dispose(bool disposing)
