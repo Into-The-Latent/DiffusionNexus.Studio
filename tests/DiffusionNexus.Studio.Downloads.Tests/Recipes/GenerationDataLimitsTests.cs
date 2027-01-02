@@ -1,4 +1,5 @@
 using System.Text;
+using DiffusionNexus.Studio.Core.Tests.Logging;
 using DiffusionNexus.Studio.Downloads.Recipes;
 using FluentAssertions;
 using Xunit;
@@ -152,19 +153,28 @@ public sealed class GenerationDataLimitsTests : IDisposable
         (await ReadAsync(("prompt", Graph("2", more)), ("parameters", "a cat\nSteps: 20"))).Data.ReadError.Should().NotBeNull();
     }
 
-    /// <summary>Not through the limits: the tracer itself is quick about it (59,000 rows took half a minute).</summary>
+    /// <summary>Not through the limits: the tracer itself is quick about it (59,000 rows took half a minute). Counted in work, not in time: eight times the rows are about eight times the work, and were 64 times.</summary>
     [Fact]
-    public async Task ALoaderOfManyRows_IsTracedAtOnce_WithTheSameAnswer()
+    public void ALoaderOfManyRows_IsTracedAtOnce_WithTheSameAnswer()
     {
-        var rows = string.Concat(Enumerable.Range(0, 40_000).Select(i => $",\"lora_{i}\":\"n{i}.safetensors\",\"strength_{i}\":0.5"));
-        var graph = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, System.Text.Json.JsonElement>>(
-            """{"1":{"class_type":"KSampler","inputs":{"model":["2",0]}},"2":{"class_type":"Lora Loader Stack (rgthree)","inputs":{"x":0""" + rows + "}}}")!;
+        Trace(5_000, out _);
+        var few = Trace(5_000, out _);
+        var many = Trace(40_000, out var traced);
 
-        var traced = await Task.Factory.StartNew(() => ComfyUiPromptTracer.Trace(graph, null, 0, 0), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default)
-            .WaitAsync(TimeSpan.FromSeconds(5));
-
+        (many / few).Should().BeLessThan(30);
         traced.Loras.Should().HaveCount(40_000);
         (traced.Loras[7].Name, traced.Loras[7].StrengthModel).Should().Be(("n7", 0.5));
+
+        static long Trace(int rows, out ImageGenerationData traced)
+        {
+            var graph = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, System.Text.Json.JsonElement>>(
+                """{"1":{"class_type":"KSampler","inputs":{"model":["2",0]}},"2":{"class_type":"Lora Loader Stack (rgthree)","inputs":{"x":0"""
+                + string.Concat(Enumerable.Range(0, rows).Select(i => $",\"lora_{i}\":\"n{i}.safetensors\",\"strength_{i}\":0.5")) + "}}}")!;
+            ImageGenerationData? answer = null;
+            var work = ThreadWork.Of(() => answer = ComfyUiPromptTracer.Trace(graph, null, 0, 0));
+            traced = answer!;
+            return work;
+        }
     }
 
     /// <summary>Whose hash is whose, with everything the old lookup did: the first entry counts, the list comes before the JSON, case says nothing.</summary>

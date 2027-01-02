@@ -31,6 +31,7 @@ public sealed class RunningProgramTests : IDisposable
         var program = Start("/c echo one& echo two 1>&2& exit 7");
 
         (await program.Exited.WaitAsync(Wait.Guard)).Should().Be(7);
+        await program.AllSaid.WaitAsync(Wait.Guard);
         _lines.Should().BeEquivalentTo("one", "two");
         program.Id.Should().BePositive();
         program.Invoking(p => p.End()).Should().NotThrow();
@@ -47,9 +48,22 @@ public sealed class RunningProgramTests : IDisposable
             isSlow = false;
         });
 
-        await program.Exited.WaitAsync(Wait.Guard);
+        await program.AllSaid.WaitAsync(Wait.Guard);
 
         lock (_lines) _lines.Should().Equal("one", "two");
+    }
+
+    // A program it has started and left behind has the same output. That it has ended must not wait for that: whoever asks the engine something would ask one that is gone.
+    [Fact]
+    public async Task Its_end_is_said_at_once_also_when_its_output_is_still_held()
+    {
+        var program = Start("/c start /b ping -n 600 127.0.0.1");
+
+        await program.Exited.WaitAsync(Wait.Guard);
+
+        program.AllSaid.IsCompleted.Should().BeFalse();
+        await program.AllSaid.WaitAsync(Wait.Guard);
+        _children.Running.Should().BePositive("it is the limit that ended the waiting");
     }
 
     [Fact]

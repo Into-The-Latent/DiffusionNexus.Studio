@@ -264,11 +264,62 @@ public sealed class EngineProcessTests : IDisposable
         _programs[0].Exit(3);
         await Wait.Until(() => _engine.Power == EnginePower.Off, "the end");
 
+        await Wait.Until(() => _log.Messages.Contains("The engine ended by itself"), "the log to say it");
         var line = _log.Line("The engine ended by itself");
         line.Level.Should().Be(LineLevel.Warning);
         line.Detail.Should().Contain("code 3").And.Contain("CUDA out of memory");
         await _engine.NeedAsync(default).WaitAsync(Wait.Guard);
         _programs.Should().HaveCount(2);
+    }
+
+    // Review of #178: the captions look for its end for two seconds, and two pictures got none.
+    [Fact]
+    public async Task One_whose_output_is_still_held_is_off_at_once_and_its_last_lines_are_waited_for()
+    {
+        await _engine.NeedAsync(default).WaitAsync(Wait.Guard);
+        _programs[0].Holds = new TaskCompletionSource();
+
+        _programs[0].Exit(3);
+        await Wait.Until(() => _engine.Power == EnginePower.Off, "the end");
+        await _engine.NeedAsync(default).WaitAsync(Wait.Guard);
+        _programs[0].Print("CUDA out of memory");
+        _log.Messages.Should().NotContain("The engine ended by itself");
+        _programs[0].Holds!.SetResult();
+
+        await Wait.Until(() => _log.Messages.Contains("The engine ended by itself"), "the log to say it");
+        _log.Line("The engine ended by itself").Detail.Should().Contain("CUDA out of memory");
+        _engine.Power.Should().Be(EnginePower.On);
+    }
+
+    // An environment's python.exe starts the real one, which has the same output and ends a moment later. Until then it holds files of the engine's folder.
+    [Fact]
+    public async Task A_stop_waits_for_what_it_has_started_too()
+    {
+        await _engine.NeedAsync(default).WaitAsync(Wait.Guard);
+        var holds = _programs[0].Holds = new TaskCompletionSource();
+
+        var stop = _engine.StopAsync(StopReason.Uninstall);
+        await Wait.Until(() => _programs[0].Exited.IsCompleted, "the program to end");
+        await Task.Delay(100);
+        (stop.IsCompleted, _engine.Power).Should().Be((false, EnginePower.Stopping));
+        holds.SetResult();
+
+        await stop.WaitAsync(Wait.Guard);
+        _engine.Power.Should().Be(EnginePower.Off);
+    }
+
+    [Fact]
+    public async Task One_that_ends_while_it_starts_says_why_also_when_that_comes_late()
+    {
+        _comfy.IsReady = false;
+        var need = _engine.NeedAsync(default);
+        await Wait.Until(() => _programs.Count == 1, "the program");
+        _programs[0].Holds = new TaskCompletionSource();
+        _programs[0].Exit(1);
+        _programs[0].Print("ModuleNotFoundError: No module named 'torch'");
+        _programs[0].Holds!.SetResult();
+
+        (await need.Invoking(n => n.WaitAsync(Wait.Guard)).Should().ThrowAsync<EngineProblemException>()).Which.Detail.Should().Contain("No module named 'torch'");
     }
 
     [Fact]
@@ -422,8 +473,13 @@ public sealed class EngineProcessTests : IDisposable
         var seen = new List<EnginePower>();
         _engine.Changed += () => { lock (seen) seen.Add(_engine.Power); };
 
-        // Whoever needed it has it a moment before the others are told, and by then it may be stopping again.
-        await _engine.NeedAsync(default).WaitAsync(Wait.Guard);
+        // Who is told asks for the state a moment later, and by then it may be the next one: so one after the other.
+        _comfy.IsReady = false;
+        var need = _engine.NeedAsync(default);
+        await Wait.Until(() => Has(EnginePower.Starting), "it to be told that it starts");
+        _comfy.IsReady = true;
+        await Pass(() => need.IsCompleted, "the start");
+        await need;
         await Wait.Until(() => Has(EnginePower.On), "it to be told that it is on");
         await _engine.StopAsync(StopReason.ByUser).WaitAsync(Wait.Guard);
         await Wait.Until(() => Has(EnginePower.Off), "it to be told that it is off");

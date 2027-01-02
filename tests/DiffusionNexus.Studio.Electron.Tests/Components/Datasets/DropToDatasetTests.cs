@@ -1021,7 +1021,8 @@ public class DropToDatasetTests : DatasetPagesContext
         var cut = await CreateAsync(c => Do(c, () => c.Find(".dlg input[data-opt=nsfw]").Change(true)));
         cut.WaitForAssertion(() => cut.Find(".ds-surface-title").TextContent.Should().Contain("hidden by SFW mode"), PatientWaits.Guard);
 
-        Directory.Move(Fixture.PathOf("Robot"), Path.Combine(Fixture.Other, "deleted"));
+        // The page, or a virus scanner, may still read one of its files (#178).
+        AtomicFile.Patiently(() => Directory.Move(Fixture.PathOf("Robot"), Path.Combine(Fixture.Other, "deleted")), attempts: 500);
         Fixture.Picture(@"Robot\V1\other.png");
         await Services.GetRequiredService<IDatasetList>().RefreshAsync();
         Do(cut, () => Mode.SetModeAsync(ContentMode.Nsfw).GetAwaiter().GetResult());

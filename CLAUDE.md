@@ -606,7 +606,7 @@ same format**: both apps work on them side by side. There is no database and no 
     - **An export never goes into a dataset, its own or any other, whatever the path looks like** (`DatasetExport.WhyNotTo`): a junction, a `subst` drive or a share may lead there. What it replaces goes to the bin as one folder, "{name}, replaced".
       A caption nobody can read as text (UTF-16 without a mark in a script Studio cannot tell) stops the export with the file's name. `FileIdentity.HoldsFolder` decides, before the copies are
       made and once more right before anything at the target is touched. A new folder gets its name only when it is whole. Only when a copy is held open does it get it before, and is filled file by file: an export that gives up then takes back
-      its own files alone (`TakeBack`, #178), because somebody else may have put one into it meanwhile.
+      what it has placed and nothing else (`TakeBack`, #178), because somebody else may have put a file into it meanwhile. The NSFW mark stays as long as one of its pictures does.
   - Failures are a `DatasetFileException` whose message is a sentence for the page.
   - **Whether two paths are one file is `FileIdentity.IsSameFile`'s answer** (`Core/Files`, #80: Windows' volume and file number), never a comparison of the
     texts, wherever a file is replaced or deleted because there is another one: through a junction, a `subst` drive or a share one file has several
@@ -1224,6 +1224,7 @@ installs, starts, stops and removes a ComfyUI of its own; its first job is capti
   programs of Git and of Microsoft's runtime, which must not be killed halfway. The engine starts when something needs it (`IEngineProcess.NeedAsync`), listens on
   127.0.0.1 on a free port that is never 8188, and is stopped after 10 minutes without work. One the user stopped is not started again by a run, nor by
   anything that only cleans up (`IEngineProcess.Running` instead of `NeedAsync`). Waiting counts by steps with an upper limit each: a PC that slept has not waited.
+  - That it has ended and that its last line is there are two things (`IRunningProgram.Exited`, `AllSaid`, #178): the first is acted on at once, or captions ask an engine that is gone; the log waits for the second, because the reason is in those lines.
 - **Resolving a service starts nothing.** `StartAsync` in `Program.cs` only looks whether there is an engine.
 - **Captions:** one run in the whole app, one picture one job.
   - **What the user typed wins, always:** a text is saved with `DatasetEditor.SaveCaptionIfStillAsync`, which writes only when the file still holds what it
