@@ -298,7 +298,7 @@ public class WriteCaptionsDialogTests : DatasetPagesContext
         var cut = Open(Items(("a.png", null)));
         cut.Find(".cw-added").TextContent.Should().Be("Studio adds: “Use at most 200 words.”");
 
-        Do(cut, () => cut.Find(".cw-most").Change(""));
+        Do(cut, () => cut.Find(".cw-most").Input(""));
 
         cut.FindAll(".cw-added").Should().BeEmpty();
     }
@@ -338,7 +338,7 @@ public class WriteCaptionsDialogTests : DatasetPagesContext
     public void AnEmptiedLimit_StaysEmpty()
     {
         var cut = Open(Items(("a.png", null)));
-        Do(cut, () => cut.Find(".cw-most").Change(""));
+        Do(cut, () => cut.Find(".cw-most").Input(""));
 
         Do(cut, () => cut.Find(".cw-style").Change("2"));
         Do(cut, () => cut.Find(".cw-style").Change("made"));
@@ -371,8 +371,8 @@ public class WriteCaptionsDialogTests : DatasetPagesContext
         Do(cut, () => cut.Find(".cw-style").Change("own"));
         Instruction(cut).Should().Be("Say it.");
         Most(cut).Should().Be("40");
-        Do(cut, () => cut.Find(".cw-most").Change("200"));
-        Do(cut, () => cut.Find(".cw-most").Change("40"));
+        Do(cut, () => cut.Find(".cw-most").Input("200"));
+        Do(cut, () => cut.Find(".cw-most").Input("40"));
         Do(cut, () => cut.Find(".cw-style").Change("made"));
 
         Press(cut, "Write 1 caption");
@@ -454,8 +454,8 @@ public class WriteCaptionsDialogTests : DatasetPagesContext
         cut.Find(".cw-most").GetAttribute("value").Should().Be("40");
         cut.Find(".cw-out").GetAttribute("value").Should().Be("blurry");
         Do(cut, () => cut.Find(".cw-trigger").Change(" sks "));
-        Do(cut, () => cut.Find(".cw-most").Change("60"));
-        Do(cut, () => cut.Find(".cw-out").Change("text, watermark"));
+        Do(cut, () => cut.Find(".cw-most").Input("60"));
+        Do(cut, () => cut.Find(".cw-out").Input("text, watermark"));
 
         Press(cut, "Write 1 caption");
 
@@ -472,7 +472,7 @@ public class WriteCaptionsDialogTests : DatasetPagesContext
     {
         var cut = Open(Items(("a.png", null)), setting: new CaptionDialogSetting("Say it.", 40, ""));
 
-        Do(cut, () => cut.Find(".cw-most").Change(typed));
+        Do(cut, () => cut.Find(".cw-most").Input(typed));
         Press(cut, "Write 1 caption");
 
         _written.Single().Wish.MostWords.Should().BeNull();
@@ -645,6 +645,10 @@ public class WriteCaptionsDialogTests : DatasetPagesContext
 
     private static bool IsOff(IRenderedComponent<WriteCaptionsDialog> cut, string button) => cut.FindAll(".cw-presets button").Single(b => b.TextContent == button).HasAttribute("disabled");
 
+    private IRenderedComponent<WriteCaptionsDialog> OpenAgain() => Open(Items(("a.png", null)), setting: Settings.Settings.CaptionDialog);
+
+    private void LeftAt(CaptionDialogSetting setting) => Settings.Settings = Settings.Settings with { CaptionDialog = setting };
+
     private static void Name(IRenderedComponent<WriteCaptionsDialog> cut, string name) => Do(cut, () => cut.Find(".cw-name").Input(name));
 
     [Fact]
@@ -658,7 +662,7 @@ public class WriteCaptionsDialogTests : DatasetPagesContext
 
         Press(cut, "Write 1 caption");
         _written.Single().Wish.Should().Be(new CaptionWish("Describe the face.", "", 40, "hat"));
-        Settings.SavedCaptionDialogs.Should().Equal(As(Portraits));
+        Settings.SavedCaptionDialogs.Should().Equal(As(Portraits) with { PlainMostWords = 200, PlainLeaveOut = "" });
     }
 
     // Its number and its words belong to it.
@@ -677,7 +681,8 @@ public class WriteCaptionsDialogTests : DatasetPagesContext
     [Fact]
     public void AChangedPreset_SaysSo_AndIsKeptWhileOthersAreLookedAt()
     {
-        var cut = OpenWith([Portraits], As(Portraits));
+        var left = As(Portraits) with { PlainMostWords = 200, PlainLeaveOut = "text" };
+        var cut = OpenWith([Portraits], left);
         Style(cut).Should().Be("Portraits");
         IsOff(cut, "Save").Should().BeTrue("nothing is changed");
 
@@ -690,7 +695,7 @@ public class WriteCaptionsDialogTests : DatasetPagesContext
 
         PickOne(cut, "Portraits");
         Press(cut, "Write 1 caption");
-        Settings.SavedCaptionDialogs.Should().Equal(As(Portraits) with { Own = "Describe the nose.", OwnMostWords = 40, OwnLeaveOut = "hat", OwnPreset = "Portraits" });
+        Settings.SavedCaptionDialogs.Should().Equal(left with { Own = "Describe the nose.", OwnMostWords = 40, OwnLeaveOut = "hat", OwnPreset = "Portraits" });
     }
 
     [Fact]
@@ -836,7 +841,170 @@ public class WriteCaptionsDialogTests : DatasetPagesContext
     {
         var cut = OpenWith([Portraits], As(Portraits));
         cut.FindAll(".cw-presets button").Should().HaveCount(4).And.OnlyContain(b => !string.IsNullOrWhiteSpace(b.GetAttribute("title")));
+        foreach (var question in new[] { "Rename…", "Save as…", "Delete…" })
+        {
+            Press(cut, question);
+            cut.FindAll(".cw-presets button, .cw-name").Should().OnlyContain(e => !string.IsNullOrWhiteSpace(e.GetAttribute("title")));
+            Do(cut, () => cut.FindAll(".cw-presets button").Single(b => b.TextContent == "Cancel").Click());
+        }
+    }
+
+    // ---------- what review round 1 of #173 found ----------
+
+    [Fact]
+    public void WhatWasSaved_IsThere_WhenTheWindowIsOpenedAgain()
+    {
+        LeftAt(As(Portraits) with { Own = "My long own text." });
+        var cut = OpenWith([Portraits, Places], Settings.Settings.CaptionDialog);
+        Do(cut, () => cut.Find(".cw-instruction").Input("Describe the nose."));
+        Press(cut, "Save");
+
+        var again = OpenAgain();
+        (Style(again), Instruction(again), IsOff(again, "Save")).Should().Be(("Portraits", "Describe the nose.", true));
+
+        Press(again, "Rename…");
+        Name(again, "Faces");
+        Press(again, "Rename");
+        Style(OpenAgain()).Should().Be("Faces");
+        Settings.Settings.CaptionDialog.Own.Should().Be("My long own text.");
+    }
+
+    // Also when Studio's own choices have made its text.
+    [Fact]
+    public void AChangedOne_IsFoundUnderItsNewName()
+    {
+        var knight = new CaptionPreset("Knight", CaptionAsk.Default.Instruction, 60, "");
+        LeftAt(As(knight));
+        var cut = OpenWith([knight], As(knight));
+        Do(cut, () => cut.Find(".cw-most").Input("70"));
         Press(cut, "Rename…");
-        cut.Find(".cw-name").GetAttribute("title").Should().NotBeNullOrWhiteSpace();
+        Name(cut, "Rider");
+        Press(cut, "Rename");
+        Style(cut).Should().Be("Rider, changed");
+        Style(OpenAgain()).Should().Be("Rider");
+    }
+
+    [Fact]
+    public void TheGeneralWordsToLeaveOut_AreThere_AfterARunWithAPreset()
+    {
+        var cut = OpenWith([Places], CaptionDialogSetting.Default with { MostWords = 120, LeaveOut = "text, watermark" });
+        PickOne(cut, "Places");
+        Press(cut, "Write 1 caption");
+
+        var again = OpenAgain();
+        (Style(again), LeaveOut(again)).Should().Be(("Places", ""));
+        PickOne(again, "Made from these choices");
+        (Most(again), LeaveOut(again)).Should().Be(("120", "text, watermark"));
+    }
+
+    [Fact]
+    public void WhoOnlyLooksAtHisOwnText_KeepsTheGeneralWordsToLeaveOut()
+    {
+        var cut = OpenWith([], CaptionDialogSetting.Default with { LeaveOut = "text, watermark", Own = "Mine.", OwnMostWords = 30, OwnLeaveOut = "" });
+        PickOne(cut, "Own instruction");
+        (Most(cut), LeaveOut(cut)).Should().Be(("30", ""));
+        PickOne(cut, "Made from these choices");
+        (Most(cut), LeaveOut(cut)).Should().Be(("200", "text, watermark"));
+    }
+
+    private IRenderedComponent<WriteCaptionsDialog> DeleteFirst(CaptionPreset preset, CaptionDialogSetting setting)
+    {
+        LeftAt(setting);
+        var cut = OpenWith([preset, Places], setting);
+        if (setting.Preset is null) PickOne(cut, preset.Name);
+        Press(cut, "Delete…");
+        _clock.Advance(TimeSpan.FromSeconds(1));
+        Press(cut, "Delete");
+        return cut;
+    }
+
+    [Fact]
+    public void AfterADelete_TheGeneralOnesComeBack_AndTheOwnTextIsKept()
+    {
+        var cut = DeleteFirst(Portraits, CaptionDialogSetting.Default with { LeaveOut = "text, watermark", Own = "My long own text." });
+        PickOne(cut, "Made from these choices");
+        (Most(cut), LeaveOut(cut)).Should().Be(("200", "text, watermark"));
+        PickOne(cut, "Own instruction");
+        Instruction(cut).Should().Be("My long own text.");
+    }
+
+    [Fact]
+    public void ADeletedOne_TakesNobodysPlace_AtTheNextOpeningEither()
+    {
+        DeleteFirst(Portraits, As(Portraits) with { Own = "My long own text.", PlainLeaveOut = "text", PlainMostWords = 200 });
+        var cut = OpenAgain();
+        PickOne(cut, "Places");
+        PickOne(cut, "Own instruction");
+        Instruction(cut).Should().Be("My long own text.");
+    }
+
+    [Fact]
+    public void ADeletedOne_ThatIsWrittenOnIn_IsTheUsersOwn()
+    {
+        var cut = DeleteFirst(Portraits, As(Portraits) with { Own = "My long own text." });
+        Do(cut, () => cut.Find(".cw-instruction").Input("Describe the face and the hands."));
+        PickOne(cut, "Places");
+        PickOne(cut, "Own instruction");
+        Instruction(cut).Should().Be("Describe the face and the hands.");
+    }
+
+    // What is left of it is what the choices make, and the list says so at once: nothing could be picked to bring the others back.
+    [Fact]
+    public void ADeletedOneMadeFromTheChoices_LeavesNothingOfItsOwn()
+    {
+        var cut = DeleteFirst(new CaptionPreset("Knight", CaptionAsk.Default.Instruction, 60, "hat"), CaptionDialogSetting.Default with { LeaveOut = "text" });
+        (Style(cut), Most(cut), LeaveOut(cut)).Should().Be(("Made from these choices", "200", "text"));
+    }
+
+    [Fact]
+    public void AnotherNumber_DoesNotTakeTheOwnTextsPlace()
+    {
+        var cut = OpenWith([Portraits, Places], As(Portraits) with { Own = "My long own text." });
+        Do(cut, () => cut.Find(".cw-most").Input("50"));
+        Style(cut).Should().Be("Portraits, changed");
+        PickOne(cut, "Places");
+        PickOne(cut, "Own instruction");
+        Instruction(cut).Should().Be("My long own text.");
+    }
+
+    // Another window has deleted it.
+    [Fact]
+    public void ARenameOfOneThatIsGone_EndsTheQuestion_AndTheListIsRight()
+    {
+        var cut = OpenWith([Portraits], As(Portraits));
+        Press(cut, "Rename…");
+        Name(cut, "Faces");
+        Settings.Settings = Settings.Settings with { CaptionPresets = [Places] };
+        Press(cut, "Rename");
+        cut.FindAll(".cw-name").Should().BeEmpty();
+        (Style(cut), Said(cut)).Should().Be(("Own instruction", "“Portraits” is not there any more. Use “Save as…” to keep this text."));
+    }
+
+    // Another window has changed it.
+    [Fact]
+    public void ARefusedName_StillBringsWhatTheListIsNow()
+    {
+        var cut = OpenWith([Portraits, Places], As(Portraits));
+        Settings.Settings = Settings.Settings with { CaptionPresets = [Portraits with { Instruction = "Other." }, Places] };
+        Press(cut, "Save as…");
+        Name(cut, "Places");
+        Press(cut, "Save");
+        (Style(cut), cut.FindAll(".cw-name").Count).Should().Be(("Portraits, changed", 1));
+    }
+
+    // "Save" must not be off while the change stands there.
+    [Fact]
+    public void WhatIsTyped_CountsAtOnce_AndEndsWhatWasSaid()
+    {
+        var cut = OpenWith([Portraits], As(Portraits));
+        Do(cut, () => cut.Find(".cw-out").Input("hat "));
+        LeaveOut(cut).Should().Be("hat ", "a blank may be followed by a word");
+        IsOff(cut, "Save").Should().BeTrue();
+        Do(cut, () => cut.Find(".cw-out").Input("hat, text"));
+        Press(cut, "Save");
+        Settings.Settings.CaptionPresets.Single().LeaveOut.Should().Be("hat, text");
+        Said(cut).Should().NotBeEmpty();
+        Do(cut, () => cut.Find(".cw-most").Input("50"));
+        (Said(cut), IsOff(cut, "Save")).Should().Be(("", false));
     }
 }

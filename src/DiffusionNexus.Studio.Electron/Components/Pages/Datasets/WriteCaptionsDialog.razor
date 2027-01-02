@@ -65,14 +65,14 @@
                 {
                     <input type="text" class="cw-name" aria-label="@(_asking == Asking.NewName ? "Name of the new preset" : "New name of the preset")" title="What the preset is called in the lists." placeholder="Name of the preset"
                            maxlength="@CaptionPresets.MostName" aria-invalid="@(_isRefused ? "true" : null)" @bind="_name" @bind:event="oninput" @onkeydown="NameKeyAsync" @ref="_nameBox" />
-                    <button type="button" class="eng-btn" @onclick="NameItAsync">@(_asking == Asking.NewName ? "Save" : "Rename")</button>
-                    <button type="button" class="eng-btn" @onclick="StopAsking">Cancel</button>
+                    <button type="button" class="eng-btn" title="@(_asking == Asking.NewName ? "Saves it as a preset of this name." : "Gives the preset this name.")" @onclick="NameItAsync">@(_asking == Asking.NewName ? "Save" : "Rename")</button>
+                    <button type="button" class="eng-btn" title="Changes nothing." @onclick="StopAsking">Cancel</button>
                 }
                 else if (_asking == Asking.Delete)
                 {
                     <span class="cw-ask" title="@_origin?.Name">Delete “@_origin?.Name”?</span>
-                    <button type="button" class="eng-btn bad" @onclick="DeleteAsync">Delete</button>
-                    <button type="button" class="eng-btn" @onclick="StopAsking" @ref="_keep">Cancel</button>
+                    <button type="button" class="eng-btn bad" title="Takes it off the list for good. Captions that were written with it stay." @onclick="DeleteAsync">Delete</button>
+                    <button type="button" class="eng-btn" title="Keeps the preset." @onclick="StopAsking" @ref="_keep">Cancel</button>
                 }
                 else
                 {
@@ -99,11 +99,11 @@
                     <input type="text" class="cw-trigger" value="@_trigger" @onchange="@(e => _trigger = Text(e).Trim())" />
                 </label>
                 <label class="dlg-field" title="@CaptionWords.MostTip">At most … words
-                    <input type="number" class="cw-most" min="1" step="10" placeholder="no limit" @bind:get="Words" @bind:set="Limit" />
+                    <input type="number" class="cw-most" min="1" step="10" placeholder="no limit" @bind:get="Words" @bind:set="Limit" @bind:event="oninput" />
                 </label>
             </div>
             <label class="dlg-field" title="Studio takes these words out of the finished caption. The caption model is not told about them.">Words to leave out, with commas
-                <input type="text" class="cw-out" placeholder="text, watermark" value="@_leaveOut" @onchange="@(e => _leaveOut = Text(e).Trim())" />
+                <input type="text" class="cw-out" placeholder="text, watermark" @bind:get="_leaveOut" @bind:set="LeaveThemOut" @bind:event="oninput" />
             </label>
         </div>
         <div class="cw-try">
@@ -200,8 +200,8 @@
     private WordLimit _limit;
     private string _leaveOut = "";
 
-    // As they were before a preset brought its own.
-    private (WordLimit Limit, string LeaveOut)? _before;
+    // The general ones, while a preset's or those of the user's own text are in the boxes; null: what is in the boxes is general.
+    private (WordLimit Limit, string LeaveOut)? _plain;
 
     // Bound, so that a number nobody can use leaves the box, too.
     private string? Words => _limit.Words?.ToString(CultureInfo.InvariantCulture);
@@ -213,6 +213,9 @@
 
     // The preset what is in the boxes came from, changed or not; null: none.
     private CaptionPreset? _origin;
+
+    // The name of a deleted one whose text is in the box as it was: nobody has written it, so it takes the place of nothing.
+    private string? _gone;
     private Asking? _asking;
     private string _name = "";
     private string? _said;
@@ -231,7 +234,7 @@
     private string Style => CaptionStyles.NameOf(_instruction);
 
     // What is in the boxes.
-    private CaptionDialogSetting Now => new(_instruction.Trim(), _limit.Words, _leaveOut) { Preset = _origin?.Name };
+    private CaptionDialogSetting Now => new(_instruction.Trim(), _limit.Words, _leaveOut.Trim()) { Preset = _origin?.Name ?? _gone };
 
     private bool IsChanged => _origin is { } origin && !origin.Is(Now);
 
@@ -252,7 +255,7 @@
 
     private bool HasInstruction => !string.IsNullOrWhiteSpace(_instruction);
 
-    private CaptionWish Wish => new(_instruction.Trim(), _trigger, _limit.Words, _leaveOut);
+    private CaptionWish Wish => new(_instruction.Trim(), _trigger, _limit.Words, _leaveOut.Trim());
 
     // What a try can be made on: what will be written, or any picture when nothing will.
     private IReadOnlyList<DatasetPictureItem> Pictures => _chosen.Count > 0 ? _chosen : Of(Choice.All);
@@ -279,7 +282,13 @@
         if (ask is not null) _ask = ask;
         _presets = Presets;
         _origin = CaptionPresets.OriginOf(Setting, _presets);
-        if (Setting.Own is { } own) _own = new CaptionDialogSetting(own, Setting.OwnMostWords, Setting.OwnLeaveOut ?? Setting.LeaveOut) { Preset = Setting.OwnPreset };
+        if (_origin is null) _gone = Setting.Preset;
+        if (Setting.PlainLeaveOut is { } plain) _plain = (WordLimit.Saved(null, Setting.PlainMostWords), plain);
+        if (Setting.Own is { } own) _own = new CaptionDialogSetting(own, Setting.OwnMostWords, Setting.OwnLeaveOut ?? Setting.PlainLeaveOut ?? Setting.LeaveOut) { Preset = Setting.OwnPreset };
+
+        // It has got a name meanwhile.
+        if (_own is not null && _presets.Any(p => p.Is(_own))) _own = null;
+        BeGeneral();
         _trigger = CaptionChoice.TriggerOf(Items);
     }
 
@@ -319,13 +328,13 @@
 
         if (value == OwnValue && _own is { } own)
         {
-            From(CaptionPresets.Find(_presets, own.Preset));
+            BeOf(CaptionPresets.Find(_presets, own.Preset));
             (_instruction, _limit, _leaveOut) = (own.Instruction, WordLimit.Saved(CaptionAsk.Of(own.Instruction), own.MostWords), own.LeaveOut);
             return;
         }
 
-        From(null);
-        if (value == MadeValue) Choose(_ask);
+        Leave();
+        if (value == MadeValue) Make(_ask);
         else if (int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var i) && i < CaptionStyles.All.Count)
         {
             (_instruction, _limit) = (CaptionStyles.All[i].Instruction, _limit.For(null));
@@ -338,23 +347,40 @@
 
         // One that was made from the choices is changed by them; of any other text nothing is left.
         ForgetWhatWasSaid();
-        if (!IsMadeText) From(null);
-        (_ask, _instruction, _limit) = (ask, ask.Instruction, _limit.For(ask));
+        if (!IsMadeText) Leave();
+        Make(ask);
     }
+
+    private void Make(CaptionAsk ask) => (_ask, _instruction, _limit) = (ask, ask.Instruction, _limit.For(ask));
 
     private void RememberOwn()
     {
-        if (IsOwn && HasInstruction) _own = Now;
+        if (CaptionPresets.TakesOwnPlace(Now, _own?.Instruction, _presets)) _own = Now with { Preset = _origin?.Name };
     }
 
     private void TellIt(string? text)
     {
         ForgetWhatWasSaid(isSameText: true);
-        _instruction = text ?? "";
+        (_instruction, _gone) = (text ?? "", null);
         if (CaptionAsk.Of(_instruction) is { } ask) _ask = ask;
     }
 
-    private void Limit(string? typed) => _limit = new WordLimit(CaptionChoice.WordsOf(typed), IsTyped: true);
+    private void Limit(string? typed)
+    {
+        ForgetWhatWasSaid(isSameText: true);
+        _limit = new WordLimit(CaptionChoice.WordsOf(typed), IsTyped: true);
+        if (_plain is { } plain && IsNoPresets) _plain = (_limit, plain.LeaveOut);
+    }
+
+    private void LeaveThemOut(string? typed)
+    {
+        ForgetWhatWasSaid(isSameText: true);
+        _leaveOut = typed ?? "";
+        if (_plain is { } plain && IsNoPresets) _plain = (plain.Limit, _leaveOut);
+    }
+
+    // What is typed beside the user's own text is his wish whatever is used next; beside a preset it is a change of that one.
+    private bool IsNoPresets => _origin is null && _gone is null;
 
     private static string Text(ChangeEventArgs e) => e.Value?.ToString() ?? "";
 
@@ -371,30 +397,39 @@
     {
         RememberOwn();
         return CaptionChoice.KeepAsync(Settings,
-            Now with { Own = _own?.Instruction, OwnMostWords = _own?.MostWords, OwnLeaveOut = _own?.LeaveOut, OwnPreset = _own?.Preset }, IsUnread, Logger);
+            Now with { Own = _own?.Instruction, OwnMostWords = _own?.MostWords, OwnLeaveOut = _own?.LeaveOut, OwnPreset = _own?.Preset, PlainMostWords = _plain?.Limit.Words, PlainLeaveOut = _plain?.LeaveOut.Trim() }, IsUnread, Logger);
     }
 
     // ---------- the user's own presets (#173) ----------
 
     private void Take(CaptionPreset preset)
     {
-        From(preset);
+        BeOf(preset);
         var ask = CaptionAsk.Of(preset.Instruction);
         (_instruction, _limit, _leaveOut) = (preset.Instruction, WordLimit.Saved(ask, preset.MostWords), preset.LeaveOut);
         if (ask is not null) _ask = ask;
     }
 
-    // Its number and the words to leave out belong to a preset: who leaves it gets back what stood there before.
-    private void From(CaptionPreset? preset)
+    // Its number and the words to leave out belong to a preset, and to the user's own text: who leaves it gets back the general ones.
+    private void BeOf(CaptionPreset? preset)
     {
-        if (_origin is null && preset is not null) _before = (_limit, _leaveOut);
-        else if (_origin is not null && preset is null)
-        {
-            (_limit, _leaveOut) = _before ?? (_limit with { IsTyped = false }, _leaveOut);
-            _before = null;
-        }
+        _plain ??= (_limit, _leaveOut);
+        (_origin, _gone) = (preset, null);
+    }
 
-        _origin = preset;
+    private void Leave()
+    {
+        if (_plain is { } plain) (_limit, _leaveOut) = plain;
+        (_plain, _origin, _gone) = (null, null, null);
+    }
+
+    // Of a deleted preset whose text is one of Studio's nothing is left: the list names that one already, and nobody could pick it to get the general ones back.
+    private void BeGeneral()
+    {
+        if (_origin is not null || Style == CaptionStyles.Own) return;
+
+        Leave();
+        _limit = _limit.For(CaptionAsk.Of(_instruction));
     }
 
     // A question is about the preset it was asked for; a name for a new one is good for any text.
@@ -421,17 +456,18 @@
 
     private async Task NameItAsync()
     {
-        var name = _name.Trim();
+        var name = CaptionPresets.Clean(_name);
         if (_asking == Asking.NewName)
         {
-            var preset = new CaptionPreset(name, _instruction.Trim(), _limit.Words, _leaveOut);
+            var preset = new CaptionPreset(name, _instruction.Trim(), _limit.Words, _leaveOut.Trim());
             await ChangeAsync(now => CaptionPresets.WhyNotName(name, now) is { } why ? (null, why) : ([.. now, preset], null), name, "saved", "A caption preset was saved.");
         }
-        else if (_origin is { } origin)
+        else if (_asking == Asking.OtherName && _origin is { } origin)
         {
             await ChangeAsync(now => CaptionPresets.WhyNotName(name, now, origin.Name) is { } why ? (null, why)
                 : CaptionPresets.Find(now, origin.Name) is not { } old ? (null, Gone(origin.Name))
-                : ([.. now.Select(p => p == old ? p with { Name = name } : p)], null), name, "saved under its new name", "A caption preset was renamed.");
+                : ([.. now.Select(p => p == old ? p with { Name = name } : p)], null), name, "saved under its new name", "A caption preset was renamed.",
+                follow: (last, before) => last.Follow(before, origin.Name, origin with { Name = name }, isRenamed: true));
         }
     }
 
@@ -439,9 +475,9 @@
     {
         if (_origin is not { } origin) return Task.CompletedTask;
 
-        var preset = new CaptionPreset(origin.Name, _instruction.Trim(), _limit.Words, _leaveOut);
+        var preset = new CaptionPreset(origin.Name, _instruction.Trim(), _limit.Words, _leaveOut.Trim());
         return ChangeAsync(now => CaptionPresets.Find(now, origin.Name) is { } old ? ([.. now.Select(p => p == old ? preset with { Name = old.Name } : p)], null) : (null, Gone(origin.Name)),
-            origin.Name, "saved", "A caption preset was saved.");
+            origin.Name, "saved", "A caption preset was saved.", follow: (last, before) => last.Follow(before, origin.Name, preset, isRenamed: false));
     }
 
     private Task DeleteAsync()
@@ -455,7 +491,8 @@
     private static string Gone(string name) => $"“{name}” is not there any more. Use “Save as…” to keep this text.";
 
     // On the list as the file holds it now: another window may have changed it since.
-    private async Task ChangeAsync(Func<IReadOnlyList<CaptionPreset>, (IReadOnlyList<CaptionPreset>? Next, string? Why)> change, string? name, string what, string log, string? gone = null)
+    private async Task ChangeAsync(Func<IReadOnlyList<CaptionPreset>, (IReadOnlyList<CaptionPreset>? Next, string? Why)> change, string? name, string what, string log, string? gone = null,
+        Func<CaptionDialogSetting, IReadOnlyList<CaptionPreset>, CaptionDialogSetting>? follow = null)
     {
         if (_isSaving) return;
 
@@ -467,17 +504,35 @@
             {
                 (var next, why) = change(now);
                 return next;
-            });
+            }, follow);
             _presets = presets;
             if (why is not null)
             {
+                // Another window may have changed it, or taken it away: then there is nothing to rename. A text that was changed here is the user's own from now on.
+                var wasChanged = IsChanged;
+                if (_origin is { } old && (_origin = CaptionPresets.Find(presets, old.Name)) is null)
+                {
+                    _gone = wasChanged ? null : old.Name;
+                    if (_asking != Asking.NewName) _asking = null;
+                    BeGeneral();
+                }
+
                 (_said, _isRefused, _isToFocus) = (why, true, true);
                 return;
             }
 
             // What is kept beside it goes along with a new name.
             if (_asking == Asking.OtherName && _own is { } kept && kept.Preset == _origin?.Name) _own = kept with { Preset = name };
-            _origin = CaptionPresets.Find(presets, name);
+            if (name is not null)
+            {
+                _plain ??= (_limit, _leaveOut);
+                (_origin, _gone) = (CaptionPresets.Find(presets, name), null);
+            }
+            else
+            {
+                (_gone, _origin) = (IsChanged ? null : gone, null);
+                BeGeneral();
+            }
 
             // And what is in the list now need not be kept.
             if (_own is { } own && CaptionPresets.Find(presets, name) is { } saved && saved.Is(own)) _own = null;

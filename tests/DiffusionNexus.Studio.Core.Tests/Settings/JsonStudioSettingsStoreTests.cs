@@ -1500,6 +1500,25 @@ public class JsonStudioSettingsStoreTests : IDisposable
         settings.CaptionDialog.Should().Be(CaptionDialogSetting.Default with { Preset = "Portraits", Own = "x", OwnPreset = "Places", OwnLeaveOut = "y" });
     }
 
+    // In one write: between two, a Studio that ends would bring the old text back.
+    [Fact]
+    public async Task CaptionPresets_take_the_dialogs_setting_along()
+    {
+        var left = new CaptionDialogSetting("Describe the face.", 40, "hat, text") { Preset = "Portraits", PlainLeaveOut = "watermark", PlainMostWords = 120 };
+        await Store().EditCaptionPresetsAsync(_ => [Portraits], (_, _) => throw new InvalidOperationException("nothing is there yet"));
+        (await Store().LoadAsync()).Settings.CaptionDialog.Should().Be(CaptionDialogSetting.Default);
+        await Store().SaveCaptionDialogAsync(left);
+
+        await Store().EditCaptionPresetsAsync(_ => null, (_, _) => throw new InvalidOperationException("nothing was changed"));
+        await Store().EditCaptionPresetsAsync(_ => [Places], (last, before) =>
+        {
+            (last, before.Single()).Should().Be((left, Portraits));
+            return last with { Preset = "Places" };
+        });
+
+        (await Store().LoadAsync()).Settings.CaptionDialog.Should().Be(left with { Preset = "Places" });
+    }
+
     // A newer Studio's, or a slip of somebody's hand: it is left out, and not thrown away with the next save.
     [Fact]
     public async Task CaptionPresets_nobody_can_read_are_left_out_and_stay()

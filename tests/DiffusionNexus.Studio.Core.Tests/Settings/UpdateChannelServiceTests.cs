@@ -238,7 +238,7 @@ public class UpdateChannelServiceTests
         public Task<IReadOnlyList<InstallationSetting>> EditInstallationsAsync(Func<IReadOnlyList<InstallationSetting>, IReadOnlyList<InstallationSetting>?> edit, CancellationToken ct = default) =>
             throw new InvalidOperationException("The channel service must not save the installations.");
 
-        public Task<IReadOnlyList<CaptionPreset>> EditCaptionPresetsAsync(Func<IReadOnlyList<CaptionPreset>, IReadOnlyList<CaptionPreset>?> edit, CancellationToken ct = default) =>
+        public Task<IReadOnlyList<CaptionPreset>> EditCaptionPresetsAsync(Func<IReadOnlyList<CaptionPreset>, IReadOnlyList<CaptionPreset>?> edit, Func<CaptionDialogSetting, IReadOnlyList<CaptionPreset>, CaptionDialogSetting>? follow = null, CancellationToken ct = default) =>
             throw new InvalidOperationException("The channel service must not save the caption presets.");
 
         public Task SaveOldInstallationsSettledAsync(CancellationToken ct = default) =>

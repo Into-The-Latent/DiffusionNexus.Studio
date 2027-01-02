@@ -56,6 +56,8 @@ public sealed class JsonStudioSettingsStore(string path, ILogger<JsonStudioSetti
     private const string CaptionOwnLeaveOutKey = "ownLeaveOut";
     private const string CaptionOwnPresetKey = "ownPreset";
     private const string CaptionPresetKey = "preset";
+    private const string CaptionPlainMostWordsKey = "plainMostWords";
+    private const string CaptionPlainLeaveOutKey = "plainLeaveOut";
     private const string CaptionPresetsKey = "captionPresets";
     private const string GalleryViewKey = "galleryView";
     private const string InstallationsKey = "installations";
@@ -245,7 +247,11 @@ public sealed class JsonStudioSettingsStore(string path, ILogger<JsonStudioSetti
     public Task SaveCaptionDialogAsync(CaptionDialogSetting setting, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(setting);
-        return SaveKeyAsync(CaptionDialogKey, new JsonObject
+        return SaveKeyAsync(CaptionDialogKey, WriteCaptionDialog(setting), replaceUnusableFile: false, ct);
+    }
+
+    private static JsonObject WriteCaptionDialog(CaptionDialogSetting setting) =>
+        new()
         {
             [CaptionInstructionKey] = setting.Instruction,
             [CaptionMostWordsKey] = setting.MostWords,
@@ -255,8 +261,9 @@ public sealed class JsonStudioSettingsStore(string path, ILogger<JsonStudioSetti
             [CaptionOwnLeaveOutKey] = setting.OwnLeaveOut,
             [CaptionOwnPresetKey] = setting.OwnPreset,
             [CaptionPresetKey] = setting.Preset,
-        }, replaceUnusableFile: false, ct);
-    }
+            [CaptionPlainMostWordsKey] = setting.PlainMostWords,
+            [CaptionPlainLeaveOutKey] = setting.PlainLeaveOut,
+        };
 
     public Task SaveGalleryViewAsync(GalleryViewSetting view, CancellationToken ct = default)
     {
@@ -301,7 +308,7 @@ public sealed class JsonStudioSettingsStore(string path, ILogger<JsonStudioSetti
         EditListAsync(InstallationsKey, edit, installation => installation.Folder, ct);
 
     public async Task<IReadOnlyList<CaptionPreset>> EditCaptionPresetsAsync(
-        Func<IReadOnlyList<CaptionPreset>, IReadOnlyList<CaptionPreset>?> edit, CancellationToken ct = default)
+        Func<IReadOnlyList<CaptionPreset>, IReadOnlyList<CaptionPreset>?> edit, Func<CaptionDialogSetting, IReadOnlyList<CaptionPreset>, CaptionDialogSetting>? follow = null, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(edit);
         IReadOnlyList<CaptionPreset> after = [];
@@ -316,6 +323,12 @@ public sealed class JsonStudioSettingsStore(string path, ILogger<JsonStudioSetti
 
             after = [.. next];
             document[CaptionPresetsKey] = new JsonArray([.. after.Select(p => JsonSerializer.SerializeToNode(p, ListOptions)), .. unread]);
+            if (follow is not null && document[CaptionDialogKey] is JsonObject)
+            {
+                var dialog = ReadCaptionDialog(document);
+                if (follow(dialog, current) is { } followed && followed != dialog) document[CaptionDialogKey] = WriteCaptionDialog(followed);
+            }
+
             return true;
         }, replaceUnusableFile: false, ct).ConfigureAwait(false);
         return after;
@@ -637,6 +650,8 @@ public sealed class JsonStudioSettingsStore(string path, ILogger<JsonStudioSetti
                 OwnLeaveOut = ReadText(dialog, CaptionOwnLeaveOutKey),
                 OwnPreset = ReadText(dialog, CaptionOwnPresetKey),
                 Preset = ReadText(dialog, CaptionPresetKey),
+                PlainMostWords = Words(CaptionPlainMostWordsKey),
+                PlainLeaveOut = ReadText(dialog, CaptionPlainLeaveOutKey),
             };
 
             int? Words(string key) => dialog[key] is JsonValue most && most.GetValueKind() == JsonValueKind.Number && most.TryGetValue<int>(out var words) && words > 0 ? words : null;

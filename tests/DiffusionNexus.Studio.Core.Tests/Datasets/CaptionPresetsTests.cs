@@ -20,7 +20,15 @@ public class CaptionPresetsTests
     [InlineData("CINEMATIC description", "One of Studio's own has that name. Choose another one.")]
     [InlineData("Made from these choices", "One of Studio's own has that name. Choose another one.")]
     [InlineData("Landscapes", null)]
-    public void AName_IsThereOnce(string name, string? why) => CaptionPresets.WhyNotName(name, All).Should().Be(why);
+    [InlineData("\u200B", "Give it a name.")]
+    [InlineData("Port\u200Braits", "There is a preset of that name already. Choose another one.")]
+    [InlineData("My \t preset", "There is a preset of that name already. Choose another one.")]
+    [InlineData("Cafe\u0301", "There is a preset of that name already. Choose another one.")]
+    [InlineData("\uD800", null)]
+    [InlineData("👩‍🎨", null)]
+    [InlineData("Portraits, changed", "The list says “…, changed” itself when a preset was changed. Choose another name.")]
+    [InlineData("Mine", "The list says “…, changed” itself when a preset was changed. Choose another name.")]
+    public void AName_IsThereOnce(string name, string? why) => CaptionPresets.WhyNotName(name, [.. All, new("My preset", "x", null, ""), new("Café", "x", null, ""), new("Mine, changed", "x", null, "")]).Should().Be(why);
 
     [Fact]
     public void ARenamedOne_MayKeepItsName_InAnotherCase()
@@ -45,6 +53,7 @@ public class CaptionPresetsTests
     public void ASetting_FindsItsPreset_UnderAnotherName()
     {
         CaptionPresets.NameOf(Of(Portraits) with { Preset = "Faces" }, All).Should().Be("Portraits");
+        CaptionPresets.NameOf(Of(All[1]) with { Preset = "Rider" }, All).Should().Be("Knight", "also one that was made from the choices");
         CaptionPresets.NameOf(CaptionDialogSetting.Default, All).Should().Be("Everything, whole sentences", "the choices make the same text, and nobody has picked the preset");
     }
 
@@ -59,5 +68,48 @@ public class CaptionPresetsTests
         Of(Portraits).After(next, All).Own.Should().Be("Describe the nose.");
         CaptionDialogSetting.Default.After(Of(Portraits) with { Own = "older" }, All).Own.Should().Be("older");
         CaptionPresets.IsOwn(Of(Portraits) with { Instruction = " " }, All).Should().BeFalse();
+    }
+
+    // Nobody has written a text then, and his own one would be gone.
+    [Fact]
+    public void ADeletedPresetsText_OrAnotherNumber_DoesNotTakeThePlaceOfTheUsersOwn()
+    {
+        var mine = Of(Portraits) with { Own = "My long own text." };
+        CaptionDialogSetting.Default.After(mine, []).Own.Should().Be("My long own text.", "the preset was deleted");
+        CaptionDialogSetting.Default.After(mine with { MostWords = 50 }, All).Own.Should().Be("My long own text.");
+        CaptionDialogSetting.Default.After(mine with { Own = null }, []).Own.Should().Be("Describe the face.", "there is no other to lose");
+        CaptionDialogSetting.Default.After(mine with { Instruction = "Describe the nose." }, All).Own.Should().Be("Describe the nose.");
+    }
+
+    // They belong to no preset, and come back when it is left: also at another opening.
+    [Fact]
+    public void TheGeneralWordsToLeaveOut_OutliveAPreset()
+    {
+        var general = new CaptionDialogSetting(CaptionAsk.Default.Instruction, 120, "text, watermark");
+        var with = Of(Portraits).After(general, All);
+        (with.LeaveOut, with.PlainLeaveOut, with.PlainMostWords).Should().Be(("hat", "text, watermark", 120));
+        Of(All[1]).After(with, All).PlainLeaveOut.Should().Be("text, watermark");
+        (general.After(with, All).PlainLeaveOut, general.After(with, All).LeaveOut).Should().Be((null, "text, watermark"));
+    }
+
+    // An older Studio did not save the words of the own text.
+    [Fact]
+    public void AnOlderOwnText_KeepsTheWordsItHad()
+    {
+        var old = new CaptionDialogSetting(CaptionAsk.Default.Instruction, 200, "text, watermark") { Own = "Mine." };
+        Of(Portraits).After(old, All).OwnLeaveOut.Should().Be("text, watermark");
+    }
+
+    [Fact]
+    public void WhatTheDialogWasLeftAt_FollowsItsPreset()
+    {
+        var (nose, faces) = (Portraits with { Instruction = "Describe the nose." }, Portraits with { Name = "Faces" });
+        var left = Of(Portraits) with { Own = "x", OwnPreset = "portraits" };
+        left.Follow(All, "Portraits", nose, isRenamed: false).Should().Be(Of(nose) with { Own = "x", OwnPreset = "Portraits" });
+        (left with { Preset = null }).Follow(All, "Portraits", nose, isRenamed: false).Instruction.Should().Be("Describe the nose.");
+        (left with { Instruction = "changed" }).Follow(All, "Portraits", faces, isRenamed: true).Should().Be(left with { Instruction = "changed", Preset = "Faces", OwnPreset = "Faces" });
+
+        var other = Of(All[1]);
+        other.Follow(All, "Portraits", nose, isRenamed: false).Should().Be(other);
     }
 }

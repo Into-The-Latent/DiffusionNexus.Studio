@@ -1081,7 +1081,7 @@ public class DropToDatasetTests : DatasetPagesContext
         });
 
         cut.WaitForAssertion(() => Writer.Orders.Should().ContainSingle().Which.Wish.Should().Be(new CaptionWish("Describe the face.", "", 30, "hat")), PatientWaits.Guard);
-        Settings.SavedCaptionDialogs.Should().Equal(new CaptionDialogSetting("Describe the face.", 30, "hat") { Preset = "Portraits" });
+        Settings.SavedCaptionDialogs.Should().Equal(new CaptionDialogSetting("Describe the face.", 30, "hat") { Preset = "Portraits", PlainMostWords = 200, PlainLeaveOut = "" });
     }
 
     [Fact]
@@ -1093,5 +1093,17 @@ public class DropToDatasetTests : DatasetPagesContext
         Drop(cut, _pictures);
 
         cut.FindAll(".nd-source option").Select(o => o.TextContent).Should().Equal("As last time: Portraits", "Choose it here", "Places");
+    }
+
+    // A preset's words to leave out are not the user's general ones.
+    [Fact]
+    public async Task WhoChoosesHere_AfterAPreset_HasTheGeneralWordsToLeaveOut()
+    {
+        Settings.Settings = Settings.Settings with
+        {
+            CaptionDialog = new("Describe the face.", 30, "hat") { Preset = "Portraits", PlainLeaveOut = "text, watermark", PlainMostWords = 200 }, CaptionPresets = [new("Portraits", "Describe the face.", 30, "hat")]
+        };
+        var cut = await CreateAsync(c => Do(c, () => c.Find(".nd-source").Change("choices")));
+        cut.WaitForAssertion(() => Writer.Orders.Should().ContainSingle().Which.Wish.LeaveOut.Should().Be("text, watermark"), PatientWaits.Guard);
     }
 }

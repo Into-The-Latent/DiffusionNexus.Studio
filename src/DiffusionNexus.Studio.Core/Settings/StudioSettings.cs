@@ -103,8 +103,14 @@ public sealed record CaptionDialogSetting(string Instruction, int? MostWords, st
     /// <summary>The name of the preset <see cref="Own"/> was made from by changing it (#173); null: none.</summary>
     public string? OwnPreset { get; init; }
 
-    /// <summary>The name of the user's preset this is, or was before it was changed (#173); null: none.</summary>
+    /// <summary>The name of the user's preset this is, or was before it was changed (#173); null: none. It stays when that preset is deleted.</summary>
     public string? Preset { get; init; }
+
+    /// <summary>The words to leave out that belong to no preset and to no text of the user's own (#173): they come back when one of these is left. Null: <see cref="LeaveOut"/>.</summary>
+    public string? PlainLeaveOut { get; init; }
+
+    /// <summary>The <see cref="MostWords"/> beside <see cref="PlainLeaveOut"/>; not used without it.</summary>
+    public int? PlainMostWords { get; init; }
 
     public static CaptionDialogSetting Default { get; } = new(CaptionAsk.Default.Instruction, CaptionAsk.Default.UsualWords, "");
 }
@@ -304,8 +310,9 @@ public interface IStudioSettingsStore
         Func<IReadOnlyList<InstallationSetting>, IReadOnlyList<InstallationSetting>?> edit, CancellationToken ct = default);
 
     /// <summary>The caption presets' <see cref="EditLoraFoldersAsync"/> (#173). An entry nobody can read stays in the file.</summary>
+    /// <param name="follow">What becomes of the caption dialog's setting, with the presets as they were: it may be of the one that is changed. In the same write, or the dialog would bring the old text back.</param>
     Task<IReadOnlyList<CaptionPreset>> EditCaptionPresetsAsync(
-        Func<IReadOnlyList<CaptionPreset>, IReadOnlyList<CaptionPreset>?> edit, CancellationToken ct = default);
+        Func<IReadOnlyList<CaptionPreset>, IReadOnlyList<CaptionPreset>?> edit, Func<CaptionDialogSetting, IReadOnlyList<CaptionPreset>, CaptionDialogSetting>? follow = null, CancellationToken ct = default);
 
     /// <summary>The old app's installations are not offered any more (#166).</summary>
     Task SaveOldInstallationsSettledAsync(CancellationToken ct = default);

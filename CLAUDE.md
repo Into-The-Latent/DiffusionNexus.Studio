@@ -1242,8 +1242,10 @@ installs, starts, stops and removes a ComfyUI of its own; its first job is capti
     `EditCaptionPresetsAsync`, on the list as the file holds it then. An entry nobody can read is left out and written back as it is.
     - `CaptionDialogSetting.Preset` names the preset a setting came from, and "changed" is found by comparing with it, never stored. What is changed and not saved is the own text (`After`, with `OwnPreset` and `OwnLeaveOut`).
       So whoever makes a new `CaptionDialogSetting` beside an older one uses `After`, or a text of the user's is lost.
-    - The limit and the words to leave out belong to the preset: who leaves it gets back what stood there before (`WriteCaptionsDialog.From`).
-    - No name is there twice, whatever the case, nor one that the lists use themselves (`WhyNotName`).
+    - The limit and the words to leave out belong to the preset, and to the own text: who leaves it gets back the general ones, also at another opening (`PlainMostWords`, `PlainLeaveOut`; null: what is in the setting is general).
+    - **What the dialog was left at goes along with its preset in the same write** (`CaptionPresets.Follow`, review round 1): without it a saved preset came back with its old text, as "changed", and "Recaption" wrote with that.
+    - **Nothing but a text somebody has written takes the place of the kept own text** (`TakesOwnPlace`): not a deleted preset's (its name stays in `Preset`, which finds nothing any more), and not a preset's with another number.
+    - No name is there twice, whatever the case or what one cannot see of it, nor one that the lists use themselves, "…, changed" too (`WhyNotName`).
     - The buttons, the box for a name and the question before a deletion share one line of the dialog, and the line for what came of it is always there, so nothing moves. Esc there ends the question alone.
   - What the engine is told to call a character (`CaptionAsk.PlainWords`: "woman", "man", …) is never proposed as a trigger word, in the captions and in the check.
   - **A `select` that code moves is set by its `value`,** never by `selected` on an option: a browser takes no notice of that once the user has picked one, and bunit does not see it.

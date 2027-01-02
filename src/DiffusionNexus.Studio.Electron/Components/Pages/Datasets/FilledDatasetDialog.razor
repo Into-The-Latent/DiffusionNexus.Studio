@@ -201,7 +201,7 @@ else
 
     private CaptionDialogSetting Chosen => _isAsLast ? _setting
         : (_preset is { } preset ? new CaptionDialogSetting(preset.Instruction, preset.MostWords, preset.LeaveOut) { Preset = preset.Name }
-            : new CaptionDialogSetting(_ask.Instruction, _limit.Words, _setting.LeaveOut)).After(_setting, _presets);
+            : new CaptionDialogSetting(_ask.Instruction, _limit.Words, _setting.PlainLeaveOut ?? _setting.LeaveOut)).After(_setting, _presets);
 
     private void PickSource(ChangeEventArgs e)
     {

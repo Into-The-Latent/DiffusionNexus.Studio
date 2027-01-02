@@ -231,14 +231,14 @@ internal sealed class FakeStudioSettingsStore : IStudioSettingsStore
     }
 
     public async Task<IReadOnlyList<CaptionPreset>> EditCaptionPresetsAsync(
-        Func<IReadOnlyList<CaptionPreset>, IReadOnlyList<CaptionPreset>?> edit, CancellationToken ct = default)
+        Func<IReadOnlyList<CaptionPreset>, IReadOnlyList<CaptionPreset>?> edit, Func<CaptionDialogSetting, IReadOnlyList<CaptionPreset>, CaptionDialogSetting>? follow = null, CancellationToken ct = default)
     {
         IReadOnlyList<CaptionPreset> after = [];
         await SaveAfterGate(settings =>
         {
             var next = edit(settings.CaptionPresets);
             after = next is null ? settings.CaptionPresets : [.. next];
-            return next is null ? null : settings with { CaptionPresets = after };
+            return next is null ? null : settings with { CaptionPresets = after, CaptionDialog = follow?.Invoke(settings.CaptionDialog, settings.CaptionPresets) ?? settings.CaptionDialog };
         }, "captionPresets", ct);
         return after;
     }

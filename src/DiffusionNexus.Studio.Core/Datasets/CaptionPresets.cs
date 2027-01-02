@@ -1,3 +1,4 @@
+using System.Globalization;
 using DiffusionNexus.Studio.Core.Settings;
 
 namespace DiffusionNexus.Studio.Core.Datasets;
@@ -33,8 +34,8 @@ public static class CaptionPresets
     {
         ArgumentNullException.ThrowIfNull(setting);
 
-        // It may have got another name since.
-        return Find(presets, setting.Preset) ?? (CaptionStyles.NameOf(setting.Instruction) == CaptionStyles.Own ? presets.FirstOrDefault(p => p.Is(setting)) : null);
+        // It may have got another name since. One nobody has picked may say the same as the choices make, and is not meant then.
+        return Find(presets, setting.Preset) ?? (setting.Preset is not null || CaptionStyles.NameOf(setting.Instruction) == CaptionStyles.Own ? presets.FirstOrDefault(p => p.Is(setting)) : null);
     }
 
     /// <summary>"Portraits", "Portraits, changed", or what <see cref="CaptionStyles.NameOf"/> says.</summary>
@@ -51,14 +52,43 @@ public static class CaptionPresets
             && (OriginOf(setting, presets) is { } origin ? !origin.Is(setting) : CaptionStyles.NameOf(setting.Instruction) == CaptionStyles.Own);
     }
 
-    /// <summary>The next setting, which still knows the last text of the user's own: that of <paramref name="last"/>, or the one it knew.</summary>
+    /// <summary>
+    /// A text that takes the place of the one that is kept as the user's own. Where one is kept, not one whose preset was deleted, and not a preset's of which only the number or the words to leave out are others: nobody has written a text then, and his
+    /// own would be gone (#173, review round 1).
+    /// </summary>
+    /// <param name="kept">The text that is kept now; null: none.</param>
+    public static bool TakesOwnPlace(CaptionDialogSetting setting, string? kept, IReadOnlyList<CaptionPreset> presets) =>
+        IsOwn(setting, presets) && (kept is null || setting.Preset is null || OriginOf(setting, presets) is { } origin && origin.Instruction.Trim() != setting.Instruction.Trim());
+
+    /// <summary>The next setting, which still knows what <paramref name="last"/> did: the last text of the user's own, and the number and the words to leave out that belong to no preset.</summary>
     public static CaptionDialogSetting After(this CaptionDialogSetting next, CaptionDialogSetting last, IReadOnlyList<CaptionPreset> presets)
     {
         ArgumentNullException.ThrowIfNull(next);
         ArgumentNullException.ThrowIfNull(last);
-        return IsOwn(last, presets)
+        var (most, leaveOut) = last.PlainLeaveOut is { } plain ? (last.PlainMostWords, plain) : (last.MostWords, last.LeaveOut);
+        if (next.Preset is not null) next = next with { PlainMostWords = most, PlainLeaveOut = leaveOut };
+        return TakesOwnPlace(last, last.Own, presets)
             ? next with { Own = last.Instruction, OwnMostWords = last.MostWords, OwnLeaveOut = last.LeaveOut, OwnPreset = OriginOf(last, presets)?.Name }
-            : next with { Own = last.Own, OwnMostWords = last.OwnMostWords, OwnLeaveOut = last.OwnLeaveOut, OwnPreset = last.OwnPreset };
+            : next with { Own = last.Own, OwnMostWords = last.OwnMostWords, OwnLeaveOut = last.OwnLeaveOut ?? (last.Own is null ? null : leaveOut), OwnPreset = last.OwnPreset };
+    }
+
+    /// <summary>What the dialog was left at, after a preset was changed: it is that preset still, and not its old text under "changed".</summary>
+    /// <param name="before">The presets as they were.</param>
+    /// <param name="isRenamed">It has another name and nothing else.</param>
+    public static CaptionDialogSetting Follow(this CaptionDialogSetting last, IReadOnlyList<CaptionPreset> before, string from, CaptionPreset to, bool isRenamed)
+    {
+        ArgumentNullException.ThrowIfNull(last);
+        ArgumentNullException.ThrowIfNull(to);
+        if (OriginOf(last, before) is { } origin && IsSame(origin.Name, from))
+            last = isRenamed ? last with { Preset = to.Name } : last with { Preset = to.Name, Instruction = to.Instruction, MostWords = to.MostWords, LeaveOut = to.LeaveOut };
+        return last.OwnPreset is { } own && IsSame(own, from) ? last with { OwnPreset = to.Name } : last;
+    }
+
+    /// <summary>A name as it is saved: blanks that nobody can count are one.</summary>
+    public static string Clean(string name)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        return string.Join(' ', name.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
     }
 
     /// <summary>Why a preset cannot have that name; null: it can.</summary>
@@ -67,13 +97,21 @@ public static class CaptionPresets
     {
         ArgumentNullException.ThrowIfNull(name);
         ArgumentNullException.ThrowIfNull(presets);
-        name = name.Trim();
-        return name.Length == 0 ? "Give it a name."
+        name = Clean(name);
+        return LookOf(name).Length == 0 ? "Give it a name."
             : name.Length > MostName ? $"A name has {MostName} characters at most."
             : CaptionStyles.All.Any(s => IsSame(s.Name, name)) || IsSame(name, CaptionStyles.Own) || IsSame(name, Made) ? "One of Studio's own has that name. Choose another one."
             : presets.Any(p => IsSame(p.Name, name) && (renamed is null || !IsSame(p.Name, renamed))) ? "There is a preset of that name already. Choose another one."
+            : presets.Any(p => renamed is null || !IsSame(p.Name, renamed) ? IsSame(Changed(p.Name), name) || IsSame(p.Name, Changed(name)) : false) ? "The list says “…, changed” itself when a preset was changed. Choose another name."
             : null;
     }
 
-    private static bool IsSame(string a, string b) => string.Equals(a.Trim(), b.Trim(), StringComparison.OrdinalIgnoreCase);
+    private static bool IsSame(string a, string b) => string.Equals(LookOf(a), LookOf(b), StringComparison.OrdinalIgnoreCase);
+
+    // What one sees of it: two names nobody can tell apart are one.
+    private static string LookOf(string name)
+    {
+        var seen = new string([.. Clean(name).Where(c => char.GetUnicodeCategory(c) is not (UnicodeCategory.Format or UnicodeCategory.Control))]).Trim();
+        return seen.IsNormalized() ? seen : seen.Normalize();
+    }
 }
