@@ -111,6 +111,22 @@ public static class CaptionPresets
             ? next with { Other = new KeptCaption(last.Instruction, last.MostWords, last.LeaveOut, origin ?? (last.Other?.Instruction.Trim() == text ? last.Other.From : null)) } : next;
     }
 
+    /// <summary>
+    /// Captions are written with it (#163): a text that stood beside the user's own one is his own from now on, so no slip that comes later costs it, and what was his own stands beside it. Not a text nobody has written: a preset with another number or
+    /// other ticks.
+    /// </summary>
+    public static CaptionDialogSetting WrittenWith(this CaptionDialogSetting setting, IReadOnlyList<CaptionPreset> presets)
+    {
+        ArgumentNullException.ThrowIfNull(setting);
+        return setting is { Own: { } own, Other: { } other } && other.Instruction.Trim() == setting.Instruction.Trim() && TakesOwnPlace(setting, own, presets)
+            ? setting with
+            {
+                Own = other.Instruction, OwnMostWords = other.MostWords, OwnLeaveOut = other.LeaveOut, OwnPreset = Find(presets, other.From)?.Name,
+                Other = new KeptCaption(own, setting.OwnMostWords, setting.OwnLeaveOut ?? PlainOf(setting).LeaveOut, setting.OwnPreset),
+            }
+            : setting;
+    }
+
     private static CaptionDialogSetting WithKeptFrom(this CaptionDialogSetting last, string from, string? to)
     {
         if (last.OwnPreset is { } own && IsSame(own, from)) last = last with { OwnPreset = to };

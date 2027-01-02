@@ -24,11 +24,11 @@ public class HoldPlaceTests
     private sealed record Held(double[] Tops, string Anchor);
 
     // Twenty rows of 100 px in a list that begins at 50 and shows 600: row 4 begins at 450.
-    private static Task<Held> RunAsync(int watch, int scrollTop, params object[][] steps) => RunWithAsync(Enumerable.Repeat(100, 20), watch, scrollTop, steps);
+    private static Task<Held> RunAsync(int watch, int scrollTop, params object[][] steps) => RunWithAsync(0, watch, scrollTop, steps);
 
-    private static Task<Held> RunWithAsync(IEnumerable<int> rows, int watch, int scrollTop, params object[][] steps) =>
+    private static Task<Held> RunWithAsync(int gap, int watch, int scrollTop, params object[][] steps) =>
         NodeScript.RunAsync<Held>(Path.Combine("Shell", "run-hold-place.js"), AppContext.BaseDirectory, Path.Combine(StartUpScreenTests.FindProjectFolder(), "wwwroot", "shell.js"),
-            JsonSerializer.Serialize(new { rows, top = 50, height = 600, scrollTop, watch, steps }));
+            JsonSerializer.Serialize(new { rows = Enumerable.Repeat(100, 20), gap, top = 50, height = 600, scrollTop, watch, steps }));
 
     [Theory]
     [InlineData(0, 450)] // the browser itself holds nothing at the top of a list
@@ -85,6 +85,32 @@ public class HoldPlaceTests
         var held = await RunAsync(4, 0, Focus(4), Scroll(150), Frame, Rest, Grow(0, 90), Frame);
         held.Tops[2].Should().Be(300);
         held.Tops[^1].Should().Be(300, "it is held where it is now");
+    }
+
+    // Review round 1: the browser has scrolled already when it tells of the mouse or of the focus, and tells of the scrolling only after that. The list went back to where it was.
+    [Fact]
+    public async Task WhoScrolls_WhileTheMouseMoves_IsNotPulledBack()
+    {
+        var held = await RunAsync(4, 0, Focus(4), Mouse(300), Scroll(120), Mouse(301), Frame, Scroll(120), Mouse(302), Frame, Rest, Grow(0, 90), Frame);
+        held.Tops[3].Should().Be(330);
+        held.Tops[6].Should().Be(210);
+        held.Tops[^1].Should().Be(210, "and it is held where it is now");
+    }
+
+    [Fact]
+    public async Task ABoxTheFocusBringsIntoView_StaysInView()
+    {
+        var held = await RunAsync(9, 0, Mouse(300), Scroll(500), Focus(9), Frame, Rest, Grow(0, 90), Frame);
+        held.Tops[2].Should().Be(450);
+        held.Tops[^1].Should().Be(450);
+    }
+
+    [Fact]
+    public async Task BetweenTwoRows_TheNextOneIsTheOneUnderTheMouse()
+    {
+        // Row 3 begins at 50 + 3 * 108.
+        var held = await RunWithAsync(8, 3, 0, Mouse(370), Grow(0, 90), Frame);
+        held.Tops[^1].Should().Be(374);
     }
 
     // The browser glides, and whoever writes the place ends that.

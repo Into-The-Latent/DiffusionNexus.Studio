@@ -939,6 +939,8 @@ window.dnShell = (() => {
 
             const rowAt = ({ x, y }) => {
                 let e = document.elementFromPoint(x, y);
+                // Between two rows it is the next one.
+                if (e === list) return [...list.children].find(row => row.getBoundingClientRect().bottom > y);
                 while (e && e.parentElement !== list) e = e.parentElement;
                 return e;
             };
@@ -948,7 +950,7 @@ window.dnShell = (() => {
                 const view = list.getBoundingClientRect();
                 const box = document.activeElement;
                 const at = box && box.tagName === 'TEXTAREA' && list.contains(box) ? box.getBoundingClientRect() : null;
-                const next = at && at.bottom > view.top && at.top < view.bottom ? box : mouse && rowAt(mouse);
+                const next = at && at.bottom > view.top && at.top < view.bottom ? box : (mouse && rowAt(mouse)) || null;
                 if (next === held) return;
                 held = next;
                 // Two that hold would move the list twice as far.
@@ -976,18 +978,25 @@ window.dnShell = (() => {
                 // The list could not follow: it is at its top or its end.
                 if (Math.abs(now - aim) >= 1) top = now;
             };
-            // The mouse and the keys are told before the sizes are, so what has grown since comes first.
-            const look = () => { settle(); pick(); };
-
-            list.addEventListener('scroll', () => {
-                if (list.scrollTop === scrolled) return;
-                // Somebody scrolls: until it rests the list is the browser's.
+            // Somebody scrolls: until it rests the list is the browser's.
+            const isScrolled = () => {
+                if (list.scrollTop === scrolled) return false;
                 scrolled = list.scrollTop;
                 held = null;
                 list.style.overflowAnchor = '';
                 clearTimeout(moving);
                 moving = setTimeout(() => { moving = 0; pick(); }, 150);
-            }, { passive: true });
+                return true;
+            };
+            // The mouse and the focus are told before the sizes are, so what has grown since comes first. They are told before the scrolling, too, which is
+            // over by then: taken for something that has grown, the wheel would be undone, and so would be what Tab has brought into view.
+            const look = () => {
+                if (isScrolled()) return;
+                settle();
+                pick();
+            };
+
+            list.addEventListener('scroll', isScrolled, { passive: true });
             list.addEventListener('focusin', look);
             list.addEventListener('focusout', look);
             list.addEventListener('pointermove', e => { mouse = { x: e.clientX, y: e.clientY }; look(); }, { passive: true });
@@ -1002,7 +1011,7 @@ window.dnShell = (() => {
                     for (const row of change.addedNodes) if (row.nodeType === 1) sizes.observe(row);
                 }
 
-                settle();
+                look();
             }).observe(list, { childList: true });
             pick();
         },

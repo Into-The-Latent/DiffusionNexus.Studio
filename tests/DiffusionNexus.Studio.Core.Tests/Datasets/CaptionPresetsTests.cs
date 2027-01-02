@@ -103,6 +103,20 @@ public class CaptionPresetsTests
         CaptionDialogSetting.Default.After(next with { Instruction = Portraits.Instruction, Preset = "Portraits" }, []).Other.Should().Be(next.Other, "the preset was deleted");
     }
 
+    // What captions were written with is no slip: the next one costs the text before it, never this one.
+    [Fact]
+    public void WhatCaptionsWereWrittenWith_IsTheUsersOwn()
+    {
+        var setting = Of(Portraits) with { Instruction = "Describe the nose.", Own = "Mine.", OwnMostWords = 33, OwnLeaveOut = "o", Other = new KeptCaption("Describe the nose.", 40, "hat", "Portraits") };
+        setting.WrittenWith(All).Should().Be(setting with { Own = "Describe the nose.", OwnMostWords = 40, OwnLeaveOut = "hat", OwnPreset = "Portraits", Other = new KeptCaption("Mine.", 33, "o", null) });
+        (setting with { Preset = null, Other = setting.Other! with { From = "Detailed description" } }).WrittenWith(All).OwnPreset.Should().BeNull("that is none of his presets");
+
+        var others = setting with { Instruction = "Mine." };
+        others.WrittenWith(All).Should().Be(others);
+        var nobodys = Of(Portraits) with { MostWords = 50, Own = "Mine.", Other = new KeptCaption(Portraits.Instruction, 50, "hat", "Portraits") };
+        nobodys.WrittenWith(All).Should().Be(nobodys, "only the number is another one");
+    }
+
     [Theory]
     [InlineData("Portraits", "Portraits, changed")]
     [InlineData("PORTRAITS", "Portraits, changed")]

@@ -1189,6 +1189,42 @@ public class WriteCaptionsDialogTests : DatasetPagesContext
         Instruction(again).Should().Be(mine);
     }
 
+    // Review round 1. The own text gets a name, and the other one is the only one that is left: it is the user's own then, or the next two slips cost it.
+    [Fact]
+    public void WhenTheOwnTextGetsAName_TheOtherOneIsTheOwn()
+    {
+        LeftAt(WithMine with { Other = new KeptCaption("Describe the nose.", 40, "", "Detailed description") });
+        var cut = OpenAgain();
+        PickOne(cut, "Own instruction");
+        Press(cut, "Save as…"); Name(cut, "Mine"); Press(cut, "Save");
+        Kept(cut).Should().Equal("Own instruction");
+        PickOne(cut, "Own instruction");
+        Press(cut, "Write 1 caption");
+
+        var again = OpenAgain();
+        foreach (var typed in new[] { "x", "y" })
+        {
+            PickOne(again, "Made from these choices");
+            TypeBehind(again, typed);
+        }
+
+        PickOne(again, "Own instruction");
+        (Instruction(again), Most(again)).Should().Be(("Describe the nose.", "40"));
+    }
+
+    // The text was in the box while its preset was deleted, and it had the dead name again when it was left.
+    [Fact]
+    public void AfterADelete_TheOtherTextInTheBox_WasMadeFromNone()
+    {
+        var left = As(Portraits) with { Instruction = "Describe the nose.", Own = "My long own text.", OwnLeaveOut = "", Other = new KeptCaption("Describe the nose.", 40, "hat", "Portraits") };
+        var cut = DeleteFirst(Portraits, left);
+        PickOne(cut, "Places");
+        Press(cut, "Save as…"); Name(cut, "Portraits"); Press(cut, "Save");
+        Kept(cut).Should().Equal("Own instruction", "Another own instruction");
+        PickOne(cut, "Another own instruction");
+        (Instruction(cut), IsOff(cut, "Save")).Should().Be(("Describe the nose.", true), "it has nothing to do with the new preset");
+    }
+
     // Saved with the preset's name in another case. The name is nobody's any more once that preset is gone.
     [Fact]
     public void AfterADelete_TheOtherText_WasMadeFromNone()

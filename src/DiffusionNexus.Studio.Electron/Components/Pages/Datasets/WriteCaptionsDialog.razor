@@ -331,6 +331,7 @@
         if (IsText(_other)) (_kept, _from) = (Kept.Other, _other!.Preset);
         else if (IsText(_own)) _kept = Kept.Own;
         else _from = StudiosName;
+        HaveAnOwn();
         if (_gone is not null) BeGeneral();
         _trigger = CaptionChoice.TriggerOf(Items);
     }
@@ -406,14 +407,13 @@
         else (_own, _kept) = (Now with { Preset = _origin?.Name }, Kept.Own);
     }
 
-    // The captions are written with it, so it is the user's own from now on, and no slip that comes later costs it. What was his own until now stands beside it.
-    // Not a text nobody has written: a preset with another number or other ticks.
-    private void BeOwn()
+    // The own text has a name by now, and the other one is the only one that is kept: that is the user's own then.
+    private void HaveAnOwn()
     {
-        RememberOwn();
-        if (_own is null || !IsText(_other) || !CaptionPresets.TakesOwnPlace(Now, _own.Instruction, _presets)) return;
+        if (_own is not null || _other is null) return;
 
-        (_own, _other, _kept) = (_other! with { Preset = CaptionPresets.Find(_presets, _other.Preset)?.Name }, _own, Kept.Own);
+        (_own, _other) = (_other with { Preset = CaptionPresets.Find(_presets, _other.Preset)?.Name }, null);
+        if (_kept == Kept.Other) _kept = Kept.Own;
     }
 
     private void TellIt(string? text)
@@ -446,8 +446,7 @@
     {
         _isWritten = true;
         EndTry();
-        BeOwn();
-        await KeepAsync();
+        await KeepAsync(isToWrite: true);
         await OnWrite.InvokeAsync(new CaptionChoice(_chosen, Wish));
     }
 
@@ -455,12 +454,12 @@
     private bool? IsTyped => _limit == WordLimit.Saved(CaptionAsk.Of(_instruction), _limit.Words) ? null : _limit.IsTyped;
 
     // For the next time the dialog opens.
-    private Task KeepAsync()
+    private Task KeepAsync(bool isToWrite = false)
     {
         RememberOwn();
-        return CaptionChoice.KeepAsync(Settings,
-            Now with { Own = _own?.Instruction, OwnMostWords = _own?.MostWords, OwnLeaveOut = _own?.LeaveOut, OwnPreset = _own?.Preset,
-                Other = _other is null ? null : new KeptCaption(_other.Instruction, _other.MostWords, _other.LeaveOut, _other.Preset), PlainMostWords = _plain?.Limit.Words, PlainIsTyped = _plain?.Limit.IsTyped ?? IsTyped, PlainLeaveOut = _plain?.LeaveOut.Trim() }, IsUnread, Logger);
+        var setting = Now with { Own = _own?.Instruction, OwnMostWords = _own?.MostWords, OwnLeaveOut = _own?.LeaveOut, OwnPreset = _own?.Preset,
+                Other = _other is null ? null : new KeptCaption(_other.Instruction, _other.MostWords, _other.LeaveOut, _other.Preset), PlainMostWords = _plain?.Limit.Words, PlainIsTyped = _plain?.Limit.IsTyped ?? IsTyped, PlainLeaveOut = _plain?.LeaveOut.Trim() };
+        return CaptionChoice.KeepAsync(Settings, isToWrite ? setting.WrittenWith(_presets) : setting, IsUnread, Logger);
     }
 
     // ---------- the user's own presets (#173) ----------
@@ -555,6 +554,17 @@
 
     private static string Gone(string name) => $"“{name}” is not there any more. Use “Save as…” to keep this text.";
 
+    // What is kept goes along with a preset that has got another name, and was made from none once that preset is gone: another one may get its name.
+    private void Follow(IReadOnlyList<CaptionPreset> presets, string? renamed)
+    {
+        var before = _presets;
+        _presets = presets;
+        string? NameNow(string? from) => CaptionPresets.Find(before, from) is not { } old ? from : renamed is not null && old.Name == _origin?.Name ? renamed : CaptionPresets.Find(presets, old.Name)?.Name;
+        _from = NameNow(_from);
+        if (_own is not null) _own = _own with { Preset = NameNow(_own.Preset) };
+        if (_other is not null) _other = _other with { Preset = NameNow(_other.Preset) };
+    }
+
     // On the list as the file holds it now: another window may have changed it since.
     private async Task ChangeAsync(Func<IReadOnlyList<CaptionPreset>, (IReadOnlyList<CaptionPreset>? Next, string? Why)> change, string? name, string what, string log, string? gone = null,
         Func<CaptionDialogSetting, IReadOnlyList<CaptionPreset>, CaptionDialogSetting>? follow = null)
@@ -570,7 +580,7 @@
                 (var next, why) = change(now);
                 return next;
             }, follow);
-            _presets = presets;
+            Follow(presets, why is null && _asking == Asking.OtherName ? name : null);
             if (why is not null)
             {
                 // Another window may have changed it, or taken it away: then there is nothing to rename. A text that was changed here is the user's own from now on.
@@ -586,9 +596,6 @@
                 return;
             }
 
-            // What is kept beside it goes along with a new name.
-            if (_asking == Asking.OtherName && _own is { } kept && kept.Preset == _origin?.Name) _own = kept with { Preset = name };
-            if (_asking == Asking.OtherName && _other is { } beside && beside.Preset == _origin?.Name) _other = beside with { Preset = name };
             if (name is not null)
             {
                 _plain ??= (_limit, _leaveOut);
@@ -596,8 +603,6 @@
             }
             else
             {
-                if (_own is { Preset: { } from } && CaptionPresets.Find(presets, from) is null) _own = _own with { Preset = null };
-                if (_other is { Preset: { } made } && made == gone) _other = _other with { Preset = null };
                 (_gone, _origin) = (IsOtherText ? null : gone, null);
                 BeGeneral();
             }
@@ -605,6 +610,7 @@
             // And what is in the list now need not be kept.
             if (_own is { } own && CaptionPresets.Find(presets, name) is { } saved && saved.Is(own)) _own = null;
             if (_other is { } second && CaptionPresets.Find(presets, name) is { } same && same.Is(second)) _other = null;
+            HaveAnOwn();
             if (!IsOwn) (_kept, _from) = (null, null);
             (_asking, _isRefused, _isToFocus) = (null, false, true);
             _said = name is null ? what : $"“{name}” is {what}.";

@@ -1,12 +1,12 @@
 // Run by HoldPlaceTests in plain Node: what stays where it is on the screen while the rows of a list get higher (dnShell.holdPlace in shell.js), with a
 // stand-in for the page: rows one below the other, each with a text box 20 px below its top. Arguments: shell.js, and one JSON:
-// { rows: [height], top, height, scrollTop, watch, steps: [[what, ...]] }. Written out: where the watched row's top is after each step, on the screen.
+// { rows: [height], gap, top, height, scrollTop, watch, steps: [[what, ...]] }. Written out: where the watched row's top is after each step, on the screen.
 // What the browser does by itself is in it only as far as it counts here: a scroll event comes with the next frame, and before the sizes are told.
 const fs = require('fs');
 const vm = require('vm');
 
 const [script, asked] = process.argv.slice(2);
-const { rows: heights, top, height, scrollTop, watch, steps } = JSON.parse(asked);
+const { rows: heights, gap, top, height, scrollTop, watch, steps } = JSON.parse(asked);
 
 const view = { top, height };
 const observed = new Map();
@@ -28,8 +28,8 @@ const body = { parentElement: null };
 const document = { body, activeElement: body, addEventListener() { }, elementFromPoint: (x, y) => y < view.top || y >= view.top + view.height ? body : rows.find(r => isAt(r, y)) || list };
 const isAt = (e, y) => { const r = e.getBoundingClientRect(); return y >= r.top && y < r.bottom; };
 const rect = (from, size) => ({ top: from, bottom: from + size, height: size });
-const contentTop = row => view.top - at + rows.slice(0, rows.indexOf(row)).reduce((sum, r) => sum + r.size, 0);
-const end = () => Math.max(0, rows.reduce((sum, r) => sum + r.size, 0) - view.height);
+const contentTop = row => view.top - at + rows.slice(0, rows.indexOf(row)).reduce((sum, r) => sum + r.size + gap, 0);
+const end = () => Math.max(0, rows.reduce((sum, r) => sum + r.size + gap, -gap) - view.height);
 const list = {
     parentElement: body, style: {},
     get children() { return rows; },

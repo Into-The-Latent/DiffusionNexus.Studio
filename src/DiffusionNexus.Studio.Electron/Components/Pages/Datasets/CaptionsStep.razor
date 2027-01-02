@@ -60,8 +60,17 @@
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        // Captions that arrive above the box with the cursor do not push it away (#163).
-        if (firstRender) await JS.InvokeVoidAsync("dnShell.holdPlace", _rows);
+        if (!firstRender) return;
+
+        try
+        {
+            // Captions that arrive above the box with the cursor do not push it away (#163).
+            await JS.InvokeVoidAsync("dnShell.holdPlace", _rows);
+        }
+        catch (JSDisconnectedException)
+        {
+            // The window is closing.
+        }
     }
 
     private static string? RowClass(DatasetPictureItem item) => item.CaptionMark?.Kind switch
