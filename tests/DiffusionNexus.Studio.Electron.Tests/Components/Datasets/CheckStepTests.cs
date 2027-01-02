@@ -575,7 +575,7 @@ public class CheckStepTests : DatasetPagesContext
         Press(cut, "👎 Trash", row: 0);
 
         cut.WaitForAssertion(() => Fixture.Content("Robot", 1).Items[3].Rating.Should().Be(ImageRating.Trash), PatientWaits.Guard);
-        (Verdict(cut), State(Rows(cut)[0])).Should().Be(("Ready, as far as it was checked", "Rated Trash"));
+        (Verdict(cut), State(Rows(cut)[0])).Should().Be(("No single picture needs work", "Rated Trash"));
         cut.Find(".ck-verdict p").TextContent.Should().StartWith("11 of 11 pictures are in order, 1 rated Trash is left out · checked today at ");
         cut.FindAll(".ck-left li").Should().ContainSingle("a line more would push the rows down under the mouse");
 

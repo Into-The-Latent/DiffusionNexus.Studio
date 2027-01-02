@@ -34,8 +34,9 @@ public sealed record CheckRating(DatasetLevel? Level, IReadOnlyList<PartRating> 
     /// <param name="fine">The fingerprints of what the user called fine. For the variety that changes nothing: the pictures are no different for it.</param>
     /// <param name="everyCaptionWasCompared">Each was held against its picture.</param>
     /// <param name="isComplete">The check was not stopped.</param>
+    /// <param name="videos">When there are more of them than pictures there is no word: the few pictures say nothing about what is trained.</param>
     public static CheckRating Of(
-        IReadOnlyList<CheckedPicture> pictures, IReadOnlyList<CheckFinding> findings, IReadOnlyList<SamePair> pairs, IReadOnlySet<string> fine, VarietyReport variety, bool everyCaptionWasCompared, bool isComplete)
+        IReadOnlyList<CheckedPicture> pictures, IReadOnlyList<CheckFinding> findings, IReadOnlyList<SamePair> pairs, IReadOnlySet<string> fine, VarietyReport variety, bool everyCaptionWasCompared, bool isComplete, int videos = 0)
     {
         ArgumentNullException.ThrowIfNull(pictures);
         ArgumentNullException.ThrowIfNull(findings);
@@ -69,6 +70,8 @@ public sealed record CheckRating(DatasetLevel? Level, IReadOnlyList<PartRating> 
 
         var level = parts.Min(p => p.Level);
 
+        if (videos > pictures.Count) level = null;
+
         // "Good" for a set nobody has looked at for what repeats is the very praise that was wrong. Only whether all belong together may be open.
         if (level >= DatasetLevel.Good) level = parts.Any(p => p.Level is null && p.Part != RatingPart.Belongs) ? null : parts.Any(p => p.Level is null) ? DatasetLevel.Good : level;
         return new CheckRating(level, parts, level < DatasetLevel.Good ? EasiestFirst.First(e => parts.Any(p => p.Part == e && p.Level == level)) : null, different);
@@ -87,7 +90,17 @@ public sealed record CheckRating(DatasetLevel? Level, IReadOnlyList<PartRating> 
     {
         ArgumentNullException.ThrowIfNull(open);
 
-        return open.Where(f => !f.IsAboutSet).SelectMany(f => f.Kind == CheckKind.SamePicture ? f.Pictures.Skip(1) : f.Pictures).Distinct(StringComparer.OrdinalIgnoreCase).Count();
+        // The one that stays is one without another fault, if there is one: a name decides nothing.
+        var (twice, others) = (new List<CheckFinding>(), new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+        foreach (var finding in open.Where(f => !f.IsAboutSet))
+        {
+            if (finding.Kind == CheckKind.SamePicture) twice.Add(finding);
+            else others.UnionWith(finding.Pictures);
+        }
+
+        var faulty = new HashSet<string>(others, StringComparer.OrdinalIgnoreCase);
+        foreach (var finding in twice) faulty.UnionWith(finding.Pictures.OrderBy(others.Contains).Skip(1));
+        return faulty.Count;
     }
 
     private static DatasetLevel? LevelOf(List<CheckFinding> open, int of)

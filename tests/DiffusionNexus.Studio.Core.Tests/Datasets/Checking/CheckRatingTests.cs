@@ -289,4 +289,40 @@ public class CheckRatingTests
 
         Of(Rate(set), RatingPart.Captions).Should().Be(Strong);
     }
+
+    // ---------- what the third review found ----------
+
+    // "Bring some from nearer": cut out of his own pictures they are real ones.
+    [Fact]
+    public void AClosePartOfAPicture_IsNoFault()
+    {
+        var set = Set(30);
+        SamePair[] pairs = [.. Enumerable.Range(0, 10).Select(i => new SamePair(set[i].Name, set[i + 20].Name, SameHow.Crop))];
+
+        Of(Rate(set, pairs: pairs), RatingPart.Quality).Should().Be(Strong);
+        Rate(set, pairs: pairs).Different.Should().Be(20, "more of the same does not help");
+        CheckRules.Judge(set, pairs, CheckSettings.Default with { Trigger = "mychar" }, LoraKind.Character).Where(f => f.Kind == CheckKind.SamePicture).Should().HaveCount(10).And.OnlyContain(f => f.Weight == CheckWeight.Note);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public void OfADouble_TheGoodOneStays_WhateverItsName(int blurred)
+    {
+        var set = Set(40);
+        set[blurred] = Blurred(set[blurred]);
+        set[5] = Blurred(set[5]);
+
+        Of(Rate(set, pairs: [new SamePair(set[0].Name, set[1].Name, SameHow.Picture)]), RatingPart.Quality).Should().Be(Good);
+    }
+
+    [Fact]
+    public void AFewPicturesAmongVideos_HaveNoWord()
+    {
+        var set = Set(5);
+        var findings = CheckRules.Judge(set, [], CheckSettings.Default, LoraKind.Character);
+
+        CheckRating.Of(set, findings, [], None, Variety(Weak), true, true, videos: 6).Should().BeEquivalentTo(new { Level = (DatasetLevel?)null, HeldBackBy = (RatingPart?)null });
+        CheckRating.Of(set, findings, [], None, Variety(Weak), true, true, videos: 5).Level.Should().NotBeNull();
+    }
 }

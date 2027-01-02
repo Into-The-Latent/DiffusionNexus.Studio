@@ -63,7 +63,7 @@
                     }
                     else
                     {
-                        <span class="@RatingWords.Css(axis.Level)">@($"{RatingWords.Says(axis, View.Kind)} ")@if (axis.Aspect == VarietyAspect.Outfit && View.Record.Settings.Clothing is not null) { <button type="button" class="text-button" title="Whether the clothes belong to the character" @onclick="() => SayAsync(null)">Change</button> }</span>
+                        <span class="@RatingWords.Css(axis.Level)">@($"{RatingWords.Says(axis, View.Kind)} ")@if (RatingWords.HasAnswer(View, axis)) { <button type="button" class="text-button" title="Whether the clothes belong to the character" @onclick="() => SayAsync(null)">Change</button> }</span>
                     }
                 </div>
             }
@@ -79,9 +79,10 @@
                 }
             </p>
             <div class="ck-strip">
-                @foreach (var item in pictures.Take(Most).Select(ItemOf).OfType<DatasetPictureItem>())
+                @* One stop for the keyboard: in the viewer the arrow keys go through them. *@
+                @foreach (var (item, i) in pictures.Take(Most).Select(ItemOf).OfType<DatasetPictureItem>().Select((item, i) => (item, i)))
                 {
-                    <button type="button" @key="item" title="@item.Media.Name" aria-label="@($"Open {item.Media.Name} in the viewer")" @onclick="() => OnOpen.InvokeAsync(item)"><DatasetThumb Media="item.Media" /></button>
+                    <button type="button" @key="item" tabindex="@(i == 0 ? null : "-1")" title="@item.Media.Name" aria-label="@($"Open {item.Media.Name} in the viewer")" @onclick="() => OnOpen.InvokeAsync(item)"><DatasetThumb Media="item.Media" /></button>
                 }
             </div>
         }

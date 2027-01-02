@@ -87,6 +87,8 @@ public class VarietyRulesTests
     [InlineData(20, 9, false)]
     [InlineData(10, 10, true)]
     [InlineData(9, 9, false)]
+    [InlineData(10, 5, false)]
+    [InlineData(12, 6, true)]
     public void WithTooFewKnown_NothingIsSaid(int count, int known, bool said) =>
         (Axis(Judge(Set(count, i => i < known ? [("1girl", 0.9), ("upper_body", 0.8)] : [("1girl", 0.9)])), Distance).Level is not null).Should().Be(said);
 
@@ -343,5 +345,35 @@ public class VarietyRulesTests
         var axis = Axis(Judge(Set(21 + unknown, i => i < 11 ? [("1girl", 0.9), ("upper_body", 0.8)] : i < 21 ? [("1girl", 0.9), ("cowboy_shot", 0.8)] : [("1girl", 0.9)])), Distance);
 
         (axis.Level, axis.Missing.Count).Should().Be((level, named));
+    }
+
+    // ---------- what the third review found ----------
+
+    // Ten people to the waist among trees, houses and animals say nothing of how close the others are.
+    [Theory]
+    [InlineData(LoraKind.Style, 9)]
+    [InlineData(LoraKind.Style, 10)]
+    [InlineData(LoraKind.Style, 20)]
+    [InlineData(LoraKind.Concept, 10)]
+    public void AFewPeople_DoNotDecideForAStyle(LoraKind kind, int people)
+    {
+        string[] shown = ["tree", "building", "dog", "car", "food"];
+        var report = Judge(Set(60, i => i < people ? [("1girl", 0.9), ("upper_body", 0.8), (Places[i % 3], 0.8)] : [(shown[i % 5], 0.8), (Places[i % 3], 0.8)]), kind);
+
+        Axis(report, Distance).Level.Should().BeNull();
+        report.Level.Should().NotBe(Weak);
+    }
+
+    // Three that nobody can tell are usual. They took the word away from all others of a small set.
+    [Theory]
+    [InlineData(12, 9)]
+    [InlineData(13, 10)]
+    [InlineData(18, 9)]
+    public void ASmallSet_FromTheFrontAlone_IsNotPraised(int count, int known)
+    {
+        var report = Judge(Set(count, i => [.. Varied(i).Where(w => !Views.Contains(w.Item1)), .. i < known ? new (string, double)[] { ("looking_at_viewer", 0.8) } : []]));
+
+        Axis(report, View).Level.Should().Be(Fair);
+        report.Level.Should().Be(Fair);
     }
 }

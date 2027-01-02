@@ -546,6 +546,12 @@ public sealed class DatasetChecksTests : IDisposable
         CheckView.Of(Record, Items(), LoraKind.Character, _checks.Current!.Scores).Rating.Level.Should().Be(DatasetLevel.Good);
         Record.Last!.Rating.Should().Be(DatasetLevel.Good);
 
+        // Mostly videos: the page has no word then, and the history none either.
+        for (var i = 0; i < 25; i++) _fixture.Write($@"set\V1\v{i}.mp4", "");
+        await RunAsync();
+        CheckView.Of(Record, Items(), LoraKind.Character, _checks.Current!.Scores).Rating.Level.Should().BeNull();
+        Record.Last!.Rating.Should().BeNull();
+
         List<DatasetPictureItem> Items() => [.. new DatasetReader().ReadContent(Version, CancellationToken.None).Items.Select(i => new DatasetPictureItem(i, new DatasetMediaKeys(), new DatasetPreviews(_fixture.Previews)))];
     }
 }

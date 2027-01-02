@@ -96,10 +96,7 @@ public sealed record CheckView(
 
         // Plain "Ready" is said only when nothing was left out.
         var isAll = record.IsComplete && videos + animated + notMeasured + unread + notCompared + cannotSay == 0;
-        var rating = CheckRating.Of(pictures, findings, record.Pairs, record.Fine, variety, notCompared + cannotSay + unread == 0, record.IsComplete);
-
-        // A few pictures among videos say nothing about what is trained.
-        if (videos > pictures.Count) rating = rating with { Level = null, HeldBackBy = null };
+        var rating = CheckRating.Of(pictures, findings, record.Pairs, record.Fine, variety, notCompared + cannotSay + unread == 0, record.IsComplete, videos);
         return new CheckView(
             record, pictures, findings, CheckSummary.Of(pictures, findings, record.Fine, isAll), kind, videos, animated, trash, notMeasured, unread, captions.Count, notCompared, cannotSay, variety, rating)
         {

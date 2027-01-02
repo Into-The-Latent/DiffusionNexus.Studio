@@ -38,9 +38,9 @@
         <div class="ck-why">
             @if (View.WasChecked)
             {
-                var (by, what) = RatingWords.Why(View);
+                var (by, what) = RatingWords.Why(View, IsRunHere ? Run : null);
                 <p>@if (by.Length > 0) { <b>@by</b> }@($" {what}")</p>
-                <p>@RatingWords.Help(View)</p>
+                <p>@RatingWords.Help(View, IsRunHere ? Run : null)</p>
                 <p><button type="button" class="text-button" @onclick="OnHow">How is this worked out?</button></p>
             }
             else if (HasPictures)
