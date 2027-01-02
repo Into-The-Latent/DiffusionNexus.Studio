@@ -1,6 +1,8 @@
+using System.Globalization;
 using DiffusionNexus.Studio.Core.Datasets;
 using DiffusionNexus.Studio.Core.Datasets.Checking;
 using DiffusionNexus.Studio.Tests.Support;
+using DiffusionNexus.Studio.Electron.Services.Datasets;
 using DiffusionNexus.Studio.Electron.Services.Datasets.Checking;
 using DiffusionNexus.Studio.Electron.Services.Gallery.Tagging;
 using DiffusionNexus.Studio.Electron.Tests.Support;
@@ -70,7 +72,7 @@ public sealed class DatasetChecksTests : IDisposable
             [new SamePair("a.png", "b.png", SameHow.Mirrored), new SamePair("c.png", "d.png", SameHow.Crop), new SamePair("c.png", "e.png", SameHow.Crop), new SamePair("d.png", "e.png", SameHow.File)]);
         Record.Pictures["f.png"].Sharpness.Should().BeLessThan(CheckRules.LeastSharpness);
         Record.Pictures["g.png"].State.Should().Be(MeasureState.Unreadable);
-        Record.Last.Should().BeEquivalentTo(new { Fixes = 1, Number = 0 }, "every one of the seven is the same as another, soft or damaged");
+        Record.Last.Should().BeEquivalentTo(new { Fixes = 1, Number = (int?)null, Rating = DatasetLevel.Weak }, "every one of the seven is the same as another, soft or damaged");
     }
 
     [Fact]
@@ -293,7 +295,7 @@ public sealed class DatasetChecksTests : IDisposable
         Directory.CreateDirectory(Folder);
 
         (await RunAsync()).End.Should().Be(CheckEnd.Done);
-        Record.Last!.Number.Should().BeNull();
+        Record.Last!.Rating.Should().BeNull();
     }
 
     [Fact]
@@ -399,6 +401,19 @@ public sealed class DatasetChecksTests : IDisposable
         var run = await RunAsync(withTagger: false);
 
         (run.End, run.Scores!.Count, run.NotCompared, _files.Calls, _tagger.Loads.Count).Should().Be((CheckEnd.Done, 0, null, 0, 0));
+    }
+
+    // What repeats in the pictures is seen without a caption (#199).
+    [Theory]
+    [InlineData(9, 0)]
+    [InlineData(10, 10)]
+    public async Task WithoutCaptions_TheTaggerIsAsked_FromTenPicturesOn(int count, int asked)
+    {
+        for (var i = 0; i < count; i++) Picture($"{i}.png", Small(i));
+
+        (await RunAsync()).End.Should().Be(CheckEnd.Done);
+
+        Asked.Should().HaveCount(asked);
     }
 
     [Fact]
@@ -508,5 +523,35 @@ public sealed class DatasetChecksTests : IDisposable
         _checks.IsTaggerDeclined.Should().BeFalse();
         _checks.IsTaggerDeclined = true;
         _checks.IsTaggerDeclined.Should().BeTrue();
+    }
+
+    // Review round 2 of #200: the first whole check after a stopped one was counted as if it had been stopped as well.
+    [Fact]
+    public async Task TheLineOfAWholeCheck_IsNotThatOfTheStoppedOneBefore()
+    {
+        // A good set: nothing repeats, and the faults of these little pictures are called fine.
+        Captioned(24);
+        string[][] seen = [["upper_body", "indoors", "red_jacket", "standing"], ["full_body", "outdoors", "armor", "sitting"], ["portrait", "white_background", "blue_dress", "walking"]];
+        string[] views = ["looking_at_viewer", "from_side", "from_behind"];
+        _tagger.Words = ["1girl", .. seen.SelectMany(w => w), .. views];
+        _tagger.Score = path => int.Parse(Path.GetFileNameWithoutExtension(path), CultureInfo.InvariantCulture) is var i
+            ? [.. _tagger.Words.Select(w => (Half)(w == "1girl" || seen[i % 3].Contains(w) || views[(i + i / 3) % 3] == w ? 0.9 : 0.01))] : [];
+        var first = await RunAsync();
+        var view = CheckView.Of(Record, Items(), LoraKind.Character, first.Scores);
+        CheckFile.Change(Folder, r => r with { IsComplete = false, Fine = view.Findings.Select(f => f.Fingerprint).ToHashSet() });
+
+        // What the tagger saw is kept, so the line is counted once.
+        await RunAsync();
+
+        CheckView.Of(Record, Items(), LoraKind.Character, _checks.Current!.Scores).Rating.Level.Should().Be(DatasetLevel.Good);
+        Record.Last!.Rating.Should().Be(DatasetLevel.Good);
+
+        // Mostly videos: the page has no word then, and the history none either.
+        for (var i = 0; i < 25; i++) _fixture.Write($@"set\V1\v{i}.mp4", "");
+        await RunAsync();
+        CheckView.Of(Record, Items(), LoraKind.Character, _checks.Current!.Scores).Rating.Level.Should().BeNull();
+        Record.Last!.Rating.Should().BeNull();
+
+        List<DatasetPictureItem> Items() => [.. new DatasetReader().ReadContent(Version, CancellationToken.None).Items.Select(i => new DatasetPictureItem(i, new DatasetMediaKeys(), new DatasetPreviews(_fixture.Previews)))];
     }
 }

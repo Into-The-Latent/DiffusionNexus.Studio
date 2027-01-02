@@ -15,7 +15,8 @@ public class PictureWordsTests
         List<CheckedPicture> pictures = [.. Enumerable.Range(1, count).Select(i => CheckRulesTests.Picture(i, caption(i)))];
         string[] words = [.. Enumerable.Range(1, count).SelectMany(i => seen(i).Select(s => s.Word)).Distinct()];
         var scores = new WordScores(words, pictures.ToDictionary(p => p.Name, p => words.Select(w => (Half)seen(pictures.IndexOf(p) + 1).FirstOrDefault(s => s.Word == w).Score).ToArray()));
-        return CheckRules.JudgeAll(pictures, [], Decided, LoraKind.Character, scores).Findings;
+        // What repeats (#199) has tests of its own.
+        return [.. CheckRules.JudgeAll(pictures, [], Decided, LoraKind.Character, scores).Findings.Where(f => f.Kind != CheckKind.Repeats)];
     }
 
     private static string Plain(int i) => $"mychar, picture number {i} of the set.";

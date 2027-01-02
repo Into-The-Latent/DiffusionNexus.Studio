@@ -51,6 +51,21 @@ public sealed class CheckFileTests : IDisposable
     }
 
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    [InlineData(null)]
+    public void WhetherTheClothesBelongToIt_IsKept_AndNoAnswerIsNone(bool? belongs)
+    {
+        var answer = belongs is { } said ? new ClothingAnswer(said, "red_jacket") : null;
+        CheckFile.Change(_version, r => r with { IsComplete = true, Settings = r.Settings with { Clothing = answer } });
+
+        CheckFile.Read(_version).Record.Settings.Clothing.Should().Be(answer);
+        var file = Path.Combine(_version, CheckFile.FileName);
+        File.WriteAllText(file, File.ReadAllText(file).Replace("\"clothing\": true", "\"clothing\": \"perhaps\""));
+        CheckFile.Read(_version).Record.Settings.Clothing.Should().Be(belongs == true ? null : answer);
+    }
+
+    [Theory]
     [InlineData(null)]
     [InlineData("")]
     [InlineData("mychar")]

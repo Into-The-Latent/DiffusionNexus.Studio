@@ -1,0 +1,402 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Dataset rating: mock-up</title>
+<meta name="claude:search" content="Clickable mock-up of a desktop app's page that rates a dataset for LoRA training: a rating in words decided by the weakest of five parts, bars that show what repeats in the pictures, and help with choosing a trigger word.">
+<style>
+:root{--bg:#232324;--panel:#181818;--card:#2b2b2c;--border:#3c3c3c;--text:#e6e6e6;--muted:#ababab;--accent:#1fb8a6;--accent2:#26d4bf;--l0:#ff8a80;--l1:#ffcb6b;--l2:#8fdccf;--l3:#35d6a8;--ln:#a0a0a0}
+*{box-sizing:border-box;min-width:0}
+body{color-scheme:dark;margin:0;background:var(--bg);color:var(--text);font:14px/1.45 "Segoe UI",system-ui,sans-serif;height:100vh;height:100dvh;display:flex;flex-direction:column}
+button,select,input{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--accent2);outline-offset:1px}
+[hidden]{display:none!important}
+.mock{display:flex;gap:6px;align-items:center;flex-wrap:wrap;padding:6px 12px;background:#4a3a10;color:#ffe2a3;font-size:13px}
+.mock button{color:#ffe2a3;padding:3px 10px;border:1px solid #84691f;border-radius:12px;background:none}
+.mock button.on{background:#ffe2a3;color:#3a2c08}
+header{display:flex;align-items:center;gap:14px;height:40px;padding:0 16px;background:var(--panel);border-bottom:1px solid var(--border);flex:none}
+header span{margin-left:auto;padding:2px 10px;border-radius:10px;background:#12302c;color:#9fe3d9;font-size:12px}
+main{flex:1;overflow:auto;padding:14px 24px 40px;scrollbar-gutter:stable}
+.w{max-width:1180px}
+h1{margin:0;font-size:19px;font-weight:600}
+h2{margin:0;font-size:15px;font-weight:600}
+p{margin:0}
+.q{color:var(--muted)}
+.steps{display:flex;gap:20px;margin:8px 0 14px;border-bottom:1px solid var(--border)}
+.steps button{padding:7px 2px;border:0;border-bottom:2px solid transparent;background:none;color:var(--muted)}
+.steps .on{color:var(--text);border-color:var(--accent)}
+.btn{padding:6px 13px;border:1px solid #505050;border-radius:6px;background:#343435}
+.btn:hover{background:#404041}
+.go{background:var(--accent);border-color:var(--accent);color:#05221f;font-weight:600}.go:hover{background:var(--accent2)}
+.link{border:0;background:none;padding:0;color:var(--accent2);text-decoration:underline;text-align:left}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.set{display:flex;gap:10px 22px;align-items:center;flex-wrap:wrap;margin-bottom:14px}
+.set label{display:flex;gap:8px;align-items:center}
+.set select,.set input,.dlg input{padding:6px 9px;border:1px solid #505050;border-radius:6px;background:#1b1b1c}
+.set input{width:150px}
+.l0{--c:var(--l0)}.l1{--c:var(--l1)}.l2{--c:var(--l2)}.l3{--c:var(--l3)}.ln{--c:var(--ln)}
+/* The rating. Its height is the same for every set: nothing below it moves. */
+.rate{display:grid;grid-template-columns:200px minmax(0,1fr) auto;gap:6px 22px;align-items:center;min-height:124px;padding:14px 18px;border:1px solid var(--border);border-radius:10px;background:var(--card)}
+.word{font-size:34px;font-weight:650;line-height:1.1;color:var(--c)}
+.pips{display:flex;gap:4px;margin-top:7px}
+.pips i{width:30px;height:7px;border-radius:3px;background:#4b4b4b}.pips i.f{background:var(--c)}
+.why b{font-weight:600}.why p+p{margin-top:5px}
+/* Left the five parts, right what is behind the chosen one. One size, whatever is chosen. */
+.parts{display:grid;grid-template-columns:270px minmax(0,1fr);height:424px;margin-bottom:20px;border:1px solid var(--border);border-radius:10px;overflow:hidden;background:#272728}
+.parts nav{display:flex;flex-direction:column;border-right:1px solid var(--border)}
+.parts nav button{flex:1;display:grid;grid-template-columns:1fr auto;gap:0 8px;align-content:center;padding:8px 14px;border:0;border-bottom:1px solid var(--border);background:none;text-align:left}
+.parts nav button:hover{background:#303031}.parts nav .on{background:#36373a;box-shadow:inset 3px 0 var(--accent)}
+.parts nav button:last-child{border-bottom:0}
+.parts nav strong{font-weight:600}.parts nav em{font-style:normal;font-weight:600;color:var(--c)}
+.parts nav small{grid-column:1/3;color:var(--muted);font-size:12.5px}
+.parts nav .pips{grid-column:1/3;margin-top:5px}.parts nav .pips i{width:auto;flex:1;height:4px}
+.detail{display:flex;flex-direction:column;padding:12px 16px;overflow:auto}
+.ax{display:grid;grid-template-columns:116px minmax(0,1fr) 180px;gap:0 12px;align-items:center;height:33px}
+.ax>span:first-child{color:var(--muted)}
+.bar{display:flex;gap:2px;height:23px}
+.bar button{padding:0 7px;border:0;border-radius:3px;background:#4c5355;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:left}
+.bar button:first-child{background:#2c6f68}.bar button:hover,.bar button.on{outline:2px solid #fff;outline-offset:-2px}
+.ax>span:last-child{font-size:12.5px;color:var(--c)}
+.ax .ask{display:flex;gap:6px;align-items:center;color:var(--text)!important}.ask .btn{padding:1px 8px;font-size:12px}
+.strip{display:flex;gap:6px;margin-top:8px;padding-top:9px;border-top:1px solid var(--border);height:114px;overflow-x:auto}
+.strip figure{margin:0;flex:none;width:66px;font-size:11.5px;color:var(--muted)}
+svg.pic{display:block;width:66px;height:80px;border-radius:5px}
+.from{height:40px;font-size:13px;color:var(--muted)}.from b{color:var(--l1)}
+.ax label{display:flex;gap:6px;align-items:center;cursor:pointer;white-space:nowrap}.ax label input,.opt input{accent-color:var(--accent)}
+.say{margin-top:4px;padding:10px 12px;border-radius:7px;background:#1f2a29;color:#cdeae5}
+.facts{margin:6px 0 12px;padding-left:20px}.facts li{margin:7px 0}
+.plan{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;margin:12px 0}
+.plan>div{display:flex;gap:14px;align-items:center;min-height:76px;padding:10px 16px;border:1px solid var(--border);border-radius:8px;background:var(--card)}
+.plan>div>div{flex:1}.plan .n{min-width:26px;font-size:28px;font-weight:650;text-align:center}.plan p{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fd .sol{color:var(--text)}.sol b{color:var(--c,inherit);font-weight:600}
+button:disabled{opacity:.45;cursor:default}
+.filters{display:flex;gap:6px;margin:10px 0}
+.filters button{padding:4px 12px;border:1px solid #505050;border-radius:14px;background:none}.filters .on{background:#1d4d48;border-color:var(--accent)}
+.fd{display:grid;grid-template-columns:66px 64px minmax(0,1fr) auto;gap:12px;align-items:center;min-height:96px;padding:8px 12px;margin-bottom:8px;border:1px solid var(--border);border-radius:8px;background:var(--card)}
+.fd.done>svg,.fd.done>.tag,.fd.done>div>b,.fd.done>div>p:not(.sol){opacity:.45}
+.tag{justify-self:start;padding:2px 9px;border-radius:9px;font-size:12px;font-weight:600;color:#1c1c1c;background:var(--c)}
+.fd p{color:var(--muted);margin-top:2px}
+.none{padding:22px;color:var(--muted)}
+.back{position:fixed;inset:0;display:grid;place-items:center;padding:20px;background:#000a;z-index:3}
+.dlg{display:flex;flex-direction:column;width:min(860px,100%);height:min(570px,100%);border:1px solid #505050;border-radius:10px;background:#2a2a2b}
+.dlg .in{flex:1;overflow:auto;padding:18px 22px}.dlg .end{display:flex;justify-content:flex-end;gap:10px;padding:12px 22px;border-top:1px solid var(--border)}
+.three{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:14px 0}
+.opt{display:flex;flex-direction:column;gap:7px;padding:12px 13px;border:1px solid #505050;border-radius:8px;cursor:pointer;background:#232324}
+.opt:has(:checked){border-color:var(--accent);background:#15312e}
+.opt b{font-size:15px}.opt input{accent-color:var(--accent);width:16px;height:16px;margin:0 7px 0 0;vertical-align:-2px}
+.opt span{font-size:13px}.good::before{content:"+ ";color:var(--l3);font-weight:700}.bad::before{content:"– ";color:var(--l0);font-weight:700}
+.hint{min-height:44px;margin-top:8px;color:var(--c)}
+table{width:100%;border-collapse:collapse;margin:12px 0}td,th{padding:7px 8px;border-bottom:1px solid var(--border);text-align:left;vertical-align:top}th{font-weight:600}
+.train{display:flex;gap:16px;align-items:center;padding:14px 16px;margin:12px 0;border:1px solid var(--border);border-radius:8px;background:var(--card);max-width:860px}
+.train .word{font-size:22px;width:120px}.train div:nth-child(2){flex:1}
+@media(max-width:900px){.plan{grid-template-columns:minmax(0,1fr)}.rate{grid-template-columns:minmax(0,1fr)}.parts{grid-template-columns:minmax(0,1fr);height:auto}.parts nav{border-right:0;border-bottom:1px solid var(--border)}.ax{grid-template-columns:minmax(0,1fr);height:auto;padding:5px 0}.three{grid-template-columns:minmax(0,1fr)}.fd{grid-template-columns:66px minmax(0,1fr)}.fd .row,.fd>div{grid-column:1/3}main{padding:12px 14px 30px}}
+</style>
+</head>
+<body>
+<nav class="mock" id="mock" aria-label="Examples of the mock-up"><b>Mock-up, all sets are made up:</b></nav>
+<header><b>DiffusionNexus Studio</b><span>SFW</span></header>
+<main><div class="w">
+  <h1 id="name"></h1>
+  <div class="steps" id="steps"></div>
+  <div id="page"></div>
+</div></main>
+<div class="back" id="back" hidden><section class="dlg" role="dialog" aria-modal="true" aria-labelledby="dt"><div class="in" id="in"></div><div class="end" id="end"></div></section></div>
+<script>
+{
+const $ = id => document.getElementById(id);
+const esc = t => t.replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'})[c]);
+const WORDS = ['Weak', 'Fair', 'Good', 'Strong'];
+const word = l => l === null ? 'Not checked' : WORDS[l];
+const cls = l => l === null ? 'ln' : 'l' + l;
+const pips = l => `<div class="pips" aria-hidden="true">${[0, 1, 2, 3].map(i => `<i class="${l !== null && i <= l ? 'f' : ''}"></i>`).join('')}</div>`;
+const many = (n, p) => Array.from({length: n}, () => ({...p}));
+
+// A picture is its traits; the drawing and every number on the page come from them.
+const P = (close, from, pose, mood, light, place, outfit) => ({close, from, pose, mood, light, place, outfit});
+const same = P('Upper body', 'Front', 'Standing', 'Neutral', 'Lamp', 'Living room', 'Red coat');
+const lena = [...many(15, same), ...many(3, {...same, mood: 'Smiling'}), ...many(2, {...same, close: 'Face'}), {...same, close: 'Face', light: 'Daylight', place: 'Street'}, {...same, close: 'Whole figure', light: 'Daylight', place: 'Street'}];
+const more = [P('Upper body', 'Side', 'Sitting', 'Smiling', 'Daylight', 'Park', 'Blue shirt'), P('Whole figure', 'Side', 'Walking', 'Neutral', 'Daylight', 'Street', 'Blue shirt'), P('Whole figure', 'Behind', 'Walking', 'Neutral', 'Evening', 'Street', 'Red coat'),
+  P('Face', 'Side', 'Standing', 'Laughing', 'Daylight', 'Park', 'Green dress'), P('Whole figure', 'Front', 'Sitting', 'Smiling', 'Evening', 'Beach', 'Green dress'), P('Upper body', 'Front', 'Sitting', 'Neutral', 'Daylight', 'Beach', 'Blue shirt')];
+const pick = (list, i) => list[i % list.length];
+const mo = Array.from({length: 26}, (_, i) => P(pick(['Upper body', 'Whole figure', 'Face', 'Upper body', 'Whole figure'], i), pick(['Front', 'Side', 'Front', 'Behind', 'Side', 'Front', 'Front'], i), pick(['Standing', 'Walking', 'Sitting', 'Standing'], i),
+  pick(['Neutral', 'Smiling', 'Laughing'], i), pick(['Daylight', 'Lamp', 'Evening', 'Daylight'], i), pick(['Street', 'Park', 'Living room', 'Beach', 'Street'], i), pick(['Blue shirt', 'Red coat', 'Green dress'], i)));
+const ink = Array.from({length: 20}, (_, i) => ({subject: i < 17 ? 'Boat' : i < 19 ? 'House' : 'Tree', close: i % 4 ? 'From afar' : 'Near', light: i % 3 ? 'Daylight' : 'Night', place: i < 18 ? 'Harbour' : 'Hill', style: true}));
+
+const CHAR = [['close', 'How close'], ['from', 'From where'], ['place', 'Background'], ['outfit', 'Outfit'], ['pose', 'Pose'], ['mood', 'Expression'], ['light', 'Light']];
+const STYLE = [['subject', 'What it shows'], ['place', 'Place'], ['close', 'How close'], ['light', 'Light']];
+const AXES = {character: CHAR, style: STYLE, concept: [['who', 'Who has it'], ['place', 'Background'], ['close', 'How close'], ['light', 'Light']]};
+// What has to be the same in every picture. For a character these are the very names of the drop window.
+const TRAITS = {
+  character: [['hair', 'Hair', 'Brown'], ['eyes', 'Eyes', 'Blue'], ['skin', 'Skin', 'Light'], ['body', 'Body and age', 'Adult'], ['outfit', 'Clothing'], ['extra', 'Accessories', 'None']],
+  style: [['medium', 'Drawn as', 'Ink drawing'], ['colours', 'Colours', 'Pale']],
+  concept: [['thing', 'The lantern', 'Seen']]};
+const USUAL = {character: ['hair', 'eyes', 'skin', 'body'], style: ['medium', 'colours'], concept: ['thing']};
+const fill = (kind, list) => list.map(p => ({...Object.fromEntries(TRAITS[kind].filter(x => x[2]).map(x => [x[0], x[2]])), ...p}));
+const lamp = Array.from({length: 18}, (_, i) => ({thing: i === 11 ? 'Not seen' : 'Seen', who: pick(['Held by a woman', 'On a table', 'Held by a man', 'On a wall'], i), place: pick(['Street', 'Living room', 'Park', 'Beach'], i + (i >> 2)), close: pick(['Near', 'From afar', 'Near'], i), light: pick(['Evening', 'Lamp', 'Daylight'], i), concept: true}));
+const NEED = {from: ['Side', 'Behind'], close: ['Face', 'Upper body', 'Whole figure']};
+const MISSING = {Side: 'none from the side', Behind: 'none from behind', Face: 'no face close up', 'Upper body': 'no upper body', 'Whole figure': 'no whole figure'};
+
+const SETS = {
+  alike: {tab: '1. Looks fine, is not', name: 'Lena', kind: 'character', pictures: lena, trigger: 'Lena Varo', captions: [2, '22 captions, all fit their pictures', ['22 of 22 pictures have a caption.', 'All were compared with their pictures: none belongs to another one.', '4 do not hold the trigger word. AI-Toolkit adds it by itself.']],
+    quality: [3, '22 of 22 in order', ['Sharp, no compression damage, no colour cast.', 'All are large enough for newer models.', 'No picture is there twice.']],
+    finds: [['Look', 20, 'Only 3 close-ups of the face', 'The face is small in the other pictures.', 'Cuts 4 close-ups out of large pictures. The originals stay.', '4 close-ups were added.'],
+      ['Note', 21, '4 captions do not hold “Lena Varo”', 'AI-Toolkit adds it by itself when it trains.', null, 'Nothing to do.']]},
+  more: {tab: '2. With 6 more pictures', name: 'Lena', kind: 'character', pictures: [...lena, ...more], trigger: 'Lena Varo', captions: [2, '28 captions, all fit their pictures', ['28 of 28 pictures have a caption.', 'All were compared with their pictures: none belongs to another one.']],
+    quality: [3, '28 of 28 in order', ['Sharp, no compression damage, no colour cast.', 'No picture is there twice.']], finds: []},
+  eyes: {tab: '4. Green eyes in one', name: 'Captain Mo', kind: 'character', pictures: mo.map((p, i) => i === 7 ? {...p, close: 'Face', from: 'Front', eyes: 'Green'} : p), trigger: 'Captain Mo', part: 'belongs', captions: [3, '26 captions, all fit their pictures', ['26 of 26 pictures have a caption.', 'All were compared with their pictures.']],
+    quality: [3, '26 of 26 in order', ['Sharp, no compression damage, no colour cast.', 'No picture is there twice.']], finds: []},
+  varied: {tab: '3. A good set', name: 'Captain Mo', kind: 'character', pictures: mo, trigger: 'Captain Mo', captions: [3, '26 captions, all fit their pictures', ['26 of 26 pictures have a caption.', 'All were compared with their pictures.', 'What changes is named, what belongs to the character is not.']],
+    quality: [3, '26 of 26 in order', ['Sharp, no compression damage, no colour cast.', 'No picture is there twice.']], finds: []},
+  faults: {tab: '5. From elsewhere, with faults', name: 'Captain Mo, first try', kind: 'character', pictures: mo.map((p, i) => i % 3 ? p : {...p, extra: 'Glasses'}), unknown: true, part: 'captions', trigger: '', captions: [0, '5 captions belong to other pictures', ['<b>5 captions describe another picture.</b> That teaches the wrong thing, so this part is Weak however good the others are.', '2 pictures have none.', 'There is no trigger word. That is allowed.']],
+    quality: [1, '3 blurred, 1 with a colour cast', ['3 pictures are blurred.', '1 is much more orange than the others.']],
+    finds: [['Fix', 4, '2 pictures have no caption', 'All others have one.', 'Writes the two with your caption settings.', '2 captions were written.'],
+      ['Fix', 7, '5 captions belong to other pictures', 'One says “sitting on a beach, laughing”. Nothing of that is in the picture.', 'Writes new ones. The old ones come back with “Undo”.', '5 captions were written anew.'],
+      ['Look', 16, '1 picture is much more orange than the others', 'The LoRA would learn the colour too.', 'Takes the colour cast out. The original is kept.', 'The colour was put right.'],
+      ['Look', 12, '3 pictures are blurred', 'Their finest details are missing, and nothing can bring them back truly.', null, 'Bring sharper ones, or take them out. 23 are enough without them.']],
+    after: {captions: [2, '26 captions, all fit their pictures', ['26 of 26 pictures have a caption.', '7 of them were written by Studio just now.']], quality: [1, '3 blurred', ['3 pictures are blurred.', 'The colour cast is gone.']]}},
+  style: {tab: '6. A style', name: 'Ink harbour', kind: 'style', pictures: ink, trigger: '', captions: [2, '20 captions, all fit their pictures', ['20 of 20 pictures have a caption.', 'None of them names the style. That is right: the style is what is learned.']],
+    quality: [3, '20 of 20 in order', ['Sharp, no compression damage.', 'Colour is not judged: all pictures have the same look, as a style should.']], finds: []},
+  concept: {tab: '7. A concept', name: 'Paper lantern', kind: 'concept', pictures: lamp, trigger: 'paper lantern', part: 'belongs', captions: [2, '18 captions, all fit their pictures', ['18 of 18 pictures have a caption.']],
+    quality: [3, '18 of 18 in order', ['Sharp, no compression damage.', 'No picture is there twice.']], finds: []},
+  fresh: {tab: '8. Not checked yet', name: 'Lena', kind: 'character', pictures: lena, trigger: '', fresh: true}
+};
+
+for (const x of Object.values(SETS)) x.pictures = fill(x.kind, x.pictures);
+
+const s = {set: 'alike', step: 'check', part: 'variety', seg: null, belongs: null, fixed: {}, filter: 'All', fine: {}, did: {}, busy: null, words: {}, dlg: null, choice: 'name', typed: ''};
+const set = () => SETS[s.set];
+const trigger = () => s.words[s.set] ?? set().trigger;
+
+// What belongs to it: what the user said when the pictures were dropped, or ticked here. Null: nobody has said it yet.
+const fixed = () => s.fixed[s.set] ?? (set().unknown ? null : USUAL[set().kind]);
+const isFixed = key => (fixed() || []).includes(key);
+
+const count = (list, key) => Object.entries(list.reduce((m, p) => (m[p[key]] = (m[p[key]] || 0) + 1, m), {})).sort((a, b) => b[1] - a[1]);
+
+function axis([key, name]) {
+  const list = set().pictures, values = count(list, key), [top, n] = values[0], share = n / list.length;
+  const gaps = (NEED[key] || []).filter(v => set().kind === 'character' && !values.some(x => x[0] === v));
+  let level = share >= .9 ? 0 : share >= .7 ? 1 : share >= .5 ? 2 : 3;
+  if (gaps.length) level = Math.min(level, gaps.length > 1 ? 1 : 2);
+  if (['pose', 'mood', 'light'].includes(key)) level = Math.max(level, 1);
+  const settled = key === 'outfit' && isFixed('outfit');
+  const says = settled ? 'Belongs to the character' : share >= .9 ? `Nearly always: ${top.toLowerCase()}` : gaps.length ? gaps.map(g => MISSING[g]).join(', ') : share >= .7 ? `Mostly: ${top.toLowerCase()}` : 'Varied';
+  return {key, name, values, top, n, share, gaps, level: settled ? 3 : level, says: says[0].toUpperCase() + says.slice(1), ask: key === 'outfit' && share >= .7 && !settled && s.belongs === null};
+}
+
+// Of each thing that has to be the same: what most pictures have, and which ones differ.
+function trait([key, name]) {
+  const values = count(set().pictures, key), top = values[0][0];
+  const odd = isFixed(key) ? set().pictures.map((p, i) => ({p, i})).filter(x => x.p[key] !== top && !s.fine[s.set + key + x.i]) : [];
+  return {key, name, values, top, odd, on: isFixed(key), level: odd.length === 0 ? 2 : odd.length <= set().pictures.length / 10 ? 1 : 0};
+}
+
+// A part as it is now: after Studio has done all it can, it is another one.
+const now = part => set().after && set().finds.every((f, i) => !f[4] || s.did[s.set + i]) ? set().after[part] : set()[part];
+
+function rating() {
+  const list = set().pictures, axes = AXES[set().kind].map(axis), variety = Math.min(...axes.map(a => a.level)), total = list.length;
+  const traits = TRAITS[set().kind].map(trait), odd = new Set(traits.flatMap(x => x.odd.map(o => o.i))).size, is = fixed()?.length ? Math.min(...traits.filter(x => x.on).map(x => x.level)) : null;
+  const worst = axes.filter(a => a.level === variety && a.level < 2);
+  const parts = {
+    amount: ['Amount', total >= 20 ? 3 : total >= 12 ? 2 : 1, `${total} pictures`],
+    variety: ['Variety', variety, variety === 0 ? 'Nearly all pictures are alike' : variety === 1 ? 'Too much repeats' : 'Different enough'],
+    belongs: ['Belongs together', is, is === null ? 'Say what belongs to it' : odd ? `${odd} ${odd === 1 ? 'picture differs' : 'pictures differ'}` : 'The same in all of them'],
+    captions: ['Captions', now('captions')[0], now('captions')[1]],
+    quality: ['Picture quality', now('quality')[0], now('quality')[1]]};
+  const low = Math.min(2, ...Object.values(parts).filter(p => p[1] !== null).map(p => p[1]));
+  const by = Object.entries(parts).filter(([, p]) => p[1] === low && p[1] < 2);
+  let why, help;
+  if (!by.length) [why, help] = ['Nothing holds it back.', is === null ? 'What always belongs to it, nobody has said yet. Tick it under “Belongs together”.' : set().kind === 'character' ? '“Strong” needs the faces compared too. Studio cannot do that yet.' : 'Ready to train.'];
+  else if (by[0][0] === 'quality') [why, help] = ['<b>Held back by: picture quality.</b> 3 of 26 are blurred.', 'Take them out or bring sharper ones. That is all that is left.'];
+  else if (by.some(([k]) => k === 'captions')) [why, help] = ['<b>Held back by: captions.</b> 5 of 26 describe another picture.', 'Studio can write them anew: “Fix all”. The pictures themselves are varied enough.'];
+  else if (by[0][0] === 'belongs') {
+    const x = traits.filter(x => x.odd.length).sort((a, b) => a.level - b.level)[0], other = x.odd[0].p[x.key].toLowerCase();
+    why = `<b>Held back by: ${odd} ${odd === 1 ? 'picture that does' : 'pictures that do'} not belong.</b> ` + (x.key === 'thing' ? 'The lantern is not to be seen in it.' : `${x.name}: ${x.top.toLowerCase()} in ${x.values[0][1]} of ${total}, but ${other} in ${x.odd.length === 1 ? 'this one' : 'others'}.`);
+    help = odd === 1 ? 'Take it out, or say that it is fine if Studio has seen it wrong.' : 'Take them out, or untick what may change.';
+  }
+  else {
+    const facts = worst.slice(0, 3).map(a => `${a.n} of ${total} ${({from: 'show the ' + a.top.toLowerCase(), place: set().kind === 'style' ? 'show the same place' : 'have the same background', outfit: 'wear the same', close: 'are at the same distance', subject: 'show a ' + a.top.toLowerCase()})[a.key] || 'have the same ' + a.name.toLowerCase()}`);
+    why = `<b>Held back by: variety.</b> ${facts.join(', ')}.`;
+    help = set().kind === 'concept' ? 'A few with other people or in other places would help most.' : set().kind === 'style' ? 'Five or six pictures of something else in the same style would help most: people, houses, animals.'
+      : variety === 0 ? 'Five or six pictures from the side or behind, somewhere else, would help most.' : 'It is getting there. A few more that are not from the front would help most.';
+  }
+  return {axes, traits, parts, low, why, help};
+}
+
+// Drawings in place of pictures: nobody's dataset is in here.
+const PLACE = {'Living room': '#6d5a4b', Street: '#5d6b7a', Park: '#4f7350', Beach: '#b59c6a', Harbour: '#d9d6cc', Hill: '#d9d6cc'};
+const CLOTH = {'Red coat': '#b8392f', 'Blue shirt': '#2f6cb0', 'Green dress': '#2f8f63'};
+function art(p) {
+  if (p.concept) {
+    const k = p.close === 'Near' ? 1.3 : .75, on = p.thing === 'Seen';
+    return `<svg class="pic" viewBox="0 0 66 80" aria-hidden="true"><rect width="66" height="80" fill="${PLACE[p.place]}"/><rect width="66" height="80" fill="${{Evening: '#14183a88', Lamp: '#ffb84d22', Daylight: '#ffffff18'}[p.light]}"/>${p.who.startsWith('Held') ? `<path d="M0 80v-20q10-10 22-4l8-22 6 3-7 30-9 13z" fill="${p.who.endsWith('woman') ? '#e0b090' : '#9c6b4c'}"/>` : p.who === 'On a table' ? '<path d="M0 62h66v18h-66z" fill="#6b4a30"/>' : '<path d="M33 0v22" stroke="#222"/>'}${on ? `<g transform="translate(34 42) scale(${k})"><circle r="19" fill="#ffd98a44"/><ellipse rx="11" ry="14" fill="#f5b942" stroke="#a3471f" stroke-width="1.5"/><path d="M-10-5h20M-11 0h22M-10 5h20" stroke="#a3471f" stroke-width=".8"/><path d="M-5-14h10M-5 14h10" stroke="#5a2410" stroke-width="2.5"/></g>` : ''}</svg>`;
+  }
+  if (p.style) {
+    const sky = p.light === 'Night' ? '#59606b' : '#e9e6dc', k = p.close === 'Near' ? 1.35 : .9;
+    const what = {Boat: '<path d="M-20 10h40l-8 11h-24z"/><path d="M0 8v-32l16 24z"/>', House: '<path d="M-16 20v-20l16-14 16 14v20zM-4 20v-10h8v10"/>', Tree: '<path d="M-3 20v-16h6v16z"/><circle cy="-8" r="14"/>'}[p.subject];
+    return `<svg class="pic" viewBox="0 0 66 80" aria-hidden="true"><rect width="66" height="80" fill="${sky}"/><path d="M0 62q16-5 33 0t33 0v18h-66z" fill="#8a93a0" stroke="#20242b"/><g transform="translate(33 ${p.subject === 'Boat' ? 42 : 44}) scale(${k})" fill="#f6f3ea" stroke="#20242b" stroke-width="2">${what}</g></svg>`;
+  }
+  const k = {Face: 1.9, 'Upper body': 1.15, 'Whole figure': .62}[p.close], y = {Face: 46, 'Upper body': 34, 'Whole figure': 24}[p.close];
+  const eye = (x, y) => `<circle cx="${x}" cy="${y}" r="2.1" fill="#fff"/><circle cx="${x}" cy="${y}" r="1.5" fill="${p.eyes === 'Green' ? '#1f9d3a' : '#2f7fd6'}"/>`;
+  const face = p.from === 'Behind' ? '<circle r="11" fill="#3a2a20"/>' : `<circle r="11" fill="#e0b090"/><path d="M-11 0a11 11 0 0 1 22 0l-3-4h-${p.from === 'Side' ? 8 : 16}z" fill="#3a2a20"/>` +
+    (p.from === 'Side' ? `<path d="M10-1l4 3-4 1z" fill="#e0b090"/>${eye(6, -1)}` : eye(-4, 0) + eye(4, 0) + (p.extra === 'Glasses' ? '<path d="M-7-2h6v4h-6zM1-2h6v4h-6zM-1 0h2" fill="none" stroke="#111" stroke-width=".9"/>' : '')) + `<path d="M${p.from === 'Side' ? 4 : -3} 5q3 ${p.mood === 'Neutral' ? 0 : p.mood === 'Smiling' ? 3 : 5} 6 0" fill="none" stroke="#7a3b2c" stroke-width="1.3"/>`;
+  const dim = {Lamp: '#ffb84d22', Daylight: '#ffffff18', Evening: '#14183a66'}[p.light], legs = p.pose === 'Sitting' ? '<path d="M-8 48h22v22h-6v-15h-16z" fill="#333a46"/>' : `<path d="M-8 46h7v32h-7zM${p.pose === 'Walking' ? 4 : 1} 46h7l${p.pose === 'Walking' ? 5 : 0} 32h-7z" fill="#333a46"/>`;
+  return `<svg class="pic" viewBox="0 0 66 80" aria-hidden="true"><rect width="66" height="80" fill="${PLACE[p.place]}"/><rect y="${p.close === 'Whole figure' ? 64 : 74}" width="66" height="20" fill="#0003"/><g transform="translate(33 ${y}) scale(${k})">${legs}<path d="M${p.from === 'Side' ? -9 : -15} 48v-24q0-11 ${p.from === 'Side' ? 9 : 15}-11t${p.from === 'Side' ? 9 : 15} 11v24z" fill="${CLOTH[p.outfit]}"/>${face}</g><rect width="66" height="80" fill="${dim}"/></svg>`;
+}
+
+const bar = a => `<div class="bar">${a.values.map(([v, n]) => `<button style="flex:${n} 1 0" class="${s.seg === a.key + v ? 'on' : ''}" data-seg="${a.key}|${v}" title="${v}: ${n} of ${set().pictures.length}. Click shows them.">${v} ${n}</button>`).join('')}</div>`;
+
+const ORIGIN = {character: 'You said this when you dropped the pictures: what the captions leave out is what Lena always has.', style: 'A style has one look: these have to be the same in every picture.', concept: 'The thing itself has to be in every picture. All else should change.'};
+
+function detail(r) {
+  if (s.part === 'variety' || s.part === 'belongs') {
+    const from = s.fixed[s.set] ? 'You ticked this. Studio keeps it with the dataset, and “Write captions” uses it too.' : set().unknown ? '<b>These pictures came without an answer.</b> Tick what always belongs to the character, and Studio looks for what differs.' : ORIGIN[set().kind].replace('Lena', set().name);
+    const lines = s.part === 'belongs' ? `<p class="from">${from}</p>` + r.traits.map(a => `<div class="ax"><label title="Ticked: it is the same in every picture, and Studio says which ones differ. Not ticked: it may change."><input type="checkbox" data-fix="${a.key}" id="fix-${a.key}" ${a.on ? 'checked' : ''}> ${a.name}</label>${bar(a)}<span class="${a.on ? cls(a.level) : 'ln'}">${!a.on ? 'May change' : a.odd.length ? `${a.odd.length} ${a.odd.length === 1 ? 'differs' : 'differ'}: ${a.odd.length === 1 ? a.odd[0].p[a.key].toLowerCase() : 'not ' + a.top.toLowerCase()}` : 'The same in all'}</span></div>`).join('')
+      : r.axes.map(a => `<div class="ax"><span>${a.name}</span>${bar(a)}` +
+      (a.ask ? `<span class="ask">Belongs to it? <button class="btn" data-belongs="1" title="Then it is what the LoRA is to learn, and no fault. It is ticked under “Belongs together”.">Yes</button><button class="btn" data-belongs="0" title="Then other clothes are missing">No</button></span>` : `<span class="${cls(a.level)}">${a.says}</span>`) + '</div>').join('');
+    const [key, value] = s.seg ? s.segOf : [];
+    const shown = key ? set().pictures.filter(p => p[key] === value) : set().pictures;
+    return lines + `<div style="flex:1"></div><p class="q">${key ? `${value}: ${shown.length} of ${set().pictures.length}. <button class="link" data-all>Show all</button>` : 'All pictures. Click a part of a bar to see only those.'}</p><div class="strip">${shown.map(p => `<figure>${art(p)}</figure>`).join('')}</div>`;
+  }
+  const facts = {amount: [`${set().pictures.length} pictures. 15 to 40 different ones are enough for most LoRAs.`, 'More of the same does not help. How many <i>different</i> ones these are, Studio will count in a later step.'],
+    captions: now('captions')[2], quality: now('quality')[2]}[s.part];
+  return `<h2>${r.parts[s.part][0]}</h2><ul class="facts">${facts.map(f => `<li>${f}</li>`).join('')}</ul>`;
+}
+
+const LEVEL = {Fix: 'l0', Look: 'l1', Note: 'ln'};
+// What the user can do about what repeats.
+const BRING = {from: 'Bring some more from the side or from behind.', place: 'Bring some from another place. 5 or 6 are enough.', outfit: 'Bring some with other clothes, or say that the clothes belong to it.', close: 'Bring some from nearer and from further away.', subject: 'Bring 5 or 6 of something else in this style.', who: 'Bring some with other people.'};
+
+function all(r) {
+  const pics = set().pictures, of = pics.length;
+  const own = set().finds.map((f, i) => ({id: s.set + i, weight: f[0], pic: art(pics[f[1] % of]), title: f[2], text: f[3], auto: f[4], then: f[5]}));
+  const low = Math.min(1, r.parts.variety[1]);
+  r.axes.filter(a => a.level <= low && a.share >= .6 && !a.ask).forEach(a => own.push({id: s.set + a.key, weight: 'Look', pic: art(pics[0]), title: `${a.n} of ${of}: ${a.top.toLowerCase()}`, text: `The LoRA would take this for a part of the ${set().kind}.`, then: BRING[a.key] || 'Bring some that are different.', seg: [a.key, a.top]}));
+  const thing = set().kind === 'concept';
+  r.traits.filter(x => x.on).forEach(x => {
+    const odd = pics.map((p, i) => ({p, i})).filter(o => o.p[x.key] !== x.top), n = x.values[0][1];
+    if (odd.length > 3) own.push({id: s.set + x.key, weight: 'Look', pic: art(odd[0].p), title: `${x.name}: ${odd.length} of ${of} differ`, text: 'So it does not always belong to it.', then: 'Untick it under “Belongs together”, or take the others out.', seg: [x.key, odd[0].p[x.key]], part: 'belongs'});
+    else odd.forEach(o => own.push({id: s.set + x.key + o.i, weight: 'Look', pic: art(o.p), out: o.i, part: 'belongs', title: thing ? 'The lantern is not in this picture' : `${x.name}: ${o.p[x.key].toLowerCase()} here, ${x.top.toLowerCase()} in ${n} of ${of}`, text: thing ? 'From it the LoRA learns nothing of the lantern.' : `The LoRA is to learn ${x.top.toLowerCase()} ${x.name.toLowerCase()}. This one teaches it something else.`, then: 'Take it out, or say that it is fine if Studio has seen it wrong.', seg: [x.key, o.p[x.key]]}));
+  });
+  if (!fixed()) own.push({id: s.set + 'ask', weight: 'Look', pic: art(pics[0]), title: 'Nobody has said what belongs to this character', text: 'With it Studio can find the picture with the wrong eyes or the wrong hair.', then: 'Tick it under “Belongs together”. It takes a moment, once.', ask: true});
+  return own;
+}
+
+function findings(r) {
+  const own = all(r), open = f => !s.did[f.id] && !s.fine[f.id], auto = own.filter(f => f.auto && open(f)), you = own.filter(f => !f.auto && f.weight !== 'Note' && open(f)), done = own.filter(f => s.did[f.id]).length;
+  const is = {All: () => true, Studio: f => f.auto, You: f => !f.auto && f.weight !== 'Note', Fine: f => s.fine[f.id]};
+  const row = f => {
+    const fine = s.fine[f.id], did = s.did[f.id];
+    const what = did ? `<p class="l3 sol"><b>Done:</b> ${f.then}</p>` : fine ? `<p class="sol"><b>You said: it’s fine.</b> ${f.out !== undefined ? 'It counts as belonging.' : f.seg ? 'The rating stays: the pictures are no different for it.' : ''}</p>` : f.auto ? `<p class="l2 sol"><b>Studio can do it:</b> ${f.auto}</p>` : `<p class="l1 sol"><b>${f.weight === 'Note' ? 'To know:' : 'You:'}</b> ${f.then}</p>`;
+    const acts = did ? `<button class="btn" data-undo="${f.id}">Undo</button>` : (f.auto && !fine ? `<button class="btn" data-do="${f.id}">Fix it</button>` : '') + (f.ask ? '<button class="btn" data-part="belongs">Open it</button>' : '') +
+      (f.seg ? `<button class="btn" data-seg="${f.seg.join('|')}" data-in="${f.part || 'variety'}">${f.out !== undefined ? 'Show it' : 'Show them'}</button>` : '') + (f.out !== undefined && !fine ? `<button class="btn" data-out="${f.out}" title="Moves the picture and its caption to the Recycle Bin">Take it out</button>` : '') + (f.ask ? '' : `<button class="btn" data-fine="${f.id}">${fine ? 'Undo' : 'It’s fine'}</button>`);
+    return `<div class="fd ${fine || did ? 'done' : ''}">${f.pic}<span class="tag ${LEVEL[f.weight]}">${f.weight}</span><div><b>${f.title}</b><p>${f.text}</p>${what}</div><div class="row">${acts}</div></div>`;
+  };
+  const plan = `<div class="plan"><div><b class="n">${auto.length}</b><div><b>Studio can fix by itself</b><p class="q">${s.busy ? s.busy : done ? `${done} done. Each can be undone.` : auto.length ? 'Nothing is deleted. Each can be undone.' : 'Nothing at the moment.'}</p></div><button class="btn go" data-fixall ${auto.length && !s.busy ? '' : 'disabled'}>${s.busy ? 'Working…' : 'Fix all'}</button></div>
+    <div><b class="n">${you.length}</b><div><b>Only you can do</b><p class="q">${you.length ? 'Studio says what would help.' : 'Nothing is left for you.'}</p></div>${you.length ? '<button class="btn" data-list>Show</button>' : ''}</div></div>`;
+  const list = `<h2 id="list">What was found, and what helps</h2><div class="filters">${[['All', 'All'], ['Studio', 'Studio can do'], ['You', 'Only you'], ['Fine', 'It’s fine']].map(([k, n]) => `<button class="${k === s.filter ? 'on' : ''}" data-filter="${k}">${n} ${own.filter(is[k]).length}</button>`).join('')}</div>` + (own.filter(is[s.filter]).map(row).join('') || '<p class="none">Nothing here.</p>');
+  return [plan, list];
+}
+
+// Studio works them off one after the other.
+function fixAll() {
+  const list = all(rating()).filter(f => f.auto && !s.did[f.id] && !s.fine[f.id]), at = s.set;
+  const step = i => {
+    if (s.set !== at) { s.busy = null; return draw(); }
+    if (i) s.did[list[i - 1].id] = true;
+    s.busy = i < list.length ? `${i + 1} of ${list.length}: ${list[i].title}` : null;
+    draw();
+    if (i < list.length) setTimeout(() => step(i + 1), 900);
+  };
+  step(0);
+}
+
+const settings = () => `<div class="set"><label>This LoRA learns <select aria-label="What it learns" disabled><option>a ${set().kind}</option></select></label><label>for <select aria-label="Models"><option>Newer models</option><option>SDXL, Pony, Illustrious</option><option>SD 1.5</option></select></label>
+  <label>Trigger word <input id="trig" value="${esc(trigger())}" placeholder="none" maxlength="100"></label><button class="link" data-help>Do I need one?</button></div>`;
+
+function check() {
+  if (set().fresh) return settings() + `<div class="rate ln"><div><div class="word" style="font-size:24px">Not checked</div>${pips(null)}</div><div class="why"><p>One click looks at everything: what repeats, what does not belong, captions, damage. Then you get the solutions.</p><p class="q">It takes a minute or two, changes nothing, and nothing leaves this PC.</p></div><button class="btn go" data-check>Check</button></div>
+    <div class="parts"><nav>${['Amount', 'Variety', 'Belongs together', 'Captions', 'Picture quality'].map(n => `<button class="ln" disabled><strong>${n}</strong><em>Not checked</em></button>`).join('')}</nav><div class="detail"><p class="q">Each part gets its own word. The weakest one is the rating.</p></div></div>`;
+  const r = rating(), [plan, list] = findings(r);
+  return settings() + `<div class="rate ${cls(r.low)}"><div><div class="word">${WORDS[r.low]}</div>${pips(r.low)}</div><div class="why"><p>${r.why}</p><p>${r.help}</p><p><button class="link" data-how>How is this worked out?</button></p></div><button class="btn" data-check>Check again</button></div>${plan}
+    <div class="parts"><nav aria-label="The five parts">${Object.entries(r.parts).map(([k, p]) => `<button class="${cls(p[1])} ${k === s.part ? 'on' : ''}" data-part="${k}" aria-pressed="${k === s.part}"><strong>${p[0]}</strong><em>${word(p[1])}</em><small>${p[2]}</small>${pips(p[1])}</button>`).join('')}</nav><div class="detail">${detail(r)}</div></div>` + list;
+}
+
+function train() {
+  const r = set().fresh ? null : rating();
+  return `<div class="train ${r ? cls(r.low) : 'ln'}"><div class="word">${r ? WORDS[r.low] : 'Not checked'}</div><div>${r ? `<p>${r.why}</p><p class="q">${r.help}</p>` : '<p>Nobody has looked at this dataset yet.</p>'}</div><button class="btn" data-step="check">Open the check</button></div><div class="row"><button class="btn go" data-noop>Train with AI-Toolkit…</button><span class="q">The rating never stops you from training.</span></div>`;
+}
+
+function hint(text) {
+  const t = text.trim().toLowerCase();
+  if (s.choice === 'none') return ['l2', 'The LoRA always works as soon as it is loaded.'];
+  if (!t) return ['ln', s.choice === 'name' ? 'For example “Lena Varo”.' : 'For example “lenavaro”.'];
+  if (['woman', 'man', 'girl', 'boy', 'dog', 'cat', 'person', 'style', 'lena'].includes(t)) return ['l1', `“${esc(text.trim())}” is a word the model knows already. Everything it draws as that could change. Add something to it.`];
+  if (t.length > 5 && /\d/.test(t) && !/[aeiou].*[aeiou]/.test(t)) return ['l1', 'Random letters and digits are torn into pieces by the model and work no better than an everyday word.'];
+  return ['l2', 'Good: nothing speaks against it.'];
+}
+
+const DIALOGS = {
+  help: () => `<h1 id="dt">Trigger word</h1><p class="q">The word you write in a prompt to call up what the LoRA has learned.</p><div class="three">${[['name', 'A name', 'Easy to remember, reads well in sentences. Newer models read sentences.', 'The model may know somebody of that name. First and last name together are safer.'],
+    ['word', 'An invented word', 'The model knows nothing of it yet. Most guides suggest it, also for newer models.', 'Easy to forget. Long random strings work no better.'], ['none', 'None', set().kind === 'style' ? 'Good for a style: it is there as soon as the LoRA is loaded.' : 'The LoRA always works, without a word.', set().kind === 'style' ? 'You cannot switch it off in the prompt.' : 'For a character not advised: everybody in the picture may look like them.']]
+    .map(([k, n, g, b]) => `<label class="opt"><b><input type="radio" name="tw" value="${k}" ${s.choice === k ? 'checked' : ''}>${n}</b><span class="good">${g}</span><span class="bad">${b}</span></label>`).join('')}</div>
+    <div class="row"><label>Trigger word <input id="typed" value="${esc(s.typed)}" ${s.choice === 'none' ? 'disabled' : ''} placeholder="${s.choice === 'none' ? 'none' : ''}"></label><span class="q">Try “woman” or “xq7zk9w”.</span></div><p class="hint ${hint(s.typed)[0]}" id="hint" role="status">${hint(s.typed)[1]}</p>
+    <p class="say">What is proven, and what is not: that everyday words are bad was tested, on older models. Whether a name or an invented word is better on newer ones nobody seems to have compared. You can: train both, then “Compare”.</p>`,
+  how: () => `<h1 id="dt">How the rating is worked out</h1><p class="say" style="margin-top:12px"><b>The weakest of the five parts is the rating.</b> Nothing is averaged: sharp pictures do not make up for pictures that are all alike.</p><table><tr><th>Part</th><th>Now</th><th>What is looked at</th></tr>${Object.entries(rating().parts).map(([k, p]) => `<tr class="${cls(p[1])}"><td>${p[0]}</td><td style="color:var(--c);font-weight:600">${word(p[1])}</td><td>${{amount: 'How many pictures there are', variety: 'How much repeats: distance, view, background, clothes, pose, expression, light', belongs: {character: 'What always belongs to the character: hair, eyes, skin, and what you tick', style: 'Whether all have the same look', concept: 'Whether the thing is in every picture'}[set().kind], captions: 'Whether each fits its picture, and whether one is missing', quality: 'Blur, damage, colour, size, doubles'}[k]}</td></tr>`).join('')}</table><p class="q">It rates the dataset, not the LoRA: the steps, the learning rate and the model are not in it. What was not checked holds it at “Good” at most.</p>`
+};
+
+function draw() {
+  const top = document.querySelector('main').scrollTop, had = document.activeElement?.id;
+  $('mock').innerHTML = '<b>Mock-up, all sets are made up:</b>' + Object.entries(SETS).sort((a, b) => a[1].tab.localeCompare(b[1].tab)).map(([k, x]) => `<button class="${k === s.set ? 'on' : ''}" data-set="${k}">${x.tab}</button>`).join('');
+  $('name').textContent = `${set().name} · V1`;
+  $('steps').innerHTML = ['Images', 'Captions', 'Check', 'Train'].map(n => `<button class="${n.toLowerCase() === s.step ? 'on' : ''}" ${['Check', 'Train'].includes(n) ? `data-step="${n.toLowerCase()}"` : 'data-noop'}>${n}</button>`).join('');
+  $('page').innerHTML = s.step === 'train' ? train() : check();
+  document.querySelector('main').scrollTop = top;
+  $('back').hidden = !s.dlg;
+  if (s.dlg) {
+    $('in').innerHTML = DIALOGS[s.dlg]();
+    $('end').innerHTML = s.dlg === 'help' ? '<button class="btn" data-close>Cancel</button><button class="btn go" data-use>Use it</button>' : '<button class="btn go" data-close>Close</button>';
+  }
+  if (had) $(had)?.focus();
+}
+
+document.addEventListener('click', e => {
+  const b = e.target.closest('button');
+  if (!b) { if (e.target.id === 'back') { s.dlg = null; draw(); } return; }
+  const d = b.dataset;
+  if (d.set) Object.assign(s, {set: d.set, seg: null, belongs: null, part: SETS[d.set].part || 'variety', filter: 'All'});
+  else if (d.step) s.step = d.step;
+  else if (d.part) Object.assign(s, {part: d.part, seg: null});
+  else if (d.out) { set().pictures.splice(+d.out, 1); s.seg = null; }
+  else if (d.seg) { const [k, v] = d.seg.split('|'); const same = s.seg === k + v && !b.closest('.fd'); Object.assign(s, {part: d.in || s.part, seg: same ? null : k + v, segOf: [k, v]}); if (b.closest('.fd')) document.querySelector('main').scrollTop = 0; }
+  else if ('all' in d) s.seg = null;
+  else if (d.belongs) { s.belongs = d.belongs === '1'; if (s.belongs) s.fixed[s.set] = [...fixed() || [], 'outfit']; }
+  else if (d.filter) s.filter = d.filter;
+  else if (d.do) s.did[d.do] = true;
+  else if (d.undo) delete s.did[d.undo];
+  else if ('fixall' in d) return fixAll();
+  else if ('list' in d) { s.filter = 'You'; draw(); return $('list').scrollIntoView(); }
+  else if (d.fine) s.fine[d.fine] = !s.fine[d.fine];
+  else if ('check' in d) { if (set().fresh) Object.assign(s, {set: 'alike', belongs: null, part: 'variety'}); }
+  else if ('help' in d) Object.assign(s, {dlg: 'help', typed: trigger(), choice: !trigger() && set().kind === 'style' ? 'none' : trigger().includes(' ') || !trigger() ? 'name' : 'word'});
+  else if ('how' in d) s.dlg = 'how';
+  else if ('use' in d) { s.words[s.set] = s.choice === 'none' ? '' : s.typed.trim(); s.dlg = null; }
+  else if ('close' in d) s.dlg = null;
+  else return;
+  draw();
+});
+document.addEventListener('input', e => {
+  if (e.target.id === 'typed') { s.typed = e.target.value; const h = hint(s.typed); $('hint').className = 'hint ' + h[0]; $('hint').innerHTML = h[1]; }
+  if (e.target.dataset.fix) { const k = e.target.dataset.fix; s.fixed[s.set] = isFixed(k) ? fixed().filter(x => x !== k) : [...fixed() || [], k]; draw(); }
+  if (e.target.id === 'trig') s.words[s.set] = e.target.value;
+  if (e.target.name === 'tw') { s.choice = e.target.value; draw(); document.querySelector(`[name=tw][value=${s.choice}]`).focus(); }
+});
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && s.dlg) { s.dlg = null; draw(); } });
+draw();
+}
+</script>
+</body>
+</html>

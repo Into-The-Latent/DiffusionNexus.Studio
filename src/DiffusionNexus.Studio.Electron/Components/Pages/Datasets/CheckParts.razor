@@ -1,0 +1,175 @@
+@using DiffusionNexus.Studio.Core.Datasets.Checking
+@using Microsoft.JSInterop
+@using DiffusionNexus.Studio.Electron.Components.Pages.LoraViewer
+@using DiffusionNexus.Studio.Electron.Services.Datasets
+@using DiffusionNexus.Studio.Electron.Services.Datasets.Checking
+@using DiffusionNexus.Studio.Electron.Services.Viewer
+@inject IJSRuntime JS
+@inject TimeProvider Clock
+
+@* The five parts of the rating (#200): left each with its word, right what is behind the chosen one. One size, whatever is in it. *@
+<div class="ck-parts">
+    <nav aria-label="The five parts of the rating">
+        @foreach (var part in Enum.GetValues<RatingPart>())
+        {
+            var level = View.WasChecked ? View.Rating.Parts.First(p => p.Part == part).Level : null;
+            <button type="button" class="@RatingWords.Css(level)" disabled="@(!View.WasChecked)" aria-pressed="@(View.WasChecked && part == Part ? "true" : "false")" title="@RatingWords.LookedAt(part, View.Kind)" @onclick="() => _part = part">
+                <strong>@RatingWords.Part(part)</strong><em>@RatingWords.Level(level)</em>
+                @if (View.WasChecked)
+                {
+                    <small>@RatingWords.Small(View, part)</small>
+                }
+                <RatingPips Level="level" />
+            </button>
+        }
+    </nav>
+    <div class="ck-detail" @ref="_detail" tabindex="-1">
+        @if (!View.WasChecked)
+        {
+            <p class="ck-quiet">Each part gets its own word. The weakest one is the rating.</p>
+        }
+        else if (Part != RatingPart.Variety)
+        {
+            <h3>@RatingWords.Part(Part)</h3>
+            <ul class="ck-facts">
+                @foreach (var fact in RatingWords.Facts(View, Part))
+                {
+                    <li>@fact</li>
+                }
+            </ul>
+        }
+        else if (View.Variety.Seen == 0)
+        {
+            <h3>@RatingWords.Part(Part)</h3>
+            <p class="ck-quiet">@RatingWords.Small(View, Part). @RatingWords.LookedAt(Part, View.Kind)</p>
+        }
+        else
+        {
+            @foreach (var axis in View.Variety.Axes)
+            {
+                <div class="ck-ax" @key="axis.Aspect" role="group" aria-label="@RatingWords.Aspect(axis.Aspect, View.Kind)">
+                    <span>@RatingWords.Aspect(axis.Aspect, View.Kind)</span>
+                    <div class="ck-bar">
+                        @foreach (var piece in PiecesOf(axis))
+                        {
+                            <button type="button" @key="piece.Key" style="flex-grow:@piece.Pictures.Count" class="@piece.Css @(piece == Shown ? "on" : null)" aria-pressed="@(piece == Shown ? "true" : "false")"
+                                    title="@($"{piece.Name}: {LibraryText.Number(piece.Pictures.Count)} of {LibraryText.Number(axis.Total)}. Click to see only those")" @onclick="() => Choose(piece)">@piece.Name @LibraryText.Number(piece.Pictures.Count)</button>
+                        }
+                    </div>
+                    @if (axis.IsAsked)
+                    {
+                        <span class="ck-ask">@("Belongs to it? ")
+                            <button type="button" class="eng-btn" title="Then it is what the LoRA is to learn, and no fault" @onclick="() => SayAsync(true)">Yes</button>@(" ")<button type="button" class="eng-btn" title="Then pictures with other clothes are missing" @onclick="() => SayAsync(false)">No</button></span>
+                    }
+                    else
+                    {
+                        <span class="@RatingWords.Css(axis.Level)">@($"{RatingWords.Says(axis, View.Kind)} ")@if (RatingWords.HasAnswer(View, axis)) { <button type="button" class="text-button" title="Whether the clothes belong to the character" @onclick="() => SayAsync(null)">Change</button> }</span>
+                    }
+                </div>
+            }
+            var pictures = Shown?.Pictures ?? All;
+            <p class="ck-shown">
+                @if (Shown is { } shown)
+                {
+                    @($"{shown.Name}: {LibraryText.Number(shown.Pictures.Count)} of {LibraryText.Number(shown.Of)}.{First(pictures)} ")<button type="button" class="text-button" @onclick="ShowAllAsync">Show all</button>
+                }
+                else
+                {
+                    @($"All pictures.{First(pictures)} Click a part of a bar to see only those.")
+                }
+            </p>
+            <div class="ck-strip">
+                @* One stop for the keyboard: in the viewer the arrow keys go through them. *@
+                @foreach (var (item, i) in pictures.Take(Most).Select(ItemOf).OfType<DatasetPictureItem>().Select((item, i) => (item, i)))
+                {
+                    <button type="button" @key="item" tabindex="@(i == 0 ? null : "-1")" title="@item.Media.Name" aria-label="@($"Open {item.Media.Name} in the viewer")" @onclick="() => OnOpen.InvokeAsync(item)"><DatasetThumb Media="item.Media" /></button>
+                }
+            </div>
+        }
+    </div>
+</div>
+
+@code {
+    // The outfits are words of the tagger, and there may be one for each picture.
+    private const int MostPieces = 6;
+    private const int Most = 60;
+
+    [Parameter, EditorRequired] public CheckView View { get; set; } = null!;
+
+    [Parameter, EditorRequired] public Func<string, DatasetPictureItem?> ItemOf { get; set; } = null!;
+
+    [Parameter] public EventCallback<DatasetPictureItem> OnOpen { get; set; }
+
+    /// <summary>Whether the clothes belong to the character. Null: the answer is taken back.</summary>
+    [Parameter] public EventCallback<bool?> OnClothing { get; set; }
+
+    private sealed record Piece(VarietyAspect Aspect, string Key, string Name, IReadOnlyList<string> Pictures, int Of, string? Css = null)
+    {
+        public bool Equals(Piece? other) => other is not null && (Aspect, Key) == (other.Aspect, other.Key);
+
+        public override int GetHashCode() => HashCode.Combine(Aspect, Key);
+    }
+
+    private RatingPart? _part;
+    private (VarietyAspect Aspect, string Key)? _piece;
+    private long _chosenAt;
+    private ElementReference _detail;
+
+    // The part that holds it back, as it was when it was checked: an edited caption must not turn the page.
+    private (DateTime? At, RatingPart Part) _first = (null, RatingPart.Variety);
+
+    private RatingPart Part => _part ?? _first.Part;
+
+    private Piece? Shown => _piece is { } at && View.Variety.Axes.FirstOrDefault(a => a.Aspect == at.Aspect) is { } axis ? PiecesOf(axis).FirstOrDefault(p => p.Key == at.Key) : null;
+
+    private IReadOnlyList<string> All => [.. View.Pictures.Where(p => p.IsJudged).Select(p => p.Name)];
+
+    protected override void OnParametersSet()
+    {
+        if (View.Record.Last?.AtUtc is { } at && at != _first.At) _first = (at, View.Rating.HeldBackBy ?? RatingPart.Variety);
+    }
+
+    // The second click of a double-click does not take the first one back.
+    private void Choose(Piece piece)
+    {
+        if (piece == Shown && Clock.GetElapsedTime(_chosenAt) < ViewerSession.MeantForTheOneBefore) return;
+
+        (_piece, _chosenAt) = (piece == Shown ? null : (piece.Aspect, piece.Key), Clock.GetTimestamp());
+    }
+
+    // These buttons go with their own click, and the keyboard focus with them.
+    private async Task SayAsync(bool? belongs)
+    {
+        await OnClothing.InvokeAsync(belongs);
+        await KeepFocusAsync();
+    }
+
+    private async Task ShowAllAsync()
+    {
+        _piece = null;
+        StateHasChanged();
+        await KeepFocusAsync();
+    }
+
+    private async Task KeepFocusAsync()
+    {
+        try
+        {
+            await JS.InvokeVoidAsync("dnShell.focusIfNone", _detail);
+        }
+        catch (Exception ex) when (ex is JSDisconnectedException or OperationCanceledException)
+        {
+            // The window is gone.
+        }
+    }
+
+    private static string First(IReadOnlyList<string> pictures) => pictures.Count > Most ? $" These are the first {Most}." : "";
+
+    private static List<Piece> PiecesOf(VarietyAxis axis)
+    {
+        List<Piece> all = [.. axis.Values.Select(v => new Piece(axis.Aspect, v.Key, RatingWords.Value(axis.Aspect, v.Key), v.Pictures, axis.Total))];
+        if (all.Count > MostPieces) all = [.. all.Take(MostPieces - 1), new Piece(axis.Aspect, "|others", "Others", [.. all.Skip(MostPieces - 1).SelectMany(p => p.Pictures)], axis.Total)];
+        if (axis.Unknown.Count > 0) all.Add(new Piece(axis.Aspect, "|unknown", "Not known", axis.Unknown, axis.Total, "unknown"));
+        return all;
+    }
+}

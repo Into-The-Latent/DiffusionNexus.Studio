@@ -93,7 +93,7 @@ public sealed class NewInstallationPagesTests : InstallationsContext
         var until = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         Catalog.Until = until.Task;
         var change = cut.InvokeAsync(() => cut.Find("#ni-folder").ChangeAsync(new() { Value = @"D:\Full" }));
-        Go(cut).HasAttribute("disabled").Should().BeTrue();
+        cut.WaitForAssertion(() => Go(cut).HasAttribute("disabled").Should().BeTrue());
         cut.Find(".ni-looking").TextContent.Should().Be("Looking at the folder…");
         cut.Find(".ni-goes").GetAttribute("aria-hidden").Should().Be("true", "it keeps its height and is not seen");
 

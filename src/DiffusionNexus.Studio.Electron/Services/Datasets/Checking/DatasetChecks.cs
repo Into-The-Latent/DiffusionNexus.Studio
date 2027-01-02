@@ -82,7 +82,7 @@ public sealed class DatasetChecks(DatasetReader reader, ITaggerFiles files, IPic
         try
         {
             // Trash is not trained with. A video is another matter altogether.
-            var pictures = PicturesOf(version);
+            var (pictures, videos) = ContentOf(version);
             var seen = Look(version.Folder, [.. pictures.Select(i => i.Media)], ct);
             var pairs = Compare(version.Folder, pictures, seen, ct);
             if (!Directory.Exists(version.Folder)) throw new DirectoryNotFoundException();
@@ -90,13 +90,13 @@ public sealed class DatasetChecks(DatasetReader reader, ITaggerFiles files, IPic
             var isComplete = !ct.IsCancellationRequested;
             var stills = pictures.Where(p => seen.TryGetValue(DatasetMediaKeys.KeyOf(p.Media), out var look) && look.Measure.State == MeasureState.Measured).ToList();
             var known = scores.Read(stills.Select(p => p.Media));
-            var (result, problem) = Keep(version.Folder, pictures, seen, pairs, kind, known, isComplete);
+            var (result, problem) = Keep(version.Folder, pictures, seen, pairs, kind, known, isComplete, videos);
             if (problem is not null) _log.Warning("The result of a dataset's check could not be saved.", problem);
 
             // The quick part is over: whoever shows it need not wait for the tagger.
             string? notCompared = null;
             var isToRead = stills.Where(p => !known.Has(p.Media.Name)).Select(p => p.Media).ToList();
-            if (withTagger && isComplete && isToRead.Count > 0 && pictures.Any(p => p.CaptionError is null && !string.IsNullOrWhiteSpace(p.Caption)))
+            if (withTagger && isComplete && isToRead.Count > 0 && (stills.Count >= VarietyRules.LeastPictures || pictures.Any(p => p.CaptionError is null && !string.IsNullOrWhiteSpace(p.Caption))))
             {
                 Set(run => run with { Phase = CheckPhase.Loading, Done = 0, Total = isToRead.Count, Problem = problem, Result = result, Scores = known });
                 notCompared = await ReadAsync(isToRead, ct);
@@ -121,8 +121,11 @@ public sealed class DatasetChecks(DatasetReader reader, ITaggerFiles files, IPic
         }
     }
 
-    private List<DatasetItem> PicturesOf(DatasetVersion version) =>
-        [.. reader.ReadContent(version, CancellationToken.None).Items.Where(i => !i.Media.IsVideo && i.Rating != ImageRating.Trash)];
+    private (List<DatasetItem> Pictures, int Videos) ContentOf(DatasetVersion version)
+    {
+        var items = reader.ReadContent(version, CancellationToken.None).Items;
+        return ([.. items.Where(i => !i.Media.IsVideo && i.Rating != ImageRating.Trash)], items.Count(i => i.Media.IsVideo));
+    }
 
     // ---------- each picture by itself ----------
 
@@ -282,11 +285,11 @@ public sealed class DatasetChecks(DatasetReader reader, ITaggerFiles files, IPic
     {
         try
         {
-            var pictures = PicturesOf(version);
+            var (pictures, videos) = ContentOf(version);
             return (CheckFile.Change(version.Folder, before =>
             {
                 var now = before.Last?.AtUtc == result.Last!.AtUtc ? before : result.Into(before);
-                return now.WithLine(Count(result.Last.AtUtc, Checked(pictures, now.Pictures), now.Pairs, now, kind, known));
+                return now.WithLine(Count(result.Last.AtUtc, Checked(pictures, now.Pictures), now.Pairs, now, kind, known, videos));
             }), null);
         }
         catch (Exception ex) when (ex is DatasetFileException or IOException or UnauthorizedAccessException)
@@ -304,15 +307,16 @@ public sealed class DatasetChecks(DatasetReader reader, ITaggerFiles files, IPic
             measures.GetValueOrDefault(p.Media.Name) is { } m && m.Length == p.Media.Length && m.LastWriteUtc == p.Media.LastWriteUtc ? m : null))
     ];
 
-    private static CheckedOnce Count(DateTime at, List<CheckedPicture> pictures, IReadOnlyList<SamePair> pairs, CheckRecord of, LoraKind kind, WordScores known)
+    private static CheckedOnce Count(DateTime at, List<CheckedPicture> pictures, IReadOnlyList<SamePair> pairs, CheckRecord of, LoraKind kind, WordScores known, int videos)
     {
-        var findings = CheckRules.JudgeAll(pictures, pairs, of.Settings, of.Settings.Kind ?? kind, known).Findings;
+        var (findings, _, variety) = CheckRules.JudgeAll(pictures, pairs, of.Settings, of.Settings.Kind ?? kind, known);
         var sum = CheckSummary.Of(pictures, findings, of.Fine, everythingWasChecked: false);
-        return new CheckedOnce(at, sum.Number, sum.Fixes, findings.Count(f => f.Weight == CheckWeight.Look && !of.Fine.Contains(f.Fingerprint)), sum.Notes);
+        var rating = CheckRating.Of(pictures, findings, pairs, of.Fine, variety, everyCaptionWasCompared: false, of.IsComplete, videos).Level;
+        return new CheckedOnce(at, null, sum.Fixes, findings.Count(f => f.Weight == CheckWeight.Look && !of.Fine.Contains(f.Fingerprint)), sum.Notes, rating);
     }
 
     private static (CheckRecord Record, string? Problem) Keep(
-        string folder, List<DatasetItem> pictures, Dictionary<string, Measured> seen, List<SamePair> pairs, LoraKind kind, WordScores known, bool isComplete)
+        string folder, List<DatasetItem> pictures, Dictionary<string, Measured> seen, List<SamePair> pairs, LoraKind kind, WordScores known, bool isComplete, int videos)
     {
         try
         {
@@ -337,7 +341,7 @@ public sealed class DatasetChecks(DatasetReader reader, ITaggerFiles files, IPic
             var all = isComplete ? pairs : pairs.Union(before.Pairs.Where(p => IsTheSame(p.A) && IsTheSame(p.B))).ToList();
             return before with
             {
-                Pictures = measures, Pairs = all, IsComplete = isComplete, History = [.. before.History, Count(DateTime.UtcNow, Checked(pictures, measures), all, before, kind, known)]
+                Pictures = measures, Pairs = all, IsComplete = isComplete, History = [.. before.History, Count(DateTime.UtcNow, Checked(pictures, measures), all, before with { IsComplete = isComplete }, kind, known, videos)]
             };
 
             bool IsTheSame(string name) => measures.TryGetValue(name, out var now) && before.Pictures.TryGetValue(name, out var then) && now == then;

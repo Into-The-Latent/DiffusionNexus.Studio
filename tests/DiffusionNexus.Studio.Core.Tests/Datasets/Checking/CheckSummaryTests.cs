@@ -20,7 +20,7 @@ public class CheckSummaryTests
     [Fact]
     public void AGoodSet_IsReady_OrAsFarAsItWasChecked()
     {
-        Sum(Set()).Should().BeEquivalentTo(new { Verdict = CheckVerdict.Ready, Number = 100, InOrder = 100, Judged = 100 });
+        Sum(Set()).Should().BeEquivalentTo(new { Verdict = CheckVerdict.Ready, InOrder = 100, Judged = 100 });
         Sum(Set(), all: false).Verdict.Should().Be(CheckVerdict.ReadyAsFar);
     }
 
@@ -30,7 +30,7 @@ public class CheckSummaryTests
         var set = Set();
         set[0] = Picture(1, measure: Fine with { Sharpness = 0.1 });
 
-        Sum(set).Should().BeEquivalentTo(new { Verdict = CheckVerdict.LookFirst, Number = 89, InOrder = 99, PicturesToLookAt = 1 });
+        Sum(set).Should().BeEquivalentTo(new { Verdict = CheckVerdict.LookFirst, InOrder = 99, PicturesToLookAt = 1 });
     }
 
     [Fact]
@@ -40,7 +40,7 @@ public class CheckSummaryTests
         set[0] = Picture(1, "");
         set[1] = Picture(2, measure: Fine with { Sharpness = 0.1 });
 
-        Sum(set).Should().BeEquivalentTo(new { Verdict = CheckVerdict.NotReady, Number = 49, InOrder = 98, Fixes = 1 });
+        Sum(set).Should().BeEquivalentTo(new { Verdict = CheckVerdict.NotReady, InOrder = 98, Fixes = 1 });
     }
 
     [Fact]
@@ -49,7 +49,7 @@ public class CheckSummaryTests
         var set = Set(12);
         for (var i = 0; i < 5; i++) set[i] = Picture(i + 1, measure: Fine with { Sharpness = 0.1 });
 
-        Sum(set).Should().BeEquivalentTo(new { Number = 58, InOrder = 7, PicturesToLookAt = 5 });
+        Sum(set).Should().BeEquivalentTo(new { InOrder = 7, PicturesToLookAt = 5 });
     }
 
     [Fact]
@@ -58,7 +58,7 @@ public class CheckSummaryTests
         var set = Set();
         set[0] = Picture(1, measure: Fine with { Width = 3000 });
 
-        Sum(set).Should().BeEquivalentTo(new { Verdict = CheckVerdict.Ready, Number = 100, Notes = 1 });
+        Sum(set).Should().BeEquivalentTo(new { Verdict = CheckVerdict.Ready, Notes = 1 });
     }
 
     [Fact]
@@ -66,7 +66,7 @@ public class CheckSummaryTests
     {
         var set = Set().Select(p => p with { Caption = "mychar, a woman." }).ToList();
 
-        Sum(set).Should().BeEquivalentTo(new { Verdict = CheckVerdict.LookFirst, Number = 89, InOrder = 100, PicturesToLookAt = 0 });
+        Sum(set).Should().BeEquivalentTo(new { Verdict = CheckVerdict.LookFirst, InOrder = 100, PicturesToLookAt = 0 });
     }
 
     [Fact]
@@ -76,7 +76,7 @@ public class CheckSummaryTests
         set[0] = Picture(1, "a woman without a trigger.", Fine with { Sharpness = 0.1 });
         var fine = Judge(set).Select(f => f.Fingerprint).ToHashSet();
         fine.Should().HaveCount(2);
-        Sum(set, fine).Number.Should().Be(100);
+        Sum(set, fine).Verdict.Should().Be(CheckVerdict.Ready);
 
         // Another caption: only the finding about the caption is new.
         set[0] = set[0] with { Caption = "another text without it." };
@@ -95,9 +95,9 @@ public class CheckSummaryTests
         set[0] = set[0] with { Measure = null };
         set[1] = Picture(2, measure: Fine with { State = MeasureState.Animated });
 
-        Sum(set).Should().BeEquivalentTo(new { Judged = 8, InOrder = 8, Number = 100 });
+        Sum(set).Should().BeEquivalentTo(new { Judged = 8, InOrder = 8 });
     }
 
     [Fact]
-    public void NothingJudged_HasNoNumber() => CheckSummary.Of([], [], None, true).Number.Should().BeNull();
+    public void NothingJudged_IsNoPicture() => CheckSummary.Of([], [], None, true).Judged.Should().Be(0);
 }

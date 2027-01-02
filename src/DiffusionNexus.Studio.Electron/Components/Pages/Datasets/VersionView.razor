@@ -803,7 +803,7 @@ else
         var bytes = await Task.Run(Checks.BytesToFetch);
         if (_disposed) return;
 
-        if (bytes > 0 && CheckNow().Captioned >= CaptionMatch.LeastPictures && (isToCompare || !Checks.IsTaggerDeclined)) _question = new TaggerQuestion(bytes, isToCompare);
+        if (bytes > 0 && CheckNow().MayBeSeen >= VarietyRules.LeastPictures && (isToCompare || !Checks.IsTaggerDeclined)) _question = new TaggerQuestion(bytes, isToCompare);
         else await StartCheckAsync(withTagger: bytes == 0);
     }
 
@@ -835,7 +835,8 @@ else
             Settings = new CheckSettings(
                 settings.Kind != before.Kind ? settings.Kind : r.Settings.Kind,
                 settings.Model != before.Model ? settings.Model : r.Settings.Model,
-                settings.Trigger != before.Trigger ? settings.Trigger : r.Settings.Trigger)
+                settings.Trigger != before.Trigger ? settings.Trigger : r.Settings.Trigger,
+                settings.Clothing != before.Clothing ? settings.Clothing : r.Settings.Clothing)
         });
     }
 

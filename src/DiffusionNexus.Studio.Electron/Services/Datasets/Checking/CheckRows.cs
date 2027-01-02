@@ -7,6 +7,9 @@ namespace DiffusionNexus.Studio.Electron.Services.Datasets.Checking;
 public enum CheckFilter
 {
     All,
+
+    /// <summary>What repeats in the pictures (#199).</summary>
+    Variety,
     Caption,
     Picture,
     Twice,
@@ -19,6 +22,12 @@ public enum CheckRowState
 {
     Open,
     InOrder,
+
+    /// <summary>It repeats as before, but something else repeats more, and only that is a finding.</summary>
+    StillRepeats,
+
+    /// <summary>It repeats less, too little for a finding, and nothing else holds the variety back more.</summary>
+    Better,
 
     /// <summary>Nobody can say it any more: its caption or picture cannot be compared now.</summary>
     Unknown,
@@ -187,6 +196,8 @@ public static class CheckRows
             }
 
             if (row.Pictures.Any(p => pictures.TryGetValue(p, out var it) && it.Measure is null)) return new CheckRowFinding(finding, CheckRowState.Changed);
+            if (finding.Kind == CheckKind.Repeats && view.Variety.Axes.FirstOrDefault(a => a.Aspect == finding.Facts.Aspect) is { Level: <= DatasetLevel.Fair, IsAsked: false } axis)
+                return new CheckRowFinding(finding, axis.Level > view.Variety.Level ? CheckRowState.StillRepeats : CheckRowState.Better);
             return new CheckRowFinding(finding, view.CanTell(finding, row.IsOfOnePicture ? pictures.GetValueOrDefault(row.Pictures[0]) : null) ? CheckRowState.InOrder : CheckRowState.Unknown);
         }
 
@@ -204,6 +215,7 @@ public static class CheckRows
             CheckFilter.Ignored => false,
             CheckFilter.Notes => finding.Weight == CheckWeight.Note,
             _ when finding.Weight == CheckWeight.Note => false,
+            CheckFilter.Variety => finding.Group == CheckGroup.Variety,
             CheckFilter.Caption => finding.Group == CheckGroup.Caption,
             CheckFilter.Picture => finding.Group == CheckGroup.Picture,
             CheckFilter.Twice => finding.Group == CheckGroup.Twice,

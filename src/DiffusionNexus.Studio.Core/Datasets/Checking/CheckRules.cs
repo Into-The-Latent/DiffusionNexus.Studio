@@ -5,7 +5,8 @@ namespace DiffusionNexus.Studio.Core.Datasets.Checking;
 /// <summary>What was found of a version, and what of its captions was compared with the pictures.</summary>
 /// <param name="Findings">The heaviest first, then by name.</param>
 /// <param name="Captions">One for each caption that was held against the pictures (#141). Empty: none was.</param>
-public sealed record CheckJudgement(IReadOnlyList<CheckFinding> Findings, IReadOnlyList<CaptionJudgement> Captions);
+/// <param name="Variety">What repeats in the pictures (#199).</param>
+public sealed record CheckJudgement(IReadOnlyList<CheckFinding> Findings, IReadOnlyList<CaptionJudgement> Captions, VarietyReport Variety);
 
 /// <summary>
 /// What is wrong with a version of a dataset (#139), from what was measured of its pictures and from its captions as they are now. Works on plain data and reads
@@ -22,6 +23,7 @@ public static class CheckRules
 
     private const double LeastCast = 25, CastAgainstSpread = 5;
     private const double LeastShareOfPixels = 0.64;
+    private const double LeastRepeated = 0.6;
 
     /// <summary>The side the model trains with.</summary>
     public static int SideOf(TrainingModel model) => model == TrainingModel.Sd15 ? 512 : 1024;
@@ -46,9 +48,12 @@ public static class CheckRules
         List<CheckFinding> findings = [.. Looks(judged, settings.Model), .. Twice(judged, pairs), .. Captions(judged, settings, kind)];
 
         IReadOnlyList<CaptionJudgement> compared = [];
+        var variety = VarietyReport.None;
         if (scores is { Count: > 0 })
         {
             compared = CaptionMatch.Judge(judged, scores, pairs, settings.Trigger?.Trim());
+            variety = VarietyRules.Judge(judged, scores, kind, settings.Clothing);
+            findings.AddRange(Repeats(variety));
             findings.AddRange(Seen([.. judged.Where(p => scores.Has(p.Name))], settings.Trigger?.Trim(), compared, scores));
         }
 
@@ -56,7 +61,7 @@ public static class CheckRules
 
         return new CheckJudgement(
             [.. findings.OrderByDescending(f => f.Weight).ThenByDescending(f => f.IsAboutSet).ThenBy(f => f.Pictures.FirstOrDefault(), StringComparer.OrdinalIgnoreCase).ThenBy(f => f.Kind)],
-            compared);
+            compared, variety);
     }
 
     // ---------- how the pictures look ----------
@@ -124,6 +129,15 @@ public static class CheckRules
         return colours.MaxBy(c => c.A * a + c.B * b).Name;
     }
 
+    // ---------- what repeats ----------
+
+    // Only what keeps the set where it is: when the distance is always the same, that the light is nearly so can wait.
+    private static IEnumerable<CheckFinding> Repeats(VarietyReport variety) =>
+        from axis in variety.Axes
+        let top = axis.Top
+        where axis is { Level: <= DatasetLevel.Fair, IsAsked: false } && axis.Level == variety.Level && top is not null && top.Pictures.Count >= LeastRepeated * axis.Total
+        select About(CheckKind.Repeats, CheckWeight.Look, $"{axis.Aspect}|{top.Key}", [], new CheckFacts(Word: top.Key, Count: top.Pictures.Count, Of: axis.Total, Aspect: axis.Aspect, Missing: axis.Missing));
+
     // ---------- what the tagger sees ----------
 
     private static IEnumerable<CheckFinding> Seen(List<CheckedPicture> pictures, string? trigger, IReadOnlyList<CaptionJudgement> compared, WordScores scores)
@@ -168,7 +182,9 @@ public static class CheckRules
         foreach (var group in pictures.Where(p => next.ContainsKey(p.Name)).GroupBy(p => LastOf(p.Name), StringComparer.OrdinalIgnoreCase))
         {
             var (same, how) = (group.ToList(), hows[group.Key]);
-            yield return new CheckFinding(CheckKind.SamePicture, CheckWeight.Look, [.. same.Select(p => p.Name)], IsAboutSet: false, string.Join('|', same.Select(Identity)),
+            
+            // A close-up that is cut out of a picture is a way to get one: that is told, and no fault.
+            yield return new CheckFinding(CheckKind.SamePicture, how is [SameHow.Crop] ? CheckWeight.Note : CheckWeight.Look, [.. same.Select(p => p.Name)], IsAboutSet: false, string.Join('|', same.Select(Identity)),
                 new CheckFacts(Count: same.Count, How: how.Count == 1 ? how.Single() : SameHow.Picture,
                     CaptionsDiffer: same.Where(p => p.Caption is not null).Select(p => CaptionRules.Plain(p.Caption!)).Distinct().Count() > 1));
         }
@@ -190,7 +206,7 @@ public static class CheckRules
         var known = pictures.Where(p => p.Caption is not null).ToList();
         var written = known.Where(p => !string.IsNullOrWhiteSpace(p.Caption)).ToList();
         if (known.Count == 0) return [];
-        if (written.Count == 0) return pictures.Count == known.Count ? [About(CheckKind.NoCaptions, CheckWeight.Look, "", [])] : [];
+        if (written.Count == 0 && pictures.Count == known.Count) return [About(CheckKind.NoCaptions, CheckWeight.Look, "", [])];
 
         List<CheckFinding> findings = [.. known.Except(written).Select(p => Of(p, CheckKind.NoCaption, CheckWeight.Fix))];
 
@@ -251,12 +267,13 @@ public static class CheckRules
             var text = group.First().Caption!.Trim();
             string[] names = [.. group.Select(p => p.Name)];
 
-            // Some train a character with nothing but its word, and mean it.
-            var isWord = CaptionText.Words(text) == 1 || string.Equals(text, trigger, StringComparison.OrdinalIgnoreCase);
+            // Some train a character with nothing but its word, and mean it: also when one of them has more.
+            var isTrigger = string.Equals(text, trigger, StringComparison.OrdinalIgnoreCase);
+            var isWord = isTrigger || CaptionText.Words(text) == 1;
             if (names.Length < (isWord ? captions.Count : known))
             {
-                yield return new CheckFinding(CheckKind.SameCaption, CheckWeight.Look, names, IsAboutSet: false,
-                    string.Join('|', [.. group.Select(Identity), group.Key]), new CheckFacts(Count: names.Length));
+                yield return new CheckFinding(CheckKind.SameCaption, isTrigger ? CheckWeight.Note : CheckWeight.Look, names, IsAboutSet: false,
+                    string.Join('|', [.. group.Select(Identity), group.Key]), new CheckFacts(Word: isTrigger ? text : null, Count: names.Length));
                 continue;
             }
 

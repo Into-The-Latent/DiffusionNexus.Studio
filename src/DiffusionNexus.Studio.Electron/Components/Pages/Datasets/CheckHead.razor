@@ -1,52 +1,12 @@
 @using DiffusionNexus.Studio.Core.Datasets.Checking
 @using DiffusionNexus.Studio.Electron.Services.Datasets.Checking
 @using DiffusionNexus.Studio.Electron.Services.Engine
-@inject TimeProvider Clock
 
-@* The top of the Check step (#139): the verdict and its number, the three settings, and what was not checked. *@
+@* The top of the Check step: the three settings (#139), the rating (#200) and what was not checked. *@
 <div class="ck-head">
-    <div class="ck-top">
-        @if (View.WasChecked && View.Summary.Number is { } number)
-        {
-            <span class="ck-number @Level">@number</span>
-        }
-        <div class="ck-verdict">
-            <h2>@(View.WasChecked ? CheckWords.Verdict(View.Summary) : CheckWords.NotChecked)</h2>
-            <p>@Line</p>
-        </div>
-        @if (IsRunningHere)
-        {
-            <button type="button" class="eng-btn" @onclick="OnStop">Stop</button>
-        }
-        else
-        {
-            <button type="button" class="eng-btn go" disabled="@(!HasPictures || Run is { End: CheckEnd.None })" @onclick="OnStart">@(View.WasChecked ? "Check again" : "Check")</button>
-        }
-    </div>
-
-    @if (Run is { End: CheckEnd.None } run)
-    {
-        <div class="ck-run">
-            <span role="status">@if (IsRunHere) { <span class="cw-dot" aria-hidden="true"></span> }@(IsRunHere ? CheckWords.Progress(run) : CheckWords.Elsewhere(run))</span>
-            @if (IsRunHere)
-            {
-                <span class="eng-bar"><i style="@EngineWords.Width(run.Done, run.Total)"></i></span>
-            }
-        </div>
-    }
-    else if (IsRunHere && Run is { } over && over.Id == _seen)
-    {
-        @* The line stays: the user is at the rows under it. *@
-        <div class="ck-run over"><span role="status">@CheckWords.Ended(over)</span><span class="eng-bar"></span></div>
-    }
-    @if (Problem is not null)
-    {
-        <p class="ck-problem" role="alert">@Problem</p>
-    }
-
     <div class="ck-set">
         <label>This LoRA learns
-            <select class="ck-kind" value="@View.Kind" @onchange="@(e => Change(e, (LoraKind kind) => Settings with { Kind = kind }))">
+            <select class="ck-kind" value="@View.Kind" title="What is looked for depends on it: a style needs other things than a character" @onchange="@(e => Change(e, (LoraKind kind) => Settings with { Kind = kind }))">
                 @foreach (var kind in Enum.GetValues<LoraKind>())
                 {
                     <option value="@kind">@CheckWords.Kind(kind)</option>
@@ -54,7 +14,7 @@
             </select>
         </label>
         <label>for
-            <select class="ck-model" value="@Settings.Model" @onchange="@(e => Change(e, (TrainingModel model) => Settings with { Model = model }))">
+            <select class="ck-model" value="@Settings.Model" title="The model you will train with: it decides how large a picture has to be, and how long a caption may be" @onchange="@(e => Change(e, (TrainingModel model) => Settings with { Model = model }))">
                 @foreach (var model in Enum.GetValues<TrainingModel>())
                 {
                     <option value="@model">@CheckWords.Model(model)</option>
@@ -62,7 +22,7 @@
             </select>
         </label>
         <label>Trigger word
-            <input type="text" class="ck-trigger" maxlength="100" placeholder="none" value="@Settings.Trigger" @onchange="@(e => OnSettings.InvokeAsync(Settings with { Trigger = (e.Value?.ToString() ?? "").Trim() }))" />
+            <input type="text" class="ck-trigger" maxlength="100" placeholder="none" title="The word that calls up what the LoRA has learned" value="@Settings.Trigger" @onchange="@(e => OnSettings.InvokeAsync(Settings with { Trigger = (e.Value?.ToString() ?? "").Trim() }))" />
         </label>
         @if (View.ProposedTrigger is { } word)
         {
@@ -73,12 +33,63 @@
         }
     </div>
 
+    <div class="ck-top ck-rate">
+        <RatingWord View="View" />
+        <div class="ck-why">
+            @if (View.WasChecked)
+            {
+                var (by, what) = RatingWords.Why(View, IsRunHere ? Run : null);
+                <p>@if (by.Length > 0) { <b>@by</b> }@($" {what}")</p>
+                <p>@RatingWords.Help(View, IsRunHere ? Run : null)</p>
+                <p><button type="button" class="text-button" @onclick="OnHow">How is this worked out?</button></p>
+            }
+            else if (HasPictures)
+            {
+                <p>One click looks at everything: what repeats in the pictures, their captions, blur and damage, pictures that are there twice. Then you see what to do about it.</p>
+                <p class="ck-quiet">It changes nothing, and nothing leaves this PC.</p>
+            }
+            else
+            {
+                <p>There is no picture to check in this version.</p>
+            }
+        </div>
+        @if (IsRunningHere)
+        {
+            <button type="button" class="eng-btn" @onclick="OnStop">Stop</button>
+        }
+        else
+        {
+            <button type="button" class="eng-btn go" disabled="@(!HasPictures || Run is { End: CheckEnd.None })" @onclick="OnStart">@(View.WasChecked ? "Check again" : "Check")</button>
+        }
+        @* Its line is always there, or everything below would move with a check. *@
+        <div class="ck-now">
+            @if (Run is { End: CheckEnd.None } run)
+            {
+                <div class="ck-run">
+                    <span role="status">@if (IsRunHere) { <span class="cw-dot" aria-hidden="true"></span> }@(IsRunHere ? CheckWords.Progress(run) : CheckWords.Elsewhere(run))</span>
+                    @if (IsRunHere)
+                    {
+                        <span class="eng-bar"><i style="@EngineWords.Width(run.Done, run.Total)"></i></span>
+                    }
+                </div>
+            }
+            else if (IsRunHere && Run is { } over && over.Id == _seen)
+            {
+                <div class="ck-run over"><span role="status">@CheckWords.Ended(over)</span></div>
+            }
+        </div>
+    </div>
+    @if (Problem is not null)
+    {
+        <p class="ck-problem" role="alert">@Problem</p>
+    }
+
     @if (View.WasChecked && CheckWords.LeftOut(View, IsRunHere ? Run : null) is { Count: > 0 } left)
     {
         <ul class="ck-left">
             @foreach (var sentence in left)
             {
-                <li>@sentence@if (CanCompare && sentence == left[0]) { <button type="button" class="eng-btn" @onclick="OnCompare">Compare them…</button> }</li>
+                <li>@($"{sentence} ")@if (CanCompare && sentence == left[0]) { <button type="button" class="eng-btn" @onclick="OnCompare">@(View.Captions >= CaptionMatch.LeastPictures ? "Compare them…" : "Look at them…")</button> }</li>
             }
         </ul>
     }
@@ -100,10 +111,13 @@
 
     [Parameter] public EventCallback<CheckSettings> OnSettings { get; set; }
 
-    /// <summary>The captions are to be compared with their pictures after all.</summary>
+    /// <summary>The tagger is to look at the pictures after all.</summary>
     [Parameter] public EventCallback OnCompare { get; set; }
 
-    // The run whose tagger was at work while the rows were on this page.
+    /// <summary>How the rating comes about is asked for.</summary>
+    [Parameter] public EventCallback OnHow { get; set; }
+
+    // The run whose tagger was at work while this page was open.
     private int? _seen;
 
     protected override void OnParametersSet()
@@ -111,26 +125,13 @@
         if (IsRunningHere && Run!.IsWithTagger) _seen = Run.Id;
     }
 
-    private bool CanCompare => View.NotCompared > 0 && View.Captions >= CaptionMatch.LeastPictures && Run is not { End: CheckEnd.None };
+    private bool CanCompare => View.NotSeen > 0 && View.MayBeSeen >= VarietyRules.LeastPictures && Run is not { End: CheckEnd.None };
 
     private CheckSettings Settings => View.Record.Settings;
 
     private bool HasPictures => View.Pictures.Count > 0;
 
     private bool IsRunningHere => IsRunHere && Run is { End: CheckEnd.None };
-
-    private string Level => View.Summary.Verdict switch
-    {
-        CheckVerdict.NotReady => "fix",
-        CheckVerdict.LookFirst => "look",
-        _ => "ok"
-    };
-
-    private string Line => View.Record.Last is { } last ? CheckWords.Line(View.Summary, View.Trash, Local(new DateTimeOffset(last.AtUtc)), Local(Clock.GetUtcNow()))
-        : HasPictures ? "Studio looks at every picture and caption for what spoils a training. It takes seconds, or minutes for many hundreds of pictures, and changes nothing."
-        : "There is no picture to check in this version.";
-
-    private DateTime Local(DateTimeOffset at) => TimeZoneInfo.ConvertTime(at, Clock.LocalTimeZone).DateTime;
 
     private Task Change<T>(ChangeEventArgs e, Func<T, CheckSettings> with) where T : struct, Enum =>
         Enum.TryParse<T>(e.Value?.ToString(), out var value) ? OnSettings.InvokeAsync(with(value)) : Task.CompletedTask;

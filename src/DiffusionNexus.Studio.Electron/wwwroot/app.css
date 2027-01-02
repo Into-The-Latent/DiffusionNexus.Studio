@@ -9643,6 +9643,7 @@ button.rp-title:hover {
     flex: 1;
     min-width: 0;
     overflow: auto;
+    scrollbar-gutter: stable;
     container-type: inline-size;
 }
 
@@ -9650,37 +9651,427 @@ button.rp-title:hover {
     padding: 16px 18px 12px;
 }
 
-.ck-top {
-    display: flex;
+/* The rating (#200). Its height is the same for every set, with a check that runs and without: nothing below it moves. */
+.ck-rate {
+    display: grid;
+    grid-template-columns: 190px minmax(0, 1fr) auto;
+    grid-template-rows: 1fr 20px;
+    gap: 4px 22px;
     align-items: center;
-    gap: 16px;
-}
-
-.ck-number {
-    flex: none;
     box-sizing: border-box;
-    width: 58px;
-    height: 58px;
-    border: 3px solid var(--accent);
-    border-radius: 50%;
-    font-size: 20px;
+    height: 170px;
+    margin-top: 14px;
+    padding: 12px 18px 8px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: #2d2d2e;
+}
+
+.lv-weak {
+    --level: #ef7f7f;
+}
+
+.lv-fair {
+    --level: #f0b35e;
+}
+
+.lv-good {
+    --level: #5fd0c2;
+}
+
+.lv-strong {
+    --level: #86d98b;
+}
+
+.lv-none {
+    --level: #b5b5b5;
+}
+
+.ck-word {
+    color: var(--level);
+    font-size: 34px;
+    font-weight: 650;
+    line-height: 1.1;
+}
+
+.ck-word.none {
+    font-size: 23px;
+}
+
+.ck-pips {
+    display: flex;
+    gap: 4px;
+    margin-top: 7px;
+}
+
+.ck-pips i {
+    width: 30px;
+    height: 7px;
+    border-radius: 3px;
+    background: #4b4b4b;
+}
+
+.ck-pips i.f {
+    background: var(--level);
+}
+
+/* A long reason is scrolled, and pushes nothing. */
+.ck-why {
+    max-height: 100%;
+    overflow: auto;
+    font-size: 13px;
+    line-height: 1.45;
+}
+
+.ck-why p {
+    margin: 0 0 5px;
+}
+
+.ck-why p:last-child {
+    margin: 0;
+}
+
+.ck-quiet {
+    color: var(--muted);
+}
+
+.ck-now {
+    grid-column: 1 / -1;
+    align-self: end;
+}
+
+.ck-parts {
+    display: grid;
+    grid-template-columns: 250px minmax(0, 1fr);
+    height: 424px;
+    margin: 0 18px 20px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    overflow: hidden;
+    background: #272728;
+    font-size: 13px;
+}
+
+.ck-parts nav {
+    display: flex;
+    flex-direction: column;
+    border-right: 1px solid var(--border);
+}
+
+.ck-parts nav button {
+    flex: 1;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 0 8px;
+    align-content: center;
+    padding: 8px 14px;
+    border: 0;
+    border-bottom: 1px solid var(--border);
+    background: none;
+    color: var(--text);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+.ck-parts nav button:last-child {
+    border-bottom: 0;
+}
+
+.ck-parts nav button:disabled {
+    cursor: default;
+}
+
+.ck-parts nav button:enabled:hover {
+    background: #303031;
+}
+
+.ck-parts nav button[aria-pressed="true"] {
+    background: #36373a;
+    box-shadow: inset 3px 0 var(--accent);
+}
+
+.ck-parts nav strong {
     font-weight: 600;
-    line-height: 52px;
-    text-align: center;
-    font-variant-numeric: tabular-nums;
 }
 
-.ck-number.look {
-    border-color: #f0b35e;
+.ck-parts nav em {
+    color: var(--level);
+    font-style: normal;
+    font-weight: 600;
 }
 
-.ck-number.fix {
-    border-color: #e06c6c;
+.ck-parts nav small {
+    grid-column: 1 / 3;
+    color: var(--muted);
+    font-size: 12px;
+}
+
+.ck-parts nav .ck-pips {
+    grid-column: 1 / 3;
+    margin-top: 5px;
+}
+
+.ck-parts nav .ck-pips i {
+    flex: 1;
+    width: auto;
+    height: 4px;
+}
+
+.ck-detail {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    padding: 12px 16px;
+    overflow: auto;
+}
+
+.ck-detail h3 {
+    margin: 0 0 8px;
+    font-size: 15px;
+    font-weight: 600;
+}
+
+.ck-facts {
+    margin: 0;
+    padding-left: 18px;
+    line-height: 1.7;
+}
+
+.ck-ax {
+    display: grid;
+    grid-template-columns: 88px minmax(0, 1fr) 210px;
+    flex: none;
+    gap: 0 12px;
+    align-items: center;
+    height: 33px;
+}
+
+.ck-ax > span:first-child {
+    color: var(--muted);
+}
+
+.ck-ax > span:last-child {
+    overflow: hidden;
+    color: var(--level);
+    font-size: 12px;
+    line-height: 1.25;
+}
+
+.ck-ax .ck-ask {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+    color: var(--text) !important;
+}
+
+.ck-ask .eng-btn {
+    padding: 1px 8px;
+    font-size: 12px;
+}
+
+.ck-bar {
+    display: flex;
+    gap: 2px;
+    height: 23px;
+}
+
+.ck-bar button {
+    flex: 1 1 0;
+    min-width: 14px;
+    padding: 0 7px;
+    border: 0;
+    border-radius: 3px;
+    background: #4c5355;
+    color: #fff;
+    font: inherit;
+    font-size: 12px;
+    text-align: left;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    cursor: pointer;
+}
+
+.ck-bar button:first-child {
+    background: #2c6f68;
+}
+
+.ck-bar button.unknown {
+    background: #3a3a3b;
+    color: #b5b5b5;
+}
+
+.ck-bar button:hover,
+.ck-bar button.on {
+    outline: 2px solid #fff;
+    outline-offset: -2px;
+}
+
+.ck-shown {
+    flex: none;
+    margin: auto 0 0;
+    padding-top: 6px;
+    color: var(--muted);
+    font-size: 12.5px;
+}
+
+.ck-strip {
+    display: flex;
+    flex: none;
+    gap: 6px;
+    height: 106px;
+    margin-top: 6px;
+    padding-top: 9px;
+    border-top: 1px solid var(--border);
+    overflow-x: auto;
+}
+
+.ck-strip button {
+    flex: none;
+    width: 76px;
+    height: 84px;
+    padding: 0;
+    border: 0;
+    border-radius: 5px;
+    background: #1b1b1c;
+    overflow: hidden;
+    cursor: pointer;
+}
+
+.ck-strip .ds-thumb {
+    width: 100%;
+    height: 100%;
+}
+
+.ck-how {
+    display: grid;
+    grid-template-columns: 130px minmax(0, 1fr);
+    gap: 6px 14px;
+    margin: 14px 0;
+}
+
+.ck-how dt {
+    font-weight: 600;
+}
+
+.ck-how dd {
+    margin: 0;
+}
+
+@container (max-width: 880px) {
+    .ck-parts {
+        grid-template-columns: 196px minmax(0, 1fr);
+    }
+
+    .ck-ax {
+        grid-template-columns: 72px minmax(0, 1fr) 138px;
+        gap: 0 8px;
+    }
+
+    .ck-bar button {
+        padding: 0 5px;
+    }
+
+    .ck-ax .ck-ask {
+        gap: 3px;
+        font-size: 11.5px;
+    }
+
+    .ck-ask .eng-btn {
+        padding: 1px 5px;
+        font-size: 11.5px;
+    }
+}
+
+@container (max-width: 760px) {
+    .ck-rate {
+        grid-template-columns: 150px minmax(0, 1fr) auto;
+        gap: 4px 14px;
+        height: 190px;
+    }
+
+    .ck-word {
+        font-size: 28px;
+    }
+
+    .ck-word.none {
+        font-size: 19px;
+    }
+
+    .ck-parts {
+        grid-template-columns: 160px minmax(0, 1fr);
+    }
+}
+
+/* Beside the open Downloads panel: what stood side by side stands one below the other. */
+@container (max-width: 640px) {
+    .ck-rate {
+        grid-template-columns: minmax(0, 1fr) auto;
+        grid-template-rows: auto 1fr 20px;
+        height: 250px;
+    }
+
+    .ck-rate .ck-why {
+        grid-area: 2 / 1 / 3 / -1;
+    }
+
+    .ck-parts {
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-rows: auto minmax(0, 1fr);
+        height: 656px;
+    }
+
+    .ck-parts nav {
+        flex-direction: row;
+        height: 132px;
+        border-right: 0;
+        border-bottom: 1px solid var(--border);
+    }
+
+    .ck-parts nav button {
+        flex: 1 1 0;
+        grid-template-columns: minmax(0, 1fr);
+        align-content: start;
+        min-width: 0;
+        padding: 8px;
+        border-right: 1px solid var(--border);
+        border-bottom: 0;
+        font-size: 12px;
+        overflow: hidden;
+    }
+
+    .ck-parts nav button:last-child {
+        border-right: 0;
+    }
+
+    .ck-parts nav button[aria-pressed="true"] {
+        box-shadow: inset 0 3px var(--accent);
+    }
+
+    .ck-parts nav small {
+        grid-column: 1;
+        font-size: 11px;
+        line-height: 1.25;
+    }
+
+    .ck-parts nav .ck-pips {
+        grid-column: 1;
+    }
+
+    .ck-ax {
+        grid-template-columns: 72px minmax(0, 1fr);
+        grid-template-rows: 23px 20px;
+        height: 47px;
+    }
+
+    .ck-ax > span:last-child {
+        grid-column: 2;
+    }
 }
 
 .ck-verdict {
-    flex: 1;
-    min-width: 0;
+    padding: 0 18px 10px;
 }
 
 .ck-verdict h2 {
@@ -9699,17 +10090,12 @@ button.rp-title:hover {
     display: flex;
     align-items: center;
     gap: 12px;
-    margin-top: 12px;
     font-size: 12.5px;
     font-variant-numeric: tabular-nums;
 }
 
 .ck-run .eng-bar {
     flex: 1;
-}
-
-.ck-run.over .eng-bar {
-    visibility: hidden;
 }
 
 /* No higher than the line it stands in: the rows below must not move when it goes. */
@@ -9733,7 +10119,6 @@ button.rp-title:hover {
     flex-wrap: wrap;
     align-items: center;
     gap: 8px 14px;
-    margin-top: 14px;
     color: var(--muted);
     font-size: 12.5px;
 }
@@ -10000,15 +10385,42 @@ button.rp-title:hover {
 }
 
 .train-check {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 4px 14px;
-    margin: 0 0 14px;
+    display: grid;
+    grid-template-columns: 130px minmax(0, 1fr);
+    gap: 14px;
+    align-items: center;
+    margin: 0 0 8px;
+    padding: 12px 14px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: #2d2d2e;
     font-size: 13px;
 }
 
+.train-check .ck-word {
+    font-size: 26px;
+}
+
+.train-check .ck-word.none {
+    font-size: 17px;
+}
+
+.train-check .ck-pips i {
+    flex: 1;
+    width: auto;
+}
+
+.train-why p {
+    margin: 0 0 4px;
+}
+
+.train-free {
+    margin: 0 0 14px;
+    color: var(--muted);
+    font-size: 12px;
+}
+
 .train-check a {
-    margin-left: auto;
     color: var(--accent);
 }
 

@@ -1,0 +1,13 @@
+@using DiffusionNexus.Studio.Core.Datasets.Checking
+
+@* One to four, beside its word: a level is never said by its colour alone. *@
+<div class="ck-pips" aria-hidden="true">
+    @foreach (var level in Enum.GetValues<DatasetLevel>())
+    {
+        <i class="@(level <= Level ? "f" : null)"></i>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public DatasetLevel? Level { get; set; }
+}

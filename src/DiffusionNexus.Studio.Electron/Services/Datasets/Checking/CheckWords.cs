@@ -26,6 +26,22 @@ internal static class CheckWords
         _ => "Ready, as far as it was checked"
     };
 
+    /// <summary>Over the list. The rating above it has a word of its own, and the two must not say different things.</summary>
+    public static string Verdict(CheckView view) => view.Summary switch
+    {
+        { Verdict: CheckVerdict.LookFirst, PicturesToLookAt: 0 } when view.Open.Count > 1 => "Look at these first",
+        { Verdict: CheckVerdict.Ready or CheckVerdict.ReadyAsFar, Judged: > 0 } when view.Rating.Level < DatasetLevel.Good => "No single picture needs work",
+        _ => Verdict(view.Summary)
+    };
+
+    /// <summary>In place of the rows when there are none.</summary>
+    public static string Empty(CheckView view, CheckFilter filter) =>
+        filter != CheckFilter.All ? "Nothing here." : view.Rating.Level < DatasetLevel.Good ? "Nothing to fix here. What holds the set back is said above." : "Nothing to fix and nothing to look at.";
+
+    /// <summary>At "It's fine".</summary>
+    public static string FineTip(CheckFinding finding) =>
+        finding.Kind == CheckKind.Repeats ? "It leaves this list. The rating stays: the pictures are no different for it" : "It does not count any more, until the picture or its caption changes";
+
     /// <summary>"31 of 37 pictures are in order, 1 rated Trash is left out · checked today at 14:02". Both times are the PC's own.</summary>
     public static string Line(CheckSummary sum, int trash, DateTime at, DateTime now)
     {
@@ -35,12 +51,13 @@ internal static class CheckWords
         return $"{LibraryText.Number(sum.InOrder)} of {DatasetText.Pictures(sum.Judged)} {(sum.Judged == 1 ? "is" : "are")} in order{left} · checked {day}{at.ToString("HH:mm", CultureInfo.InvariantCulture)}";
     }
 
-    /// <summary>What the verdict says nothing about, a sentence each. The first is always about the captions and their pictures, when there are captions: the rows below do not move when that is done.</summary>
+    /// <summary>What the verdict says nothing about, a sentence each. The first is always about what the tagger does, also when it is done: the rows below do not move then.</summary>
     /// <param name="run">The check that runs, or ran last, of this version.</param>
     public static IReadOnlyList<string> LeftOut(CheckView view, CheckRun? run = null)
     {
         List<string> all = [];
         if (view.Captions > 0) all.Add(Comparison(view, run));
+        else if (view.MayBeSeen >= VarietyRules.LeastPictures && view.Variety.Seen + view.NotSeen > 0) all.Add(Look(view, run));
         if (view.NotMeasured > 0)
         {
             var (were, they) = view.NotMeasured == 1 ? ("was", "it is new, was") : ("were", "they are new, were");
@@ -59,17 +76,32 @@ internal static class CheckWords
         return all;
     }
 
+    // Without a caption there is only this to say.
+    private static string Look(CheckView view, CheckRun? run)
+    {
+        if (run is { End: CheckEnd.None, IsWithTagger: true }) return "The tagger is looking at the pictures.";
+        if (view.NotSeen == 0) return "The tagger has looked at what repeats in the pictures.";
+
+        var text = view.Variety.Seen == 0 ? "Nobody has looked at what repeats in the pictures."
+            : $"The tagger has looked at {LibraryText.Number(view.Variety.Seen)} of {LibraryText.Number(view.Variety.Seen + view.NotSeen)} pictures.";
+        return run is { NotCompared: { } why } ? $"{text} {why}" : text;
+    }
+
     private static string Comparison(CheckView view, CheckRun? run)
     {
         if (run is { End: CheckEnd.None, IsWithTagger: true }) return "The captions are being compared with their pictures.";
+        if (!view.HasEnoughToCompare && view.MayBeSeen >= CaptionMatch.LeastPictures && view.NotMeasured > 0) return $"Captions can be compared as soon as {CaptionMatch.LeastPictures} pictures were looked at.";
         if (!view.HasEnoughToCompare) return $"With fewer than {CaptionMatch.LeastPictures} pictures captions cannot be compared with them.";
+
+        // Only the pictures without a caption are left: the line is about them.
+        if (view.NotCompared == 0 && view.NotSeen > 0) return Look(view, run);
         if (view.NotCompared > 0)
         {
-            var text = $"{DatasetText.Captions(view.NotCompared)} {(view.NotCompared == 1 ? "was not compared with its picture" : "were not compared with their pictures")}.";
+            var others = view.NotSeen - view.NotCompared;
+            var text = $"{DatasetText.Captions(view.NotCompared)} {(view.NotCompared == 1 ? "was not compared with its picture" : "were not compared with their pictures")}"
+                + (others > 0 ? $", and {LibraryText.Number(others)} more {(others == 1 ? "picture was" : "pictures were")} not looked at by the tagger." : ".");
             if (run is { NotCompared: { } why }) return $"{text} {why}";
-
-            // For a few of them the tagger is not fetched, and nobody is asked for it.
-            return view.Captions < CaptionMatch.LeastPictures ? $"{text} Studio does that from {CaptionMatch.LeastPictures} captions on." : text;
+            return text;
         }
 
         return view.CannotSay > 0
@@ -108,6 +140,7 @@ internal static class CheckWords
             CheckKind.TooSmall => "The picture is small for this model",
             CheckKind.ExtremeShape => "The picture is very long",
             CheckKind.FewPictures => $"Only {DatasetText.Pictures(n)}",
+            CheckKind.SamePicture when finding.Weight == CheckWeight.Note => $"A picture and {(n > 2 ? $"{LibraryText.Number(n - 1)} parts" : "a part")} of it",
             CheckKind.SamePicture => $"The same picture {(n > 2 ? $"{LibraryText.Number(n)} times" : "twice")}",
             CheckKind.NoCaption => "There is no caption",
             CheckKind.NoCaptions => "No picture has a caption",
@@ -115,7 +148,7 @@ internal static class CheckWords
             CheckKind.TriggerMissing => "The trigger word is missing",
             CheckKind.TriggerTwice => $"The trigger word is in {DatasetText.Captions(n)} more than once",
             CheckKind.TriggerQuestion => $"Is “{word}” the trigger word?",
-            CheckKind.SameCaption => $"{DatasetText.Pictures(n)} have the same caption",
+            CheckKind.SameCaption => finding.Weight == CheckWeight.Note ? $"{DatasetText.Captions(n)} are only “{word}”" : $"{DatasetText.Pictures(n)} have the same caption",
             CheckKind.SameCaptionOnAll => finding.Weight == CheckWeight.Note ? $"Every caption is only “{word}”" : "All pictures have the same caption",
             CheckKind.Boilerplate => $"{DatasetText.Captions(n)} {(n == 1 ? "begins" : "begin")} with words about the picture as such",
             CheckKind.CutOff => "The caption may be cut off",
@@ -125,6 +158,7 @@ internal static class CheckWords
             CheckKind.WrongColour => "The colour may be wrong",
             CheckKind.Writing => "There is writing in the picture",
             CheckKind.Shared => "Nearly all pictures share something no caption says",
+            CheckKind.Repeats => $"{LibraryText.Number(n)} of {DatasetText.Pictures(finding.Facts.Of ?? 0)} {RatingWords.Does(finding.Facts.Aspect ?? VarietyAspect.Outfit, word ?? "")}",
             _ => throw new ArgumentOutOfRangeException(nameof(finding), finding.Kind, null)
         };
     }
@@ -141,18 +175,18 @@ internal static class CheckWords
             CheckKind.ColourCast => $"Its light is much more {word} than that of the other pictures.",
             CheckKind.TooSmall => $"It has {width} × {height} pixels, and the model trains with about {LibraryText.Number(finding.Facts.Count ?? 0)} × {LibraryText.Number(finding.Facts.Count ?? 0)}.",
             CheckKind.ExtremeShape => $"It has {width} × {height} pixels. A trainer crops or shrinks a picture of that shape.",
-            CheckKind.FewPictures => "Most LoRAs need 10 or more to learn what stays the same and what changes.",
+            CheckKind.FewPictures => "Most LoRAs need 15 to 40, to learn what stays the same and what changes.",
+            CheckKind.SamePicture when finding.Weight == CheckWeight.Note => "A close-up made that way is fine, as long as it is sharp.",
             CheckKind.SamePicture => $"{How(finding.Facts.How)} In a training the picture counts more than the others.{(finding.Facts.CaptionsDiffer ? " Their captions differ." : "")}",
-            CheckKind.NoCaption => "Other pictures of this version have one.",
+            CheckKind.NoCaption => "Without one the LoRA cannot tell what in this picture belongs to its subject.",
             CheckKind.NoCaptions => "Without captions a LoRA cannot tell what belongs to its subject from what is only in the pictures.",
             CheckKind.Refusal => "A training would take it for the description of the picture.",
             CheckKind.TriggerMissing => $"“{word}” is not in the caption, so the LoRA does not connect this picture with it.",
             CheckKind.TriggerTwice => $"“{word}” once is enough.",
             CheckKind.TriggerQuestion => "Many captions begin with it. When you say so above, Studio finds the captions where it is missing.",
+            CheckKind.SameCaption or CheckKind.SameCaptionOnAll when finding.Weight == CheckWeight.Note => "Some train like that on purpose: everything in the pictures then belongs to that word.",
             CheckKind.SameCaption => "A caption helps when it says what is in its own picture.",
-            CheckKind.SameCaptionOnAll => finding.Weight == CheckWeight.Note
-                ? "Some train like that on purpose: everything in the pictures then belongs to that word."
-                : "A LoRA cannot tell from it what belongs to its subject and what is only in one picture.",
+            CheckKind.SameCaptionOnAll => "A LoRA cannot tell from it what belongs to its subject and what is only in one picture.",
             CheckKind.Boilerplate => "“The image shows …” and the like say nothing about what is in it.",
             CheckKind.CutOff => "It ends in the middle of a sentence, and the others do not.",
             CheckKind.MixedStyle => "Some captions are tags and some are sentences. One style for all is easier to use later.",
@@ -167,6 +201,7 @@ internal static class CheckWords
             CheckKind.WrongColour => $"The caption says {Tags(finding.Facts.Says)}, the tagger sees {Tags(finding.Facts.Sees)}.",
             CheckKind.Writing => $"The tagger sees: {Tag(word ?? "")}. The LoRA may learn to draw it. When it belongs there, say so in the caption.",
             CheckKind.Shared => Upper($"{string.Join(", ", (finding.Facts.Shared ?? []).Select(s => $"{InWords(s.Word)} ({LibraryText.Number(s.Pictures)} of {LibraryText.Number(finding.Facts.Of ?? 0)})"))}. The LoRA learns that as part of its subject."),
+            CheckKind.Repeats => $"The LoRA takes what is always there for a part of its subject. {RatingWords.Bring(finding.Facts.Aspect ?? VarietyAspect.Outfit, word ?? "", finding.Facts.Missing ?? [])}",
             _ => throw new ArgumentOutOfRangeException(nameof(finding), finding.Kind, null)
         };
     }
@@ -215,6 +250,8 @@ internal static class CheckWords
     public static string? State(CheckRowState state) => state switch
     {
         CheckRowState.InOrder => "In order now",
+        CheckRowState.StillRepeats => "Still so, and something else matters more now",
+        CheckRowState.Better => "Better, and still what holds it back",
         CheckRowState.Unknown => "Not known any more",
         CheckRowState.Ignored => "Ignored",
         CheckRowState.CountsAgain => "It counts again",
