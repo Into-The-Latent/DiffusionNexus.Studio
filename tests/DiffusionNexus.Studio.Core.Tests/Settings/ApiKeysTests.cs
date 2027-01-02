@@ -38,6 +38,19 @@ public class ApiKeysTests : IDisposable
         (await keys.GetAsync(ApiKeyKind.Civitai)).Should().BeNull();
     }
 
+    // Nobody knows whether there is a key then: "No key" would send the user to make another one.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SettingsThatCannotBeRead_AreNotNoKey(bool isHeld)
+    {
+        await Keys().SaveAsync(ApiKeyKind.Civitai, "abc123");
+        if (!isHeld) File.WriteAllText(SettingsPath, "{ broken");
+        using var held = isHeld ? new FileStream(SettingsPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None) : null;
+
+        (await Keys().GetStateAsync(ApiKeyKind.Civitai)).Should().Be(ApiKeyState.Unread);
+    }
+
     [Fact]
     public async Task EmptyProtectedText_IsNone()
     {

@@ -1,3 +1,4 @@
+using DiffusionNexus.Studio.Civitai.Training;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace DiffusionNexus.Studio.Civitai;
@@ -73,6 +74,12 @@ public static class CivitaiServiceCollectionExtensions
             sp.GetRequiredService<ICivitaiSiteClient>(),
             sp.GetRequiredService<ICivitaiRequestPacer>(),
             sp.GetRequiredService<CivitaiRateLimitCooldown>()));
+
+        // What a training would cost (#182). A client of its own: nine prices would wait for each other in the pacer. An answer is a few KB.
+        services.AddSingleton<ICivitaiToken, CivitaiKeyToken>();
+        services.AddSingleton<ICivitaiTraining>(sp => new CivitaiTrainingClient(
+            new HttpClient(CivitaiTrainingClient.NewHandler()) { Timeout = TimeSpan.FromSeconds(30), MaxResponseContentBufferSize = 4 * 1024 * 1024 },
+            sp.GetRequiredService<ICivitaiToken>()));
 
         return services;
     }

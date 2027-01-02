@@ -31,7 +31,8 @@
         </div>
     </div>
     <p class="train-free">The rating never stops you from training.</p>
-    <button type="button" class="primary" disabled="@(Items.Count == 0)" @onclick="OnTrain">Train with AI-Toolkit…</button>
+    <button type="button" class="primary" title="On this PC, with the AI-Toolkit you have." disabled="@(Items.Count == 0)" @onclick="OnTrain">Train with AI-Toolkit…</button>
+    <button type="button" class="train-civitai" title="On Civitai's computers, paid with your Buzz. You see the price before anything is sent." disabled="@(Items.Count == 0)" @onclick="OnTrainAtCivitai">Train at Civitai…</button>
     <button type="button" class="train-export" disabled="@(Items.Count == 0)" @onclick="OnExport">Export for training…</button>
     <TrainingList Folder="@Version.Folder" IsNsfw="Version.IsNsfw" Trigger="@(Check.Record.Settings.Trigger ?? Check.ProposedTrigger ?? "")" Started="Started" OnSay="OnSay" />
     @if (Version.TrainingRuns > 0)
@@ -53,6 +54,8 @@
     [Parameter] public EventCallback OnExport { get; set; }
 
     [Parameter] public EventCallback OnTrain { get; set; }
+
+    [Parameter] public EventCallback OnTrainAtCivitai { get; set; }
 
     /// <summary>How many were started on this page: the list of them is read again when it is another number.</summary>
     [Parameter] public int Started { get; set; }

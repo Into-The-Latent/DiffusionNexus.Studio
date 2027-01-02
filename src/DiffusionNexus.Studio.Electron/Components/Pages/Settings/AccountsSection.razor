@@ -1,5 +1,4 @@
 @implements IDisposable
-@using System.Security.Cryptography
 @using DiffusionNexus.Studio.Core.Library
 @using DiffusionNexus.Studio.Core.Settings
 @using DiffusionNexus.Studio.Data.Legacy
@@ -23,6 +22,10 @@
         {
             <div class="li-part ak-block @block.Class">
                 <h3 class="li-sub">@block.Site</h3>
+                @if (block.Kind == ApiKeyKind.Civitai)
+                {
+                    <p class="li-quiet ak-what">The key is free. Studio needs it for many downloads, and to ask what a training at Civitai costs. Studio pays nothing with it until you have seen the price and clicked on it.</p>
+                }
                 @if (block.Trying)
                 {
                     <LibraryWaiting Class="ak-state" Text="Trying the key" />
@@ -52,7 +55,7 @@
                         }
                     </div>
                 }
-                <button type="button" class="ak-get" @onclick="() => Desktop.OpenExternalAsync(block.KeyPage)">Get a key on @block.Site</button>
+                <button type="button" class="ak-get" @onclick="() => Desktop.OpenExternalAsync(block.KeyPage)">Create a key on @block.Site</button>
             </div>
         }
     }
@@ -154,7 +157,7 @@
         {
             var state = await Keys.GetStateAsync(block.Kind);
             // A note belongs to the key this page saved; once that is gone, so is the note.
-            if (state != ApiKeyState.Saved) block.Note = null;
+            if (state is not (ApiKeyState.Saved or ApiKeyState.Unread)) block.Note = null;
             block.State = state;
         }
     }
@@ -163,6 +166,7 @@
     {
         ApiKeyState.Saved => block.Note is null ? "A key is saved" : $"A key is saved · {block.Note}",
         ApiKeyState.Unreadable => "The saved key cannot be read on this PC. Enter it again.",
+        ApiKeyState.Unread => "The settings cannot be read right now.",
         _ => "No key",
     };
 
@@ -258,26 +262,7 @@
                 // That save reported its own failure; this one still runs.
             }
 
-            try
-            {
-                await save();
-                block.Error = null;
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
-            {
-                // The store's messages name the file, never the key.
-                block.Error = $"The settings could not be saved: {ex.Message}";
-            }
-            catch (ArgumentException)
-            {
-                // ApiKeys refuses a text that cannot be a key; its message names no part of it.
-                block.Error = ApiKeyCheck.NotAKeyText;
-            }
-            catch (CryptographicException)
-            {
-                // DPAPI refused to protect it. Its message is not shown: what Windows puts in it is not ours to show.
-                block.Error = "The key could not be stored: Windows could not protect it.";
-            }
+            block.Error = await ApiKeySaving.TryAsync(save);
         }
     }
 

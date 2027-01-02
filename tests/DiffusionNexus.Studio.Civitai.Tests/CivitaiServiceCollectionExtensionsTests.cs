@@ -1,5 +1,6 @@
 using System.Reflection;
 using DiffusionNexus.Studio.Civitai;
+using DiffusionNexus.Studio.Civitai.Training;
 using FluentAssertions;
 using Microsoft.Extensions.DependencyInjection;
 using Moq;
@@ -163,4 +164,30 @@ public sealed class CivitaiServiceCollectionExtensionsTests
 
         return value;
     }
+
+    /// <summary>A training's price (#182) needs the user's key, which the settings have, and nothing of the pacer.</summary>
+    [Fact]
+    public void TheTrainer_IsThere()
+    {
+        using var provider = new ServiceCollection().AddStudioCivitai().AddSingleton(Mock.Of<Core.Settings.IApiKeys>()).BuildServiceProvider();
+
+        provider.GetRequiredService<ICivitaiToken>().Should().BeOfType<CivitaiKeyToken>();
+        provider.GetRequiredService<ICivitaiTraining>().Should().BeOfType<CivitaiTrainingClient>()
+            .And.BeSameAs(provider.GetRequiredService<ICivitaiTraining>());
+    }
+
+    // The key goes along with every request. Nothing says from outside what a client was made with, so this looks inside.
+    [Fact]
+    public void TheTrainersClient_FollowsNoRedirect()
+    {
+        using var provider = new ServiceCollection().AddStudioCivitai().AddSingleton(Mock.Of<Core.Settings.IApiKeys>()).BuildServiceProvider();
+        var trainer = provider.GetRequiredService<ICivitaiTraining>();
+
+        var http = trainer.GetType().GetFields(Inside).Select(f => f.GetValue(trainer)).OfType<HttpClient>().Should().ContainSingle().Subject;
+        var handler = typeof(HttpMessageInvoker).GetFields(Inside).Select(f => f.GetValue(http)).OfType<HttpMessageHandler>().Should().ContainSingle().Subject;
+
+        handler.Should().BeOfType<SocketsHttpHandler>().Which.AllowAutoRedirect.Should().BeFalse();
+    }
+
+    private const System.Reflection.BindingFlags Inside = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
 }

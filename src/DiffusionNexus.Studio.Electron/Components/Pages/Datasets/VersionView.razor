@@ -67,7 +67,7 @@ else
                            OnOpen="Open" OnCommitted="SaveCaptionAsync" OnRate="RateAsync" OnMore="OpenMenu" />
                 break;
             case "train":
-                <TrainStep Dataset="Dataset" Version="Version" Items="_items" Check="CheckNow()" OnExport="() => _exporting = true" OnTrain="() => _isTraining = true" Started="_started" OnSay="Say" />
+                <TrainStep Dataset="Dataset" Version="Version" Items="_items" Check="CheckNow()" OnExport="() => _exporting = true" OnTrain="() => _isTraining = true" OnTrainAtCivitai="() => _isAtCivitai = true" Started="_started" OnSay="Say" />
                 break;
             default:
                 <ImagesStep Items="_items" Selection="_selection" OnOpen="Open" OnRate="RateAsync" OnDelete="StartDelete" OnMore="OpenMenu" OnCompare="SendToComparer"
@@ -104,13 +104,17 @@ else
 {
     <TrainDialog Dataset="Dataset" Version="Version" Items="_items" Trigger="@(known.Record.Settings.Trigger ?? known.ProposedTrigger ?? "")" OnStarted="TrainingStarted" OnCancel="() => _isTraining = false" />
 }
+@if (_isAtCivitai && _items is not null && CheckNow() is { } checkedFor)
+{
+    <CivitaiDialog Dataset="Dataset" Version="Version" Items="_items" Trigger="@(checkedFor.Record.Settings.Trigger ?? checkedFor.ProposedTrigger ?? "")" OnWriteCaptions="WriteAsAsync" OnCancel="() => _isAtCivitai = false" />
+}
 @if (_deleting is not null)
 {
     <DeletePicturesDialog Version="Version" Items="_deleting" All="_items ?? []" OnDeleted="DeletedAsync" OnCancel="() => _deleting = null" />
 }
 @if (_captionSetting is { } setting && _items is not null)
 {
-    <WriteCaptionsDialog Items="_items" Selected="_selection.Selected" Setting="setting.Setting" Presets="setting.Presets" IsUnread="setting.IsUnread" OnWrite="WriteCaptionsAsync" OnClose="() => _captionSetting = null" />
+    <WriteCaptionsDialog Items="_items" Selected="_selection.Selected" Setting="setting.Setting" Presets="setting.Presets" IsUnread="setting.IsUnread" Form="_captionForm" OnWrite="WriteCaptionsAsync" OnClose="() => _captionSetting = null" />
 }
 @if (_question is { } question)
 {
@@ -155,6 +159,10 @@ else
     private Adding? _adding;
     private bool _exporting;
     private bool _isTraining;
+
+    // "Train at Civitai" is open (#182), and the form it asks "Write captions…" for; null: as that dialog was left.
+    private bool _isAtCivitai;
+    private CaptionForm? _captionForm;
     private int _started;
 
     // What went wrong with the last action: stays until one works. And what is wrong with the folder: until the next look.
@@ -620,10 +628,24 @@ else
 
     private Task ShowFailedAsync() => _captions?.ShowNextFailedAsync() ?? Task.CompletedTask;
 
-    private async Task AskWhatToWriteAsync()
+    private Task AskWhatToWriteAsync() => AskWhatToWriteAsync(null);
+
+    private async Task AskWhatToWriteAsync(CaptionForm? form)
     {
         await TypedCaptionsAsync();
+        _captionForm = form;
         _captionSetting = await CaptionChoice.LoadAsync(Settings);
+    }
+
+    // For a base model that wants them so (#182). The Captions step shows how the writing goes, and sets the engine up when there is none.
+    private async Task WriteAsAsync(CaptionForm form)
+    {
+        _isAtCivitai = false;
+        Navigation.NavigateTo(DatasetLinks.Page(Dataset.Name, Version.Number, "captions"));
+        if (CanWrite) await AskWhatToWriteAsync(form);
+        else Say(Writer.IsRunning ? "Studio is writing captions already. Ask again when it is done."
+            : Engine.Current is { Stage: EngineStage.None } none && !EngineWords.CannotRun(none) ? "The engine is not set up yet. “Write captions…” at the side leads on from there."
+            : "The engine cannot write captions right now. The side of this page says why.");
     }
 
     // The box that was left by this very click is on its way to the disk. Whether that works is told at the box.

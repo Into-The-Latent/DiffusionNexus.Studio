@@ -20,6 +20,9 @@ public enum ApiKeyState
 
     /// <summary>A key that cannot be read here: the file came from another PC or another Windows user.</summary>
     Unreadable,
+
+    /// <summary>The settings cannot be read right now (another program holds the file), so nobody knows whether there is one (#182).</summary>
+    Unread,
 }
 
 /// <summary>
@@ -42,7 +45,7 @@ public interface IApiKeys
 
     Task<ApiKeyState> GetStateAsync(ApiKeyKind kind, CancellationToken ct = default);
 
-    /// <summary>The plain key; null for <see cref="ApiKeyState.None"/> and <see cref="ApiKeyState.Unreadable"/>.</summary>
+    /// <summary>The plain key; null for every state but <see cref="ApiKeyState.Saved"/>.</summary>
     Task<string?> GetAsync(ApiKeyKind kind, CancellationToken ct = default);
 
     /// <summary>
@@ -84,15 +87,16 @@ public sealed class ApiKeys(IStudioSettingsStore store, IKeyProtector protector,
 
     public async Task<ApiKeyState> GetStateAsync(ApiKeyKind kind, CancellationToken ct = default)
     {
-        var protectedText = await ReadProtectedAsync(kind, ct).ConfigureAwait(false);
-        if (protectedText is null) return ApiKeyState.None;
+        var load = await store.LoadAsync(ct).ConfigureAwait(false);
+        if (load.IsUnread) return ApiKeyState.Unread;
+        if (ProtectedIn(load, kind) is not { } protectedText) return ApiKeyState.None;
 
         return protector.Unprotect(protectedText) is null ? ApiKeyState.Unreadable : ApiKeyState.Saved;
     }
 
     public async Task<string?> GetAsync(ApiKeyKind kind, CancellationToken ct = default)
     {
-        var protectedText = await ReadProtectedAsync(kind, ct).ConfigureAwait(false);
+        var protectedText = ProtectedIn(await store.LoadAsync(ct).ConfigureAwait(false), kind);
         var plain = protectedText is null ? null : protector.Unprotect(protectedText);
         secrets.Register(plain);
         return plain;
@@ -115,9 +119,9 @@ public sealed class ApiKeys(IStudioSettingsStore store, IKeyProtector protector,
     }
 
     // An empty text is no key, as in the old app (its Decrypt answers null for it).
-    private async Task<string?> ReadProtectedAsync(ApiKeyKind kind, CancellationToken ct)
+    private static string? ProtectedIn(SettingsLoad load, ApiKeyKind kind)
     {
-        var imported = (await store.LoadAsync(ct).ConfigureAwait(false)).Settings.Imported;
+        var imported = load.Settings.Imported;
         var text = kind switch
         {
             ApiKeyKind.Civitai => imported.CivitaiApiKeyProtected,
