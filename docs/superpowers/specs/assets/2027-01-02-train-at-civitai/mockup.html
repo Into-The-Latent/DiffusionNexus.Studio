@@ -49,7 +49,7 @@ p{margin:0 0 10px}
 .in{flex:1;overflow:auto;padding:16px 20px;scrollbar-gutter:stable}
 .end{display:flex;gap:10px;align-items:center;padding:12px 20px;border-top:1px solid var(--border)}
 .end .q{flex:1}
-.two{display:grid;grid-template-columns:minmax(0,1fr) 290px;gap:24px}
+.two{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:24px}
 .f{display:block;margin-bottom:12px}
 .f>span{display:block;margin-bottom:4px;font-weight:600;font-size:13px}
 .f input,.f select,.f textarea{width:100%;padding:7px 10px;border:1px solid #4d4d4d;border-radius:6px;background:#1b1b1c}
@@ -58,9 +58,8 @@ p{margin:0 0 10px}
 .price .n{font-size:25px;font-weight:600;line-height:1.1}
 .price dl{display:grid;grid-template-columns:1fr auto;gap:4px 10px;margin:12px 0;padding-top:12px;border-top:1px solid var(--border)}
 .price dt{color:var(--muted)}.price dd{margin:0;text-align:right}
-.price .q{font-size:12.5px;margin:0}.price .enough{font-size:13px;margin:10px 0 0}
-fieldset{display:flex;flex-wrap:wrap;gap:4px 14px;margin:12px 0 4px;padding:0;border:0}legend{margin-bottom:4px;font-weight:600;font-size:13px}
-fieldset label{display:flex;gap:5px;cursor:pointer}fieldset .dot{margin-top:5px;width:11px;height:11px}fieldset+.q{min-height:36px}
+.price .q{font-size:12.5px;margin:0}
+fieldset{margin:10px 0 0;padding:0;border:0}legend{margin-bottom:5px;font-weight:600;font-size:13px}.price .opt{padding:7px 10px;margin-bottom:6px}.opt small.good{color:#9fe3d9}.opt small.bad{color:#ff9c9c}
 .note{padding:9px 12px;margin-bottom:12px;border:1px solid #84691f;border-radius:7px;background:#372c10;color:#ffe2a3}
 .fits{border-color:#1f6f66;background:#12302c;color:#cfe9e5}
 .cost{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px;margin-bottom:18px}
@@ -105,9 +104,8 @@ const s = {page:'step',base:0,steps:2000,saved:10,name:'Lighthouse style',trigge
 const n = x => x.toLocaleString('en-US');
 const price = (i = s.base) => { const b = bases[i]; return Math.round(Math.max(.8, s.steps/2000)*b[3]/10)*10; };
 // kind: [name, colour, how one gets it, what it is not for]
-const kinds = {blue:['Blue','#4a90e2','Earned on Civitai, for example by daily tasks. It cannot be bought.'],green:['Green','#4caf6e','Bought with a card. Not for sets with mature pictures.'],yellow:['Yellow','#e8c13a','Bought with crypto.']};
-const worth = p => s.buzz === 'blue' ? 'earned on Civitai, not bought' : 'about ' + dollars(p);
-const enough = () => s.buzz === 'yellow' ? '<span class="bad">Civitai says: not enough yellow Buzz on your account.</span>' : `<span class="good">Civitai says: you have enough ${s.buzz} Buzz.</span>`;
+const kinds = {blue:['Blue','#4a90e2','Earned on Civitai, cannot be bought'],green:['Green','#4caf6e','Bought by card, not for mature pictures'],yellow:['Yellow','#e8c13a','Bought with crypto']};
+const worth = (p, kind) => kind === 'blue' ? '' : 'about ' + dollars(p);
 const named = i => `${bases[i][0]} · ${n(price(i))} Buzz`;
 const dollars = x => '$' + (x/1000).toFixed(2);
 const pics = (count, cls) => '<div class="pics">'+Array.from({length:count},(_,i)=>`<i class="${cls(i)}" style="background:linear-gradient(${i*47%180}deg,hsl(${190+i*23%70} 35% 30%),hsl(${20+i*31%50} 55% 62%))"></i>`).join('')+'</div>';
@@ -128,8 +126,8 @@ ${run('Lighthouse f','Civitai','Failed','bad','Civitai says: “Training ran out
 ${run('Lighthouse g','Civitai','Not reachable right now','q','Last known: Training. It goes on there, whether Studio sees it or not.',[open])}
 ${local}`;
 const field = (label, tip, control) => `<label class="f" title="${tip}"><span>${label}</span>${control}</label>`;
-const pick = () => `<fieldset title="Civitai has three kinds of Buzz. Only the kind you choose is used, never another one."><legend>Pay with</legend>${Object.entries(kinds).map(([id,k])=>`<label title="${k[2]}"><input type="radio" name="b" value="${id}" ${s.buzz===id?'checked':''}><span class="dot" style="background:${k[1]}"></span>${k[0]}</label>`).join('')}</fieldset><p class="q">${kinds[s.buzz][2]}</p>`;
-const side = extra => { const b = bases[s.base], p = price(); return `<aside class="price" title="Civitai's own answer, asked anew at every change. Studio never works out a price itself."><div class="n" id="buzz">${n(p)} ${s.buzz} Buzz</div><div class="q" id="usd">${worth(p)}</div>${s.page==='set'?pick():''}<p class="enough">${enough()}</p><dl><dt>Base model</dt><dd>${b[0]}</dd><dt>Steps</dt><dd id="st">${n(s.steps)}</dd><dt>LoRAs you get</dt><dd id="sv">${s.saved}</dd><dt>Each picture is seen</dt><dd id="seen">about ${n(Math.round(s.steps*b[7]/(s.page==='pay'?59:pictures)))}×</dd></dl><p class="q">${extra}</p></aside>`; };
+const pick = () => `<fieldset title="Civitai has three kinds of Buzz. Only the kind you choose is used, never another one.">${s.page==='set'?'<legend>Pay with</legend>':''}${Object.entries(kinds).map(([id,k])=>`<label class="opt"><input type="radio" name="b" value="${id}" ${s.buzz===id?'checked':''}><span class="dot" style="background:${k[1]}"></span><span><b>${k[0]}</b> <span class="q" data-worth="${id}">${worth(price(),id)}</span><small>${k[2]}</small>${id==='yellow'?'<small class="bad">You do not have enough</small>':'<small class="good">You have enough</small>'}</span></label>`).join('')}</fieldset>`;
+const side = extra => { const b = bases[s.base], p = price(); return `<aside class="price" title="Civitai's own answer, asked anew at every change. Studio never works out a price itself."><div class="n" id="buzz">${n(p)} ${s.buzz} Buzz</div>${s.page==='set'?pick():''}<dl>${s.page==='pay'?`<dt>Base model</dt><dd>${b[0]}</dd><dt>Steps</dt><dd>${n(s.steps)}</dd>`:''}<dt>LoRAs you get</dt><dd id="sv">${s.saved}</dd><dt>Each picture is seen</dt><dd id="seen">about ${n(Math.round(s.steps*b[7]/(s.page==='pay'?59:pictures)))}×</dd></dl><p class="q">${extra}</p></aside>`; };
 const views = {
   nokey: () => [`<h3>Connect Studio to your Civitai account</h3>
 <div class="cost"><div><b>The key is free</b><p>Making one costs nothing. Having one costs nothing. Asking for a price costs nothing.</p></div><div><b>A training started with it costs Buzz</b><p>Buzz is Civitai's virtual currency, and the key lets Studio pay with yours. Studio always shows you the price first and pays nothing until you click on it.</p></div></div>
@@ -151,7 +149,7 @@ ${s.trigger}, a red car in the rain</textarea>`)}
 <label class="tick" style="margin-top:14px"><input type="checkbox" id="ok" ${s.ok?'checked':''}><span>My pictures keep to these rules, and Studio may send them to Civitai.</span></label>`, 'Nothing has been sent or paid yet.', `<button class="btn" data-go="set">Back</button><button class="btn go" data-go="up" id="next" ${s.ok?'':'disabled'}>Send ${pictures} pictures</button>`],
   up: () => [`<h3>59 of ${pictures} pictures are at Civitai</h3><div class="bar"><i style="width:98%"></i></div>${s.refused?`<div class="note"><b>Civitai refused one picture.</b> lighthouse_031.png: “This file could not be read as an image.”<br><button class="link" id="without">Go on without it</button></div>`:`<div class="note fits">Going on with 59 pictures. The price stays the same.</div>`}${pics(30,i=>i===13&&s.refused?'no':'done')}`, 'Nothing has been paid yet. You can close this window: the pictures are not sent twice.', `<button class="btn go" data-go="pay" ${s.refused?'disabled':''}>Next: pay</button>`],
   pay: () => [`<div class="two"><div><h3>Which Buzz do you want to use?</h3><p class="q">Only the kind you choose is used, never another one.</p>
-${Object.entries(kinds).map(([id,k])=>`<label class="opt"><input type="radio" name="b" value="${id}" ${s.buzz===id?'checked':''}><span class="dot" style="background:${k[1]}"></span><span><b>${k[0]}</b><small>${k[2]}</small></span></label>`).join('')}
+${pick()}
 <p class="q">If the training fails, Studio shows what Civitai gives back. It cannot promise anything.</p></div>${side('The final price, asked again with your real pictures. If it had gone up, Studio would say so here.')}</div>`, 'This click spends your Buzz. If Studio or your PC stops in this moment, Studio first looks whether it was paid.', `<button class="btn" data-go="set">Change settings</button><button class="btn go" id="start" ${s.buzz==='yellow'?'disabled':''}>Pay ${n(price())} ${s.buzz} Buzz and start</button>`]
 };
 const order = ['set','send','up','pay'], names = ['Settings and price','What is sent','Upload','Pay and start'];
@@ -188,7 +186,7 @@ document.addEventListener('input', e => {
   if (e.target.id === 'steps' && v > 0) s.steps = Math.min(v, 10000);
   if (e.target.id === 'saved' && v > 0) s.saved = Math.min(v, 20);
   if ($('base')) [...$('base').querySelectorAll('option')].forEach(o => o.textContent = named(+o.value));
-  if ($('buzz')) { const p = price(); $('buzz').textContent = n(p)+' '+s.buzz+' Buzz'; $('usd').textContent = worth(p); $('st').textContent = n(s.steps); $('sv').textContent = s.saved; $('seen').textContent = 'about '+n(Math.round(s.steps*bases[s.base][7]/pictures))+'×'; }
+  if ($('buzz')) { const p = price(); $('buzz').textContent = n(p)+' '+s.buzz+' Buzz'; document.querySelectorAll('[data-worth]').forEach(e => e.textContent = worth(p, e.dataset.worth)); $('sv').textContent = s.saved; $('seen').textContent = 'about '+n(Math.round(s.steps*bases[s.base][7]/pictures))+'×'; }
 });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && views[s.page]) go('step'); });
 const hot = window.claude?.hot, begin = d => { Object.assign(s, d ?? {}); draw(); };
