@@ -1,0 +1,54 @@
+namespace DiffusionNexus.Studio.Core.Datasets.Checking;
+
+/// <summary>How good a part of a dataset is (#200). In this order: the weakest one is the smallest.</summary>
+public enum DatasetLevel
+{
+    Weak,
+    Fair,
+    Good,
+    Strong
+}
+
+/// <summary>In what pictures can be alike (#199).</summary>
+public enum VarietyAspect
+{
+    Distance,
+    View,
+    Background,
+    Outfit,
+    Pose,
+    Expression,
+    Light,
+
+    /// <summary>What a style shows, or who is with a concept.</summary>
+    Subject
+}
+
+/// <param name="Key">"upper", "front", "red_jacket": no word for the screen.</param>
+/// <param name="Pictures">By file name.</param>
+public sealed record VarietyValue(string Key, IReadOnlyList<string> Pictures);
+
+/// <summary>What is known of one aspect.</summary>
+/// <param name="Values">The most frequent first. Each picture is in one of them.</param>
+/// <param name="Unknown">The pictures the tagger says nothing about.</param>
+/// <param name="Level">Null: too few are known to say.</param>
+/// <param name="Missing">Keys of what a character's set should have and has not.</param>
+/// <param name="IsAsked">Nearly all wear the same, and nobody has said whether that belongs to the character.</param>
+/// <param name="IsSettled">It belongs to it.</param>
+public sealed record VarietyAxis(
+    VarietyAspect Aspect, IReadOnlyList<VarietyValue> Values, IReadOnlyList<string> Unknown, DatasetLevel? Level, IReadOnlyList<string> Missing, bool IsAsked, bool IsSettled)
+{
+    public VarietyValue? Top => Values.Count > 0 ? Values[0] : null;
+
+    /// <summary>Also those that are not known.</summary>
+    public int Total => Values.Sum(v => v.Pictures.Count) + Unknown.Count;
+}
+
+/// <summary>What repeats in the pictures of a version.</summary>
+public sealed record VarietyReport(IReadOnlyList<VarietyAxis> Axes)
+{
+    public static VarietyReport None { get; } = new([]);
+
+    /// <summary>That of the weakest one; null: nothing can be said.</summary>
+    public DatasetLevel? Level => Axes.Min(a => a.Level);
+}

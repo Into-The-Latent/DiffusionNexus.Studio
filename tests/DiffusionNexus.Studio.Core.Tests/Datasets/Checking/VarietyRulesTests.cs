@@ -1,0 +1,192 @@
+using DiffusionNexus.Studio.Core.Datasets.Checking;
+using FluentAssertions;
+using Xunit;
+using static DiffusionNexus.Studio.Core.Datasets.Checking.DatasetLevel;
+using static DiffusionNexus.Studio.Core.Datasets.Checking.VarietyAspect;
+using static DiffusionNexus.Studio.Core.Tests.Datasets.Checking.MadeTraits;
+
+namespace DiffusionNexus.Studio.Core.Tests.Datasets.Checking;
+
+/// <summary>What repeats in the pictures of a version (#199).</summary>
+public class VarietyRulesTests
+{
+    private static readonly string[] Distances = ["upper_body", "full_body", "portrait"], Views = ["looking_at_viewer", "from_side", "from_behind"], Places = ["indoors", "outdoors", "white_background"],
+        Clothes = ["red_jacket", "blue_dress", "armor"], Poses = ["standing", "sitting", "walking"], Moods = ["closed_mouth", "smile", "open_mouth"], Lights = ["day", "night", "sunset"];
+
+    private static (string, double)[] Varied(int i) =>
+        [("1girl", 0.95), (Distances[i % 3], 0.8), (Views[(i + i / 3) % 3], 0.8), (Places[i % 3], 0.8), (Clothes[(i + 1) % 3], 0.8), (Poses[i % 3], 0.8), (Moods[i % 3], 0.8), (Lights[i % 3], 0.8)];
+
+    private static WordScores Set(int count, Func<int, (string, double)[]> picture) => Of([.. Enumerable.Range(0, count).Select(picture)]);
+
+    private static VarietyReport Judge(WordScores scores, LoraKind kind = LoraKind.Character, bool? belongs = null) => VarietyRules.Judge(Pictures(scores.Count), scores, kind, belongs);
+
+    private static VarietyAxis Axis(VarietyReport report, VarietyAspect aspect) => report.Axes.Single(a => a.Aspect == aspect);
+
+    [Fact]
+    public void ThirtyPortraitsThatLookAlike_AreWeak()
+    {
+        var report = Judge(Set(30, _ => Portrait), belongs: false);
+
+        report.Level.Should().Be(Weak);
+        Axis(report, Distance).Should().BeEquivalentTo(new { Level = Weak, Total = 30 });
+        Axis(report, Distance).Values.Should().ContainSingle().Which.Should().BeEquivalentTo(new { Key = "upper", Pictures = Enumerable.Range(0, 30).Select(Name) });
+        Axis(report, Outfit).Level.Should().Be(Weak);
+    }
+
+    [Fact]
+    public void AVariedSet_IsNotBlamed()
+    {
+        var report = Judge(Set(30, Varied));
+
+        report.Level.Should().Be(Strong);
+        report.Axes.Select(a => a.Aspect).Should().Equal(Distance, View, Background, Outfit, Pose, Expression, Light);
+        report.Axes.Should().OnlyContain(a => a.Level == Strong && a.Missing.Count == 0 && !a.IsAsked);
+    }
+
+    public static TheoryData<VarietyAspect, string, string[]> OneThing => new()
+    {
+        { Distance, "upper", ["upper_body", "full_body", "portrait"] }, { Outfit, "red_jacket", ["red_jacket", "blue_dress", "armor"] }, { Background, "inside", ["indoors", "outdoors", "white_background"] },
+        { Pose, "standing", ["standing", "sitting", "walking"] }
+    };
+
+    [Theory]
+    [MemberData(nameof(OneThing))]
+    public void OneThingThatIsTheSame_IsNamedAsThat(VarietyAspect aspect, string key, string[] words)
+    {
+        var report = Judge(Set(30, i => [.. Varied(i).Where(w => !words.Contains(w.Item1)), (words[0], 0.8)]), belongs: false);
+
+        var axis = Axis(report, aspect);
+        (axis.Top!.Key, axis.Top.Pictures.Count, axis.Level).Should().Be((key, 30, aspect is Distance or Outfit ? Weak : Fair));
+        report.Level.Should().Be(axis.Level);
+        report.Axes.Where(a => a.Aspect != aspect).Should().OnlyContain(a => a.Level == Strong);
+    }
+
+    // 20 pictures: how many show the upper body, and the rest the whole figure or the face.
+    [Theory]
+    [InlineData(18, Weak)]
+    [InlineData(17, Fair)]
+    [InlineData(14, Fair)]
+    [InlineData(13, Good)]
+    [InlineData(10, Good)]
+    [InlineData(9, Strong)]
+    public void TheShareOfTheMostFrequent_IsTheLevel(int same, DatasetLevel level) =>
+        Axis(Judge(Set(20, i => [("1girl", 0.9), (i < same ? "upper_body" : Distances[1 + i % 2], 0.8)])), Distance).Level.Should().Be(level);
+
+    [Fact]
+    public void WhatIsNotKnown_IsShown_AndMakesItOneLevelMilder_NotMore()
+    {
+        // 12 of 13 known ones are the same, and 7 cannot be told: of all it is 0.6.
+        var axis = Axis(Judge(Set(20, i => i < 12 ? [("1girl", 0.9), ("upper_body", 0.8)] : i == 12 ? [("1girl", 0.9), ("portrait", 0.8)] : [("1girl", 0.9)])), Distance);
+
+        (axis.Level, axis.Total, axis.Unknown.Count, axis.Top!.Pictures.Count).Should().Be((Fair, 20, 7, 12));
+        axis.Missing.Should().BeEmpty("a whole figure may be among those nobody can tell");
+    }
+
+    [Theory]
+    [InlineData(20, 10, true)]
+    [InlineData(20, 9, false)]
+    [InlineData(10, 10, true)]
+    [InlineData(9, 9, false)]
+    public void WithTooFewKnown_NothingIsSaid(int count, int known, bool said) =>
+        (Axis(Judge(Set(count, i => i < known ? [("1girl", 0.9), ("upper_body", 0.8)] : [("1girl", 0.9)])), Distance).Level is not null).Should().Be(said);
+
+    [Fact]
+    public void Gaps_AreNamed_ForACharacter()
+    {
+        // From the front and from the side, half and half, and never a face.
+        var scores = Set(20, i => [("1girl", 0.9), (i % 2 == 0 ? "looking_at_viewer" : "from_side", 0.8), (i % 3 == 0 ? "full_body" : "upper_body", 0.8)]);
+        var report = Judge(scores);
+
+        (Axis(report, View).Level, Axis(report, Distance).Level).Should().Be((Good, Good));
+        Axis(report, View).Missing.Should().Equal("behind");
+        Axis(report, Distance).Missing.Should().Equal("face");
+        Judge(scores, LoraKind.Style).Axes.Should().OnlyContain(a => a.Missing.Count == 0);
+    }
+
+    [Fact]
+    public void TwoGaps_AreFair_AndToTheKnees_IsAlsoAnUpperBody()
+    {
+        var views = Axis(Judge(Set(20, _ => [("1girl", 0.9), ("looking_at_viewer", 0.8)])), View);
+        (views.Level, string.Join(',', views.Missing)).Should().Be((Fair, "side,behind"));
+
+        Axis(Judge(Set(21, i => [("1girl", 0.9), (i % 3 == 0 ? "cowboy_shot" : i % 3 == 1 ? "full_body" : "portrait", 0.8)])), Distance).Missing.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(View, "looking_at_viewer")]
+    [InlineData(Background, "indoors")]
+    [InlineData(Pose, "standing")]
+    [InlineData(Expression, "closed_mouth")]
+    [InlineData(Light, "day")]
+    public void WhereTheTaggerSaysLittle_ItIsNeverWeak(VarietyAspect aspect, string word) => Axis(Judge(Set(20, _ => [("1girl", 0.9), (word, 0.9)])), aspect).Level.Should().Be(Fair);
+
+    // ---------- the outfit ----------
+
+    [Theory]
+    [InlineData(null, Fair, true)]
+    [InlineData(false, Weak, false)]
+    [InlineData(true, Strong, false)]
+    public void OneOutfit_MayBelongToTheCharacter(bool? belongs, DatasetLevel level, bool asked)
+    {
+        var axis = Axis(Judge(Set(20, _ => [("1girl", 0.9), ("red_jacket", 0.8)]), belongs: belongs), Outfit);
+
+        (axis.Level, axis.IsAsked, axis.IsSettled).Should().Be((level, asked, belongs == true));
+    }
+
+    [Fact]
+    public void ManyOutfits_AreNotAskedAbout()
+    {
+        // 13 of 20: under the 0.7.
+        var axis = Axis(Judge(Set(20, i => [("1girl", 0.9), (i < 13 ? "red_jacket" : "armor", 0.8)])), Outfit);
+
+        (axis.Level, axis.IsAsked).Should().Be((Good, false));
+    }
+
+    [Fact]
+    public void AnOutfit_IsWhatMostWear_AndThenTheMostOfTheRest()
+    {
+        // Everybody in armor has a red jacket too, or a blue one.
+        var axis = Axis(Judge(Set(20, i => i < 12 ? [("1girl", 0.9), ("armor", 0.8), (i < 6 ? "red_jacket" : "blue_jacket", 0.8)] : i < 17 ? [("1girl", 0.9), ("red_jacket", 0.8)] : [("1girl", 0.9), ("shirt", 0.9)])), Outfit);
+
+        axis.Values.Select(v => (v.Key, v.Pictures.Count)).Should().Equal(("armor", 12), ("red_jacket", 5));
+        axis.Unknown.Should().HaveCount(3, "a shirt alone can be any");
+    }
+
+    // ---------- the other kinds ----------
+
+    [Fact]
+    public void AStyle_ShouldShowDifferentThings()
+    {
+        var report = Judge(Set(20, i => [(i < 18 ? "boat" : "house", 0.8), ("no_humans", 0.9), (Places[i % 3], 0.8)]), LoraKind.Style);
+
+        report.Axes.Select(a => a.Aspect).Should().Equal(Subject, Background, Distance, Light);
+        (Axis(report, Subject).Top!.Key, Axis(report, Subject).Level, report.Level).Should().Be(("vehicle", Weak, Weak));
+        Axis(report, Distance).Should().BeEquivalentTo(new { Total = 0, Level = (DatasetLevel?)null });
+    }
+
+    [Fact]
+    public void PicturesWithoutAPerson_AreNotInTheAxesOfOne()
+    {
+        var report = Judge(Set(20, i => i < 15 ? Portrait : [("no_humans", 0.9), ("outdoors", 0.9)]));
+
+        (Axis(report, Distance).Total, Axis(report, Distance).Unknown.Count, Axis(report, Background).Total).Should().Be((15, 0, 20));
+    }
+
+    [Fact]
+    public void NothingKnown_HasNoLevel()
+    {
+        Judge(Set(20, _ => [("something", 0.9)])).Level.Should().BeNull();
+        VarietyRules.Judge(Pictures(20), WordScores.None, LoraKind.Character, null).Level.Should().BeNull();
+        VarietyRules.Judge([], WordScores.None, LoraKind.Style, null).Level.Should().BeNull();
+    }
+
+    // What moves, or was not looked at, is in nothing.
+    [Fact]
+    public void OnlyJudgedPictures_Count()
+    {
+        var pictures = Pictures(20).ToList();
+        pictures[0] = pictures[0] with { Measure = null };
+
+        VarietyRules.Judge(pictures, Set(20, _ => Portrait), LoraKind.Character, null).Axes[0].Total.Should().Be(19);
+    }
+}
