@@ -26,13 +26,13 @@ public static class TriggerAdvice
 
     // They add nothing to an everyday word: "the red car" is still a car.
     private static readonly HashSet<string> Beside = new(
-        ["a", "an", "the", "my", "of", "in", "old", "young", "big", "small", "new", "red", "green", "blue", "black", "white", "brown", "yellow"], StringComparer.OrdinalIgnoreCase);
+        ["a", "an", "the", "my", "of", "in", "1", "old", "young", "big", "small", "new", "red", "green", "blue", "black", "white", "brown", "yellow"], StringComparer.OrdinalIgnoreCase);
 
     public static TriggerDoubt Of(string? word)
     {
-        var pieces = (word ?? "").Split([' ', ','], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var pieces = (word ?? "").Split([' ', ',', '.', '_', '-'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         if (pieces.Any(Everyday.Contains) && pieces.All(p => Everyday.Contains(p) || Beside.Contains(p))) return TriggerDoubt.KnownWord;
-        return pieces is [{ Length: >= 6 } piece] && IsRandom(piece) ? TriggerDoubt.Random : TriggerDoubt.None;
+        return word?.Trim() is { Length: >= 6 } piece && IsRandom(piece) ? TriggerDoubt.Random : TriggerDoubt.None;
     }
 
     // Letters and digits in turns ("xq7zk9w"), or nothing that could be spoken ("xkcdqwz").
@@ -41,11 +41,13 @@ public static class TriggerAdvice
         if (!piece.All(char.IsAsciiLetterOrDigit)) return false;
 
         var turns = piece.Zip(piece.Skip(1)).Count(p => char.IsAsciiDigit(p.First) != char.IsAsciiDigit(p.Second));
-        if (turns >= 4) return true;
+
+        // "Porsche911GT3RS" is a name, and "j3nn1f3r" too: there the digits stand for letters.
+        if (turns >= 4 && !piece.Any(char.IsAsciiLetterUpper) && piece.Any(p => char.IsAsciiDigit(p) && !"0134".Contains(p))) return true;
 
         var (most, run) = (0, 0);
         foreach (var sign in piece) most = Math.Max(most, run = char.IsAsciiDigit(sign) || IsVowel(sign) ? 0 : run + 1);
-        return most >= 6 && piece.Count(IsVowel) <= 1;
+        return most >= 6 && !piece.Any(IsVowel);
     }
 
     private static bool IsVowel(char sign) => "aeiouy".Contains(char.ToLowerInvariant(sign));

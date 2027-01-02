@@ -18,7 +18,7 @@
         <input type="text" class="tw-word" maxlength="100" placeholder="@(_choice == TriggerChoice.None ? "none" : null)" disabled="@(_choice == TriggerChoice.None)"
                @bind:event="oninput" @bind:get="@(_choice == TriggerChoice.None ? "" : _word)" @bind:set="@(text => _word = text ?? "")" @onkeydown="OnKeyAsync" />
     </label>
-    <p class="tw-advice @(_choice != TriggerChoice.None && TriggerAdvice.Of(_word) != TriggerDoubt.None ? "doubt" : null)" role="status">@TriggerWords.Advice(_choice, _word)</p>
+    <p class="tw-advice @(_choice != TriggerChoice.None && TriggerAdvice.Of(_word) != TriggerDoubt.None ? "doubt" : null)" role="status">@TriggerWords.Advice(_choice, _word, Kind)</p>
     <p class="tw-known">@TriggerWords.WhatIsKnown</p>
 </Dialog>
 
@@ -27,6 +27,9 @@
     [Parameter] public LoraKind? Kind { get; set; }
 
     [Parameter, EditorRequired] public string Word { get; set; } = "";
+
+    /// <summary>The user has said before that there is none. An empty <see cref="Word"/> alone may only mean that nobody has said anything.</summary>
+    [Parameter] public bool IsNone { get; set; }
 
     /// <summary>The word that was chosen; empty: none.</summary>
     [Parameter, EditorRequired] public EventCallback<string> OnUse { get; set; }
@@ -38,7 +41,7 @@
     private string _word = "";
 
     // Once: what is typed here is not to be taken back by a page that draws itself.
-    protected override void OnInitialized() => (_word, _choice) = (Word, TriggerWords.ChoiceOf(Word, Kind));
+    protected override void OnInitialized() => (_word, _choice) = (Word, IsNone ? TriggerChoice.None : TriggerWords.ChoiceOf(Word, Kind));
 
     private Task UseAsync() => OnUse.InvokeAsync(_choice == TriggerChoice.None ? "" : _word.Trim());
 

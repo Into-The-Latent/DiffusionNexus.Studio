@@ -189,10 +189,10 @@
         (Choice.All, "All pictures", "Every picture of this version. Captions they have are replaced."),
     ];
 
-    /// <summary>What the open version holds.</summary>
     /// <summary>What the LoRA learns, for the help with the trigger word.</summary>
     [Parameter] public LoraKind? Kind { get; set; }
 
+    /// <summary>What the open version holds.</summary>
     [Parameter, EditorRequired] public IReadOnlyList<DatasetPictureItem> Items { get; set; } = [];
 
     /// <summary>What is selected in the Images step.</summary>
@@ -297,9 +297,9 @@
         : IsMadeText ? MadeValue
         : CaptionStyles.All.Select((s, i) => (s.Name, i)).FirstOrDefault(s => s.Name == Style, (Name: "", i: -1)).i.ToString(CultureInfo.InvariantCulture);
 
-    // Also a preset's, when it was made from the choices: they still change it.
     private void UseTrigger(string word) => (_trigger, _isTriggerHelp) = (word, false);
 
+    // Also a preset's, when it was made from the choices: they still change it.
     private bool IsMadeText => CaptionAsk.Of(_instruction) is not null;
 
     // Of the text in the box; null: none of Studio's.

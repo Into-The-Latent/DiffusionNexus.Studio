@@ -19,10 +19,12 @@ public class TriggerWordsTests
     public void EveryDoubt_HasItsReason()
     {
         TriggerWords.Advice(TriggerChoice.Name, " woman ").Should().Be("“woman” is a word the model knows already. Everything it draws as that could change. Add something to it.");
-        TriggerWords.Advice(TriggerChoice.Word, "xq7zk9w").Should().Be("Random letters and digits are torn into pieces by the model and work no better than an everyday word.");
-        TriggerWords.Advice(TriggerChoice.Word, "lenavaro").Should().Be("Nothing speaks against it.");
+        TriggerWords.Advice(TriggerChoice.Word, "xq7zk9w").Should().Be("A random string is torn into pieces by the model and works no better than an everyday word.");
+        TriggerWords.Advice(TriggerChoice.Word, "lenavaro").Should().Be("Studio knows nothing against it.");
         TriggerWords.Advice(TriggerChoice.Name, "").Should().Be("For example “Lena Varo”.");
         TriggerWords.Advice(TriggerChoice.Word, "").Should().Be("For example “lenavaro”.");
+        TriggerWords.Advice(TriggerChoice.Name, "", LoraKind.Style).Should().Be("For example “Varo ink style”.");
+        TriggerWords.Advice(TriggerChoice.Word, "", LoraKind.Concept).Should().Be("For example “varolantern”.");
         TriggerWords.Advice(TriggerChoice.None, "woman").Should().Be("The LoRA works as soon as it is loaded.");
     }
 
@@ -49,6 +51,8 @@ public class TriggerWordsTests
     [InlineData("", LoraKind.Character, TriggerChoice.Name)]
     [InlineData("Lena Varo", LoraKind.Style, TriggerChoice.Name)]
     [InlineData("ohwx", LoraKind.Character, TriggerChoice.Word)]
+    [InlineData("Lena", LoraKind.Character, TriggerChoice.Name)]
+    [InlineData("woman", LoraKind.Character, TriggerChoice.Name)]
     public void TheWindowOpens_WithWhatFits(string word, LoraKind kind, TriggerChoice choice) => TriggerWords.ChoiceOf(word, kind).Should().Be(choice);
 
     // It is not known, so nobody may be told that it is.

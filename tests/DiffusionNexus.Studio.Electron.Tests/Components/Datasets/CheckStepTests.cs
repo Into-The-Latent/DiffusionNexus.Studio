@@ -189,10 +189,10 @@ public class CheckStepTests : DatasetPagesContext
         Wait(cut, () => (Verdict(cut), cut.Find(".ck-problem").TextContent.Trim()).Should().Be(("Look at this picture first", "The check could not be saved: the disk is full.")));
     }
 
-    // Leaving the box and "Check" are one click: a check before the save would be one of the old text.
     // A caption that is surely a fault.
     private const string Refusal = "I'm sorry, I can't help with that.";
 
+    // Leaving the box and "Check" are one click: a check before the save would be one of the old text.
     [Fact]
     public void ACheck_WaitsForTheCaptionThatIsBeingSaved()
     {
