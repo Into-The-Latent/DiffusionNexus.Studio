@@ -10,6 +10,9 @@ public enum CheckFilter
 
     /// <summary>What repeats in the pictures (#199).</summary>
     Variety,
+
+    /// <summary>What does not belong (#215).</summary>
+    Belongs,
     Caption,
     Picture,
     Twice,
@@ -216,6 +219,7 @@ public static class CheckRows
             CheckFilter.Notes => finding.Weight == CheckWeight.Note,
             _ when finding.Weight == CheckWeight.Note => false,
             CheckFilter.Variety => finding.Group == CheckGroup.Variety,
+            CheckFilter.Belongs => finding.Group == CheckGroup.Belongs,
             CheckFilter.Caption => finding.Group == CheckGroup.Caption,
             CheckFilter.Picture => finding.Group == CheckGroup.Picture,
             CheckFilter.Twice => finding.Group == CheckGroup.Twice,

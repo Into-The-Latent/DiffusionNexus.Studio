@@ -3455,7 +3455,8 @@ public partial class GalleryPageTests : BunitContext
         _hold.Set();
 
         Eventually(viewer, () => Prompt(viewer).Should().Be("secret words"));
-        viewer.Find("[data-gen='size'] .gen-value").TextContent.Should().Be("30 × 10");
+        // Its size is read apart from its data, and may come later.
+        Eventually(viewer, () => viewer.Find("[data-gen='size'] .gen-value").TextContent.Should().Be("30 × 10"));
     }
 
     // What a picture that was stepped over says is not the open picture's.

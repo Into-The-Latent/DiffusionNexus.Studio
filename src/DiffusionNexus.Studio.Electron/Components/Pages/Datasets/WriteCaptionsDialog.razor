@@ -213,6 +213,22 @@
     /// <summary>Somebody asked for captions in this form (#182), for all pictures: those that are there are to become others. Null: as the dialog was left.</summary>
     [Parameter] public CaptionForm? Form { get; set; }
 
+    /// <summary>What the captions that are written now name, and so what they leave out (#215). Not said of a text the user has written himself.</summary>
+    [Parameter] public EventCallback<(CaptionAsk Ask, CharacterTraits Which)> OnAnswer { get; set; }
+
+    /// <summary>What the check of this version knows of its character. Null: it is none.</summary>
+    [Parameter] public CheckSettings? Known { get; set; }
+
+    /// <summary>The check of this version could be read. Else nothing is known of what it holds, and the boxes nobody touches say nothing.</summary>
+    [Parameter] public bool IsCheckRead { get; set; } = true;
+
+    // The same with what was ticked here.
+    private CheckSettings _answer = CheckSettings.Default;
+    private CharacterTraits _ticked;
+
+    // The boxes stand as this version's character has them. A preset was made for some character, and its text says nothing of this one, also when it is deleted here.
+    private bool _isOfThis, _isCheckRead;
+
     [Parameter, EditorRequired] public EventCallback<CaptionChoice> OnWrite { get; set; }
 
     [Parameter, EditorRequired] public EventCallback OnClose { get; set; }
@@ -332,8 +348,10 @@
 
     protected override void OnInitialized()
     {
-        var ask = CaptionAsk.Of(Setting.Instruction);
-        (_instruction, _limit, _leaveOut) = (Setting.Instruction, WordLimit.Saved(ask, Setting.MostWords), Setting.LeaveOut);
+        _answer = Known ?? CheckSettings.Default;
+        var instruction = CaptionChoice.For(_answer, Setting, Presets).Instruction;
+        var ask = CaptionAsk.Of(instruction);
+        (_instruction, _limit, _leaveOut) = (instruction, WordLimit.Saved(ask, Setting.MostWords), Setting.LeaveOut);
         if (ask is not null) _ask = ask;
         _presets = Presets;
         _origin = CaptionPresets.OriginOf(Setting, _presets);
@@ -353,6 +371,8 @@
         else _from = StudiosName;
         HaveAnOwn();
         if (_gone is not null) BeGeneral();
+        _isCheckRead = IsCheckRead;
+        _isOfThis = _origin is null && _isCheckRead;
         (_trigger, _hasNoTrigger) = (Trigger ?? CaptionChoice.TriggerOf(Items), Trigger == "");
         if (Form is not { } form) return;
 
@@ -405,7 +425,7 @@
         }
 
         Leave();
-        if (value == MadeValue) Make(_ask);
+        if (value == MadeValue) MakeOfThis(_ask);
         else if (int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var i) && i < CaptionStyles.All.Count)
         {
             (_instruction, _limit, _from) = (CaptionStyles.All[i].Instruction, _limit.For(null), CaptionStyles.All[i].Name);
@@ -418,8 +438,28 @@
 
         // One that was made from the choices is changed by them; of any other text nothing is left.
         ForgetWhatWasSaid();
-        if (!IsMadeText) Leave();
+        var wasMade = IsMadeText;
+        if (!wasMade) Leave();
+        if (_origin is null && ask.Subject == CaptionSubject.Character)
+        {
+            if (!wasMade || _ask.Subject != CaptionSubject.Character)
+            {
+                MakeOfThis(ask);
+                return;
+            }
+
+            var ticked = (ask.Named ^ _ask.Named) & Belonging.Asked;
+            (_answer, _ticked) = (Belonging.Answer(_answer, ask, ticked), _ticked | ticked);
+        }
+
         Make(ask);
+    }
+
+    private void MakeOfThis(CaptionAsk ask)
+    {
+        // What the boxes still have of a preset is another character's.
+        Make(Belonging.Into(_answer, _isOfThis || Known is null ? ask : Belonging.General(ask)));
+        _isOfThis = _isCheckRead;
     }
 
     private void Make(CaptionAsk ask) => (_ask, _instruction, _limit, _kept, _from) = (ask, ask.Instruction, _limit.For(ask), null, CaptionPresets.Made);
@@ -480,12 +520,20 @@
     private bool? IsTyped => _limit == WordLimit.Saved(CaptionAsk.Of(_instruction), _limit.Words) ? null : _limit.IsTyped;
 
     // For the next time the dialog opens.
-    private Task KeepAsync(bool isToWrite = false)
+    private async Task KeepAsync(bool isToWrite = false)
     {
         RememberOwn();
         var setting = Now with { Own = _own?.Instruction, OwnMostWords = _own?.MostWords, OwnLeaveOut = _own?.LeaveOut, OwnPreset = _own?.Preset,
                 Other = _other is null ? null : new KeptCaption(_other.Instruction, _other.MostWords, _other.LeaveOut, _other.Preset), PlainMostWords = _plain?.Limit.Words, PlainIsTyped = _plain?.Limit.IsTyped ?? IsTyped, PlainLeaveOut = _plain?.LeaveOut.Trim() };
-        return CaptionChoice.KeepAsync(Settings, isToWrite ? setting.WrittenWith(_presets) : setting, IsUnread, Logger);
+
+        // What was ticked is an answer, whether or not anything is written, and whatever text was taken after it. Of the other boxes only writing says something, while they show this character.
+        if (isToWrite && _isOfThis && _origin is null && CaptionAsk.Of(_instruction) is { Subject: CaptionSubject.Character } ask) await OnAnswer.InvokeAsync((ask, Belonging.Asked));
+        else if (_ticked != CharacterTraits.None) await OnAnswer.InvokeAsync((Belonging.Into(_answer, new CaptionAsk(CaptionSubject.Character, CaptionForm.Sentences, CharacterTraits.None)), _ticked));
+
+        // What a deleted preset wrote is no answer, so nothing but the setting knows it, and "Recaption" goes by that.
+        if (Known is not null && (_isOfThis || !_isCheckRead)) setting = CaptionChoice.ForTheNext(setting);
+
+        await CaptionChoice.KeepAsync(Settings, isToWrite ? setting.WrittenWith(_presets) : setting, IsUnread, Logger);
     }
 
     // ---------- the user's own presets (#173) ----------
@@ -502,7 +550,7 @@
     private void BeOf(CaptionPreset? preset)
     {
         _plain ??= (_limit, _leaveOut);
-        (_origin, _gone, _kept, _from) = (preset, null, null, null);
+        (_origin, _gone, _kept, _from, _isOfThis) = (preset, null, null, null, false);
     }
 
     private void Leave()

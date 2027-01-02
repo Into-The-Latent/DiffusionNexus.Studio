@@ -6,7 +6,7 @@ public enum RatingPart
     Amount,
     Variety,
 
-    /// <summary>Whether all pictures show the same one.</summary>
+    /// <summary>Whether all pictures show the same one (#215).</summary>
     Belongs,
     Captions,
     Quality
@@ -35,8 +35,10 @@ public sealed record CheckRating(DatasetLevel? Level, IReadOnlyList<PartRating> 
     /// <param name="everyCaptionWasCompared">Each was held against its picture.</param>
     /// <param name="isComplete">The check was not stopped.</param>
     /// <param name="videos">When there are more of them than pictures there is no word: the few pictures say nothing about what is trained.</param>
+    /// <param name="belongs">What has to be the same in all of them (#215). Null: nobody has looked.</param>
     public static CheckRating Of(
-        IReadOnlyList<CheckedPicture> pictures, IReadOnlyList<CheckFinding> findings, IReadOnlyList<SamePair> pairs, IReadOnlySet<string> fine, VarietyReport variety, bool everyCaptionWasCompared, bool isComplete, int videos = 0)
+        IReadOnlyList<CheckedPicture> pictures, IReadOnlyList<CheckFinding> findings, IReadOnlyList<SamePair> pairs, IReadOnlySet<string> fine, VarietyReport variety, bool everyCaptionWasCompared, bool isComplete, int videos = 0,
+        BelongsReport? belongs = null)
     {
         ArgumentNullException.ThrowIfNull(pictures);
         ArgumentNullException.ThrowIfNull(findings);
@@ -63,7 +65,7 @@ public sealed record CheckRating(DatasetLevel? Level, IReadOnlyList<PartRating> 
         [
             new(RatingPart.Amount, If(isMeasured, amount)),
             new(RatingPart.Variety, If(isMeasured && IsNearlyAll(variety.NotSeen, variety.Seen + variety.NotSeen), variety.Level)),
-            new(RatingPart.Belongs, null),
+            new(RatingPart.Belongs, If(isMeasured && IsNearlyAll(variety.NotSeen, variety.Seen + variety.NotSeen), belongs is null ? null : BelongsOf(belongs, open[CheckGroup.Belongs].Any()))),
             new(RatingPart.Captions, If(isMeasured && IsNearlyAll(judged.Count - readable, judged.Count), captions)),
             new(RatingPart.Quality, If(isMeasured, judged.Count == 0 ? null : LevelOf([.. open[CheckGroup.Picture]], judged.Count)))
         ];
@@ -81,6 +83,10 @@ public sealed record CheckRating(DatasetLevel? Level, IReadOnlyList<PartRating> 
     public static bool IsNearlyAll(int missing, int of) => missing * 10 <= of;
 
     private static DatasetLevel? If(bool isNearlyAll, DatasetLevel? level) => isNearlyAll || level < DatasetLevel.Good ? level : null;
+
+    // Good at most: whose face it is nobody compares yet (#203). And never Weak: with a few more that differ it is the trait that may not belong to it, and the set would get better by it.
+    private static DatasetLevel? BelongsOf(BelongsReport belongs, bool hasOpen) =>
+        belongs.Judged == 0 ? null : hasOpen ? DatasetLevel.Fair : DatasetLevel.Good;
 
     private static DatasetLevel? AmountOf(int different) =>
         different switch { 0 => null, >= Plenty => DatasetLevel.Strong, >= Enough => DatasetLevel.Good, >= Few => DatasetLevel.Fair, _ => DatasetLevel.Weak };

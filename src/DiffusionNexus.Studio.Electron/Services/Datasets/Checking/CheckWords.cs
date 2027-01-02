@@ -159,6 +159,7 @@ internal static class CheckWords
             CheckKind.Writing => "There is writing in the picture",
             CheckKind.Shared => "Nearly all pictures share something no caption says",
             CheckKind.Repeats => $"{LibraryText.Number(n)} of {DatasetText.Pictures(finding.Facts.Of ?? 0)} {RatingWords.Does(finding.Facts.Aspect ?? VarietyAspect.Outfit, word ?? "")}",
+            CheckKind.Differs or CheckKind.DiffersMuch => BelongsWords.Title(finding),
             _ => throw new ArgumentOutOfRangeException(nameof(finding), finding.Kind, null)
         };
     }
@@ -202,6 +203,7 @@ internal static class CheckWords
             CheckKind.Writing => $"The tagger sees: {Tag(word ?? "")}. The LoRA may learn to draw it. When it belongs there, say so in the caption.",
             CheckKind.Shared => Upper($"{string.Join(", ", (finding.Facts.Shared ?? []).Select(s => $"{InWords(s.Word)} ({LibraryText.Number(s.Pictures)} of {LibraryText.Number(finding.Facts.Of ?? 0)})"))}. The LoRA learns that as part of its subject."),
             CheckKind.Repeats => $"The LoRA takes what is always there for a part of its subject. {RatingWords.Bring(finding.Facts.Aspect ?? VarietyAspect.Outfit, word ?? "", finding.Facts.Missing ?? [])}",
+            CheckKind.Differs or CheckKind.DiffersMuch => BelongsWords.Why(finding),
             _ => throw new ArgumentOutOfRangeException(nameof(finding), finding.Kind, null)
         };
     }

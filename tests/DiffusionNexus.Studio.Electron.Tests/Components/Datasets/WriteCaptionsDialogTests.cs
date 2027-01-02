@@ -1,6 +1,7 @@
 using AngleSharp.Dom;
 using Bunit;
 using DiffusionNexus.Studio.Core.Datasets;
+using DiffusionNexus.Studio.Core.Datasets.Checking;
 using DiffusionNexus.Studio.Core.Settings;
 using DiffusionNexus.Studio.Core.Training;
 using DiffusionNexus.Studio.Electron.Components.Pages.Datasets;
@@ -1493,5 +1494,194 @@ public class WriteCaptionsDialogTests : DatasetPagesContext
         Do(cut, () => cut.Find(".tw-link").Click());
 
         cut.Find(".tw-opt input[value=None]").HasAttribute("checked").Should().BeTrue();
+    }
+
+    // ---------- what the check knows of the character (#215) ----------
+
+    private static readonly CaptionAsk UsualCharacter = new(CaptionSubject.Character, CaptionForm.Sentences, CaptionAsk.UsuallyNamed);
+
+    private static readonly CaptionPreset Knight = new("Knight", (UsualCharacter with { Named = CharacterTraits.Hair | CharacterTraits.Pose }).Instruction, 200, "");
+
+    private CheckSettings _known = CheckSettings.Default with { Belongs = new Belonging(LoraKind.Character, SetTraits.Hair | SetTraits.Accessories, MayChange: SetTraits.Eyes) };
+
+    private IRenderedComponent<WriteCaptionsDialog> OpenKnown(CaptionDialogSetting? setting = null, bool isCheckRead = true) =>
+        Render<WriteCaptionsDialog>(p => p
+            .Add(d => d.Items, Items(("a.png", null))).Add(d => d.Selected, []).Add(d => d.Setting, setting ?? new CaptionDialogSetting(UsualCharacter.Instruction, 200, "")).Add(d => d.Presets, Settings.Settings.CaptionPresets)
+            .Add(d => d.Known, _known).Add(d => d.IsCheckRead, isCheckRead).Add(d => d.OnAnswer, said => _known = Belonging.Answer(_known, said.Ask, said.Which))
+            .Add(d => d.OnWrite, choice => _written.Add(choice)).Add(d => d.OnClose, () => _closed++));
+
+    private static void Box(IRenderedComponent<WriteCaptionsDialog> cut, string trait, bool isNamed) => Do(cut, () => cut.FindAll(".ca-trait").Single(l => l.TextContent.Trim() == trait).QuerySelector("input")!.Change(isNamed));
+
+    private static CharacterTraits NamedIn(string instruction) => CaptionAsk.Of(instruction)!.Named;
+
+    [Fact]
+    public void APresetThatIsDeletedHere_StillSaysNothingOfThisCharacter()
+    {
+        Settings.Settings = Settings.Settings with { CaptionPresets = [Knight] };
+        var before = _known;
+        var cut = OpenKnown(As(Knight));
+
+        Press(cut, "Delete…");
+        _clock.Advance(TimeSpan.FromSeconds(1));
+        Press(cut, "Delete");
+        cut.WaitForAssertion(() => Said(cut).Should().Contain("is deleted"), PatientWaits.Guard);
+        Press(cut, "Write 1 caption");
+
+        _known.Should().Be(before);
+    }
+
+    [Theory]
+    [InlineData("a preset")]
+    [InlineData("a style")]
+    public void ATick_IsKept_WhateverTextIsTakenAfterIt(string after)
+    {
+        var cut = OpenKnown();
+        Box(cut, "Hair", isNamed: true);
+
+        if (after == "a style") PickOne(cut, CaptionStyles.All[0].Name);
+        else
+        {
+            Press(cut, "Save as…");
+            Name(cut, "Mine");
+            Do(cut, () => cut.Find(".cw-name").KeyDown("Enter"));
+            cut.WaitForAssertion(() => Style(cut).Should().Be("Mine"), PatientWaits.Guard);
+        }
+
+        Press(cut, "Write 1 caption");
+
+        _known.Belongs.Should().Be(new Belonging(LoraKind.Character, SetTraits.Accessories, MayChange: SetTraits.Hair | SetTraits.Eyes));
+    }
+
+    // Nothing is written, so the boxes beside it say nothing.
+    [Fact]
+    public void ATry_KeepsWhatWasTickedAlone()
+    {
+        _known = CheckSettings.Default with { Belongs = new Belonging(LoraKind.Character, SetTraits.Hair) };
+        var cut = OpenKnown();
+
+        Box(cut, "Expression", isNamed: false);
+        Press(cut, "Try it on this one");
+        cut.WaitForAssertion(() => Settings.SavedCaptionDialogs.Should().ContainSingle(), PatientWaits.Guard);
+        _known.Belongs.Should().Be(new Belonging(LoraKind.Character, SetTraits.Hair));
+
+        Box(cut, "Eyes", isNamed: true);
+        Press(cut, "Try it on this one");
+        cut.WaitForAssertion(() => _known.Belongs.Should().Be(new Belonging(LoraKind.Character, SetTraits.Hair, MayChange: SetTraits.Eyes)), PatientWaits.Guard);
+    }
+
+    // The answer is in a file nobody could read: what stands in its place is no answer.
+    [Fact]
+    public void WhenTheCheckCouldNotBeRead_OnlyWhatWasTickedIsSaid()
+    {
+        _known = CheckSettings.Default;
+        var cut = OpenKnown(isCheckRead: false);
+
+        Box(cut, "Eyes", isNamed: true);
+        Press(cut, "Write 1 caption");
+
+        _known.Should().Be(CheckSettings.Default with { Belongs = new Belonging(LoraKind.Character, SetTraits.None, MayChange: SetTraits.Eyes) });
+    }
+
+    [Fact]
+    public void BackToTheChoices_BringsThisCharacter()
+    {
+        Settings.Settings = Settings.Settings with { CaptionPresets = [Knight] };
+        var cut = OpenKnown(As(Knight));
+
+        PickOne(cut, "Made from these choices");
+
+        (NamedIn(Instruction(cut)) & Belonging.Asked).Should().Be(CharacterTraits.Eyes | CharacterTraits.Clothing, "of the clothes nobody has said anything, and the preset says nothing of them");
+        Press(cut, "Write 1 caption");
+
+        // And the next dataset gets neither this character nor the preset's.
+        (NamedIn(Settings.Settings.CaptionDialog.Instruction) & Belonging.Asked).Should().Be(CharacterTraits.Clothing | CharacterTraits.Accessories);
+    }
+
+    [Fact]
+    public void ATickInAPreset_IsAChangeOfThatOne()
+    {
+        Settings.Settings = Settings.Settings with { CaptionPresets = [Knight] };
+        var before = _known;
+        var cut = OpenKnown(As(Knight));
+
+        Box(cut, "Eyes", isNamed: false);
+        Box(cut, "Skin", isNamed: true);
+        Press(cut, "Write 1 caption");
+
+        NamedIn(_written.Single().Wish.Instruction).Should().Be(CharacterTraits.Hair | CharacterTraits.Pose | CharacterTraits.Skin);
+        _known.Should().Be(before);
+    }
+
+    [Fact]
+    public void WhatWasTickedForThisOne_IsNotKeptForTheNext()
+    {
+        _known = CheckSettings.Default;
+        var cut = OpenKnown();
+
+        Box(cut, "Eyes", isNamed: true);
+        Box(cut, "Lighting", isNamed: false);
+        Press(cut, "Write 1 caption");
+
+        NamedIn(Settings.Settings.CaptionDialog.Instruction).Should().Be(CaptionAsk.UsuallyNamed & ~CharacterTraits.Lighting);
+    }
+
+    // ---------- what the third review found ----------
+
+    // "Recaption" goes by it: another one of these pictures must not be written differently.
+    [Fact]
+    public void WhatWasWrittenWithADeletedPreset_IsWhatIsKept()
+    {
+        Settings.Settings = Settings.Settings with { CaptionPresets = [Knight] };
+        var cut = OpenKnown(As(Knight));
+        Press(cut, "Delete…");
+        _clock.Advance(TimeSpan.FromSeconds(1));
+        Press(cut, "Delete");
+        cut.WaitForAssertion(() => Said(cut).Should().Contain("is deleted"), PatientWaits.Guard);
+
+        Press(cut, "Write 1 caption");
+
+        Settings.Settings.CaptionDialog.Instruction.Should().Be(_written.Single().Wish.Instruction);
+    }
+
+    [Fact]
+    public void TheChoicesAfterAPreset_HaveNothingOfItsCharacter()
+    {
+        _known = CheckSettings.Default;
+        Settings.Settings = Settings.Settings with { CaptionPresets = [Knight] };
+        var cut = OpenKnown(As(Knight));
+        Box(cut, "Skin", isNamed: true);
+
+        PickOne(cut, "Made from these choices");
+        Press(cut, "Write 1 caption");
+
+        (NamedIn(_written.Single().Wish.Instruction) & Belonging.Asked).Should().Be(CaptionAsk.UsuallyNamed & Belonging.Asked);
+        (NamedIn(Settings.Settings.CaptionDialog.Instruction) & Belonging.Asked).Should().Be(CaptionAsk.UsuallyNamed & Belonging.Asked);
+    }
+
+    [Fact]
+    public void APresetThatIsPickedHere_SaysNothingOfThisCharacter()
+    {
+        Settings.Settings = Settings.Settings with { CaptionPresets = [Knight] };
+        var before = _known;
+        var cut = OpenKnown();
+        PickOne(cut, "Knight");
+        Press(cut, "Delete…");
+        _clock.Advance(TimeSpan.FromSeconds(1));
+        Press(cut, "Delete");
+        cut.WaitForAssertion(() => Said(cut).Should().Contain("is deleted"), PatientWaits.Guard);
+
+        Press(cut, "Write 1 caption");
+
+        _known.Should().Be(before);
+    }
+
+    [Fact]
+    public void WhatIsKeptForTheNext_LeavesTextsWithANameAlone()
+    {
+        var eyes = new CaptionDialogSetting((UsualCharacter with { Named = CharacterTraits.Eyes }).Instruction, 200, "");
+
+        CaptionChoice.ForTheNext(eyes).Instruction.Should().Be((UsualCharacter with { Named = CharacterTraits.Clothing | CharacterTraits.Accessories }).Instruction);
+        foreach (var named in new[] { eyes with { Preset = "Knight" }, eyes with { Own = eyes.Instruction }, eyes with { Other = new KeptCaption(eyes.Instruction, null, "", null) }, eyes with { Instruction = "My own words." } })
+            CaptionChoice.ForTheNext(named).Should().Be(named);
     }
 }

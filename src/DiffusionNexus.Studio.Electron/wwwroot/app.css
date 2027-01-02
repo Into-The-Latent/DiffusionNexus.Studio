@@ -9851,6 +9851,35 @@ button.rp-title:hover {
     color: var(--muted);
 }
 
+.ck-ax.own {
+    grid-template-columns: 128px minmax(0, 1fr) 180px;
+}
+
+.ck-ax > label {
+    display: flex;
+    gap: 5px;
+    align-items: center;
+    min-width: 0;
+    cursor: pointer;
+}
+
+.ck-ax > label input {
+    flex: none;
+    margin: 0;
+}
+
+.ck-ax > label span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.ck-from {
+    flex: none;
+    margin: 0 0 8px;
+    line-height: 1.4;
+}
+
 .ck-ax > span:last-child {
     overflow: hidden;
     color: var(--level);
@@ -9969,6 +9998,15 @@ button.rp-title:hover {
         gap: 0 8px;
     }
 
+    .ck-ax.own {
+        grid-template-columns: 104px minmax(0, 1fr) 126px;
+    }
+
+    /* Two lines, also for the shorter of its sentences: the boxes below must not move with a click on one of them. */
+    .ck-from {
+        min-height: 37px;
+    }
+
     .ck-bar button {
         padding: 0 5px;
     }
@@ -10063,6 +10101,10 @@ button.rp-title:hover {
         grid-template-columns: 72px minmax(0, 1fr);
         grid-template-rows: 23px 20px;
         height: 47px;
+    }
+
+    .ck-ax.own {
+        grid-template-columns: 104px minmax(0, 1fr);
     }
 
     .ck-ax > span:last-child {

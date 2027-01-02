@@ -1,5 +1,6 @@
 using System.Globalization;
 using DiffusionNexus.Studio.Core.Datasets;
+using DiffusionNexus.Studio.Core.Datasets.Checking;
 using DiffusionNexus.Studio.Core.Logging;
 using DiffusionNexus.Studio.Core.Settings;
 using DiffusionNexus.Studio.Engine;
@@ -18,7 +19,15 @@ public sealed record CaptionChoice(IReadOnlyList<DatasetPictureItem> Items, Capt
     /// <summary>How the caption dialog was left. The trigger word is not kept.</summary>
     public static CaptionWish WishOf(CaptionDialogSetting setting, string trigger) => new(setting.Instruction, trigger, setting.MostWords, setting.LeaveOut);
 
-    public static async Task<CaptionDialogSetting> SettingAsync(IStudioSettingsStore settings) => (await LoadAsync(settings)).Setting;
+    /// <summary>The same for a version whose check knows what its character always has (#215): that is what its captions leave out. A text of the user's own, and a preset of his, stay as they are. One that is deleted is none any more.</summary>
+    public static CaptionDialogSetting For(CheckSettings version, CaptionDialogSetting setting, IReadOnlyList<CaptionPreset> presets) =>
+        CaptionAsk.Of(setting.Instruction) is { } ask && CaptionPresets.OriginOf(setting, presets) is null && Belonging.Into(version, ask) is var own && own != ask
+            ? setting with { Instruction = own.Instruction } : setting;
+
+    /// <summary>As it is kept for the next dataset: what the choices say of this character does not go along. A text of the user's own, and a preset's, is no choice.</summary>
+    public static CaptionDialogSetting ForTheNext(CaptionDialogSetting setting) =>
+        setting.Preset is null && setting.Instruction != setting.Own?.Trim() && setting.Instruction != setting.Other?.Instruction.Trim() && CaptionAsk.Of(setting.Instruction) is { } ask
+            ? setting with { Instruction = Belonging.General(ask).Instruction } : setting;
 
     /// <summary>The same for whoever saves it later: what could not be read must not be written over with the defaults that stand in for it.</summary>
     public static async Task<(CaptionDialogSetting Setting, IReadOnlyList<CaptionPreset> Presets, bool IsUnread)> LoadAsync(IStudioSettingsStore settings)

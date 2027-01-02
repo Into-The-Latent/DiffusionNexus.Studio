@@ -73,9 +73,10 @@ public sealed class RatingWordsTests : IDisposable
     {
         var view = View(24, Varied);
 
+        // What it says once that was ticked: BelongsWordsTests.
         RatingWords.Word(view).Should().Be("Good");
         RatingWords.Why(view).Should().Be(("", "Nothing holds it back."));
-        RatingWords.Help(view).Should().Be("“Strong” needs the pictures compared too: whether all show the same character. Studio cannot do that yet.");
+        RatingWords.Help(view).Should().Be("Nobody has said yet what always belongs to it. Tick it under “Belongs together”, and Studio looks for the picture that differs.");
     }
 
     [Fact]
@@ -108,7 +109,7 @@ public sealed class RatingWordsTests : IDisposable
     [Theory]
     [InlineData(RatingPart.Amount, "22 pictures")]
     [InlineData(RatingPart.Variety, "Too much is the same")]
-    [InlineData(RatingPart.Belongs, "Studio cannot tell yet")]
+    [InlineData(RatingPart.Belongs, "Say what belongs to it")]
     [InlineData(RatingPart.Captions, "20 of 22 in order")]
     [InlineData(RatingPart.Quality, "21 of 22 in order")]
     public void EachPart_SaysItsReason(RatingPart part, string text) => RatingWords.Small(View(22, _ => Alike, belongs: false, blurred: 1, uncaptioned: 2), part).Should().Be(text);
@@ -170,7 +171,7 @@ public sealed class RatingWordsTests : IDisposable
     {
         var view = View(22, _ => Alike, blurred: 1, uncaptioned: 2);
 
-        foreach (var part in new[] { RatingPart.Amount, RatingPart.Belongs, RatingPart.Captions, RatingPart.Quality })
+        foreach (var part in new[] { RatingPart.Amount, RatingPart.Captions, RatingPart.Quality })
             RatingWords.Facts(view, part).Should().NotBeEmpty().And.OnlyContain(f => f.EndsWith("."));
         RatingWords.Facts(view, RatingPart.Quality).Should().Contain("1 picture is blurred, or was enlarged.");
         RatingWords.Facts(view, RatingPart.Captions).Should().Contain("2 pictures have no caption.");
@@ -284,7 +285,7 @@ public sealed class RatingWordsTests : IDisposable
     [Fact]
     public void TheRow_AsksForWhatTheBoxAsksFor()
     {
-        var view = View(24, i => [.. Varied(i).Where(w => w is not ("looking_at_viewer" or "from_side" or "from_behind")), i < 20 ? "looking_at_viewer" : "from_side"], belongs: true);
+        var view = View(24, i => [.. Varied(i).Where(w => w is not ("looking_at_viewer" or "from_side" or "from_behind")), i < 20 ? "looking_at_viewer" : "from_side"], belongs: false);
 
         RatingWords.Help(view).Should().Be("Bring some from behind.");
         CheckWords.Why(view.Findings.Single(f => f.Kind == CheckKind.Repeats)).Should().EndWith("Bring some from behind.");

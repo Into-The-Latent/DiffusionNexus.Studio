@@ -40,6 +40,9 @@ public sealed record VarietyAxis(
 {
     public VarietyValue? Top => Values.Count > 0 ? Values[0] : null;
 
+    /// <summary>Nearly all wear the same, and what the user has said is about these clothes.</summary>
+    public bool IsAnswered { get; init; }
+
     /// <summary>Also those that are not known.</summary>
     public int Total => Values.Sum(v => v.Pictures.Count) + Unknown.Count;
 }

@@ -309,9 +309,9 @@ public sealed class DatasetChecks(DatasetReader reader, ITaggerFiles files, IPic
 
     private static CheckedOnce Count(DateTime at, List<CheckedPicture> pictures, IReadOnlyList<SamePair> pairs, CheckRecord of, LoraKind kind, WordScores known, int videos)
     {
-        var (findings, _, variety) = CheckRules.JudgeAll(pictures, pairs, of.Settings, of.Settings.Kind ?? kind, known);
+        var (findings, _, variety, belongs) = CheckRules.JudgeAll(pictures, pairs, of.Settings, of.Settings.Kind ?? kind, known);
         var sum = CheckSummary.Of(pictures, findings, of.Fine, everythingWasChecked: false);
-        var rating = CheckRating.Of(pictures, findings, pairs, of.Fine, variety, everyCaptionWasCompared: false, of.IsComplete, videos).Level;
+        var rating = CheckRating.Of(pictures, findings, pairs, of.Fine, variety, everyCaptionWasCompared: false, of.IsComplete, videos, belongs).Level;
         return new CheckedOnce(at, null, sum.Fixes, findings.Count(f => f.Weight == CheckWeight.Look && !of.Fine.Contains(f.Fingerprint)), sum.Notes, rating);
     }
 

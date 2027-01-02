@@ -23,8 +23,9 @@
 <body>
     <Routes @rendermode="InteractiveServer" />
     <ReconnectModal />
-    <script src="@Assets["_framework/blazor.web.js"]"></script>
+    @* First: the circuit asks for it as soon as it is there, and was faster now and then. *@
     <script src="@Assets["shell.js"]"></script>
+    <script src="@Assets["_framework/blazor.web.js"]"></script>
 </body>
 
 </html>

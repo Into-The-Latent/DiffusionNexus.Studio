@@ -2,6 +2,7 @@ using AngleSharp.Dom;
 using Bunit;
 using DiffusionNexus.Studio.Core.Content;
 using DiffusionNexus.Studio.Core.Datasets;
+using DiffusionNexus.Studio.Core.Datasets.Checking;
 using DiffusionNexus.Studio.Core.Settings;
 using DiffusionNexus.Studio.Core.Training;
 using DiffusionNexus.Studio.Electron.Components.Pages.Datasets;
@@ -173,7 +174,8 @@ public class DropToDatasetTests : DatasetPagesContext
         });
 
         cut.WaitForAssertion(() => Writer.Orders.Should().ContainSingle().Which.Wish.Should().Be(new CaptionWish(ask.Instruction, "", 30, "")), PatientWaits.Guard);
-        Settings.SavedCaptionDialogs.Should().Equal(new CaptionDialogSetting(ask.Instruction, 30, ""));
+        // The eyes are this character's (#215).
+        Settings.SavedCaptionDialogs.Should().Equal(new CaptionDialogSetting((ask with { Named = CaptionAsk.UsuallyNamed }).Instruction, 30, ""));
     }
 
     [Fact]
@@ -1165,6 +1167,50 @@ public class DropToDatasetTests : DatasetPagesContext
         cut.Find(".nd-trigger").GetAttribute("value").Should().Be("lenavaro");
     }
 
+    // ---------- what the check learns of it (#215) ----------
+
+    [Fact]
+    public async Task WhatTheCaptionsLeaveOut_IsWhatTheCheckKnowsOfTheCharacter()
+    {
+        Settings.Settings = Settings.Settings with { CaptionDialog = CaptionDialogSetting.Default };
+
+        await CreateAsync(c =>
+        {
+            Do(c, () => c.Find(".nd-category").Change("0"));
+            foreach (var (name, isNamed) in new[] { ("Hair", true), ("Eyes", false), ("Skin", false), ("Body and age", true), ("Clothing", false), ("Accessories", true) })
+                Do(c, () => c.FindAll(".ca-trait").Single(l => l.TextContent.Trim() == name).QuerySelector("input")!.Change(isNamed));
+        });
+
+        var kept = CheckFile.Read(Folder).Record.Settings;
+        (kept.Belongs, kept.Clothing, kept.Kind).Should().Be((new Belonging(LoraKind.Character, SetTraits.Eyes | SetTraits.Skin, MayChange: SetTraits.Hair | SetTraits.Body | SetTraits.Accessories), new ClothingAnswer(true, ""), null));
+    }
+
+    [Fact]
+    public async Task WhatItIs_IsKept_WhenTheCategoryDoesNotSayIt()
+    {
+        Settings.Settings = Settings.Settings with { CaptionDialog = CaptionDialogSetting.Default };
+
+        await CreateAsync(c => Do(c, () => c.Find(".ca-subject").Change("Style")));
+
+        var kept = CheckFile.Read(Folder).Record.Settings;
+        (kept.Belongs, kept.Clothing, kept.Kind).Should().Be((null, null, LoraKind.Style));
+    }
+
+    // Nobody was asked, so nothing was said.
+    [Fact]
+    public async Task WithoutCaptions_NothingIsKeptOfIt()
+    {
+        Settings.Settings = Settings.Settings with { CaptionDialog = CaptionDialogSetting.Default };
+
+        await CreateAsync(c =>
+        {
+            Do(c, () => c.Find(".nd-category").Change("0"));
+            Do(c, () => c.Find(".dlg input[data-opt=captions]").Change(false));
+        });
+
+        File.Exists(Path.Combine(Folder, ".studio-check.json")).Should().BeFalse();
+    }
+
     // The help opens as it was left, and speaks of what this LoRA learns (#201).
     [Fact]
     public void TheHelp_KnowsThatThereIsNoWord_AndWhatTheLoraLearns()
@@ -1181,5 +1227,32 @@ public class DropToDatasetTests : DatasetPagesContext
         Do(cut, () => cut.Find(".tw-link").Click());
 
         cut.Find(".tw-opt input[value=None]").HasAttribute("checked").Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task APreset_SaysNothingOfTheCharacter()
+    {
+        var ask = new CaptionAsk(CaptionSubject.Character, CaptionForm.Sentences, CaptionAsk.UsuallyNamed);
+        Settings.Settings = Settings.Settings with { CaptionDialog = new CaptionDialogSetting(ask.Instruction, 200, "") { Preset = "Mine" }, CaptionPresets = [new CaptionPreset("Mine", ask.Instruction, 200, "")] };
+
+        await CreateAsync(_ => { });
+
+        CheckFile.Read(Folder).Record.Settings.Belongs.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task WhatThisCharacterHas_IsNotKeptForTheNextDataset()
+    {
+        var ask = new CaptionAsk(CaptionSubject.Character, CaptionForm.Sentences, CaptionAsk.UsuallyNamed);
+        Settings.Settings = Settings.Settings with { CaptionDialog = CaptionDialogSetting.Default };
+
+        await CreateAsync(c =>
+        {
+            Do(c, () => c.Find(".nd-category").Change("0"));
+            foreach (var (name, isNamed) in new[] { ("Eyes", true), ("Pose and action", false) }) Do(c, () => c.FindAll(".ca-trait").Single(l => l.TextContent.Trim() == name).QuerySelector("input")!.Change(isNamed));
+        });
+
+        CaptionAsk.Of(Settings.Settings.CaptionDialog.Instruction).Should().Be(ask with { Named = CaptionAsk.UsuallyNamed & ~CharacterTraits.Pose });
+        CheckFile.Read(Folder).Record.Settings.Belongs!.MayChange.Should().HaveFlag(SetTraits.Eyes);
     }
 }

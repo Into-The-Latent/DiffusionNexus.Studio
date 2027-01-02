@@ -17,10 +17,10 @@ internal static partial class PictureWords
     // "A red hair ribbon" says nothing of the hair.
     private const string OnThem = @"(?:ribbon|bow|band|tie|clip|pin|ornament|accessor|flower|net|scrunchie|bobble|bead|shadow|liner|patch|lash|collar|button|cuff|pocket|sleeve)(?:s|y|ies)?\b";
 
-    private static readonly string[] Colours = ["black", "white", "red", "blue", "green", "yellow", "brown", "blonde", "pink", "purple", "grey", "orange", "silver", "aqua"];
+    internal static readonly string[] Colours = ["black", "white", "red", "blue", "green", "yellow", "brown", "blonde", "pink", "purple", "grey", "orange", "silver", "aqua"];
 
     // What the tagger calls one of the two, people call the other.
-    private static readonly HashSet<(string, string)> MixedUp =
+    internal static readonly HashSet<(string, string)> MixedUp =
     [
         .. new[]
         {

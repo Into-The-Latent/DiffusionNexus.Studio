@@ -6,7 +6,8 @@ namespace DiffusionNexus.Studio.Core.Datasets.Checking;
 /// <param name="Findings">The heaviest first, then by name.</param>
 /// <param name="Captions">One for each caption that was held against the pictures (#141). Empty: none was.</param>
 /// <param name="Variety">What repeats in the pictures (#199).</param>
-public sealed record CheckJudgement(IReadOnlyList<CheckFinding> Findings, IReadOnlyList<CaptionJudgement> Captions, VarietyReport Variety);
+/// <param name="Belongs">What has to be the same in all of them, and whether it is (#215).</param>
+public sealed record CheckJudgement(IReadOnlyList<CheckFinding> Findings, IReadOnlyList<CaptionJudgement> Captions, VarietyReport Variety, BelongsReport Belongs);
 
 /// <summary>
 /// What is wrong with a version of a dataset (#139), from what was measured of its pictures and from its captions as they are now. Works on plain data and reads
@@ -48,12 +49,14 @@ public static class CheckRules
         List<CheckFinding> findings = [.. Looks(judged, settings.Model), .. Twice(judged, pairs), .. Captions(judged, settings)];
 
         IReadOnlyList<CaptionJudgement> compared = [];
-        var variety = VarietyReport.None;
+        var (variety, belongs) = (VarietyReport.None, BelongsReport.None);
         if (scores is { Count: > 0 })
         {
             compared = CaptionMatch.Judge(judged, scores, pairs, settings.Trigger?.Trim());
             variety = VarietyRules.Judge(judged, scores, kind, settings.Clothing);
+            belongs = BelongsRules.Judge(judged, scores, kind, settings, variety);
             findings.AddRange(Repeats(variety));
+            findings.AddRange(Differ(judged, belongs));
             findings.AddRange(Seen([.. judged.Where(p => scores.Has(p.Name))], settings.Trigger?.Trim(), compared, scores));
         }
 
@@ -61,7 +64,7 @@ public static class CheckRules
 
         return new CheckJudgement(
             [.. findings.OrderByDescending(f => f.Weight).ThenByDescending(f => f.IsAboutSet).ThenBy(f => f.Pictures.FirstOrDefault(), StringComparer.OrdinalIgnoreCase).ThenBy(f => f.Kind)],
-            compared, variety);
+            compared, variety, belongs);
     }
 
     // ---------- how the pictures look ----------
@@ -137,6 +140,29 @@ public static class CheckRules
         let top = axis.Top
         where axis is { Level: <= DatasetLevel.Fair, IsAsked: false } && axis.Level == variety.Level && top is not null && top.Pictures.Count >= LeastRepeated * axis.Total
         select About(CheckKind.Repeats, CheckWeight.Look, $"{axis.Aspect}|{top.Key}", [], new CheckFacts(Word: top.Key, Count: top.Pictures.Count, Of: axis.Total, Aspect: axis.Aspect, Missing: axis.Missing));
+
+    // ---------- what does not belong ----------
+
+    private static IEnumerable<CheckFinding> Differ(List<CheckedPicture> pictures, BelongsReport belongs)
+    {
+        var byName = pictures.ToDictionary(p => p.Name, StringComparer.OrdinalIgnoreCase);
+        foreach (var trait in belongs.Traits.Where(t => t.State is BelongsState.Differs or BelongsState.DiffersMuch))
+        {
+            var top = trait.Top!;
+            var facts = new CheckFacts(Word: trait.Word, Count: top.Pictures.Count, Of: trait.Known, Trait: trait.Trait, Says: [top.Key]);
+            if (trait.State == BelongsState.DiffersMuch)
+            {
+                yield return About(CheckKind.DiffersMuch, trait.IsJudged ? CheckWeight.Look : CheckWeight.Note, $"{trait.Trait}|{trait.Word}|{top.Key}", [], facts with { Count = trait.Differ.Count });
+                continue;
+            }
+
+            foreach (var picture in trait.Differ)
+            {
+                var here = trait.Values.First(v => v.Pictures.Contains(picture)).Key;
+                yield return new CheckFinding(CheckKind.Differs, CheckWeight.Look, [picture], IsAboutSet: false, $"{Identity(byName[picture])}|{trait.Trait}|{trait.Word}|{top.Key}|{here}", facts with { Sees = [here] });
+            }
+        }
+    }
 
     // ---------- what the tagger sees ----------
 
