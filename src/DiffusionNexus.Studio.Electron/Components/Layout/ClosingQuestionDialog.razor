@@ -1,0 +1,71 @@
+@implements IDisposable
+@using DiffusionNexus.Studio.Electron.Services.Closing
+@inject StudioClosing Closing
+@inject IJSRuntime JS
+
+@* The question before Studio closes, or restarts for an update, while something is being installed (#191). Once, in the layout, above everything else. Its rows and its text
+   keep their places while it is open: only words change in it. *@
+@if (_question is { } question)
+{
+    <Dialog @key="question.IsRestart" Title="@ClosingWords.Title(question)" Danger="!question.IsOver" ConfirmLabel="@ClosingWords.Leave(question)" ConfirmHint="@ClosingWords.LeaveHint(question)"
+            CancelLabel="@ClosingWords.Stay(question)" CancelHint="@ClosingWords.StayHint(question)" OnConfirm="Closing.CloseAllTheSame" OnCancel="Closing.GoOn">
+        <p>@ClosingWords.Lead(question)</p>
+        <ul class="cl-list">
+            @foreach (var item in question.Items)
+            {
+                <li class="cl-item" @key="item.Id" title="@ClosingWords.Hint(item.Standing)"><span class="cl-name">@item.Name</span><span class="cl-stands">@ClosingWords.Of(item.Standing)</span></li>
+            }
+        </ul>
+        <p class="cl-say @(question.Items.Any(i => i.EngineStep is not null) ? "long" : null)" role="status">@ClosingWords.Consequence(question)</p>
+    </Dialog>
+}
+
+@code {
+    private ClosingQuestion? _question;
+
+    // The closing of the window this page has answered last.
+    private int _answered;
+
+    protected override void OnInitialized()
+    {
+        Closing.Changed += OnChanged;
+        _question = Closing.Question;
+    }
+
+    // From any thread.
+    private void OnChanged()
+    {
+        try
+        {
+            _ = InvokeAsync(() =>
+            {
+                _question = Closing.Question;
+                StateHasChanged();
+            });
+        }
+        catch (ObjectDisposedException)
+        {
+            // The window is closing.
+        }
+    }
+
+    // Electron closes the window when nobody says in time that the question is on the screen. So it is said only after the browser itself has answered: a page whose connection
+    // is gone renders into nothing, and nobody could click there.
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (_question is not { Press: > 0 and var press } || press == _answered) return;
+
+        _answered = press;
+        try
+        {
+            await JS.InvokeVoidAsync("dnShell.answers");
+            Closing.Shown(press);
+        }
+        catch (Exception ex) when (ex is JSException or JSDisconnectedException or OperationCanceledException or ObjectDisposedException)
+        {
+            // Then it is not said.
+        }
+    }
+
+    public void Dispose() => Closing.Changed -= OnChanged;
+}

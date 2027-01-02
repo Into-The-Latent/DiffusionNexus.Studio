@@ -29,6 +29,8 @@ internal sealed class FakeAppUpdaterShell : IAppUpdaterShell
         return ConfigPathFailure is null ? Task.CompletedTask : Task.FromException(ConfigPathFailure);
     }
 
+    public void QuitAndInstall() => Calls.Add("quitAndInstall");
+
     /// <summary>When set, the check parks here until the test completes it.</summary>
     public TaskCompletionSource? CheckGate { get; set; }
 

@@ -83,6 +83,10 @@ public static class HostServiceCollectionExtensions
             path => Data.Legacy.LegacyInstallations.ReadAsync(path, CancellationToken.None), StudioPaths.HasOwnDataFolder,
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), sp.GetRequiredService<ILogger<Installs.OldInstallations>>()));
 
+        // Whether Studio may close while something is being installed (#191). Resolving it starts nothing; Program.cs gives it the window.
+        services.AddSingleton(sp => new Closing.StudioClosing(
+            sp.GetRequiredService<Installs.IInstallations>(), sp.GetRequiredService<DiffusionNexus.Studio.Engine.IEngine>(), sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<ILogger<Closing.StudioClosing>>()));
+
         // The engine asks for small copies of the pictures it describes (#117); the library that can make them is here.
         services.AddSingleton<DiffusionNexus.Studio.Engine.Captions.IEnginePictures, Engine.EnginePictures>();
         services.AddSingleton<IDatasetList, DatasetList>();

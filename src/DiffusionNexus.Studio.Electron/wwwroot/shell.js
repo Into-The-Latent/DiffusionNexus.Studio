@@ -802,6 +802,9 @@ window.dnShell = (() => {
             if (element && (!focused || focused === document.body)) element.focus({ preventScroll: true });
         },
 
+        // Says by its return that there is a browser behind the page, and a user who can see it (#191).
+        answers() { },
+
         closeDialog(dialog) {
             const before = dialogs.get(dialog);
             dialogs.delete(dialog);
