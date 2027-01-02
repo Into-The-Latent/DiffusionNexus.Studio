@@ -736,6 +736,13 @@ public sealed partial class Installations : IInstallations, IDisposable
             // All of it is too much for every second.
             _isGoing &= !isStarting;
             var next = isStarting ? WhileStarting : _mine.Count > 0 || _updatesLeft.Count > 0 || _isGoing ? WhileRunning : Timeout.InfiniteTimeSpan;
+
+            // What a check has answered goes by itself, and nobody else may look by then.
+            foreach (var (_, at) in _looked.Values)
+            {
+                if (LookedFor - _clock.GetElapsedTime(at) is var left && left > TimeSpan.Zero && (next == Timeout.InfiniteTimeSpan || left < next)) next = left;
+            }
+
             _timer.Change(next, Timeout.InfiniteTimeSpan);
         }
     }

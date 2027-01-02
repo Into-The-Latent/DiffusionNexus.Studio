@@ -50,6 +50,10 @@ internal sealed class UpdateTools(IStartedPrograms programs, string id, string? 
             try { process.Kill(entireProcessTree: true); }
             catch (Exception ex) when (ex is Win32Exception or InvalidOperationException or AggregateException) { }
 
+            // Whoever tidies up after it must not find it still at work.
+            try { await process.WaitForExitAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(10), CancellationToken.None).ConfigureAwait(false); }
+            catch (TimeoutException) { }
+
             throw;
         }
     }

@@ -34,7 +34,7 @@ public static class ComfyUpdate
             if (await git.BehindAsync(branch, cancellationToken).ConfigureAwait(false) is > 0 and var behind) return ToolkitUpdate.Behind(behind, branch);
         }
 
-        return (await PackagesAsync(folder, git, tools, cancellationToken).ConfigureAwait(false))?.IsPending == true ? PythonPackages.Unfinished : null;
+        return Packages(folder, git, tools)?.IsPending == true ? PythonPackages.Unfinished : null;
     }
 
     /// <param name="agreed">The question of the finding, when the user has said yes to it.</param>
@@ -44,7 +44,7 @@ public static class ComfyUpdate
         var git = Of(folder, tools);
 
         // Before the code: new code whose packages cannot follow may not start any more.
-        var packages = await PackagesAsync(folder, git, tools, cancellationToken).ConfigureAwait(false)
+        var packages = Packages(folder, git, tools)
             ?? throw new UpdateProblemException("Studio did not find the Python it runs with, so its packages could not be updated with the code. Nothing was changed.");
         await packages.FindToolAsync(cancellationToken).ConfigureAwait(false);
         await git.MendAsync().ConfigureAwait(false);
@@ -72,13 +72,14 @@ public static class ComfyUpdate
         }
         catch
         {
-            BringBack(aside, tools);
+            // When the older release is there but for some files, the next try goes on with it: it could not read what would come back.
+            if (aside.Count > 0 && await git.IsAtAsync(tag!, CancellationToken.None).ConfigureAwait(false)) TellAside();
+            else BringBack(aside, tools);
             if (!wasPending) packages.Mark(false);
             throw;
         }
 
-        foreach (var (_, to) in aside.Take(1)) tools.Tell($"The database was set aside: {to}");
-
+        TellAside();
         if (!packages.HasRequirements) packages.Mark(false);
         else
         {
@@ -88,6 +89,11 @@ public static class ComfyUpdate
         }
 
         return PythonPackages.Done(git.Folder, InstallationKind.ComfyUi);
+
+        void TellAside()
+        {
+            foreach (var (_, to) in aside.Take(1)) tools.Tell($"The database was set aside: {to}");
+        }
     }
 
     // In ComfyUI's own package it lies in a folder below.
@@ -96,8 +102,8 @@ public static class ComfyUpdate
     private static GitFolder Of(string folder, IUpdateTools tools) => GitFolder.Of(Places(folder), tools);
 
     // The mark lies in git's own folder: the Python of a package is not always in a folder of its own.
-    private static async Task<PythonPackages?> PackagesAsync(string folder, GitFolder git, IUpdateTools tools, CancellationToken cancellationToken) =>
-        PythonPlace.OfPackage(folder, git.Folder) is { } python ? new PythonPackages(git.Folder, python, await git.OwnFolderAsync(cancellationToken).ConfigureAwait(false), tools) : null;
+    private static PythonPackages? Packages(string folder, GitFolder git, IUpdateTools tools) =>
+        PythonPlace.OfPackage(folder, git.Folder) is { } python ? new PythonPackages(git.Folder, python, git.OwnFolder, tools) : null;
 
     /// <summary>The release it should be at; null: it follows the newest state, or its makers have none.</summary>
     private static async Task<string?> ReleaseAsync(GitFolder git, CancellationToken cancellationToken) =>

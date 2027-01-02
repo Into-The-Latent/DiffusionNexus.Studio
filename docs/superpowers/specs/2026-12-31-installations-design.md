@@ -121,3 +121,13 @@ The owner on 2027-01-01: "I seem to be unable to update AI Toolkit." The old app
 - A Python outside the program's folder counts when Studio asks whether anything runs.
 - An update that is not finished is said on the card and in the training window, also without a network.
 - What "Check for updates" has answered goes again after a minute, and why the last update failed is there again then.
+
+### After review round 2
+
+- A ComfyUI on releases is moved with another command of git's, which says "done" although it could not replace a file. Such a copy was called up to date and no later update got past it. Studio now looks at the files itself after every move.
+- A file that another program holds is found before anything is changed.
+- A look that was ended by a click on "Update Available" could leave dozens of locks in git's folder, and then no update could be fetched any more. They are taken away.
+- Files git had only begun to write, files it had noted but not kept, renamed files, and files the user had deleted are put right after an end in the middle.
+- A file of the user's that git ignores is not overwritten when the makers publish one of that name, and commits on no branch are not left behind.
+- A merge or rebase of the user's that is not finished is said, and nothing is changed.
+- What "Check for updates" has answered goes by itself; before, it stayed until something else happened on the page.

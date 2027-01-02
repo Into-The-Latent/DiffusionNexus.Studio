@@ -366,9 +366,10 @@ public sealed class InstallationUpdatesTests : IDisposable
         await _sut.UpdateAsync(id);
         await _sut.CheckForUpdatesAsync(id);
         Row(id).Said.Should().Be("It is up to date.");
+
+        // Nobody asks for a look: the page is only left open.
         _clock.Advance(TimeSpan.FromMinutes(2));
-        await _sut.LookAsync();
-        (Row(id).Said, Row(id).HasFailed).Should().Be(("Its packages could not be installed.", true));
+        await Wait.Until(() => Row(id) is { HasFailed: true, Said: "Its packages could not be installed." }, "what was there before");
     }
 
     // Two gits in one folder are in each other's way.

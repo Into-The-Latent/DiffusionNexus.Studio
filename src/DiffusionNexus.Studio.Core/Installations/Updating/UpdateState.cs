@@ -11,7 +11,7 @@ public static class UpdateState
         ArgumentNullException.ThrowIfNull(installation);
         if (RootOf(installation) is not { } root) return false;
 
-        var marks = installation.Kind == InstallationKind.AiToolkit ? PythonPlace.InEnvironment(root)?.Environment : Path.Combine(root, ".git");
+        var marks = installation.Kind == InstallationKind.AiToolkit ? PythonPlace.InEnvironment(root)?.Environment : GitFolder.OwnFolderOf(root);
         return GitFolder.IsMoving(root) || marks is not null && File.Exists(Path.Combine(marks, PythonPackages.PendingMark));
     }
 

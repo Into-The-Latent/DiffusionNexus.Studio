@@ -54,6 +54,7 @@ public sealed partial class Installations
             }
 
             Publish();
+            LookLater();
         }
     }
 
