@@ -18,7 +18,7 @@ internal static class ClosingWords
 
     public static string Hint(ClosingItem item) => item.Standing switch
     {
-        ClosingStanding.Installing => "Studio is at work on it. It ends with Studio.",
+        ClosingStanding.Installing => "Studio is at work on it. It stops when Studio closes.",
         ClosingStanding.Waiting => "Studio installs one after the other, and another one is before it. It has not begun, and will not when Studio closes.",
         _ => $"Its installation has ended in the meantime. {(item.EngineStep is null ? "Its card" : "Its own page, “Engine”,")} says what came of it."
     };
@@ -52,8 +52,8 @@ internal static class ClosingWords
     public static string LeaveHint(ClosingQuestion question) => (question.IsRestart, question.IsOver) switch
     {
         (true, true) => "Restarts Studio and installs its update.",
-        (true, false) => "Ends what is being installed, restarts Studio and installs its update.",
+        (true, false) => "Restarts Studio and installs its update. What is being installed stops with it.",
         (false, true) => "Closes Studio.",
-        _ => "Ends what is being installed and closes Studio."
+        _ => "Closes Studio. What is being installed stops with it."
     };
 }

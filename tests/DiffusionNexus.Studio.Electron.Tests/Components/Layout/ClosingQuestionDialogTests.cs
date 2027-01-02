@@ -65,6 +65,8 @@ public class ClosingQuestionDialogTests : BunitContext
 
         Rows(cut).Should().Equal(("Studio's engine", "is being installed"));
         Says(cut).Should().Be(says);
+        cut.Find(".cl-item").GetAttribute("title").Should().Be("Studio is at work on it. It stops when Studio closes.", "what comes after that is in the text");
+        cut.Find(".dlg-go").GetAttribute("title").Should().Be("Closes Studio. What is being installed stops with it.");
 
         _bench.Programs(ClosingBench.Row("My Forge", ProgramState.Waiting));
         cut.WaitForAssertion(() => Rows(cut).Should().HaveCount(2));

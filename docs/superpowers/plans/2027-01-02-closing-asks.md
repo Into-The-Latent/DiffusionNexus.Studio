@@ -79,6 +79,7 @@ Tried once in the real app, with a scratch data folder and a stand-in for the in
 | The page hangs, closed twice | Closed 10 s after the first time |
 | The page crashes with the question open | Closed after 1 s |
 | The .NET part is gone with the question open | Closed after 0.2 s |
+| A video in full screen | It leaves full screen, and the question is on top with the focus |
 | Windows ends (`WM_QUERYENDSESSION`, `WM_ENDSESSION`) with the question open | Answered with yes at once, and Studio has ended |
 
 Not tried: the real "Restart and install", because it needs an installed Studio and a newer release; a real shutdown of Windows.

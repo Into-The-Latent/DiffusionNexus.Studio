@@ -318,6 +318,21 @@ public class StudioClosingTests
 
     // ---------- the log ----------
 
+    // The installations end with Studio, and the bridge to Electron is gone by then. That nobody can be told is no news.
+    [Fact]
+    public void Once_Studio_closes_the_window_is_told_nothing_more()
+    {
+        _bench.With(Comfy());
+        Sut.Pressed();
+        _bench.Later();
+        Sut.CloseAllTheSame();
+        _bench.Door.Failure = new InvalidOperationException("no bridge");
+
+        _bench.Programs();
+
+        _bench.Log.Log.Lines.Should().NotContain(l => l.Level == LineLevel.Warning);
+    }
+
     // The window tells of its closing also when the update ends Studio: nobody is asked then, and the log must not say so.
     [Fact]
     public void After_a_restart_was_agreed_to_the_log_still_says_what_is_true()

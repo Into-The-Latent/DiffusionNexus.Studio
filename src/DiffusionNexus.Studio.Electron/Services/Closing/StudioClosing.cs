@@ -204,7 +204,7 @@ public sealed class StudioClosing
         {
             var now = UnderWay();
             isHeld = now.Count > 0;
-            if (_door is not null && isHeld != _isHeld) (isToTell, _isHeld, number) = (true, isHeld, ++_number);
+            if (_door is not null && !_isClosing && isHeld != _isHeld) (isToTell, _isHeld, number) = (true, isHeld, ++_number);
             _wasEverHeld |= _isHeld;
 
             var items = _question is null ? null : Followed(_question.Items, now);
