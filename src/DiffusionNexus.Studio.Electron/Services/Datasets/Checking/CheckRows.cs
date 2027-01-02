@@ -26,6 +26,9 @@ public enum CheckRowState
     /// <summary>It repeats as before, but something else repeats more, and only that is a finding.</summary>
     StillRepeats,
 
+    /// <summary>It repeats less, too little for a finding, and nothing else holds the variety back more.</summary>
+    Better,
+
     /// <summary>Nobody can say it any more: its caption or picture cannot be compared now.</summary>
     Unknown,
     Ignored,
@@ -193,7 +196,8 @@ public static class CheckRows
             }
 
             if (row.Pictures.Any(p => pictures.TryGetValue(p, out var it) && it.Measure is null)) return new CheckRowFinding(finding, CheckRowState.Changed);
-            if (finding.Kind == CheckKind.Repeats && view.Variety.Axes.Any(a => a.Aspect == finding.Facts.Aspect && a.Level <= DatasetLevel.Fair && !a.IsAsked)) return new CheckRowFinding(finding, CheckRowState.StillRepeats);
+            if (finding.Kind == CheckKind.Repeats && view.Variety.Axes.FirstOrDefault(a => a.Aspect == finding.Facts.Aspect) is { Level: <= DatasetLevel.Fair, IsAsked: false } axis)
+                return new CheckRowFinding(finding, axis.Level > view.Variety.Level ? CheckRowState.StillRepeats : CheckRowState.Better);
             return new CheckRowFinding(finding, view.CanTell(finding, row.IsOfOnePicture ? pictures.GetValueOrDefault(row.Pictures[0]) : null) ? CheckRowState.InOrder : CheckRowState.Unknown);
         }
 

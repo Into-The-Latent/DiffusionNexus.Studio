@@ -18,8 +18,9 @@ internal static class RatingWords
     public static string Level(DatasetLevel? level) => level?.ToString() ?? "Not checked";
 
     /// <summary>"Held back by: variety." and "18 of 22 are from the front." The first is empty when nothing holds it back.</summary>
-    public static (string By, string What) Why(CheckView view) => view.Rating.HeldBackBy switch
+    public static (string By, string What) Why(CheckView view, CheckRun? run = null) => view.Rating.HeldBackBy switch
     {
+        null when view.Rating.Level is null && IsLooking(view, run) => ("", "The tagger is looking at what repeats in the pictures."),
         null when view.Rating.Level is null => ("", NoWord(view).Why),
         null => ("", "Nothing holds it back."),
         RatingPart.Captions => ("Held back by: captions.", Has(view, CheckKind.NoCaptions) ? "No picture has one." : Has(view, CheckKind.SameCaptionOnAll) ? "All pictures have the same one."
@@ -33,8 +34,9 @@ internal static class RatingWords
         _ => ("Held back by: variety.", Repeated(view))
     };
 
-    public static string Help(CheckView view) => view.Rating.HeldBackBy switch
+    public static string Help(CheckView view, CheckRun? run = null) => view.Rating.HeldBackBy switch
     {
+        null when view.Rating.Level is null && IsLooking(view, run) => "The word comes when it is done.",
         null when view.Rating.Level is null => NoWord(view).Help,
         null => $"“Strong” needs the pictures compared too: whether all show the same {(view.Kind == LoraKind.Character ? "character" : view.Kind == LoraKind.Style ? "style" : "thing")}. Studio cannot do that yet.",
         RatingPart.Captions => Has(view, CheckKind.NoCaptions) ? "Studio can write them, in the step Captions." : Has(view, CheckKind.SameCaptionOnAll) ? "Studio can write one for each, in the step Captions." : "The step Check lists each, and Studio can write a better one.",
@@ -50,6 +52,13 @@ internal static class RatingWords
         _ => HelpVariety(Worst(view))
     };
 
+    // Nothing else is missing by then: the quick part is over before the tagger begins.
+    private static bool IsLooking(CheckView view, CheckRun? run) => run is { End: CheckEnd.None, IsWithTagger: true } && view.Record.IsComplete && view.Stills > 0 && view.Videos <= view.Pictures.Count;
+
+    /// <summary>Whether the user's answer about the clothes is about these: then it can be changed.</summary>
+    public static bool HasAnswer(CheckView view, VarietyAxis axis) =>
+        axis.Aspect == VarietyAspect.Outfit && view.Record.Settings.Clothing is { } said && (axis.IsSettled || string.Equals(said.Outfit, axis.Top?.Key, StringComparison.Ordinal));
+
     // The question is what holds most characters back, and it is put right with one click.
     private static string HelpVariety(List<VarietyAxis> worst)
     {
@@ -62,7 +71,7 @@ internal static class RatingWords
     {
         var judged = view.Summary.Judged;
         if (view.Pictures.Count == 0) return (view.Videos > 0 ? "There are only videos in it, and only still pictures are rated." : view.Trash > 0 ? "All its pictures are rated Trash." : "There is no picture in it.", "");
-        if (view.Videos > view.Pictures.Count) return ("Most of it are videos, and only still pictures are rated.", "");
+        if (view.Videos > view.Pictures.Count) return ("Most of them are videos, and only still pictures are rated.", "");
         if (view.Stills == 0) return ("There is no still picture in it, and only these are rated.", "");
 
         const string Again = "Check again: what was looked at already is not looked at twice.";
@@ -132,6 +141,8 @@ internal static class RatingWords
         _ when !view.Record.IsComplete && CheckRating.IsNearlyAll(view.NotMeasured, view.Stills) && view.Rating.Parts.Single(p => p.Part == part).Level is null => "The check was stopped",
         RatingPart.Amount when !CheckRating.IsNearlyAll(view.NotMeasured, view.Stills) => $"{Share(view.Summary.Judged, view.Stills)} looked at",
         RatingPart.Amount when view.Rating.Different == 0 => "None can be read",
+        RatingPart.Amount when view.Rating.Different + view.Pictures.Count(p => p.Measure?.State == MeasureState.Unreadable) is var all && all == view.Summary.Judged && all > view.Rating.Different =>
+            $"{Share(view.Rating.Different, all)} can be read",
         RatingPart.Amount when view.Rating.Different == 1 && view.Summary.Judged > 1 => $"1 different one of {LibraryText.Number(view.Summary.Judged)}",
         RatingPart.Amount => view.Rating.Different == view.Summary.Judged ? DatasetText.Pictures(view.Summary.Judged) : $"{LibraryText.Number(view.Rating.Different)} different ones of {LibraryText.Number(view.Summary.Judged)}",
         RatingPart.Variety => view.Variety.Level switch
@@ -268,6 +279,7 @@ internal static class RatingWords
         (_, "people") => "show several people",
         (_, "nature" or "food") => $"show {key}",
         (_, "animal") => "show an animal",
+        (_, "thing") => "show things",
         _ => $"show a {key}"
     };
 
@@ -277,7 +289,7 @@ internal static class RatingWords
         if (axis.IsSettled) return "Belongs to the character";
         if (axis.Total == 0) return "Nobody is in them";
         if (axis.Level is null || axis.Top is not { } top)
-            return Known(axis) * 2 < axis.Total && axis.Total >= VarietyRules.LeastPictures ? "Not known for most" : Known(axis) < VarietyRules.LeastPictures ? "Too few to tell" : VarietyRules.IsItself(axis.Aspect, kind) ? "May be the concept itself" : "Nobody is in most of them";
+            return Known(axis) * 2 < axis.Total && axis.Total >= VarietyRules.LeastPictures ? "Not known for most" : Known(axis) < VarietyRules.LeastKnown ? "Too few to tell" : VarietyRules.IsItself(axis.Aspect, kind) ? "May be the concept itself" : "Nobody is in most of them";
 
         var value = Value(axis.Aspect, top.Key).ToLowerInvariant();
         return IsNearlyAlways(axis) ? $"Nearly always: {value}"
@@ -299,7 +311,7 @@ internal static class RatingWords
         VarietyAspect.View when top == "behind" => "Bring some from the front and from the side.",
         VarietyAspect.View => missing.Count == 1 ? $"Bring some {Missing(missing[0]).What}." : "Bring some from the side and from behind.",
         VarietyAspect.Background => "Bring some from another place. 5 or 6 are enough.",
-        VarietyAspect.Outfit => "Bring some with other clothes, or say that these belong to the character.",
+        VarietyAspect.Outfit => "Bring some with other clothes.",
         VarietyAspect.Pose => "Bring some in other poses.",
         VarietyAspect.Expression => "Bring some with other expressions.",
         VarietyAspect.Light => "Bring some in another light.",

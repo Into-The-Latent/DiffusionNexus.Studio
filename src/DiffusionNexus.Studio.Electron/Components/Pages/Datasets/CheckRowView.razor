@@ -115,7 +115,7 @@
                 }
                 else if (state is CheckRowState.Open or CheckRowState.CountsAgain)
                 {
-                    <button type="button" class="eng-btn" title="It does not count any more, until the picture or its caption changes" @onclick="() => OnFine.InvokeAsync((finding, true))">It's fine</button>
+                    <button type="button" class="eng-btn" title="@CheckWords.FineTip(finding)" @onclick="() => OnFine.InvokeAsync((finding, true))">It's fine</button>
                 }
             </div>
         }

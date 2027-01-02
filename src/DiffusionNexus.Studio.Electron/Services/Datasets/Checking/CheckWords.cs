@@ -26,6 +26,22 @@ internal static class CheckWords
         _ => "Ready, as far as it was checked"
     };
 
+    /// <summary>Over the list. The rating above it has a word of its own, and the two must not say different things.</summary>
+    public static string Verdict(CheckView view) => view.Summary switch
+    {
+        { Verdict: CheckVerdict.LookFirst, PicturesToLookAt: 0 } when view.Open.Count > 1 => "Look at these first",
+        { Verdict: CheckVerdict.Ready or CheckVerdict.ReadyAsFar, Judged: > 0 } when view.Rating.Level < DatasetLevel.Good => "No single picture needs work",
+        _ => Verdict(view.Summary)
+    };
+
+    /// <summary>In place of the rows when there are none.</summary>
+    public static string Empty(CheckView view, CheckFilter filter) =>
+        filter != CheckFilter.All ? "Nothing here." : view.Rating.Level < DatasetLevel.Good ? "Nothing to fix here. What holds the set back is said above." : "Nothing to fix and nothing to look at.";
+
+    /// <summary>At "It's fine".</summary>
+    public static string FineTip(CheckFinding finding) =>
+        finding.Kind == CheckKind.Repeats ? "It leaves this list. The rating stays: the pictures are no different for it" : "It does not count any more, until the picture or its caption changes";
+
     /// <summary>"31 of 37 pictures are in order, 1 rated Trash is left out · checked today at 14:02". Both times are the PC's own.</summary>
     public static string Line(CheckSummary sum, int trash, DateTime at, DateTime now)
     {
@@ -74,6 +90,7 @@ internal static class CheckWords
     private static string Comparison(CheckView view, CheckRun? run)
     {
         if (run is { End: CheckEnd.None, IsWithTagger: true }) return "The captions are being compared with their pictures.";
+        if (!view.HasEnoughToCompare && view.MayBeSeen >= CaptionMatch.LeastPictures && view.NotMeasured > 0) return $"Captions can be compared as soon as {CaptionMatch.LeastPictures} pictures were looked at.";
         if (!view.HasEnoughToCompare) return $"With fewer than {CaptionMatch.LeastPictures} pictures captions cannot be compared with them.";
 
         // Only the pictures without a caption are left: the line is about them.
@@ -123,6 +140,7 @@ internal static class CheckWords
             CheckKind.TooSmall => "The picture is small for this model",
             CheckKind.ExtremeShape => "The picture is very long",
             CheckKind.FewPictures => $"Only {DatasetText.Pictures(n)}",
+            CheckKind.SamePicture when finding.Weight == CheckWeight.Note => $"A picture and {(n > 2 ? $"{LibraryText.Number(n - 1)} parts" : "a part")} of it",
             CheckKind.SamePicture => $"The same picture {(n > 2 ? $"{LibraryText.Number(n)} times" : "twice")}",
             CheckKind.NoCaption => "There is no caption",
             CheckKind.NoCaptions => "No picture has a caption",
@@ -157,9 +175,10 @@ internal static class CheckWords
             CheckKind.ColourCast => $"Its light is much more {word} than that of the other pictures.",
             CheckKind.TooSmall => $"It has {width} × {height} pixels, and the model trains with about {LibraryText.Number(finding.Facts.Count ?? 0)} × {LibraryText.Number(finding.Facts.Count ?? 0)}.",
             CheckKind.ExtremeShape => $"It has {width} × {height} pixels. A trainer crops or shrinks a picture of that shape.",
-            CheckKind.FewPictures => "Most LoRAs need 10 or more to learn what stays the same and what changes.",
+            CheckKind.FewPictures => "Most LoRAs need 15 to 40, to learn what stays the same and what changes.",
+            CheckKind.SamePicture when finding.Weight == CheckWeight.Note => "A close-up made that way is fine, as long as it is sharp.",
             CheckKind.SamePicture => $"{How(finding.Facts.How)} In a training the picture counts more than the others.{(finding.Facts.CaptionsDiffer ? " Their captions differ." : "")}",
-            CheckKind.NoCaption => "Other pictures of this version have one.",
+            CheckKind.NoCaption => "Without one the LoRA cannot tell what in this picture belongs to its subject.",
             CheckKind.NoCaptions => "Without captions a LoRA cannot tell what belongs to its subject from what is only in the pictures.",
             CheckKind.Refusal => "A training would take it for the description of the picture.",
             CheckKind.TriggerMissing => "AI-Toolkit puts the trigger word in front by itself when it trains, and Studio does so for Civitai. Another program may not.",
@@ -232,6 +251,7 @@ internal static class CheckWords
     {
         CheckRowState.InOrder => "In order now",
         CheckRowState.StillRepeats => "Still so, and something else matters more now",
+        CheckRowState.Better => "Better, and still what holds it back",
         CheckRowState.Unknown => "Not known any more",
         CheckRowState.Ignored => "Ignored",
         CheckRowState.CountsAgain => "It counts again",

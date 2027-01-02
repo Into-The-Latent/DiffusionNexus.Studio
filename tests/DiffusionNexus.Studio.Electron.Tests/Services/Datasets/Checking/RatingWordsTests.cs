@@ -374,7 +374,7 @@ public sealed class RatingWordsTests : IDisposable
         var view = CheckView.Of(record, items, LoraKind.Character);
 
         RatingWords.Word(view).Should().Be("Not rated yet");
-        RatingWords.Why(view).What.Should().Be("Most of it are videos, and only still pictures are rated.");
+        RatingWords.Why(view).What.Should().Be("Most of them are videos, and only still pictures are rated.");
 
         RatingWords.Why(CheckView.Of(record, [.. items.Skip(1)], LoraKind.Character)).What.Should().Be("There are only videos in it, and only still pictures are rated.");
         items[0].Rating = ImageRating.Trash;
@@ -397,7 +397,7 @@ public sealed class RatingWordsTests : IDisposable
         RatingWords.Facts(View(24, null), RatingPart.Captions).Should().Contain("24 captions were not compared with their pictures.");
 
     [Theory]
-    [InlineData(14, 9, "Too few to tell")]
+    [InlineData(10, 5, "Too few to tell")]
     [InlineData(30, 12, "Not known for most")]
     public void WhyAnAxisHasNoWord_IsRight(int count, int known, string says)
     {
@@ -464,4 +464,100 @@ public sealed class RatingWordsTests : IDisposable
         RatingWords.Facts(view, RatingPart.Captions).Should().Contain("24 captions do not hold the trigger word. AI-Toolkit adds it by itself.");
         RatingWords.Facts(View(24, null), RatingPart.Captions).Should().NotContain(f => f.Contains("trigger"));
     }
+
+    // ---------- what the third review found ----------
+
+    [Fact]
+    public void WhereNoPictureIsAtFault_TheListDoesNotSayReady()
+    {
+        var asked = View(30, i => [.. Varied(i).Where(w => w is not ("red_jacket" or "armor" or "blue_dress")), "red_jacket"]);
+        RatingWords.Word(asked).Should().Be("Fair");
+        CheckWords.Verdict(asked).Should().Be("No single picture needs work");
+        CheckWords.Empty(asked, CheckFilter.All).Should().Be("Nothing to fix here. What holds the set back is said above.");
+
+        var good = View(24, Varied);
+        CheckWords.Verdict(good).Should().Be("Ready, as far as it was checked");
+        CheckWords.Empty(good, CheckFilter.All).Should().Be("Nothing to fix and nothing to look at.");
+        CheckWords.Verdict(View(24, i => ["1girl", "upper_body", "looking_at_viewer", "indoors", "standing"], belongs: false)).Should().Be("Look at this first");
+        CheckWords.Verdict(View(24, i => [.. Varied(i).Where(w => w is not ("looking_at_viewer" or "from_side" or "from_behind" or "indoors" or "outdoors" or "white_background")), "looking_at_viewer", "indoors"])).Should().Be("Look at these first");
+        CheckWords.Empty(good, CheckFilter.Notes).Should().Be("Nothing here.");
+    }
+
+    [Fact]
+    public void WhatRepeats_IsFineForTheListAlone()
+    {
+        var finding = View(22, _ => Alike).Findings.Single(f => f.Kind == CheckKind.Repeats);
+
+        CheckWords.FineTip(finding).Should().Be("It leaves this list. The rating stays: the pictures are no different for it");
+        CheckWords.FineTip(finding with { Kind = CheckKind.Soft }).Should().Be("It does not count any more, until the picture or its caption changes");
+    }
+
+    // 15 of 24 show the upper body, then 13 of 22: too few for a row, and still what holds it back.
+    [Fact]
+    public void ARepeatThatIsNoRowAnyMore_AndStillTheWorst_SaysThat()
+    {
+        List<DatasetPictureItem> items = [.. Enumerable.Range(0, 24).Select(i => Item(i, $"sks, number {i}"))];
+        string[] words = ["1girl", "upper_body", "cowboy_shot"];
+        var scores = new WordScores(words, items.Select((item, i) => (item, i)).ToDictionary(p => p.item.Key, p => (Half[])[(Half)0.9, (Half)(p.i < 15 ? 0.9 : 0), (Half)(p.i < 15 ? 0 : 0.9)]));
+        var record = CheckRecord.Empty with { Pictures = items.ToDictionary(p => p.Key, _ => new PictureMeasure(100, Then, MeasureState.Measured, 1024, 1024, 1, 1, null, 0, 0, false)), IsComplete = true, History = [new CheckedOnce(Then, null, 0, 0, 0)] };
+        var rows = CheckRows.Of(CheckView.Of(record, items, LoraKind.Character, scores), CheckFilter.Variety);
+        rows.Should().ContainSingle();
+
+        foreach (var i in new[] { 0, 1 }) items[i].Rating = ImageRating.Trash;
+        var view = CheckView.Of(record, items, LoraKind.Character, scores);
+        view.Findings.Should().NotContain(f => f.Kind == CheckKind.Repeats);
+
+        var row = CheckRows.Merge(rows, view, items, CheckFilter.Variety).Single();
+        CheckWords.State(row.State).Should().Be("Better, and still what holds it back");
+    }
+
+    [Fact]
+    public void WhileTheTaggerLooks_ThatIsSaid()
+    {
+        var view = View(24, null);
+        var run = new CheckRun(1, "x", CheckPhase.Reading, 3, 24, CheckEnd.None, null, null);
+
+        RatingWords.Why(view, run).Should().Be(("", "The tagger is looking at what repeats in the pictures."));
+        RatingWords.Help(view, run).Should().Be("The word comes when it is done.");
+        RatingWords.Why(view, run with { End = CheckEnd.Stopped }).What.Should().StartWith("Nobody has looked");
+    }
+
+    [Fact]
+    public void WhoSaidNoToTheClothes_IsNotAskedToSayYes() =>
+        RatingWords.Help(View(24, i => [.. Varied(i).Where(w => w is not ("red_jacket" or "armor" or "blue_dress")), "red_jacket"], belongs: false)).Should().Be("Bring some with other clothes.");
+
+    [Fact]
+    public void AnAnswerAboutOtherClothes_IsNotThereToBeChanged()
+    {
+        VarietyAxis Outfit(CheckView view) => view.Variety.Axes.Single(a => a.Aspect == VarietyAspect.Outfit);
+
+        var varied = View(24, Varied, belongs: true);
+        RatingWords.HasAnswer(varied, Outfit(varied)).Should().Be(Outfit(varied).Top!.Key == "red_jacket");
+        var other = View(24, i => [.. Varied(i).Where(w => w is not ("red_jacket" or "armor" or "blue_dress")), i < 14 ? "armor" : "blue_dress"], belongs: true);
+        RatingWords.HasAnswer(other, Outfit(other)).Should().BeFalse();
+        var said = View(24, _ => Alike, belongs: false);
+        RatingWords.HasAnswer(said, Outfit(said)).Should().BeTrue();
+    }
+
+    [Fact]
+    public void WhatCannotBeRead_IsNoDouble()
+    {
+        List<DatasetPictureItem> items = [.. Enumerable.Range(0, 24).Select(i => Item(i, $"sks, number {i}"))];
+        var record = CheckRecord.Empty with { Pictures = items.Select((item, i) => (item, i)).ToDictionary(p => p.item.Key, p => new PictureMeasure(100, Then, p.i < 3 ? MeasureState.Unreadable : MeasureState.Measured, 1024, 1024, 1, 1, null, 0, 0, false)), IsComplete = true, History = [new CheckedOnce(Then, null, 0, 0, 0)] };
+
+        RatingWords.Small(CheckView.Of(record, items, LoraKind.Character), RatingPart.Amount).Should().Be("21 of 24 can be read");
+    }
+
+    [Fact]
+    public void TheNotesAndTheBox_NameOneNumber()
+    {
+        CheckWords.Why(View(9, null).Findings.Single(f => f.Kind == CheckKind.FewPictures)).Should().Be("Most LoRAs need 15 to 40, to learn what stays the same and what changes.");
+        CheckWords.Why(new CheckFinding(CheckKind.NoCaption, CheckWeight.Fix, ["a.png"], false, "", new CheckFacts())).Should().Be("Without one the LoRA cannot tell what in this picture belongs to its subject.");
+        RatingWords.Does(VarietyAspect.Subject, "thing").Should().Be("show things");
+    }
+
+    // 8 were checked, and 4 came after that.
+    [Fact]
+    public void TooFewWereLookedAt_IsNotTooFewPictures() =>
+        CheckWords.LeftOut(View(12, null, measured: 8))[0].Should().Be("Captions can be compared as soon as 10 pictures were looked at.");
 }

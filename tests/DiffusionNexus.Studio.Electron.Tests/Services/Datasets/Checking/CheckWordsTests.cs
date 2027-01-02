@@ -116,4 +116,16 @@ public class CheckWordsTests
         CheckWords.Why(Seen(CheckKind.Shared, new CheckFacts(Shared: [new("white_background", 36), new("looking_at_viewer", 35)], Of: 37)))
             .Should().Be("A white background (36 of 37), looking at the viewer (35 of 37). The LoRA learns that as part of its subject.");
     }
+
+    // Review round 3 of #200: who follows "Bring some from nearer" with a part of his own picture has done nothing wrong.
+    [Theory]
+    [InlineData(2, "A picture and a part of it")]
+    [InlineData(3, "A picture and 2 parts of it")]
+    public void APartOfAPicture_IsNoDouble(int count, string title)
+    {
+        var finding = new CheckFinding(CheckKind.SamePicture, CheckWeight.Note, ["a", "b"], false, "", new CheckFacts(Count: count, How: SameHow.Crop));
+
+        CheckWords.Title(finding).Should().Be(title);
+        CheckWords.Why(finding).Should().Be("A close-up made that way is fine, as long as it is sharp.");
+    }
 }

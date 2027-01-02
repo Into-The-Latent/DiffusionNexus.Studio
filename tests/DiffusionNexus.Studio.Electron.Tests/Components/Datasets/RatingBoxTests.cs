@@ -158,6 +158,19 @@ public class RatingBoxTests : DatasetPagesContext
         cut.WaitForAssertion(() => CheckFile.Read(Folder).Record.Settings.Clothing.Should().Be(new ClothingAnswer(false, "red_jacket")), PatientWaits.Guard);
     }
 
+    // Up to 60 of them stood between the keyboard and the findings. In the viewer the arrows go through them.
+    [Fact]
+    public void TheStrip_IsOneStopForTheKeyboard()
+    {
+        WasChecked(_ => Alike);
+
+        var tabs = Page().FindAll(".ck-strip button").Select(b => b.GetAttribute("tabindex")).ToList();
+
+        tabs.Should().HaveCountGreaterThan(5);
+        tabs[0].Should().NotBe("-1");
+        tabs.Skip(1).Should().OnlyContain(t => t == "-1");
+    }
+
     [Fact]
     public void WhatRepeats_HasAFilterOfItsOwn()
     {

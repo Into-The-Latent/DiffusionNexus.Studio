@@ -182,7 +182,9 @@ public static class CheckRules
         foreach (var group in pictures.Where(p => next.ContainsKey(p.Name)).GroupBy(p => LastOf(p.Name), StringComparer.OrdinalIgnoreCase))
         {
             var (same, how) = (group.ToList(), hows[group.Key]);
-            yield return new CheckFinding(CheckKind.SamePicture, CheckWeight.Look, [.. same.Select(p => p.Name)], IsAboutSet: false, string.Join('|', same.Select(Identity)),
+
+            // A close-up that is cut out of a picture is a way to get one: that is told, and no fault.
+            yield return new CheckFinding(CheckKind.SamePicture, how is [SameHow.Crop] ? CheckWeight.Note : CheckWeight.Look, [.. same.Select(p => p.Name)], IsAboutSet: false, string.Join('|', same.Select(Identity)),
                 new CheckFacts(Count: same.Count, How: how.Count == 1 ? how.Single() : SameHow.Picture,
                     CaptionsDiffer: same.Where(p => p.Caption is not null).Select(p => CaptionRules.Plain(p.Caption!)).Distinct().Count() > 1));
         }

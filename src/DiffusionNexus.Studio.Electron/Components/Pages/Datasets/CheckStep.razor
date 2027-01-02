@@ -16,7 +16,7 @@
     @if (View.WasChecked)
     {
         <div class="ck-verdict">
-            <h2>@CheckWords.Verdict(View.Summary)</h2>
+            <h2>@CheckWords.Verdict(View)</h2>
             <p>@Line</p>
         </div>
         <div class="ck-filters" role="group" aria-label="Which findings">
@@ -28,7 +28,7 @@
         <div class="ck-rows">
             @if (_rows.Count == 0)
             {
-                <p class="ck-none">@(_filter == CheckFilter.All ? "Nothing to fix and nothing to look at." : "Nothing here.")</p>
+                <p class="ck-none">@CheckWords.Empty(View, _filter)</p>
             }
             @foreach (var row in _rows.Take(_shown))
             {

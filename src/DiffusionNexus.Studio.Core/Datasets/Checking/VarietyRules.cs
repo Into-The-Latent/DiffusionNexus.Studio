@@ -8,8 +8,11 @@ namespace DiffusionNexus.Studio.Core.Datasets.Checking;
 /// </summary>
 public static class VarietyRules
 {
-    /// <summary>With fewer pictures, or fewer that are known, nothing repeats or varies.</summary>
+    /// <summary>With fewer pictures nothing repeats or varies.</summary>
     public const int LeastPictures = 10;
+
+    /// <summary>Of so many pictures the tagger has to tell it, and always of half of them. It cannot for about one in four: with ten, a small set lost its faults.</summary>
+    public const int LeastKnown = 6;
 
     /// <summary>From here on it is asked whether the clothes belong to the character.</summary>
     public const double Mostly = 0.7;
@@ -59,8 +62,8 @@ public static class VarietyRules
             var (values, unknown) = aspect == VarietyAspect.Outfit ? Outfits(of, clothes) : Grouped(of, aspect, scores);
             var known = of.Length - unknown.Count;
 
-            // Of a character most pictures have to be known, not only most of those with somebody in them: an animal is now and then taken for a girl, and how close she is says nothing of the others.
-            if (known < LeastPictures || known * 2 < (kind == LoraKind.Character ? all : of).Length || IsItself(aspect, kind)) return new VarietyAxis(aspect, values, unknown, null, [], false, false);
+            // Most of all pictures have to be known, not only most of those with somebody in them: how close ten people are says nothing of the trees and houses beside them.
+            if (all.Length < LeastPictures || known < LeastKnown || known * 2 < all.Length || IsItself(aspect, kind)) return new VarietyAxis(aspect, values, unknown, null, [], false, false);
 
             // A face close up shows no clothes. So both are asked of the pictures that do, or one more of them would take the question away, and the answer with it.
             var top = (double)values[0].Pictures.Count;
