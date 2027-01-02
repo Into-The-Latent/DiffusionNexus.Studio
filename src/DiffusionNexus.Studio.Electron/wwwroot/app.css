@@ -4213,8 +4213,7 @@ html, body {
     border: 1px solid var(--border);
     border-radius: 8px;
     background: #1d1d1e;
-    content-visibility: auto;
-    contain-intrinsic-size: auto 220px; /* rather too much: a guess that is too low makes End stop short of the last row */
+    /* No content-visibility: a row that is not drawn has a guessed height, and with captions longer than the guess End stops short of the last row (#163). */
 }
 
 .cap-pic {

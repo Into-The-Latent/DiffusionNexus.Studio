@@ -330,7 +330,7 @@ public class WriteCaptionsDialogTests : DatasetPagesContext
         Most(cut).Should().BeEmpty();
         Do(cut, () => cut.Find(".ca-form").Change("Sentences"));
         Most(cut).Should().Be("200");
-        Do(cut, () => cut.Find(".cw-style").Change("own"));
+        Do(cut, () => cut.Find(".cw-style").Change("other"));
         Most(cut).Should().Be("50");
     }
 
@@ -390,7 +390,7 @@ public class WriteCaptionsDialogTests : DatasetPagesContext
         var cut = Open(Items(("a.png", null)), setting: setting);
 
         Do(cut, () => cut.Find(".cw-instruction").Input(typed.Length == 0 ? "" : setting.Instruction + typed));
-        Style(cut).Should().Be("Own instruction");
+        Style(cut).Should().Be("Made from these choices, changed");
         if (subject is null) Do(cut, () => cut.Find(".cw-instruction").Input(setting.Instruction));
         else Do(cut, () => cut.Find(".ca-subject").Change(subject));
         Press(cut, "Write 1 caption");
@@ -944,8 +944,10 @@ public class WriteCaptionsDialogTests : DatasetPagesContext
         var cut = DeleteFirst(Portraits, As(Portraits) with { Own = "My long own text." });
         Do(cut, () => cut.Find(".cw-instruction").Input("Describe the face and the hands."));
         PickOne(cut, "Places");
-        PickOne(cut, "Own instruction");
+        PickOne(cut, "Another own instruction");
         Instruction(cut).Should().Be("Describe the face and the hands.");
+        PickOne(cut, "Own instruction");
+        Instruction(cut).Should().Be("My long own text.");
     }
 
     // What is left of it is what the choices make, and the list says so at once: nothing could be picked to bring the others back.
@@ -1090,6 +1092,232 @@ public class WriteCaptionsDialogTests : DatasetPagesContext
     // ---------- the own text and number outlive what happens to presets ----------
 
     private static readonly CaptionDialogSetting WithMine = CaptionDialogSetting.Default with { Own = "My long own text.", OwnMostWords = 33, OwnLeaveOut = "o" };
+
+    private static void TypeBehind(IRenderedComponent<WriteCaptionsDialog> cut, string typed) => Do(cut, () => cut.Find(".cw-instruction").Input(Instruction(cut) + typed));
+
+    private static IEnumerable<string> Kept(IRenderedComponent<WriteCaptionsDialog> cut) => cut.FindAll(".cw-style option").Skip(1 + cut.FindAll(".cw-style option").Count(o => o.GetAttribute("value")!.StartsWith("preset:", StringComparison.Ordinal)) + CaptionStyles.All.Count).Select(o => o.TextContent);
+
+    // #163: one letter typed into the choices' text, "Made from these choices" picked to put it right, written. The own text was gone.
+    [Fact]
+    public void ASlip_PutRightWithTheList_DoesNotCostTheOwnText()
+    {
+        LeftAt(WithMine);
+        var cut = OpenAgain();
+        TypeBehind(cut, "x");
+        Kept(cut).Should().Equal("Own instruction", "Made from these choices, changed");
+        PickOne(cut, "Made from these choices");
+        Press(cut, "Write 1 caption");
+
+        var again = OpenAgain();
+        PickOne(again, "Own instruction");
+        (Instruction(again), Most(again), LeaveOut(again)).Should().Be(("My long own text.", "33", "o"));
+    }
+
+    // The same again and again, and also out of the slip itself.
+    [Fact]
+    public void TheNextSlips_DoNotCostItEither()
+    {
+        LeftAt(WithMine);
+        var cut = OpenAgain();
+        foreach (var name in new[] { "Made from these choices", "Detailed description", "Made from these choices" })
+        {
+            PickOne(cut, name);
+            TypeBehind(cut, "x");
+        }
+
+        PickOne(cut, "Own instruction");
+        Instruction(cut).Should().Be("My long own text.");
+        Kept(cut).Should().Equal("Own instruction", "Made from these choices, changed");
+    }
+
+    // Somebody changes the made text on purpose, looks at a style, and wants it back: that must not be lost either.
+    [Fact]
+    public void AMadeTextChangedOnPurpose_ComesBackToo()
+    {
+        LeftAt(WithMine);
+        var cut = OpenAgain();
+        TypeBehind(cut, " Name the hat.");
+        Do(cut, () => cut.Find(".cw-most").Input("70"));
+        var mine = Instruction(cut);
+        PickOne(cut, "Detailed description");
+        PickOne(cut, "Made from these choices, changed");
+        (Style(cut), Instruction(cut), Most(cut)).Should().Be(("Made from these choices, changed", mine, "70"));
+        Press(cut, "Try it on this one");
+
+        var again = OpenAgain();
+        (Style(again), Instruction(again)).Should().Be(("Made from these choices, changed", mine));
+        PickOne(again, "Detailed description");
+        PickOne(again, "Made from these choices, changed");
+        (Instruction(again), Most(again)).Should().Be((mine, "70"));
+    }
+
+    // Each of the two goes on being what it is when it is written on.
+    [Fact]
+    public void WhatIsPickedAndWrittenOn_StaysInItsPlace()
+    {
+        LeftAt(WithMine with { Other = new KeptCaption("Describe the nose.", 40, "", "Detailed description") });
+        var cut = OpenAgain();
+        PickOne(cut, "Detailed description, changed");
+        TypeBehind(cut, " And the ear.");
+        PickOne(cut, "Own instruction");
+        TypeBehind(cut, " Longer.");
+        PickOne(cut, "Detailed description, changed");
+        Instruction(cut).Should().Be("Describe the nose. And the ear.");
+        PickOne(cut, "Own instruction");
+        Instruction(cut).Should().Be("My long own text. Longer.");
+    }
+
+    // What the captions were written with last is the user's own from then on: the next slip costs the one before it, never this one.
+    [Fact]
+    public void TheTextCaptionsWereWrittenWith_IsTheUsersOwn()
+    {
+        LeftAt(WithMine);
+        var cut = OpenAgain();
+        PickOne(cut, "Detailed description");
+        TypeBehind(cut, " Name the hat.");
+        var mine = Instruction(cut);
+        Press(cut, "Write 1 caption");
+
+        var again = OpenAgain();
+        (Style(again), Instruction(again)).Should().Be(("Own instruction", mine));
+        Kept(again).Should().Equal("Own instruction", "Another own instruction");
+        PickOne(again, "Another own instruction");
+        Instruction(again).Should().Be("My long own text.");
+        PickOne(again, "Made from these choices");
+        TypeBehind(again, "x");
+        PickOne(again, "Own instruction");
+        Instruction(again).Should().Be(mine);
+    }
+
+    // Review round 1. The own text gets a name, and the other one is the only one that is left: it is the user's own then, or the next two slips cost it.
+    [Fact]
+    public void WhenTheOwnTextGetsAName_TheOtherOneIsTheOwn()
+    {
+        LeftAt(WithMine with { Other = new KeptCaption("Describe the nose.", 40, "", "Detailed description") });
+        var cut = OpenAgain();
+        PickOne(cut, "Own instruction");
+        Press(cut, "Save as…"); Name(cut, "Mine"); Press(cut, "Save");
+        Kept(cut).Should().Equal("Own instruction");
+        PickOne(cut, "Own instruction");
+        Press(cut, "Write 1 caption");
+
+        var again = OpenAgain();
+        foreach (var typed in new[] { "x", "y" })
+        {
+            PickOne(again, "Made from these choices");
+            TypeBehind(again, typed);
+        }
+
+        PickOne(again, "Own instruction");
+        (Instruction(again), Most(again)).Should().Be(("Describe the nose.", "40"));
+    }
+
+    // Review round 2: one tick after the other made two texts nobody asked to keep, and a text that was written later stood behind them, where the next slip costs it.
+    [Fact]
+    public void Ticks_AreOneText_AndGiveWayToAWrittenOne()
+    {
+        var knight = new CaptionPreset("Knight", new CaptionAsk(CaptionSubject.Character, CaptionForm.Sentences, CaptionAsk.UsuallyNamed).Instruction, 200, "");
+        var cut = OpenWith([knight]);
+        PickOne(cut, "Knight");
+        foreach (var i in new[] { 0, 1, 2 })
+        {
+            Do(cut, () => cut.FindAll(".ca-trait input")[i].Change(true));
+            (Style(cut), Kept(cut).Count()).Should().Be(("Knight, changed", 1));
+        }
+
+        PickOne(cut, "Detailed description");
+        Do(cut, () => cut.Find(".cw-instruction").Input("I have written this."));
+        PickOne(cut, "Detailed description");
+        TypeBehind(cut, "x");
+        PickOne(cut, "Made from these choices");
+        PickOne(cut, "Own instruction");
+        Instruction(cut).Should().Be("I have written this.");
+    }
+
+    // Review round 3: the next choice has to change the text that was picked, and not the one before it.
+    [Fact]
+    public void AKeptTextMadeFromTheChoices_BringsItsChoices()
+    {
+        var knight = new CaptionPreset("Knight", new CaptionAsk(CaptionSubject.Character, CaptionForm.Sentences, CaptionAsk.UsuallyNamed).Instruction, 200, "");
+        var style = new CaptionPreset("Brush", new CaptionAsk(CaptionSubject.Style, CaptionForm.Sentences, CaptionAsk.UsuallyNamed).Instruction, 200, "");
+        var cut = OpenWith([knight, style]);
+        PickOne(cut, "Knight");
+        Do(cut, () => cut.FindAll(".ca-trait input")[0].Change(true));
+        PickOne(cut, "Brush");
+        PickOne(cut, "Knight, changed");
+        cut.Find(".ca-subject").GetAttribute("value").Should().Be("Character");
+        cut.FindAll(".ca-trait input")[0].HasAttribute("checked").Should().BeTrue();
+    }
+
+    // The preset was deleted in another window, and this one had written its name back.
+    [Fact]
+    public void ANameThatIsNobodysAnyMore_IsNotTakenFromTheFile()
+    {
+        var left = WithMine with { OwnPreset = "Faces", Other = new KeptCaption("Describe the nose.", 40, "", "Portraits") };
+        LeftAt(left);
+        var cut = OpenWith([Places], left);
+        foreach (var name in new[] { "Portraits", "Faces" })
+        {
+            PickOne(cut, "Places");
+            Press(cut, "Save as…"); Name(cut, name); Press(cut, "Save");
+        }
+
+        Kept(cut).Should().Equal("Own instruction", "Another own instruction");
+    }
+
+    // The deleted one had the very text of one of Studio's.
+    [Fact]
+    public void AfterADelete_AChangedText_IsCalledByStudiosName()
+    {
+        var cut = DeleteFirst(new CaptionPreset("Long", CaptionStyles.All[3].Instruction, 60, ""), WithMine);
+        Style(cut).Should().Be("Detailed description");
+        TypeBehind(cut, "x");
+        Style(cut).Should().Be("Detailed description, changed");
+    }
+
+    // The text was in the box while its preset was deleted, and it had the dead name again when it was left.
+    [Fact]
+    public void AfterADelete_TheOtherTextInTheBox_WasMadeFromNone()
+    {
+        var left = As(Portraits) with { Instruction = "Describe the nose.", Own = "My long own text.", OwnLeaveOut = "", Other = new KeptCaption("Describe the nose.", 40, "hat", "Portraits") };
+        var cut = DeleteFirst(Portraits, left);
+        PickOne(cut, "Places");
+        Press(cut, "Save as…"); Name(cut, "Portraits"); Press(cut, "Save");
+        Kept(cut).Should().Equal("Own instruction", "Another own instruction");
+        PickOne(cut, "Another own instruction");
+        (Instruction(cut), IsOff(cut, "Save")).Should().Be(("Describe the nose.", true), "it has nothing to do with the new preset");
+    }
+
+    // Saved with the preset's name in another case. The name is nobody's any more once that preset is gone.
+    [Fact]
+    public void AfterADelete_TheOtherText_WasMadeFromNone()
+    {
+        var cut = DeleteFirst(Portraits, As(Portraits) with { Own = "My long own text.", Other = new KeptCaption("Describe the nose.", 40, "", "portraits") });
+        Kept(cut).Should().Equal("Own instruction", "Another own instruction");
+        PickOne(cut, "Places");
+        Press(cut, "Save as…"); Name(cut, "Portraits"); Press(cut, "Save");
+        Kept(cut).Should().Equal("Own instruction", "Another own instruction");
+    }
+
+    // A preset that was changed is the other text, too, and follows its preset.
+    [Fact]
+    public void AChangedPreset_IsKeptBesideTheOwnText_UnderItsNewName()
+    {
+        LeftAt(WithMine);
+        var cut = OpenWith([Portraits, Places], WithMine);
+        PickOne(cut, "Portraits");
+        TypeBehind(cut, " And the hands.");
+        PickOne(cut, "Portraits");
+        Kept(cut).Should().Equal("Own instruction", "Portraits, changed");
+        Press(cut, "Rename…"); Name(cut, "Faces"); Press(cut, "Rename");
+        Kept(cut).Should().Equal("Own instruction", "Faces, changed");
+        PickOne(cut, "Faces, changed");
+        (Style(cut), Instruction(cut)).Should().Be(("Faces, changed", "Describe the face. And the hands."));
+        Press(cut, "Save");
+        Kept(cut).Should().Equal(["Own instruction"], "it has a name now");
+        PickOne(cut, "Own instruction");
+        Instruction(cut).Should().Be("My long own text.");
+    }
 
     // number changed in a preset, preset deleted, something else picked
     [Fact]

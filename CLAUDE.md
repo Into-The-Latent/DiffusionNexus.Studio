@@ -109,7 +109,7 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
 - **`wwwroot/shell.js` is the pages' only JavaScript file** (Electron's main process has `ElectronHostHook/`, #81)**:** Ctrl K (into the search box), Ctrl+Shift+N (content mode),
   Ctrl+A inside a `.sgrid` only stops the browser selecting page text (the grid selects in C#), scrolling a row or
   a tile into view, keeping a list's scroll place per window (`keepScroll`: Browse Civitai, Recipes, Gallery), measuring a windowed
-  grid (#74), dropped files, the Image Comparer's stage, rows and self-hiding bar (#113), a dialog's
+  grid (#74), dropped files, holding a caption box where it is (`holdPlace`, #163), the Image Comparer's stage, rows and self-hiding bar (#113), a dialog's
   focus, the window's focus coming back, and the last text box when the window closes. Ctrl K focuses the box in the script itself: through C#, a key typed during the round trip is lost.
   - The one allowed inline handler is the `onerror` class swap on a picture (`LoraTile`, `LoraPictureStrip`,
     `DatasetThumb`, `CivitaiCard`, and the download dialog's `ModelHead`, #63), which shows "No preview" when it fails to load. A Blazor handler would
@@ -239,13 +239,15 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
     - **A layout is kept** as long as the columns and the list up to it stay the same (a tile size that changes no column moves nothing), and is never made anew because a neighbour became known:
       tiles in view must not move. Another list drops the layouts from the first block that holds something else (what is above a deleted picture
       stays where it is); another shape of a picture (a new file is drawn before its size is read) lays out its block anew, and those that went on from it.
-    - **A group's first block always starts flat**, also when the block after it is known: its upper edge is a straight line. So a wall that grew up to it has a
-      seam there, and so have two walls that meet: after a jump and the whole way back up, one in all, and a big one (known limit, with its numbers
-      in the design).
+    - **A group's first block always starts flat**, also when the block after it is known: its upper edge is a straight line.
+    - **A block between two edges that stay fits both** (`LayOutBetween`, #97): laid out downward, or as a group's first, while the block after it belongs to a wall that is
+      on the page. Its middle pictures get one column each, so that the columns end where the wall below begins, and take up the rest: **they are up to an eighth higher or lower than
+      their picture's shape** (2 to 6 % as a rule, more in very wide windows; cropped by `object-fit`). No picture of the middle is wide, so each landscape one in it has its price (`WorthAWideOne`): fitting to the last percent made
+      whole blocks narrow. In a gallery with many landscape pictures such a block keeps 70 % of its wide ones in seven columns and half in 17; where they are few, fewer. Only such a block has both a rise and a sink, or a flat top and a sink. Before it, a whole way back up after End left a hole of up to 850 px.
     - **A kept wall that is not on the page gives way to the wall coming down** (review round 1): when a block is laid out downward and reaches an older wall that does
-      not go on from it, that whole wall is forgotten and laid out anew from there. **A wall of which one block was drawn and stays drawn never gives way.**
-    - So **from the top down there is no seam,** also past places that were seen before, with two exceptions: a wall that was still drawn when the one from above reached it,
-      and a seam that was made on the way up (both its sides are laid out already, and nothing is laid out anew).
+      not go on from it, that whole wall is forgotten and laid out anew from there. **A wall of which one block was drawn and stays drawn never gives way;** the block above it fits it.
+    - So **there is no seam, from the top down or from below up:** the most that is free above a picture is the quarter column beside a wide one.
+      (Above some 12 columns, with very flat pictures and very high ones together, a fitted block may leave more; above some 25 also with ordinary ones.)
     - **A list that starts anew is drawn from its first block** (`StartsAnew`, Masonry only), with as many blocks as hold 240 pictures: the page passes the identity it gives `keepScroll` (one place builds it),
       and with another one the grid forgets every wall, instead of laying out the places it had drawn. The old place must not come back before `keepScroll` has
       moved the page: it counts as another cut, so no report on its way is taken and what was being prepared is dropped, and the script goes to the top for the
@@ -636,6 +638,13 @@ same format**: both apps work on them side by side. There is no database and no 
 - **Captions** are saved when their box is left, never with a button. A text that cannot be saved stays in its box. One that
   somebody else changed meanwhile is put one Undo step back. Text boxes use `\n`; the file keeps its own line ends.
   Whether a picture has a caption is decided by `DatasetCaptions.HasText` alone (a file with only blanks is none).
+  - **On the Captions step the box with the cursor stays where it is** while captions arrive above it, else the row under the mouse (`dnShell.holdPlace`, #163). The script scrolls the list, since the browser's own holding does nothing at the top of a list.
+    - Whatever listens there first takes back what has grown (`settle`): the mouse and the focus are told before the sizes are. **But before that it asks whether somebody has scrolled** (`isScrolled`): they are told before the `scroll` event, too, and a wheel with a moving mouse
+      or Tab would be undone (review round 1). Until a scroll has come to rest nothing is held, or a gliding End would stop halfway.
+      A list that has become too short for its place is scrolled by the browser, and told of in the same way: that is nobody's scrolling (round 2).
+    - While a mouse button is down, the row it went down on is what stays: somebody pulls its box larger.
+  - **A row there has no `content-visibility`:** a row that is not drawn has a guessed height, and with captions longer than the guess one press of End stops short (200 words at 1,000 px: 425 px). The cost with 1,000 rows of 200 words: 0.4 s when the step is opened, and 0.15 s for every change of the list's width.
+    bunit sees none of this: check a change in a real browser, headless.
 - **Pictures** (`/datasets-media/{key}`): `DatasetMediaKeys` gives out a key per file, size and time; a request never names a path.
   Tiles show a 480 px WebP from `cache\datasets` (`DatasetPreviews`, SkiaSharp), made on first use.
   - **A video's preview** (#93) is the old app's picture (`.thumbnails`) when there is one, else the one Windows makes of it
@@ -1262,10 +1271,15 @@ installs, starts, stops and removes a ComfyUI of its own; its first job is capti
   - **Only the finished text is saved;** `CaptionAsk.Of` reads the choices back out of it, by making it again. So a change of a word in it makes the texts of older settings somebody's "own instruction": nothing is lost, but the ticks are.
   - A dataset's category answers "What is it?" until the user has, and one that is taken back takes its answer along. An own instruction from last time stays until a choice or a category takes its place;
     its text and its limit are kept beside the setting all the same (`CaptionDialogSetting.Own`, `OwnMostWords`). A text in the box takes their place only when it is left or kept, never per key, and never a blank one.
+  - **Two texts are kept** (#163): the user's own (`CaptionDialogSetting.Own`), and beside it the last one that came of changing anything else, one of Studio's texts or a preset (`Other`, "Made from these choices, changed"). It may be
+    a slip, and then his own must still be there; it may be meant, and must not be lost either. So a changed text never takes the place of his own, until a run of captions is written with it, from "Write captions…" or with the drop dialog: then the two change places (`WrittenWith`).
+    When his own gets a name of its own, the other one is his own (`HaveAnOwn`). Ticks alone, or a preset's text with another number, are kept in the place of his own only until he writes one (`IsWritten`).
+    - Which of the two the text in the box is does not follow from the text while it is being changed: the dialog remembers it (`_kept`), and what was put into the box (`_from`). Whoever adds a way to fill the box sets both.
+    - Known limit: only the last changed text is kept. Changing one of Studio's texts twice, without writing captions in between, costs the first change; and a slip that captions were written with is his own like any other text, so the next change after it costs the one before.
   - **`WordLimit` knows whether the user typed the number.** Studio's own number (200 for sentences, 50 for tags) goes with the instruction it came with, a typed one stays, an emptied box too.
   - **The user's own presets** (#173, `CaptionPresets` in Core): a name, the instruction, the word limit and the words to leave out, never the trigger word. They have a key of their own in the settings (`captionPresets`) and change only through
     `EditCaptionPresetsAsync`, on the list as the file holds it then. An entry nobody can read is left out and written back as it is.
-    - `CaptionDialogSetting.Preset` names the preset a setting came from, and "changed" is found by comparing with it, never stored. What is changed and not saved is the own text (`After`, with `OwnPreset` and `OwnLeaveOut`).
+    - `CaptionDialogSetting.Preset` names the preset a setting came from, and "changed" is found by comparing with it, never stored. What is changed and not saved is the own text or the one beside it (`After`, with `OwnPreset` and `OwnLeaveOut`, or `Other`).
       So whoever makes a new `CaptionDialogSetting` beside an older one uses `After`, or a text of the user's is lost.
     - The limit and the words to leave out belong to the preset, and to the own text: who leaves it gets back the general ones, also at another opening (`PlainMostWords`, `PlainIsTyped`, `PlainLeaveOut`; null: what is in the setting is general).
       `CaptionPresets.PlainOf` is the one place that says what they are, and the drop dialog's own choices start from it too (review round 2). At an opening only a deleted preset's are replaced by them: a number typed beside a style stays.

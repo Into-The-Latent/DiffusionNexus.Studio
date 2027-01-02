@@ -103,6 +103,9 @@ public sealed record CaptionDialogSetting(string Instruction, int? MostWords, st
     /// <summary>The name of the preset <see cref="Own"/> was made from by changing it (#173); null: none.</summary>
     public string? OwnPreset { get; init; }
 
+    /// <summary>A second text beside <see cref="Own"/> (#163): the last one that came of changing one of Studio's texts or a preset. It may be a slip, and it may be meant. Null: none.</summary>
+    public KeptCaption? Other { get; init; }
+
     /// <summary>The name of the user's preset this is, or was before it was changed (#173); null: none. It stays when that preset is deleted.</summary>
     public string? Preset { get; init; }
 
@@ -117,6 +120,10 @@ public sealed record CaptionDialogSetting(string Instruction, int? MostWords, st
 
     public static CaptionDialogSetting Default { get; } = new(CaptionAsk.Default.Instruction, CaptionAsk.Default.UsualWords, "");
 }
+
+/// <summary>A caption instruction that is kept beside the user's own one (#163).</summary>
+/// <param name="From">What it was before it was changed: the name of a preset or of one of Studio's texts. Null: not known, or that preset was deleted.</param>
+public sealed record KeptCaption(string Instruction, int? MostWords, string LeaveOut, string? From);
 
 /// <summary>How the Gallery lays its tiles out (#74).</summary>
 public enum GalleryLayout

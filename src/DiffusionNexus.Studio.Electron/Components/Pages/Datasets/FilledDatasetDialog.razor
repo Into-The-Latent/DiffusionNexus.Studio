@@ -341,7 +341,7 @@ else
         var isToCheck = isFilled && _isToCheck && Pictures > 0 && (isToWrite || WithoutCaption == 0);
 
         // Also for "Recaption" on one picture of it.
-        if (isToWrite && Chosen != _setting) await CaptionChoice.KeepAsync(Settings, Chosen, _isUnread, Logger);
+        if (isToWrite && Chosen.WrittenWith(_presets) is var kept && kept != _setting) await CaptionChoice.KeepAsync(Settings, kept, _isUnread, Logger);
 
         // The page was left while the files were on their way. Nobody asked to be taken there, but when not all of them came, that has to be said.
         var problem = _isGone && _result is not { Cancelled: false } ? $"The page was left while the files were being added, so not all of them are here. {done.Message}. {done.Problem}".TrimEnd() : done.Problem;

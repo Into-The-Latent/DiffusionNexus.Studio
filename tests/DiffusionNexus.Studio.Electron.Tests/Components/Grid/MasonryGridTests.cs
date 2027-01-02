@@ -270,7 +270,7 @@ public class MasonryGridTests : BunitContext
         cut.FindAll(".sgrid-block").Skip(3).Take(3).Select(b => b.GetAttribute("style")).Should().Equal(near);
     }
 
-    // The one seam that is left in a group: the top of a list is a straight line.
+    // The top of a list is a straight line, and so is a group's; its first block fits the wall below it all the same (#97).
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -282,13 +282,15 @@ public class MasonryGridTests : BunitContext
         await Near(cut, 2, 5);
 
         // Blocks 2 to 9 are the second group's.
-        cut.FindAll(".sgrid-block")[2].Children.Take(2).Select(t => Px(t, "top")).Should().Equal(0, 0);
-        (RiseOf(cut, 2), SinkOf(cut, 2)).Should().Be((0, 0));
+        cut.FindAll(".sgrid-block")[2].Children.Count(t => Px(t, "top") == 0).Should().BeInRange(3, 5, "five columns, and a wide picture takes two");
+        RiseOf(cut, 2).Should().Be(0);
         var columns = MasonryLayout.ColumnsFor(Width, 180);
         double[] Shapes(int block) => [.. All.Skip(block * 120).Take(120).Select(i => _shapes[i])];
         var third = MasonryLayout.LayOutBackward(columns, Shapes(3), MasonryLayout.LayOut(columns, Shapes(4)));
         SinkOf(cut, 3).Should().Be(third.Sink);
         Px(cut.FindAll(".sgrid-block")[3].Children[0], "top").Should().Be(columns.BoxOf(third.Tiles[0]).Top);
+        FreeBetween(cut, 2).Should().BeLessThanOrEqualTo(49);
+        MostFreeInside(cut, 2, 5).Should().BeLessThanOrEqualTo(49);
         AreOneWall(Boxes(cut));
     }
 
@@ -324,6 +326,104 @@ public class MasonryGridTests : BunitContext
         var (upper, lower) = (Of(above).ToList(), Of(above + 1).ToList());
         return Enumerable.Range(0, columns).Select(c => (int)((c + .5) * width / columns)).Max(x =>
             lower.Where(t => t.Left < x && x < t.Left + t.Width).Min(t => t.Top) - upper.Where(t => t.Left < x && x < t.Left + t.Width).Max(t => t.Top + t.Height) - 8);
+    }
+
+    /// <summary>What is free in any column between two tiles of these blocks, which are drawn and of one group, beyond the gap: where it is most.</summary>
+    private static int MostFreeInside(IRenderedComponent<IComponent> cut, int first, int last, int columns = 5, double width = Width)
+    {
+        var boxes = Boxes(cut);
+        var tiles = Enumerable.Range(first, last - first + 1).SelectMany(b => cut.FindAll($".sgrid-block[data-b=\"{b}\"] > .sgrid-tile"))
+            .Select(t => boxes[t.GetAttribute("aria-label")!]).OrderBy(t => t.Top).ToList();
+        return Enumerable.Range(0, columns).Select(c => (c + .5) * width / columns).Max(x =>
+        {
+            var column = tiles.Where(t => t.Left < x && x < t.Left + t.Width).ToList();
+            return column.Zip(column.Skip(1)).Max(t => t.Second.Top - t.First.Top - t.First.Height - 8);
+        });
+    }
+
+    // #97: End, and all the way up. The blocks at the top are known since the page was opened, or not any more; the wall from below meets them, or
+    // the straight line at the top.
+    [Theory]
+    [InlineData(true, 1)]
+    [InlineData(true, 3)]
+    [InlineData(false, 1)]
+    [InlineData(false, 3)]
+    public async Task FromBelowToTheTop_NoSeam_AndNothingOnThePageMoves(bool knowsTheTop, int step)
+    {
+        var cut = RenderGrid(Some(1200), p => p.Add(g => g.TileSize, 180));
+        await Near(cut, 0, 1);
+        await Near(cut, 8, 9);
+        if (!knowsTheTop) cut.Render(p => p.Add(g => g.TileSize, 260));
+        var columns = knowsTheTop ? 5 : 3;
+        for (var first = 8; first > 0;)
+        {
+            var before = Drawn(cut).ToDictionary(b => b, b => Block(cut, b));
+            first = Math.Max(0, first - step);
+
+            await Near(cut, first, first + step + 1);
+
+            foreach (var b in Drawn(cut).Where(before.ContainsKey)) Block(cut, b).Should().BeEquivalentTo(before[b], o => o.WithStrictOrdering());
+            MostFreeInside(cut, first, Drawn(cut)[^1], columns).Should().BeLessThanOrEqualTo(columns == 5 ? 49 : 83, $"from block {first}: a quarter column");
+            AreOneWall(Boxes(cut));
+        }
+
+        cut.FindAll(".sgrid-block")[0].Children.Where(t => Px(t, "top") == 0).Sum(t => Px(t, "width") + 8).Should().BeInRange(1005, 1011, "the top is a straight line");
+
+        // And down again it is the same wall.
+        await Near(cut, 0, 9);
+        MostFreeInside(cut, 0, 9, columns).Should().BeLessThanOrEqualTo(columns == 5 ? 49 : 83);
+        AreOneWall(Boxes(cut));
+    }
+
+    // Pictures of one shape: no swap between two columns changes anything, and a row with holes would be left.
+    [Theory]
+    [InlineData(1.0)]
+    [InlineData(2 / 3.0)]
+    [InlineData(16 / 9.0)]
+    public async Task FromBelowToTheTop_NoSeam_WhenAllPicturesAreAlike(double shape)
+    {
+        foreach (var item in All) _shapes[item] = shape;
+        var cut = RenderGrid(Some(1180), p => p.Add(g => g.TileSize, 125)); // seven columns of 136 px
+        await Near(cut, 9, 9);
+
+        for (var first = 7; first >= 0; first--)
+        {
+            await Near(cut, first, first + 2);
+            MostFreeInside(cut, first, first + 2, 7).Should().BeLessThanOrEqualTo(35);
+        }
+    }
+
+    // Its picture is drawn anew between two blocks that are on the page and stay.
+    [Fact]
+    public async Task ABlockBetweenTwoWalls_FitsThemStill_WhenItsShapesChange()
+    {
+        var cut = RenderGrid(Some(1200));
+        await Near(cut, 0, 1);
+        await Near(cut, 3, 4);
+        await Near(cut, 1, 4);
+        var (one, two, three) = (Block(cut, 1), Block(cut, 2), Block(cut, 3));
+        (RiseOf(cut, 2), SinkOf(cut, 2)).Should().Match<(int Rise, int Sink)>(x => x.Rise > 0 && x.Sink == 0, "it stands on a flat one");
+
+        foreach (var item in new[] { "i300", "i310" }) // in block 2
+        {
+            _shapes[item] = 0.45;
+            cut.Render();
+
+            Block(cut, 2).Tiles.Should().NotEqual(two.Tiles);
+            Block(cut, 1).Should().BeEquivalentTo(one);
+            Block(cut, 3).Should().BeEquivalentTo(three);
+            MostFreeInside(cut, 1, 4).Should().BeLessThanOrEqualTo(49);
+            AreOneWall(Boxes(cut));
+            two = Block(cut, 2);
+        }
+
+        // Now what it stands on: that one goes on from it, and the next one stays.
+        var four = Block(cut, 4);
+        _shapes["i400"] = 0.45; // in block 3
+        cut.Render();
+        Block(cut, 2).Should().BeEquivalentTo(two);
+        MostFreeInside(cut, 1, 4).Should().BeLessThanOrEqualTo(49);
+        Block(cut, 4).Tiles.Should().NotEqual(four.Tiles, "it went on from block 3");
     }
 
     // Review round 1: the grid lays out what it drew before the change at once, the page then goes to its top, and the wall that came down from
@@ -517,7 +617,6 @@ public class MasonryGridTests : BunitContext
         var cut = RenderGrid(Some(1200));
         await Near(cut, 3, 4);
         await Near(cut, 7, 8);
-        await Near(cut, 5, 8); // 5 and 6 go on from 4, and 7 stays, because it is on the page: two walls, 3 to 6 and 7 to 8
 
         await Near(cut, 1, 2);
         IsLaidOut().Should().Equal(true, true, true, false, false, false, false, true, true, false);
@@ -526,6 +625,23 @@ public class MasonryGridTests : BunitContext
         IsLaidOut().Should().Equal(true, true, true, true, true, true, true, false, false, false);
 
         IEnumerable<bool> IsLaidOut() => cut.FindAll(".sgrid-block").Select(b => b.GetAttribute("style")!.Contains("margin"));
+    }
+
+    // #97: a block that fits both has made one wall of the two, so none of it may stay without the rest.
+    [Fact]
+    public async Task TwoWallsThatHaveMet_AreForgottenTogether()
+    {
+        var cut = RenderGrid(Some(1200));
+        await Near(cut, 3, 4);
+        await Near(cut, 7, 8);
+        await Near(cut, 5, 8); // 5 goes on from 4, and 6 fits 5 and 7
+
+        await Near(cut, 1, 2);
+        cut.FindAll(".sgrid-block").Select(b => b.GetAttribute("style")!.Contains("margin"))
+            .Should().Equal(true, true, true, false, false, false, false, false, false, false);
+
+        await Near(cut, 2, 9);
+        MostFreeInside(cut, 2, 9).Should().BeLessThanOrEqualTo(49);
     }
 
     // It was on the page a moment ago, but the page has gone elsewhere.
@@ -541,7 +657,7 @@ public class MasonryGridTests : BunitContext
         Enumerable.Range(3, 2).Select(b => FreeBetween(cut, b)).Should().OnlyContain(free => free <= 49);
     }
 
-    // What is on the page stays, and with it the seam, also when only the end of that wall is there.
+    // What is on the page stays, also when only the end of that wall is there; the block above it fits both (#97).
     [Theory]
     [InlineData(4)]
     [InlineData(5)]
@@ -556,7 +672,9 @@ public class MasonryGridTests : BunitContext
 
         Enumerable.Range(first, 7 - first).Select(b => Block(cut, b)).Should().BeEquivalentTo(before, o => o.WithStrictOrdering());
         RiseOf(cut, 4).Should().Be(0);
-        FreeBetween(cut, 3).Should().BeGreaterThan(49, "blocks 0 and 1 were known, so 3 came from above");
+        RiseOf(cut, 2).Should().BePositive("blocks 0 and 1 were known, so it came from above");
+        RiseOf(cut, 3).Should().BePositive();
+        MostFreeInside(cut, 2, 6).Should().BeLessThanOrEqualTo(49);
         AreOneWall(Boxes(cut));
     }
 
@@ -598,7 +716,7 @@ public class MasonryGridTests : BunitContext
         AreOneWall(Boxes(cut));
     }
 
-    // Any way through the list: no tile that is on the page moves in its block, and none comes closer to another than the gap.
+    // Any way through the list: no tile that is on the page moves in its block, none comes closer to another than the gap, and no group has a seam (#97).
     [Fact]
     public async Task HoweverTheUserMoves_NoTileOnThePageMoves()
     {
@@ -623,11 +741,16 @@ public class MasonryGridTests : BunitContext
                     var column = boxes.Where(t => t.Left < x && x < t.Left + t.Width).ToList();
                     column.Zip(column.Skip(1)).All(t => t.Second.Top - t.First.Top - t.First.Height >= 8).Should().BeTrue($"seed {seed}, step {step}");
                 }
+
+                // Blocks 0 to 4 are the first group's: 500 pictures.
+                var drawn = Drawn(cut);
+                foreach (var group in drawn.GroupBy(b => seed % 3 == 0 && b > 4))
+                    MostFreeInside(cut, group.First(), group.Last()).Should().BeLessThanOrEqualTo(49, $"seed {seed}, step {step}");
             }
         }
     }
 
-    // Where two walls meet, the one from above goes on, and the other stays.
+    // Where two walls meet, the one from above goes on, the other stays, and the last block between them fits both.
     [Fact]
     public async Task ABlockBetweenTwoThatAreKnown_GoesOnFromTheOneBefore()
     {
@@ -640,8 +763,9 @@ public class MasonryGridTests : BunitContext
 
         RiseOf(cut, 2).Should().BePositive();
         RiseOf(cut, 3).Should().BePositive();
-        (SinkOf(cut, 2), SinkOf(cut, 3)).Should().Be((0, 0));
+        (SinkOf(cut, 2), SinkOf(cut, 3)).Should().Be((0, 0), "and the fourth started flat");
         Block(cut, 4).Should().BeEquivalentTo(four);
+        MostFreeInside(cut, 2, 4).Should().BeLessThanOrEqualTo(49);
         AreOneWall(Boxes(cut));
     }
 
