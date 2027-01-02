@@ -70,7 +70,7 @@
                 }
                 else if (_asking == Asking.Delete)
                 {
-                    <span class="cw-ask">Delete “@_origin?.Name”?</span>
+                    <span class="cw-ask" title="@_origin?.Name">Delete “@_origin?.Name”?</span>
                     <button type="button" class="eng-btn bad" @onclick="DeleteAsync">Delete</button>
                     <button type="button" class="eng-btn" @onclick="StopAsking" @ref="_keep">Cancel</button>
                 }

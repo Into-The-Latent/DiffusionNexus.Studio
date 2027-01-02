@@ -1236,6 +1236,13 @@ installs, starts, stops and removes a ComfyUI of its own; its first job is capti
   - A dataset's category answers "What is it?" until the user has, and one that is taken back takes its answer along. An own instruction from last time stays until a choice or a category takes its place;
     its text and its limit are kept beside the setting all the same (`CaptionDialogSetting.Own`, `OwnMostWords`). A text in the box takes their place only when it is left or kept, never per key, and never a blank one.
   - **`WordLimit` knows whether the user typed the number.** Studio's own number (200 for sentences, 50 for tags) goes with the instruction it came with, a typed one stays, an emptied box too.
+  - **The user's own presets** (#173, `CaptionPresets` in Core): a name, the instruction, the word limit and the words to leave out, never the trigger word. They have a key of their own in the settings (`captionPresets`) and change only through
+    `EditCaptionPresetsAsync`, on the list as the file holds it then. An entry nobody can read is left out and written back as it is.
+    - `CaptionDialogSetting.Preset` names the preset a setting came from, and "changed" is found by comparing with it, never stored. What is changed and not saved is the own text (`After`, with `OwnPreset` and `OwnLeaveOut`).
+      So whoever makes a new `CaptionDialogSetting` beside an older one uses `After`, or a text of the user's is lost.
+    - The limit and the words to leave out belong to the preset: who leaves it gets back what stood there before (`WriteCaptionsDialog.From`).
+    - No name is there twice, whatever the case, nor one that the lists use themselves (`WhyNotName`).
+    - The buttons, the box for a name and the question before a deletion share one line of the dialog, and the line for what came of it is always there, so nothing moves. Esc there ends the question alone.
   - What the engine is told to call a character (`CaptionAsk.PlainWords`: "woman", "man", …) is never proposed as a trigger word, in the captions and in the check.
   - **A `select` that code moves is set by its `value`,** never by `selected` on an option: a browser takes no notice of that once the user has picked one, and bunit does not see it.
   - **75 is no word limit of SDXL:** tokens, and one chunk of its text encoders. Of the programs AI-Toolkit cuts there. Whoever names a length says which program and which unit.

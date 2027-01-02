@@ -9076,7 +9076,13 @@ button.rp-title:hover {
 .dlg-body p.cw-preset-said {
     min-height: 2lh;
     margin: 4px 0 0;
+    line-height: 1.3;
     overflow-wrap: anywhere;
+}
+
+/* The two lines are room enough between them. */
+.cw-preset-said + .dlg-field {
+    margin-top: 4px;
 }
 
 .dlg-body p.cw-preset-said.bad {
