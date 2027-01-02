@@ -221,7 +221,7 @@ internal sealed partial class ProgramInstaller(
             foreach (var place in EngineFolder.Folders(there).Select(d => d.FullName).Prepend(there))
             {
                 ct.ThrowIfCancellationRequested();
-                if (!counted.Contains(place) && Directory.GetLastWriteTimeUtc(place) > end.UtcDateTime) Count(Path.Combine(Path.GetRelativePath(there, place), "…"));
+                if (!counted.Contains(place) && Directory.GetLastWriteTimeUtc(place) > end.UtcDateTime) Count(place == there ? "something right in its folder" : Path.Combine(Path.GetRelativePath(there, place), "…"));
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -319,7 +319,12 @@ internal sealed partial class ProgramInstaller(
         // A letter goes from a drive that was taken out to the next one: only on the same drive "not there" means gone.
         for (var on = folder; on is not null; on = Path.GetDirectoryName(on))
         {
-            if (FileIdentity.OfFolder(on) is { } place) return place.Volume == identity.Volume ? null : $"Another drive is at its place right now: {Path.GetPathRoot(folder)}";
+            if (FileIdentity.OfFolder(on) is not { } place) continue;
+
+            return place.Volume != identity.Volume ? $"Another drive is at its place right now: {Path.GetPathRoot(folder)}"
+                // A drive without lasting numbers (exFAT) may give a folder another one with its new name.
+                : on == Path.GetDirectoryName(folder) && Directory.EnumerateDirectories(on, $"{Path.GetFileName(folder)}.deleting-*").FirstOrDefault(IsAway) is { } rest
+                    ? $"A folder is beside its place that may be the rest of it. Studio is not sure and deletes nothing there. Delete it yourself: {rest}" : null;
         }
 
         return null;

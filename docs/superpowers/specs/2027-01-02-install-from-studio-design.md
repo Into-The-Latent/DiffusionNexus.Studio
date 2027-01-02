@@ -129,7 +129,7 @@ When it is done the card has its "Launch" and says what is still on its way: "3 
 
 ### 6. SFW mode
 
-The catalog has no mark for NSFW, and its texts are the owner's own. So nothing on the two pages is hidden or blurred. The output of an installation follows the rule for a program's output: closed in SFW mode until "Show it". In Studio's log the names and paths are the detail, as everywhere.
+The catalog has no mark for NSFW, and its texts are the owner's own. So nothing on the two pages is hidden or blurred. The question before a deletion names none of the files that may be the user's, only their number: they may be their own pictures (review round 3). The output of an installation follows the rule for a program's output: closed in SFW mode until "Show it". In Studio's log the names and paths are the detail, as everywhere.
 If a workload ever needs the mark, it is a field of the catalog and goes through `ContentRules`.
 
 ### 7. The Installer afterwards

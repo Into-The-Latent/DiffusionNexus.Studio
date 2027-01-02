@@ -57,10 +57,10 @@
 
     private IReadOnlyList<InstallationRow> _before = [];
 
-    // A sign has become another one in the same place, and a click may be on its way.
+    // A sign has become another one in the same place, or a tile has gone and the next ones have moved up: a click may be on its way.
     protected override void OnParametersSet()
     {
-        if (_before.Any(b => Rows.FirstOrDefault(r => r.Installation.Id == b.Installation.Id) is { } now && (now.State == ProgramState.Off) != (b.State == ProgramState.Off))) _lastClick = Clock.GetTimestamp();
+        if (_before.Any(b => Rows.FirstOrDefault(r => r.Installation.Id == b.Installation.Id) is var now && (now is null || (now.State == ProgramState.Off) != (b.State == ProgramState.Off)))) _lastClick = Clock.GetTimestamp();
         _before = Rows;
     }
 

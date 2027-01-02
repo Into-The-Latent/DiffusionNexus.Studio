@@ -114,9 +114,14 @@ public sealed partial class Installations
         {
             var id = run.Install.Id;
             ProgramEnd end;
-            await using (var output = OpenOutput(id))
+            var output = OpenOutput(id);
+            try
             {
                 end = await _installer.RunAsync(new ProgramOrder(run.Install.ProgramId, run.Install.Name, run.Install.Folder, run.Install.IsForProcessor), ReportsOf(run, output), run.Stop.Token).ConfigureAwait(false);
+            }
+            finally
+            {
+                await CloseAsync(output).ConfigureAwait(false);
             }
 
             await InTurnAsync(async () =>
@@ -211,6 +216,19 @@ public sealed partial class Installations
         {
             _log.Warning("What an installation writes cannot be kept.", FileOf(id), ex);
             return null;
+        }
+    }
+
+    // What could not be written is still in it, and closing it tries once more: a full drive must not cost the answer of the installation.
+    private static async Task CloseAsync(StreamWriter? output)
+    {
+        try
+        {
+            if (output is not null) await output.DisposeAsync().ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // It is installed all the same.
         }
     }
 
@@ -365,7 +383,9 @@ public sealed partial class Installations
 
     private async Task<ProgramLeftover?> LookAtAsync(PendingInstall install, Core.Files.FileIdentity made)
     {
-        var left = await _installer.LookAsync(install.Folder, made, install.At + Margin).ConfigureAwait(false);
+        // An end that has not come yet: the clock was ahead and was put right since, so no date says what is the user's. Then all of it is asked about.
+        var end = install.At > _clock.GetUtcNow() + Margin ? DateTimeOffset.MinValue : install.At + Margin;
+        var left = await _installer.LookAsync(install.Folder, made, end).ConfigureAwait(false);
 
         // Its end may have been the last thing that could not be noted. What starts it is there after its first step, mostly.
         return left is { Unknown: null } && install is { End: PendingEnd.None, IsLastStep: true } && await Task.Run(() => InstallationFolder.Look(install.Folder).CanStart).ConfigureAwait(false) ? left with { IsComplete = true } : left;
@@ -458,8 +478,8 @@ public sealed partial class Installations
         }
     }
 
-    // The question was open for as long as the user liked.
-    private static bool IsMoreThan(ProgramLeftover? agreed, ProgramLeftover left) => agreed is null || left.NewerFiles > agreed.NewerFiles || left.IsComplete && !agreed.IsComplete;
+    // The question was open for as long as the user liked. Something that was moved into a folder which counted already is only seen by the size.
+    private static bool IsMoreThan(ProgramLeftover? agreed, ProgramLeftover left) => agreed is null || left.NewerFiles > agreed.NewerFiles || left.Bytes > agreed.Bytes || left.IsComplete && !agreed.IsComplete;
 
     /// <summary>A Studio was closed in the middle of a removal.</summary>
     internal async Task GoOnRemovingAsync(string id)
@@ -469,7 +489,23 @@ public sealed partial class Installations
         try
         {
             // The user may have thought better of it since the note was read.
-            if (install is { IsToGo: true, End: not PendingEnd.Done }) await RemoveTakenAsync(install, install.Made is not null).ConfigureAwait(false);
+            if (install is not { IsToGo: true, End: not PendingEnd.Done }) return;
+
+            // Or gone on with the folder by hand, when that Studio had not come to the deleting yet. What is half deleted has its other name, and nothing in it counts.
+            if (install.Made is { } made && await LookAtAsync(install, made).ConfigureAwait(false) is { NewerFiles: > 0 } or { IsComplete: true })
+            {
+                Note(install with { IsToGo = false });
+                lock (_gate) _said[id] = "Studio was closed before its files were deleted, and something has come into its folder since. Nothing was deleted.";
+                return;
+            }
+
+            await RemoveTakenAsync(install, install.Made is not null).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _log.Warning("Studio could not look at what an installation has left.", install.Folder, ex);
+            Print(id, ex.Message);
+            lock (_gate) _said[id] = NotDone;
         }
         finally
         {
@@ -617,7 +653,7 @@ public sealed partial class Installations
             if (held is not null) install = _pending.Read().FirstOrDefault(p => p.Id == id);
             lock (_gate)
             {
-                if (install is not null) install = _unwritten.GetValueOrDefault(id) ?? install;
+                if (install is not null) install = AsItEnded(install);
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -636,6 +672,16 @@ public sealed partial class Installations
         lock (_gate) _removing.Remove(id);
         _ = LookAsync();
         return null;
+    }
+
+    // With the end this Studio knows and could not write. Not when another Studio has gone on with it since: then the file is right. In the lock.
+    private PendingInstall AsItEnded(PendingInstall file)
+    {
+        if (!_unwritten.TryGetValue(file.Id, out var end)) return file;
+        if (file.End == PendingEnd.None && file.Made == end.Made) return end;
+
+        _unwritten.Remove(file.Id);
+        return file;
     }
 
     private async Task GiveBackAsync(string id, IDisposable? held)
@@ -672,7 +718,7 @@ public sealed partial class Installations
             {
                 isOurs = _removing.ContainsKey(install.Id);
                 if (_installs.TryGetValue(install.Id, out var run)) (install, isOurs) = (run.Install, true);
-                else if (_unwritten.TryGetValue(install.Id, out var end)) install = end;
+                else install = AsItEnded(install);
             }
 
             if (!isOurs)

@@ -10528,6 +10528,7 @@ button.rp-title:hover {
 
 /* One that says nothing keeps its line. */
 .ni-hint {
+    display: grid;
     min-height: 18px;
     margin: 4px 0 0;
     color: var(--muted);
@@ -10538,6 +10539,15 @@ button.rp-title:hover {
 
 .ni-hint.ok {
     color: #9fe3d9;
+}
+
+.ni-hint > span {
+    grid-area: 1 / 1;
+    min-width: 0;
+}
+
+.ni-hint.looking > .ni-goes {
+    visibility: hidden;
 }
 
 .ni-note {
