@@ -53,12 +53,16 @@ public static class CaptionPresets
 
     public static string Changed(string name) => $"{name}, changed";
 
+    /// <summary>What a kept text was made from, as it is called now; null: that preset is gone, and another one may get its name.</summary>
+    /// <param name="from"><see cref="KeptCaption.From"/>, or <see cref="CaptionDialogSetting.OwnPreset"/>.</param>
+    public static string? FromNow(string? from, IReadOnlyList<CaptionPreset> presets) => Find(presets, from)?.Name ?? Studios.FirstOrDefault(s => s == from);
+
     /// <summary>"Portraits, changed", "Made from these choices, changed": what the lists call the text that is kept beside the user's own one (#163), which is never what they call that one.</summary>
     /// <param name="from"><see cref="KeptCaption.From"/>.</param>
     /// <param name="own">What the user's own one is called.</param>
     public static string OtherNameOf(string? from, string own, IReadOnlyList<CaptionPreset> presets)
     {
-        var name = Find(presets, from)?.Name ?? Studios.FirstOrDefault(s => s == from);
+        var name = FromNow(from, presets);
         return name is null || IsSame(Changed(name), own) ? Another : Changed(name);
     }
 

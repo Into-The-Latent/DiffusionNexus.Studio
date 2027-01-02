@@ -641,7 +641,7 @@ same format**: both apps work on them side by side. There is no database and no 
       or Tab would be undone (review round 1). Until a scroll has come to rest nothing is held, or a gliding End would stop halfway.
       A list that has become too short for its place is scrolled by the browser, and told of in the same way: that is nobody's scrolling (round 2).
     - While a mouse button is down, the row it went down on is what stays: somebody pulls its box larger.
-  - **A row there has no `content-visibility`:** a row that is not drawn has a guessed height, and with captions longer than the guess one press of End stops short (200 words at 1,000 px: 425 px). The cost is small: 1,000 rows of 200 words take 0.4 s, once.
+  - **A row there has no `content-visibility`:** a row that is not drawn has a guessed height, and with captions longer than the guess one press of End stops short (200 words at 1,000 px: 425 px). The cost with 1,000 rows of 200 words: 0.4 s when the step is opened, and 0.15 s for every change of the list's width.
     bunit sees none of this: check a change in a real browser, headless.
 - **Pictures** (`/datasets-media/{key}`): `DatasetMediaKeys` gives out a key per file, size and time; a request never names a path.
   Tiles show a 480 px WebP from `cache\datasets` (`DatasetPreviews`, SkiaSharp), made on first use.

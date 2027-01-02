@@ -1234,6 +1234,37 @@ public class WriteCaptionsDialogTests : DatasetPagesContext
         Instruction(cut).Should().Be("I have written this.");
     }
 
+    // Review round 3: the next choice has to change the text that was picked, and not the one before it.
+    [Fact]
+    public void AKeptTextMadeFromTheChoices_BringsItsChoices()
+    {
+        var knight = new CaptionPreset("Knight", new CaptionAsk(CaptionSubject.Character, CaptionForm.Sentences, CaptionAsk.UsuallyNamed).Instruction, 200, "");
+        var style = new CaptionPreset("Brush", new CaptionAsk(CaptionSubject.Style, CaptionForm.Sentences, CaptionAsk.UsuallyNamed).Instruction, 200, "");
+        var cut = OpenWith([knight, style]);
+        PickOne(cut, "Knight");
+        Do(cut, () => cut.FindAll(".ca-trait input")[0].Change(true));
+        PickOne(cut, "Brush");
+        PickOne(cut, "Knight, changed");
+        cut.Find(".ca-subject").GetAttribute("value").Should().Be("Character");
+        cut.FindAll(".ca-trait input")[0].HasAttribute("checked").Should().BeTrue();
+    }
+
+    // The preset was deleted in another window, and this one had written its name back.
+    [Fact]
+    public void ANameThatIsNobodysAnyMore_IsNotTakenFromTheFile()
+    {
+        var left = WithMine with { OwnPreset = "Faces", Other = new KeptCaption("Describe the nose.", 40, "", "Portraits") };
+        LeftAt(left);
+        var cut = OpenWith([Places], left);
+        foreach (var name in new[] { "Portraits", "Faces" })
+        {
+            PickOne(cut, "Places");
+            Press(cut, "Save as…"); Name(cut, name); Press(cut, "Save");
+        }
+
+        Kept(cut).Should().Equal("Own instruction", "Another own instruction");
+    }
+
     // The deleted one had the very text of one of Studio's.
     [Fact]
     public void AfterADelete_AChangedText_IsCalledByStudiosName()

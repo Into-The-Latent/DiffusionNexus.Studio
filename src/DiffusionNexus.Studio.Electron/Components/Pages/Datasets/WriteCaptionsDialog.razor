@@ -321,9 +321,9 @@
         var plain = CaptionPresets.PlainOf(Setting);
         if (Setting.PlainLeaveOut is not null || _origin is not null) _plain = plain;
         else _limit = plain.Limit;
-        if (Setting.Own is { } own) _own = new CaptionDialogSetting(own, Setting.OwnMostWords, Setting.OwnLeaveOut ?? Setting.PlainLeaveOut ?? Setting.LeaveOut) { Preset = Setting.OwnPreset };
+        if (Setting.Own is { } own) _own = new CaptionDialogSetting(own, Setting.OwnMostWords, Setting.OwnLeaveOut ?? Setting.PlainLeaveOut ?? Setting.LeaveOut) { Preset = CaptionPresets.FromNow(Setting.OwnPreset, _presets) };
 
-        if (Setting.Other is { } other) _other = new CaptionDialogSetting(other.Instruction, other.MostWords, other.LeaveOut) { Preset = CaptionPresets.Find(_presets, other.From)?.Name ?? other.From };
+        if (Setting.Other is { } other) _other = new CaptionDialogSetting(other.Instruction, other.MostWords, other.LeaveOut) { Preset = CaptionPresets.FromNow(other.From, _presets) };
 
         // It has got a name meanwhile.
         if (_own is not null && _presets.Any(p => p.Is(_own))) _own = null;
@@ -373,7 +373,9 @@
         if ((value == OwnValue ? _own : value == OtherValue ? _other : null) is { } kept)
         {
             BeOf(CaptionPresets.Find(_presets, kept.Preset));
-            (_instruction, _limit, _leaveOut) = (kept.Instruction, WordLimit.Saved(CaptionAsk.Of(kept.Instruction), kept.MostWords), kept.LeaveOut);
+            var ask = CaptionAsk.Of(kept.Instruction);
+            (_instruction, _limit, _leaveOut) = (kept.Instruction, WordLimit.Saved(ask, kept.MostWords), kept.LeaveOut);
+            if (ask is not null) _ask = ask;
             (_kept, _from) = (value == OwnValue ? Kept.Own : Kept.Other, kept.Preset);
             return;
         }
