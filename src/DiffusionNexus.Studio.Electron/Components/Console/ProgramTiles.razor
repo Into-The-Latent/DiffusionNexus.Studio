@@ -30,7 +30,10 @@
                 else if (row.State != ProgramState.Elsewhere)
                 {
                     <button type="button" class="con-sign" aria-label="Stop @name" title="Stop" disabled="@isBusy" @onclick="() => MeantAsync(() => Ending.EndAsync(row, isRestart: false))">■</button>
-                    <button type="button" class="con-sign" aria-label="Restart @name" title="Restart" disabled="@isBusy" @onclick="() => MeantAsync(() => Ending.EndAsync(row, isRestart: true))">↻</button>
+                    if (row.State != ProgramState.Updating)
+                    {
+                        <button type="button" class="con-sign" aria-label="Restart @name" title="Restart" disabled="@isBusy" @onclick="() => MeantAsync(() => Ending.EndAsync(row, isRestart: true))">↻</button>
+                    }
                 }
                 @if (row is { State: ProgramState.Running or ProgramState.Elsewhere, Address: { } address })
                 {

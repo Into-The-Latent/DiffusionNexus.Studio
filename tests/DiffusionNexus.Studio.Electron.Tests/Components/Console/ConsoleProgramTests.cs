@@ -366,4 +366,28 @@ public sealed class ConsoleProgramTests : InstallationsContext
         Panel.OpenFrom(LineLevel.Warning);
         (Panel.IsOpen, Panel.Program).Should().Be((true, null));
     }
+
+    [Fact]
+    public async Task AnUpdate_IsShownLive_LikeAStart()
+    {
+        var id = await AddToolkit();
+        var until = new TaskCompletionSource<string>();
+        Updater.Run = (onStep, _) =>
+        {
+            onStep("Fetching the newest code");
+            return until.Task;
+        };
+        var update = Sut.UpdateAsync(id);
+        await Wait.Until(() => Updater.Updates.Count == 1, "the update");
+        var cut = Drawer(id);
+        cut.WaitForAssertion(() => Text(cut).Should().Contain("git says"), PatientWaits.Guard);
+        (State(cut), cut.Find(".con-more-state").TextContent).Should().Be(("Updating", "0 s. Fetching the newest code…"));
+        cut.FindAll(".con-sign").Select(b => b.GetAttribute("aria-label")).Should().Equal("Stop Trainer");
+
+        Write(id, "Successfully installed everything\n");
+        await Ticks(() => Text(cut).Contains("Successfully"), "what it writes");
+        until.SetResult("Done.");
+        await update;
+        Drawn(() => (State(cut), cut.Find(".con-more-state").TextContent).Should().Be(("Not running", "Done.")), cut);
+    }
 }

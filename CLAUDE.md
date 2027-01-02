@@ -1245,7 +1245,7 @@ installs, starts, stops and removes a ComfyUI of its own; its first job is capti
 ## Installer Manager: the installations
 
 #166 (design `docs/superpowers/specs/2026-12-31-installations-design.md`, plan `docs/superpowers/plans/2026-12-31-installations.md`). The AI programs the user has (AI-Toolkit, ComfyUI, Forge, …): a list in the settings
-(`installations`), and Studio starts, opens and stops them. It installs, updates and deletes none. Studio's own engine is not in it.
+(`installations`), and Studio starts, opens, stops and updates them. It installs and deletes none. Studio's own engine is not in it.
 
 - **`IInstallations` is the one door** (a singleton in `Services/Installs/`). It never remembers that a program runs: Windows is asked at each look, every second while one starts, every 5 s while one runs, else only when
   a page is opened or the window comes back.
@@ -1276,6 +1276,16 @@ installs, starts, stops and removes a ComfyUI of its own; its first job is capti
   - The console reads the last 300,000 bytes once a second while it is open. Its lines keep their numbers (`ProgramView.Gone`), so what is marked in them stays when older ones go.
   - Stop and Restart with the question about a training go through `ProgramEnding` alone (one per window), for the cards and the tiles; its dialog is the layout's (`ProgramEnd`), because the console may be closed while AI-Toolkit takes its time to answer.
   - The end of what is still being written may be the first half of a key: `LogSecrets.RedactUnfinished`, never `Redact`, for a text that grows.
+- **Updates** (#169) of an AI-Toolkit and a ComfyUI, and of nothing else (`InstallationUpdater.Knows`). `Core/Installations/Updating/` is a port of the old app's two update services with what they had learnt on real AI-Toolkits; it
+  works through `IUpdateTools` alone, so it starts nothing itself. Its rules about half deleted packages and the order of its steps come from faults that happened: read the comments before changing one.
+  - **Nothing is updated without a click, and never while anything runs from the folder** (`Installations.WhyNoUpdate`, asked of Windows right before the first step). An AI-Toolkit at the address that Studio has not started may be this one, and may be training.
+    While one is updated neither it nor another entry of the same place can be started; the state is `ProgramState.Updating`.
+  - The look (`LookForUpdatesAsync`) is begun when the page is opened, at most every ten minutes, and ends after two. It fetches and changes no file of the program. That nobody answers is no warning and nothing on the card; only "Check for updates" says it.
+  - **Until the packages are in, a mark in the folder says so** (the old app's own file name, because both may work on one folder), so an update that ended anywhere is offered again.
+  - git and pip run in the job `{id}.update` (`IStartedPrograms.RunAsync`) and go on to their end when Studio is closed; the next Studio sees that. "Stop" ends what fetches or installs, never the moment in which new code is put in place.
+  - Programs are looked for in PATH by Studio itself (`UpdateTools.Find`): Windows would take a git.exe out of the user's folder first. What comes from outside Studio (an argument with blanks) goes through `ToolCommand`.
+  - ComfyUI goes where its Manager would. When that is back to an older release, the button says so, and `UpdateFinding.Question` is asked; the update refuses when the question would be another one by now.
+  - Fixed words are the steps (`IUpdateTools.Step`), for the card in every mode and for the log; everything else goes to the program's own file (`Tell`).
 - The old app's installations are offered once (`OldInstallations`, by the rule of `OldAppFolder`); its database is only read. "No, thanks" is for good.
 - "Open the whole file" and the training window's "Show what it writes" open the file in Windows' editor, whole and in both modes: outside Studio, as "Open folder" does. The console lies behind the training window, so that window says itself how the start goes.
 - Taking one off the list deletes nothing but Studio's file of what it wrote.

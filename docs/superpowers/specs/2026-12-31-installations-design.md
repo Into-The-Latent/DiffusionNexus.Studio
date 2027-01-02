@@ -86,3 +86,15 @@ The owner on 2027-01-01, after a start that took its minute: "maybe it's doing s
 - The training window keeps its place above the console, which lies dimmed behind it. So it has the time and the last line itself.
 - Looked at on 2027-01-02 in a browser at 1,000 and 1,280 px in both modes, with a made-up program that writes 1,500 lines at once.
 - After review round 1: a key of which only the first half is written yet is hidden too. "The last of it … ago" is what the file says, also when nobody had looked for hours. The question before a training is ended is the window's, not the card's or the tile's. A tile is as wide whatever its program does, so nothing moves under the mouse. What changes every second is not read out by a screen reader.
+
+## As built: updates (issue 169)
+
+The owner on 2027-01-01: "I seem to be unable to update AI Toolkit." The old app could, and its two update services are ported with their rules.
+
+- The card says "Update Available" when there is one, with how much is new in its tooltip, and one click updates. The console opens and shows git and pip live; the card says how long it takes and which step it is at, then what came of it.
+- While the program runs the button is there, but off: "It can be updated when it does not run."
+- A ComfyUI whose Manager is set to releases and which is newer than the newest one gets "Back to v…" instead, and a question that says what happens to its database. The old app asked the same.
+- "Check for updates" in the "⋮" menu looks right now and says its answer on the card.
+- An update can be stopped and repeated. One that goes on after Studio was closed is seen by the next Studio.
+- Left out: Forge, Automatic1111, Fooocus, custom nodes, and going back to an earlier version by choice.
+- Looked at on 2027-01-02 in a browser at 1,280 and 1,000 px, with made-up repositories and a made-up pip. The first update of a real AI-Toolkit is the owner's own test.

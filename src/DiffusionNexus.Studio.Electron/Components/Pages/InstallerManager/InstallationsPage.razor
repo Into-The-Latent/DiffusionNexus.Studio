@@ -2,6 +2,7 @@
 @implements IDisposable
 @using DiffusionNexus.Studio.Core.Content
 @using DiffusionNexus.Studio.Core.Installations
+@using DiffusionNexus.Studio.Core.Installations.Updating
 @using DiffusionNexus.Studio.Electron.Components.Installs
 @using DiffusionNexus.Studio.Electron.Components.Pages.LoraViewer
 @using DiffusionNexus.Studio.Electron.Services
@@ -65,7 +66,7 @@
             @foreach (var row in _state.Rows)
             {
                 var (id, installation) = (row.Installation.Id, row.Installation);
-                var isOn = row.State is ProgramState.Starting or ProgramState.Running or ProgramState.Stopping;
+                var isOn = row.State is ProgramState.Starting or ProgramState.Running or ProgramState.Updating or ProgramState.Stopping;
                 <article class="in-card @(row.State is ProgramState.Running or ProgramState.Elsewhere ? "on" : isOn ? "busy" : null)" @key="id" data-id="@id" aria-label="@installation.Name">
                     <div class="in-top">
                         <div class="in-logo"><img src="@LogoOf(installation.Kind)" alt="@InstallationKinds.Name(installation.Kind)" width="120" height="120" draggable="false" title="@InstallationKinds.Name(installation.Kind): @InstallationKinds.Purpose(installation.Kind)" />
@@ -86,14 +87,21 @@
                                 {
                                     <span class="in-star" title="&quot;Train with AI-Toolkit…&quot; uses this one">★ For training</span>
                                 }
+                                @if (row is { Update: { } update, State: not ProgramState.Updating })
+                                {
+                                    <button type="button" class="in-update" disabled="@(!row.CanUpdate)" title="@update.Summary @(row.CanUpdate ? "Click to update it." : row.State == ProgramState.Off ? row.WhyNoStart : "It can be updated when it does not run.")" @onclick="() => MeantAsync(() => AskToUpdateAsync(row, update))">@(update.BackTo is { } release ? $"⬇ Back to {release}" : "⬆ Update Available")</button>
+                                }
                                 <button type="button" class="in-sign" aria-label="Settings of @installation.Name" title="Settings" @onclick="() => Meant(() => (_isDialogOpen, _edited) = (true, installation))">⚙</button>
                             </div>
                             <div class="in-line in-run">
                                 @if (isOn)
                                 {
                                     var isBusy = row.State == ProgramState.Stopping || Ending.IsAsking(id);
-                                    <button type="button" class="in-stop" disabled="@isBusy" @onclick="() => MeantAsync(() => Ending.EndAsync(row, isRestart: false))">Stop</button>
-                                    <button type="button" class="in-restart" disabled="@isBusy" @onclick="() => MeantAsync(() => Ending.EndAsync(row, isRestart: true))">Restart</button>
+                                    <button type="button" class="in-stop" disabled="@isBusy" title="@(row.State == ProgramState.Updating ? "Stops the update. It can be done again." : null)" @onclick="() => MeantAsync(() => Ending.EndAsync(row, isRestart: false))">Stop</button>
+                                    @if (row.State != ProgramState.Updating)
+                                    {
+                                        <button type="button" class="in-restart" disabled="@isBusy" @onclick="() => MeantAsync(() => Ending.EndAsync(row, isRestart: true))">Restart</button>
+                                    }
                                 }
                             </div>
                         </div>
@@ -106,7 +114,7 @@
                     {
                         var message = Ending.IsAsking(id) ? "Asking it whether a training is running…" : Message(row);
                         @* What changes every second is not read out. *@
-                        <div class="in-said" title="@message"><span class="im-badge @ProgramWords.Look(row)" role="status">@ProgramWords.Of(row)</span> <span class="im-message" role="@(row.State == ProgramState.Starting ? null : "status")">@message</span></div>
+                        <div class="in-said" title="@message"><span class="im-badge @ProgramWords.Look(row)" role="status">@ProgramWords.Of(row)</span> <span class="im-message" role="@(row.State is ProgramState.Starting or ProgramState.Updating ? null : "status")">@message</span></div>
                     }
                     @* One button for all states: it keeps the keyboard focus when it becomes another one. *@
                     <button type="button" class="in-main @(isOn ? "console" : row.State == ProgramState.Elsewhere ? "web" : "launch")" @ref="_main[id]" disabled="@(row.State == ProgramState.Off ? !row.CanStart : row is { State: ProgramState.Elsewhere, Address: null })" @onclick="() => MeantAsync(() => MainAsync(row))">@(isOn ? "Console" : row.State == ProgramState.Off ? "Launch" : row.Address is null ? "Started outside Studio" : "Open Web UI")</button>
@@ -133,6 +141,15 @@
 {
     <InstallationDialog Edited="_edited" HasTraining="Programs.ForTraining is not null" OnDone="CloseDialog" OnCancel="CloseDialog" />
 }
+@if (_goesBack is var (back, finding))
+{
+    <Dialog Title="@($"Take {back.Installation.Name} back to {finding.BackTo}?")" ConfirmLabel="Go back" Danger OnConfirm="() => UpdateAsync(back.Installation.Id, finding.Question)" OnCancel="() => _goesBack = null">
+        @foreach (var line in finding.Question!.Split('\n'))
+        {
+            <p>@line</p>
+        }
+    </Dialog>
+}
 @if (_removed is { } removed)
 {
     <Dialog Title="@($"Remove {removed.Name} from the list?")" ConfirmLabel="Remove" OnConfirm="() => RemoveAsync(removed)" OnCancel="() => _removed = null">
@@ -149,6 +166,7 @@
     private bool _isRead, _isDisposed, _isDialogOpen, _isTaking;
     private string? _problem;
     private Installation? _edited, _removed;
+    private (InstallationRow Row, UpdateFinding Finding)? _goesBack;
     private readonly Dictionary<string, ElementReference> _main = [];
     private long _lastClick;
 
@@ -171,6 +189,9 @@
         if (!old.IsCompleted) await Task.WhenAny(old, Task.Delay(Brief, Clock));
         var isLate = !old.IsCompleted;
         (_state, _isRead) = (Programs.Current, true);
+
+        // Nobody waits for it: the button comes when it is known.
+        _ = Programs.LookForUpdatesAsync();
         if (isLate) StateHasChanged();
         _old = await old;
 
@@ -197,6 +218,7 @@
         {
             ProgramState.Starting when row.Start is { } start => ProgramWords.Time(start) + (ProgramWords.Progress(start, Mode.Mode == ContentMode.Sfw) ?? Patience(row)),
             ProgramState.Starting => Patience(row),
+            ProgramState.Updating => ProgramWords.Progress(row.Updating),
             ProgramState.Running => row.Address,
             ProgramState.Elsewhere => "It was started outside Studio, so it is stopped there too.",
             _ => null
@@ -253,6 +275,25 @@
         return Task.CompletedTask;
     }
 
+    private Task AskToUpdateAsync(InstallationRow row, UpdateFinding update)
+    {
+        if (update.Question is null) return UpdateAsync(row.Installation.Id, null);
+
+        _goesBack = (row, update);
+        return Task.CompletedTask;
+    }
+
+    private async Task UpdateAsync(string id, string? agreed)
+    {
+        _goesBack = null;
+
+        // What it does is seen at once.
+        Panel.OpenProgram(id);
+        var update = Programs.UpdateAsync(id, agreed);
+        await FocusAsync(id);
+        await update;
+    }
+
     private void OpenMenu(MouseEventArgs e, InstallationRow row)
     {
         var installation = row.Installation;
@@ -263,6 +304,7 @@
             new("Open folder", () => Desktop.OpenFolderAsync(installation.Folder))
         ];
         if (isToolkit && Programs.ForTraining?.Installation.Id != installation.Id) items.Add(new("Use for training", () => TryAsync(() => Programs.UseForTrainingAsync(installation.Id))));
+        if (InstallationUpdater.Knows(installation.Kind) && row is { IsMissing: false, State: not ProgramState.Updating }) items.Add(Item("Check for updates", () => _ = Programs.CheckForUpdatesAsync(installation.Id)));
         if (row.State is ProgramState.Off or ProgramState.Elsewhere) items.Add(Item("Remove from the list…", () => _removed = installation));
         _menu.Open(e, [.. items]);
     }

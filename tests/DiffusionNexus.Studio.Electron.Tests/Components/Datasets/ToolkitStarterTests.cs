@@ -345,4 +345,22 @@ public sealed class ToolkitStarterTests : DatasetPagesContext
         Press(cut, "Try again");
         cut.WaitForAssertion(() => cut.FindAll(".tr-name").Should().NotBeEmpty(), PatientWaits.Guard);
     }
+
+    // It cannot be started while its files are replaced (#169).
+    [Fact]
+    public async Task OneThatIsBeingUpdated_CannotBeStarted_AndIsOfferedAfterwards()
+    {
+        var id = await Add();
+        var until = new TaskCompletionSource<string>();
+        Updater.Run = (_, _) => until.Task;
+        var update = Installations.UpdateAsync(id);
+        var cut = OpenDialog();
+        Says(cut, "It is being updated. It can be started after that.");
+        cut.FindAll(".ts button").Should().NotContain(b => b.TextContent.Trim() == "Start AI-Toolkit");
+
+        until.SetResult("It is up to date now.");
+        await update;
+        Press(cut, "Start AI-Toolkit");
+        Says(cut, "Starting AI-Toolkit…");
+    }
 }
