@@ -605,7 +605,8 @@ same format**: both apps work on them side by side. There is no database and no 
     them out without a word). Only the copy is changed, never the dataset. A new picture type in `DatasetFiles.ImageExtensions` needs an answer in `DatasetExport.BecomesPng`.
     - **An export never goes into a dataset, its own or any other, whatever the path looks like** (`DatasetExport.WhyNotTo`): a junction, a `subst` drive or a share may lead there. What it replaces goes to the bin as one folder, "{name}, replaced".
       A caption nobody can read as text (UTF-16 without a mark in a script Studio cannot tell) stops the export with the file's name. `FileIdentity.HoldsFolder` decides, before the copies are
-      made and once more right before anything at the target is touched. A new folder gets its name only when it is whole.
+      made and once more right before anything at the target is touched. A new folder gets its name only when it is whole. Only when a copy is held open does it get it before, and is filled file by file: an export that gives up then takes back
+      its own files alone (`TakeBack`, #178), because somebody else may have put one into it meanwhile.
   - Failures are a `DatasetFileException` whose message is a sentence for the page.
   - **Whether two paths are one file is `FileIdentity.IsSameFile`'s answer** (`Core/Files`, #80: Windows' volume and file number), never a comparison of the
     texts, wherever a file is replaced or deleted because there is another one: through a junction, a `subst` drive or a share one file has several
