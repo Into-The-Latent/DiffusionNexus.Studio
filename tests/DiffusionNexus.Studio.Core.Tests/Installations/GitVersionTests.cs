@@ -157,6 +157,19 @@ public sealed class GitVersionTests : IDisposable
         GitVersion.Of(_root, kind).Should().Be(version);
     }
 
+    // Review round 3.
+    [Theory]
+    [InlineData(InstallationKind.Forge)]
+    [InlineData(InstallationKind.Other)]
+    public void TheVersionOfAnotherProgram_IsNotItsOwn(InstallationKind kind)
+    {
+        Write(@"webui\webui.py", "");
+        Write(@"webui\modules_forge\x", "");
+        Write(@"ComfyUI\comfy\x", "");
+        Write(@"ComfyUI\.git\HEAD", Two);
+        GitVersion.Of(_root, kind).Should().BeNull();
+    }
+
     [Fact]
     public void AFolderThatIsNotThere_HasNone() => GitVersion.Of(Path.Combine(_root, "gone"), InstallationKind.ComfyUi).Should().BeNull();
 }

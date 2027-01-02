@@ -206,11 +206,13 @@ public sealed class Installations : IInstallations, IDisposable
         }).ConfigureAwait(false);
     }
 
-    public async Task StopAsync(string id)
+    public Task StopAsync(string id) => StateOf(id) is ProgramState.Starting or ProgramState.Running ? EndAsync(id) : Task.CompletedTask;
+
+    private async Task EndAsync(string id)
     {
         lock (_gate)
         {
-            if (_current.Rows.FirstOrDefault(r => r.Installation.Id == id) is not { State: ProgramState.Starting or ProgramState.Running } || !_asked.TryAdd(id, ProgramState.Stopping)) return;
+            if (!_mine.ContainsKey(id) || !_asked.TryAdd(id, ProgramState.Stopping)) return;
 
             _said.Remove(id);
         }
@@ -241,15 +243,6 @@ public sealed class Installations : IInstallations, IDisposable
     {
         if (Current.Rows.FirstOrDefault(r => r.Installation.Id == id) is not { State: ProgramState.Starting or ProgramState.Running, Installation: var installation }) return;
 
-        // It would be ended, and could not be started any more.
-        await Task.Run(() => LookNow(installation.Folder)).ConfigureAwait(false);
-        if (Current.Rows.FirstOrDefault(r => r.Installation.Id == id) is { IsMissing: true })
-        {
-            lock (_gate) (_said[id], _notEnded[id]) = ("It was not restarted: its folder is not there right now.", _clock.GetTimestamp());
-            Publish();
-            return;
-        }
-
         lock (_gate)
         {
             if (!_restarting.Add(id)) return;
@@ -258,7 +251,29 @@ public sealed class Installations : IInstallations, IDisposable
         bool isTaken;
         try
         {
-            await StopAsync(id).ConfigureAwait(false);
+            Publish();
+
+            // It would be ended, and could not be started any more.
+            await Task.Run(() => LookNow(installation.Folder)).ConfigureAwait(false);
+            bool isGone;
+            lock (_gate)
+            {
+                isGone = _folders.GetValueOrDefault(installation.Folder) is { IsThere: false };
+                if (isGone)
+                {
+                    (_said[id], _notEnded[id]) = ("It was not restarted: its folder is not there right now.", _clock.GetTimestamp());
+                    _restarting.Remove(id);
+                }
+            }
+
+            if (isGone)
+            {
+                _log.Warning("A program was not restarted: its folder is not there.", $"{installation.Name}\n{installation.Folder}");
+                Publish();
+                return;
+            }
+
+            await EndAsync(id).ConfigureAwait(false);
 
             // Right after its end its address may still be taken, and then it looks as if another one were running.
             for (var tries = 0; (isTaken = IsElsewhere(id)) && tries < 10; tries++)
@@ -553,7 +568,9 @@ public sealed class Installations : IInstallations, IDisposable
             HashSet<string> before = [.. _elsewhere];
             _elsewhere.Clear();
             _elsewhere.UnionWith(others.Where(i => i.Kind != InstallationKind.AiToolkit && InstallationFolder.ProgramFolders(i).Any(f => folders.Contains(f, StringComparer.OrdinalIgnoreCase))).Select(i => i.Id));
-            if (isToolkitThere) _elsewhere.UnionWith(toolkits);
+            
+            // It is still that of the one which is being restarted.
+            if (isToolkitThere) _elsewhere.UnionWith(toolkits.Any(_restarting.Contains) ? toolkits.Where(_restarting.Contains) : toolkits);
 
             // What was said of the last run is not about the one that somebody else has started.
             foreach (var id in _elsewhere.Except(before)) _said.Remove(id);
@@ -579,7 +596,11 @@ public sealed class Installations : IInstallations, IDisposable
 
             // What is left of one Studio has just ended looks as if somebody else had started it, and goes by itself.
             _isGoing = _current.Rows.Any(r => r.State == ProgramState.Elsewhere && _ended.TryGetValue(r.Installation.Id, out var since) && _clock.GetElapsedTime(since) < Going);
-            var next = _current.Rows.Any(r => r.State == ProgramState.Starting) ? WhileStarting : _mine.Count > 0 || _isGoing ? WhileRunning : Timeout.InfiniteTimeSpan;
+            var isStarting = _current.Rows.Any(r => r.State == ProgramState.Starting);
+
+            // All of it is too much for every second.
+            _isGoing &= !isStarting;
+            var next = isStarting ? WhileStarting : _mine.Count > 0 || _isGoing ? WhileRunning : Timeout.InfiniteTimeSpan;
             _timer.Change(next, Timeout.InfiniteTimeSpan);
         }
     }
@@ -606,7 +627,7 @@ public sealed class Installations : IInstallations, IDisposable
             : isMine ? page is null && installation.Kind != InstallationKind.Other ? ProgramState.Starting : ProgramState.Running
             : _elsewhere.Contains(id) ? ProgramState.Elsewhere
             : ProgramState.Off;
-        if (_restarting.Contains(id) && state is ProgramState.Off or ProgramState.Elsewhere) state = ProgramState.Stopping;
+        if (_restarting.Contains(id)) state = ProgramState.Stopping;
         var isToolkit = installation.Kind == InstallationKind.AiToolkit;
         var facts = _folders.GetValueOrDefault(installation.Folder);
         var isMissing = facts is { IsThere: false };

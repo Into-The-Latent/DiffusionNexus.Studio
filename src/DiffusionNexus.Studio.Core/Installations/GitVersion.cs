@@ -13,7 +13,7 @@ public static partial class GitVersion
         try
         {
             // One folder may hold several programs.
-            string?[] folders = kind == InstallationKind.AiToolkit ? [folder, InstallationFolder.ToolkitRoot(folder)] : [folder, Path.Combine(folder, "ComfyUI"), InstallationFolder.ProgramRoot(folder)];
+            string?[] folders = [folder, kind == InstallationKind.ComfyUi ? Path.Combine(folder, "ComfyUI") : null, kind == InstallationKind.AiToolkit ? InstallationFolder.ToolkitRoot(folder) : InstallationFolder.ProgramRoot(folder)];
             return folders.OfType<string>().Select(f => GitOf(f)).FirstOrDefault(g => g is not null) is { } git ? Read(git) : null;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or System.Security.SecurityException)
