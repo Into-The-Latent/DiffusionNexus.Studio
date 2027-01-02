@@ -25,14 +25,14 @@
             <span class="con-signs">
                 @if (row.State == ProgramState.Off)
                 {
-                    <button type="button" class="con-sign" aria-label="Launch @name" title="@(row.WhyNoStart ?? "Launch")" disabled="@(!row.CanStart)" @onclick="() => MeantAsync(() => StartAsync(id))">▶</button>
+                    <button type="button" class="con-sign" aria-label="Launch @name" title="@(row.WhyNoStart ?? "Starts it")" disabled="@(!row.CanStart)" @onclick="() => MeantAsync(() => StartAsync(id))">▶</button>
                 }
-                else if (row.State != ProgramState.Elsewhere)
+                else if (row.CanStop || row.State == ProgramState.Stopping)
                 {
-                    <button type="button" class="con-sign" aria-label="Stop @name" title="Stop" disabled="@isBusy" @onclick="() => MeantAsync(() => Ending.EndAsync(row, isRestart: false, this))">■</button>
-                    if (row.State != ProgramState.Updating)
+                    <button type="button" class="con-sign" aria-label="Stop @name" title="@(row.State == ProgramState.Updating ? "Stops the update. It can be done again." : ProgramWords.OfStop(row))" disabled="@isBusy" @onclick="() => MeantAsync(() => Ending.EndAsync(row, isRestart: false, this))">■</button>
+                    if (row.IsInstalled && row.State != ProgramState.Updating)
                     {
-                        <button type="button" class="con-sign" aria-label="Restart @name" title="Restart" disabled="@isBusy" @onclick="() => MeantAsync(() => Ending.EndAsync(row, isRestart: true, this))">↻</button>
+                        <button type="button" class="con-sign" aria-label="Restart @name" title="Ends it and starts it again" disabled="@isBusy" @onclick="() => MeantAsync(() => Ending.EndAsync(row, isRestart: true, this))">↻</button>
                     }
                 }
                 @if (row is { State: ProgramState.Running or ProgramState.Elsewhere, Address: { } address })
@@ -54,6 +54,15 @@
     private long _lastClick;
     private (string Id, long At)? _lastPick;
     private string? _inView, _owed;
+
+    private IReadOnlyList<InstallationRow> _before = [];
+
+    // A sign has become another one in the same place, or a tile has gone and the next ones have moved up: a click may be on its way.
+    protected override void OnParametersSet()
+    {
+        if (_before.Any(b => Rows.FirstOrDefault(r => r.Installation.Id == b.Installation.Id) is var now && (now is null || (now.State == ProgramState.Off) != (b.State == ProgramState.Off)))) _lastClick = Clock.GetTimestamp();
+        _before = Rows;
+    }
 
     protected override void OnInitialized()
     {

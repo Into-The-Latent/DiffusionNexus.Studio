@@ -33,7 +33,7 @@ public sealed class InstallationsTests : IDisposable
         Directory.Delete(_root, recursive: true);
     }
 
-    private Installations New(Func<string, FolderFacts>? look = null) => new(_store, _programs, _pages, _toolkit, new FakeUpdater(), _gallery, _clock, _log.Secrets, Path.Combine(_root, "out"), _ => true, _log.For<Installations>(), look);
+    private Installations New(Func<string, FolderFacts>? look = null) => new(_store, _programs, _pages, _toolkit, new FakeUpdater(), new FakeInstaller(), new PendingInstalls(Path.Combine(_root, "installing")), _gallery, _clock, _log.Secrets, Path.Combine(_root, "out"), _ => true, _log.For<Installations>(), look);
 
     private string Folder(string name, params string[] files)
     {
@@ -198,6 +198,7 @@ public sealed class InstallationsTests : IDisposable
         var id = await sut.AddAsync(new Installation("", "Comfy", Folder("Comfy", "run.bat"), InstallationKind.ComfyUi, "run.bat"));
         await sut.LookAsync();
         await sut.StartAsync(id);
+        await Wait.Until(() => asked > 0, "the first look, which nobody waits for");
         (sut.Current.Rows[0].State, sut.Current.Rows[0].Version, asked).Should().Be((ProgramState.Starting, null, 1));
 
         answer.SetResult();

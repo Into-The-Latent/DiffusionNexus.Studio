@@ -62,6 +62,9 @@ public sealed record InstallState(int Step, IReadOnlyList<TimeSpan?> Took, DateT
 {
     public const int Steps = 7;
 
+    /// <summary>Another installation is under way, of this name, and this one has not begun (#190).</summary>
+    public string? WaitsFor { get; init; }
+
     /// <summary>In step 7: other programs hold the memory the caption model needs, so the test caption can take minutes.</summary>
     public bool CardIsFull { get; init; }
 }

@@ -83,6 +83,9 @@ public static partial class InstallationFolder
         return below.Count == 1 ? below[0] : null;
     }
 
+    /// <summary>Whether the folder is itself a program Studio knows. Its own folders are not looked into: this is asked of every folder on the way up, and those may hold thousands.</summary>
+    public static bool IsProgram(string folder) => IsThere(folder) && OwnKind(folder) != InstallationKind.Other;
+
     private static InstallationKind KindOf(string folder) => ProgramRoot(folder) is { } root ? OwnKind(root) : InstallationKind.Other;
 
     private static InstallationKind OwnKind(string folder) => ByRepository(folder) is not InstallationKind.Other and var known ? known : ByFiles(folder);
@@ -114,6 +117,7 @@ public static partial class InstallationFolder
             "invokeai" => InstallationKind.InvokeAi,
             "swarmui" or "stableswarmui" => InstallationKind.SwarmUi,
             "fluxgym" => InstallationKind.FluxGym,
+            "ace-step" or "ace-step-1.5" => InstallationKind.AceStep,
             _ when name.StartsWith("stable-diffusion-webui-forge", StringComparison.Ordinal) || name.StartsWith("stable-diffusion-webui-reforge", StringComparison.Ordinal) => InstallationKind.Forge,
             _ => InstallationKind.Other
         };
@@ -130,6 +134,7 @@ public static partial class InstallationFolder
         if (Has("fooocus_version.py")) return InstallationKind.Fooocus;
         if (Has(@"invokeai\") || Has("invokeai.yaml") || Has("invoke.bat")) return InstallationKind.InvokeAi;
         if (Has(@"launchtools\", @"src\")) return InstallationKind.SwarmUi;
+        if (Has(@"acestep\", "pyproject.toml")) return InstallationKind.AceStep;
         return IsToolkit(folder) ? InstallationKind.AiToolkit : InstallationKind.Other;
     }
 
@@ -152,6 +157,7 @@ public static partial class InstallationFolder
             InstallationKind.Fooocus => ["run_nvidia.bat", "run.bat"],
             InstallationKind.InvokeAi => ["invoke.bat"],
             InstallationKind.SwarmUi => ["launch-windows.bat"],
+            InstallationKind.AceStep => ["Start-ACE-Step.bat", "start_gradio_ui.bat"],
             _ => ["run.bat", "start.bat"]
         };
         int Rank(string script) => Array.FindIndex(best, b => b.Equals(Path.GetFileName(script), StringComparison.OrdinalIgnoreCase)) is >= 0 and var at ? at : best.Length;

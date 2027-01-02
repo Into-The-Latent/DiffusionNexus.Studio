@@ -44,6 +44,9 @@ internal static partial class EngineFolder
     public static IEnumerable<FileInfo> Files(string folder) =>
         Directory.Exists(folder) ? new DirectoryInfo(folder).EnumerateFiles("*", Everything) : [];
 
+    public static IEnumerable<DirectoryInfo> Folders(string folder) =>
+        Directory.Exists(folder) ? new DirectoryInfo(folder).EnumerateDirectories("*", Everything) : [];
+
     public static long Measure(string folder, CancellationToken ct = default)
     {
         long bytes = 0;

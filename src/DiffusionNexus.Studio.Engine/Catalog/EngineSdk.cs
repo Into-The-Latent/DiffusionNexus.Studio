@@ -3,6 +3,8 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using DiffusionNexus.Installer.SDK.Catalog;
 using DiffusionNexus.Installer.SDK.Catalog.Updates;
+using DiffusionNexus.Installer.SDK.Models.Configuration;
+using DiffusionNexus.Installer.SDK.Models.Enums;
 using DiffusionNexus.Installer.SDK.Models.Installation;
 using DiffusionNexus.Installer.SDK.Services;
 using DiffusionNexus.Installer.SDK.Services.Hardware;
@@ -10,6 +12,7 @@ using DiffusionNexus.Installer.SDK.Services.Installation;
 using DiffusionNexus.Studio.Core.Logging;
 using DiffusionNexus.Studio.Core.Settings;
 using DiffusionNexus.Studio.Engine.Machine;
+using DiffusionNexus.Studio.Engine.Programs;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -43,12 +46,15 @@ internal interface IEngineSdk
 }
 
 /// <summary>
-/// The Installer SDK in a container of its own, so that nothing of it mixes with Studio's services. It is built when the first question is asked. The catalog
+/// The Installer SDK, for the engine and for the programs (#190), in a container of its own, so that nothing of it mixes with Studio's services. It is built when the first question is asked. The catalog
 /// is the one Studio brings along, unpacked into Studio's own folder: reading the one the installer and the old app share could change it.
 /// </summary>
-internal sealed partial class EngineSdk : IEngineSdk, IDisposable
+internal sealed partial class EngineSdk : IEngineSdk, IProgramSdk, IDisposable
 {
     internal static readonly Guid EntryId = new("450db240-24f8-4372-a16f-03a624c49b19");
+
+    // The catalog has several without models: this one has ComfyUI's Manager and nothing else of its own.
+    private static readonly Guid PlainComfyId = new("1f0a3aef-15d9-4b8a-80dc-b03f318e414f");
 
     private readonly IProcessRunner _programs;
     private readonly string _catalogFolder;
@@ -81,6 +87,52 @@ internal sealed partial class EngineSdk : IEngineSdk, IDisposable
     public bool NeedsVcRuntime =>
         _sdk.Value.GetRequiredService<IVcRuntimeDetectionService>().Detect().State is VcRuntimeState.Missing or VcRuntimeState.Outdated;
 
+    private (int Version, string Commit) VersionOf(ICatalog catalog) => catalog.Source.Kind == CatalogSourceKind.Override ? (0, "") : _catalog;
+
+    public bool HasNode => _programs.IsExecutableInPath("node");
+
+    public async Task<bool> HasPythonAsync(string version, CancellationToken ct) =>
+        await _sdk.Value.GetRequiredService<IPythonService>().FindPythonVersionAsync(version, ct).ConfigureAwait(false) is not null;
+
+    /// <summary>What does the work of a step.</summary>
+    internal IInstallationStepHandler? HandlerOf(InstallationStep step) => _sdk.Value.GetRequiredService<StepHandlerRegistry>().GetHandler(step);
+
+    public async Task<IReadOnlyList<ProgramEntry>> ProgramsAsync(CancellationToken ct)
+    {
+        return await Task.Run<IReadOnlyList<ProgramEntry>>(async () =>
+        {
+            var catalog = _sdk.Value.GetRequiredService<ICatalog>();
+            var all = await catalog.GetWorkloadsAsync(ct).ConfigureAwait(false);
+            var (version, commit) = VersionOf(catalog);
+            var name = EngineEntry.NameOf(version, commit);
+            return
+            [
+                .. all.Where(w => w is { IsReleaseConfig: true, IsLegacy: false, WorkloadTarget: WorkloadTargetType.Installer, ModelDownloads.Count: 0, Workflows.Count: 0 }
+                        && !string.IsNullOrWhiteSpace(w.Repository.RepositoryUrl) && ProgramKind.Of(w.Repository.Type) is not null)
+                    .GroupBy(w => w.Repository.Type)
+                    .OrderBy(g => ProgramKind.OrderOf(g.Key))
+                    .Select(g => new ProgramEntry(g.OrderByDescending(w => w.Id == PlainComfyId).ThenBy(w => w.Name, StringComparer.Ordinal).First(), ProgramKind.Of(g.Key)!, name))
+            ];
+        }, ct).ConfigureAwait(false);
+    }
+
+    public Task<InstallationResult> InstallProgramAsync(
+        ProgramEntry entry, string folder, bool isForProcessor, Action<InstallationProgress> step, Action<InstallReportEntry> row, Action<SdkLogLevel, string> line, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(entry);
+
+        return InstallAsync(entry.Configuration, folder, InstallationOptions.Default with
+        {
+            // Studio starts it.
+            CreateDesktopShortcut = false,
+            CreateStartMenuShortcut = false,
+            GenerateExtraModelPaths = false,
+            VerboseLogging = true,
+            CpuTorch = isForProcessor,
+            OnReportRow = row,
+        }, step, line, ct);
+    }
+
     public async Task<EngineEntry?> EntryAsync(CancellationToken ct)
     {
         // Unpacking the catalog and reading its files is work for the disk: never on the caller's thread.
@@ -88,7 +140,7 @@ internal sealed partial class EngineSdk : IEngineSdk, IDisposable
         {
             var catalog = _sdk.Value.GetRequiredService<ICatalog>();
             var entry = await catalog.GetWorkloadAsync(EntryId, ct).ConfigureAwait(false);
-            var (version, commit) = catalog.Source.Kind == CatalogSourceKind.Override ? (0, "") : _catalog;
+            var (version, commit) = VersionOf(catalog);
             if (entry is null)
             {
                 _log.Warning($"This Studio brought no engine along (catalog v{version})",
@@ -106,7 +158,6 @@ internal sealed partial class EngineSdk : IEngineSdk, IDisposable
     {
         ArgumentNullException.ThrowIfNull(entry);
 
-        entry.Configuration.Paths.RootDirectory = root;
         var options = InstallationOptions.Default with
         {
             // The model comes through Studio's own download queue.
@@ -120,8 +171,15 @@ internal sealed partial class EngineSdk : IEngineSdk, IDisposable
             ResolvedLlamaCppWheelName = entry.WheelName,
             OnReportRow = row,
         };
+        return InstallAsync(entry.Configuration, root, options, step, line, ct);
+    }
+
+    private Task<InstallationResult> InstallAsync(
+        InstallationConfiguration configuration, string root, InstallationOptions options, Action<InstallationProgress> step, Action<SdkLogLevel, string> line, CancellationToken ct)
+    {
+        configuration.Paths.RootDirectory = root;
         return _sdk.Value.GetRequiredService<IInstallationOrchestrator>().InstallAsync(
-            entry.Configuration, root, options,
+            configuration, root, options,
             new Direct<InstallLogEntry>(e => line(e.Level, string.IsNullOrEmpty(e.Command) || e.Message.Contains(e.Command, StringComparison.Ordinal) ? e.Message : $"{e.Message} {e.Command}")),
             new Direct<InstallationProgress>(step), cancellationToken: ct);
     }
@@ -138,7 +196,7 @@ internal sealed partial class EngineSdk : IEngineSdk, IDisposable
             foreach (var line in listed.StandardOutput.Split('\0').Where(l => Normal(l).Equals(mine, StringComparison.OrdinalIgnoreCase)).Distinct(StringComparer.Ordinal))
             {
                 var done = await GitAsync($"config --global --fixed-value --unset-all safe.directory \"{line}\"", ct).ConfigureAwait(false);
-                if (!done.IsSuccess) _log.Warning("The engine's line in Git's settings could not be taken out.", done.StandardError);
+                if (!done.IsSuccess) _log.Warning("A line in Git's settings could not be taken out.", done.StandardError);
             }
         }
         catch (System.ComponentModel.Win32Exception)
@@ -147,7 +205,7 @@ internal sealed partial class EngineSdk : IEngineSdk, IDisposable
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            _log.Warning("The engine's line in Git's settings could not be taken out.", exception: ex);
+            _log.Warning("A line in Git's settings could not be taken out.", exception: ex);
         }
 
         static string Normal(string folder) => folder.Replace('\\', '/').TrimEnd('/');
@@ -166,6 +224,9 @@ internal sealed partial class EngineSdk : IEngineSdk, IDisposable
         services.AddSingleton<IGitService, GitService>();
         services.AddSingleton<IPythonService, PythonService>();
         services.AddInstallationServices();
+
+        // The last one for a step is the one that counts.
+        services.AddSingleton<IInstallationStepHandler>(new NpmInstallStep(_programs));
         services.AddSingleton<IInstallationOrchestrator, InstallationOrchestrator>();
 
         _catalog = ReadManifest();

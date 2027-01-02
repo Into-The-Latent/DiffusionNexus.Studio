@@ -36,6 +36,9 @@ public sealed class InstallationFolderTests : IDisposable
     [InlineData("https://github.com/invoke-ai/InvokeAI.git", InstallationKind.InvokeAi)]
     [InlineData("https://github.com/mcmonkeyprojects/SwarmUI", InstallationKind.SwarmUi)]
     [InlineData("https://github.com/cocktailpeanut/fluxgym", InstallationKind.FluxGym)]
+    [InlineData("https://github.com/ace-step/ACE-Step-1.5", InstallationKind.AceStep)]
+    [InlineData("https://github.com/ace-step/ACE-Step.git", InstallationKind.AceStep)]
+    [InlineData("https://github.com/somebody/ComfyUI_ACE-Step", InstallationKind.Other)]
     [InlineData("https://github.com/somebody/ComfyUI-Manager.git", InstallationKind.Other)]
     [InlineData("https://github.com/ComfyUI/something-else", InstallationKind.Other)]
     public void TheRepositoryItCameFrom_SaysWhatItIs(string address, InstallationKind kind)
@@ -54,6 +57,8 @@ public sealed class InstallationFolderTests : IDisposable
     [InlineData(InstallationKind.SwarmUi, "launchtools/", "src/")]
     [InlineData(InstallationKind.AiToolkit, "toolkit/", "run.py")]
     [InlineData(InstallationKind.AiToolkit, "AI-Toolkit/toolkit/", "AI-Toolkit/run.py")]
+    [InlineData(InstallationKind.AceStep, "acestep/", "pyproject.toml")]
+    [InlineData(InstallationKind.Other, "acestep/")]
     [InlineData(InstallationKind.Other, "readme.txt")]
     public void WithoutARepository_ItsFilesDo(InstallationKind kind, params string[] parts)
     {
@@ -88,6 +93,18 @@ public sealed class InstallationFolderTests : IDisposable
         var look = Look();
         look.Kind.Should().Be(InstallationKind.AiToolkit);
         look.Scripts.Should().Equal("Start-AI-Toolkit.bat", @"AI-Toolkit\run_windows.bat", "abc.bat");
+    }
+
+    // The second one has no page to open.
+    [Fact]
+    public void AceStep_IsStartedWithItsPage_NotWithItsInterface()
+    {
+        Folder(@"ACE-Step-1.5\acestep");
+        foreach (var name in new[] { "pyproject.toml", "Start-ACE-Step-API.bat", "Start-ACE-Step.bat", "start_gradio_ui.bat" }) File_(Path.Combine("ACE-Step-1.5", name));
+
+        var look = Look();
+        (look.Kind, look.Best).Should().Be((InstallationKind.AceStep, @"ACE-Step-1.5\Start-ACE-Step.bat"));
+        (InstallationKinds.Name(look.Kind), InstallationKinds.Purpose(look.Kind)).Should().Be(("ACE-Step", "Makes music"));
     }
 
     [Theory]

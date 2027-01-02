@@ -40,7 +40,7 @@
     {
         @if (Folder is null)
         {
-            <p class="ts-quiet">Studio can start it for you when it knows where it is.</p>
+            <p class="ts-quiet" role="status">@(_isComing ? "One is being installed. It can be started here when it is ready." : "Studio can start it for you when it knows where it is.")</p>
         }
         else
         {
@@ -96,6 +96,9 @@
     private long _lastClick;
     private readonly CancellationTokenSource _cancel = new();
 
+    // Nobody has to choose a folder then.
+    private bool _isComing => Programs.Current.Rows.Any(r => r is { State: ProgramState.Waiting or ProgramState.Installing, Installation.Kind: InstallationKind.AiToolkit });
+
     private string? Folder => _row?.Installation.Folder ?? _proposed;
 
     protected override async Task OnInitializedAsync()
@@ -119,7 +122,7 @@
     private bool IsThere => _row is { State: ProgramState.Running or ProgramState.Elsewhere };
 
     // All of them have the same address: whichever runs is the one that answers. One that is being updated does not run.
-    private InstallationRow? Row() => Programs.Current.Rows.FirstOrDefault(r => r.Installation.Kind == InstallationKind.AiToolkit && r.State is not (ProgramState.Off or ProgramState.Updating)) ?? Programs.ForTraining;
+    private InstallationRow? Row() => Programs.Current.Rows.FirstOrDefault(r => r.IsInstalled && r.Installation.Kind == InstallationKind.AiToolkit && r.State is not (ProgramState.Off or ProgramState.Updating)) ?? Programs.ForTraining;
 
     // Its page may be there a moment before it can say anything. A few times and not for ever: one that trains may be too busy for minutes.
     private async Task AskAsync()
@@ -205,7 +208,7 @@
             }
 
             // The folder may be that of one in the list.
-            var id = Programs.Current.Rows.FirstOrDefault(r => r.Installation.Kind == InstallationKind.AiToolkit && FolderPaths.Same(r.Installation.Folder, folder))?.Installation.Id;
+            var id = Programs.Current.Rows.FirstOrDefault(r => r.IsInstalled && r.Installation.Kind == InstallationKind.AiToolkit && FolderPaths.Same(r.Installation.Folder, folder))?.Installation.Id;
             if (id is not null) await Programs.UseForTrainingAsync(id);
             else id = await Programs.AddAsync(new Installation("", InstallationKinds.Name(look.Kind), folder, look.Kind, look.CanStartDirectly ? null : look.Best, IsForTraining: true));
             Panel.OpenProgram(id);

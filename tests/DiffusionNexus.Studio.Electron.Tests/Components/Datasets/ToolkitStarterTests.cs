@@ -158,6 +158,15 @@ public sealed class ToolkitStarterTests : DatasetPagesContext
         Settings.Settings.Installations.Should().ContainSingle().Which.Should().BeEquivalentTo(new { Name = "AI-Toolkit", Kind = "AiToolkit", IsForTraining = true });
     }
 
+    [Fact]
+    public async Task OneThatIsBeingInstalled_IsNamed_AndNotTakenForOneThatRuns()
+    {
+        await Installations.InstallAsync(new(Guid.NewGuid(), InstallationKind.AiToolkit, "Coming", Path.Combine(Fixture.Other, "coming")));
+        var cut = OpenDialog();
+        Says(cut, "One is being installed. It can be started here when it is ready.");
+        await Installations.EndInstallingAsync();
+    }
+
     // Datasets were exported to it before: Studio knows the folder.
     [Fact]
     public void TheOneOfTheExport_IsProposed()

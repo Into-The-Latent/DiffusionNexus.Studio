@@ -211,6 +211,8 @@ public sealed class ProgramRunnerTests : IDisposable
     [InlineData(@"C:\Temp\DiffusionNexusInstaller\GitInstaller.exe", true)]
     [InlineData(@"C:\Temp\vc_redist.x64.exe", true)]
     [InlineData("winget", true)]
+    [InlineData(@"C:\Temp\DiffusionNexusInstaller\python-3.10.11-amd64.exe", true)]
+    [InlineData(@"C:\Python310\python.exe", false)]
     [InlineData(@"E:\Engine\ComfyUI\venv\Scripts\pip.exe", false)]
     [InlineData("git", false)]
     public void An_installer_of_windows_is_left_alone(string program, bool isSetup) => ProgramRunner.IsSetup(program).Should().Be(isSetup);

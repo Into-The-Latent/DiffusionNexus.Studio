@@ -1,0 +1,76 @@
+@page "/installer-manager/new"
+@implements IDisposable
+@using DiffusionNexus.Studio.Core.Installations
+@using DiffusionNexus.Studio.Electron.Components.Pages.LoraViewer
+@using DiffusionNexus.Studio.Electron.Services.Installs
+@using DiffusionNexus.Studio.Engine.Programs
+@inject IProgramCatalog Catalog
+@inject IInstallations Programs
+
+@* The first of the two pages that install a program (#190): which one. *@
+<PageTitle>DiffusionNexus Studio</PageTitle>
+<PageHeader Title="Installer Manager" />
+
+<div class="im-page ni-page">
+    <a class="im-back" href="installer-manager">← Installations</a>
+    <h2 class="ni-title">What do you want to install?</h2>
+    <p class="im-lead">You see what it needs before anything happens.</p>
+    @if (_all is not { } all)
+    {
+        <LibraryWaiting Class="im-loading" Text="Reading the list of programs" />
+    }
+    else if (all.Count == 0)
+    {
+        <p class="im-empty">The list of programs could not be read. The Console shows why.</p>
+    }
+    else
+    {
+        <div class="ni-tiles">
+            @foreach (var program in all)
+            {
+                var have = Programs.Current.Rows.Count(r => r.IsInstalled && r.Installation.Kind == program.Kind);
+                <a class="ni-tile" @key="program.Id" href="installer-manager/new/@program.Id" title="@($"{program.About} A click shows what it needs; nothing is installed yet.")">
+                    <img src="@InstallationsPage.LogoOf(program.Kind)" alt="" width="54" height="54" draggable="false" />
+                    <span>
+                        <b>@program.Name</b>
+                        <span>@program.Short</span>
+                        <span class="ni-have">@(have switch { 0 => null, 1 => "You have one", _ => $"You have {have}" })</span>
+                    </span>
+                </a>
+            }
+        </div>
+    }
+</div>
+
+@code {
+    private IReadOnlyList<InstallableProgram>? _all;
+    private bool _isDisposed;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!RendererInfo.IsInteractive) return;
+
+        // "You have one" comes when it is known.
+        Programs.Changed += OnChanged;
+        _ = Programs.LookAsync();
+        _all = await Catalog.ListAsync();
+    }
+
+    private void OnChanged()
+    {
+        try
+        {
+            _ = InvokeAsync(() =>
+            {
+                if (!_isDisposed) StateHasChanged();
+            });
+        }
+        catch (ObjectDisposedException) { }
+    }
+
+    public void Dispose()
+    {
+        _isDisposed = true;
+        Programs.Changed -= OnChanged;
+    }
+}

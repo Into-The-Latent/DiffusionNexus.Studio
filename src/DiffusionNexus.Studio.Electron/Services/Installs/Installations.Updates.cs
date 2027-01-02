@@ -29,7 +29,7 @@ public sealed partial class Installations
         List<Installation> due;
         lock (_gate)
         {
-            due = [.. _current.Rows.Where(r => !r.IsMissing && r.State != ProgramState.Updating && InstallationUpdater.Knows(r.Installation.Kind) && !IsUpdated(r.Installation)
+            due = [.. _current.Rows.Where(r => r.IsInstalled && !r.IsMissing && r.State != ProgramState.Updating && InstallationUpdater.Knows(r.Installation.Kind) && !IsUpdated(r.Installation)
                 && !(_newsAt.TryGetValue(r.Installation.Id, out var at) && _clock.GetElapsedTime(at) < NewsAreGoodFor)).Select(r => r.Installation)];
         }
 
@@ -38,7 +38,7 @@ public sealed partial class Installations
 
     public async Task CheckForUpdatesAsync(string id)
     {
-        if (Current.Rows.FirstOrDefault(r => r.Installation.Id == id) is not { State: not ProgramState.Updating, Installation: var installation } || !InstallationUpdater.Knows(installation.Kind)) return;
+        if (Current.Rows.FirstOrDefault(r => r.Installation.Id == id) is not { IsInstalled: true, State: not ProgramState.Updating, Installation: var installation } || !InstallationUpdater.Knows(installation.Kind)) return;
 
         Say("Looking for updates…");
         var news = await NewsAsync(installation, isFetched: false, isAskedFor: true).ConfigureAwait(false);

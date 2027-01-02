@@ -1,3 +1,4 @@
+using DiffusionNexus.Installer.SDK.Models.Configuration;
 using DiffusionNexus.Installer.SDK.Models.History;
 using DiffusionNexus.Installer.SDK.Models.Installation;
 using DiffusionNexus.Installer.SDK.Services;
@@ -5,13 +6,14 @@ using DiffusionNexus.Installer.SDK.Services.History;
 using DiffusionNexus.Studio.Core.Logging;
 using DiffusionNexus.Studio.Engine.Catalog;
 using DiffusionNexus.Studio.Engine.Machine;
+using DiffusionNexus.Studio.Engine.Programs;
 using Microsoft.Extensions.Logging;
 using SdkLogLevel = DiffusionNexus.Installer.SDK.Models.Enums.LogLevel;
 
 namespace DiffusionNexus.Studio.Engine.Installing;
 
 /// <summary>
-/// Every try to install the engine as a run in the install history that Studio and the Easy Workload Installer share (#131). The history never throws, and a
+/// Every try to install the engine, or a program of the user's (#190), as a run in the install history that Studio and the Easy Workload Installer share (#131). The history never throws, and a
 /// run it cannot record does nothing: no installation depends on it.
 /// </summary>
 /// <param name="app">Studio, as the history's rows name it.</param>
@@ -25,25 +27,33 @@ internal sealed class EngineHistory(IInstallHistory history, InstallRunApp app, 
     public EngineRecord Begin(EngineEntry? entry, string folder, bool isModelOnly, DateTimeOffset since)
     {
         var kind = isModelOnly ? InstallRunKind.ModelDownload : InstallRunKind.Install;
-        return new EngineRecord(kind, folder, secrets, clock, history.Begin(new InstallRunStart
+        return Begin(kind, entry?.Configuration, entry?.Catalog, folder, EngineFolder.Comfy(folder), since);
+    }
+
+    /// <summary>A program of the user's (#190).</summary>
+    /// <param name="repository">Where in its folder the program itself is.</param>
+    public EngineRecord Begin(ProgramEntry entry, string folder, string repository, DateTimeOffset since) =>
+        Begin(InstallRunKind.Install, entry.Configuration, entry.Catalog, folder, repository, since);
+
+    private EngineRecord Begin(InstallRunKind kind, InstallationConfiguration? configuration, string? catalog, string folder, string repository, DateTimeOffset since) =>
+        new(kind, repository, secrets, clock, history.Begin(new InstallRunStart
         {
             App = app,
             Kind = kind,
-            WorkloadName = entry?.Configuration.Name is { Length: > 0 } name ? name : NoName,
-            WorkloadId = entry?.Configuration.Id,
-            SoftwareType = entry?.Configuration.Repository.Type.ToString(),
+            WorkloadName = configuration?.Name is { Length: > 0 } name ? name : NoName,
+            WorkloadId = configuration?.Id,
+            SoftwareType = configuration?.Repository.Type.ToString(),
             TargetFolder = folder,
             StartedAt = since,
-            Catalog = entry?.Catalog,
+            Catalog = catalog,
         }));
-    }
 }
 
 /// <summary>
 /// One try in the history. Without an <see cref="End"/> the history shows it as "Did not finish" once Studio is gone. Everything in it goes through
 /// <see cref="LogSecrets"/>: another app shows it, and the user may send it to somebody.
 /// </summary>
-internal sealed class EngineRecord(InstallRunKind kind, string folder, LogSecrets secrets, TimeProvider clock, IInstallRun run)
+internal sealed class EngineRecord(InstallRunKind kind, string repository, LogSecrets secrets, TimeProvider clock, IInstallRun run)
 {
     private const string ReadyText = "Studio's engine is ready.";
 
@@ -74,15 +84,17 @@ internal sealed class EngineRecord(InstallRunKind kind, string folder, LogSecret
         Comment = comment ?? "",
     });
 
-    public void Done() => End(InstallationResult.Success(ReadyText));
+    public void Done(string text = ReadyText) => End(InstallationResult.Success(text));
 
     public void Stopped(string reason) => End(InstallationResult.Cancelled(reason));
+
+    /// <summary>It went wrong, and the SDK has reported where.</summary>
+    public void Failed(string reason) => End(InstallationResult.Failure(ForTheLog(reason)));
 
     /// <param name="step">The one this try was at; null: it had begun none.</param>
     public void Failed(int? step, string reason)
     {
-        // Whoever reads the history has the run's log at hand, perhaps days later or in the other app, and not Studio's Console of that time.
-        reason = reason.Replace("he Console says", "he log says", StringComparison.Ordinal);
+        reason = ForTheLog(reason);
         if (step is { } at && !(at is >= 2 and <= 5 && IsToldBySdk()))
         {
             // Its own work was done, and then something else of it went wrong.
@@ -92,6 +104,9 @@ internal sealed class EngineRecord(InstallRunKind kind, string folder, LogSecret
 
         End(InstallationResult.Failure(reason), hasBegun: step is not null);
     }
+
+    // Whoever reads the history has the run's log at hand, perhaps days later or in the other app, and not Studio's Console of that time.
+    private static string ForTheLog(string reason) => reason.Replace("he Console says", "he log says", StringComparison.Ordinal).Replace("he console shows", "he log shows", StringComparison.Ordinal);
 
     // What stopped the SDK is no warning in its report; a part that captions need may be one there.
     private bool IsToldBySdk()
@@ -115,7 +130,7 @@ internal sealed class EngineRecord(InstallRunKind kind, string folder, LogSecret
             EndedAt = clock.GetLocalNow(),
 
             // Before the first step it may be somebody else's: that is why Studio did not begin.
-            RepositoryPath = hasBegun && Directory.Exists(EngineFolder.Comfy(folder)) ? EngineFolder.Comfy(folder) : null,
+            RepositoryPath = hasBegun && Directory.Exists(repository) ? repository : null,
             Report = rows,
         });
     }
