@@ -92,7 +92,7 @@ public abstract class DatasetPagesContext : BunitContext
         Services.AddSingleton<Microsoft.Extensions.Logging.ILogger<DiffusionNexus.Studio.Electron.Components.Pages.Datasets.CompareTrainings>>(CompareLog.For<DiffusionNexus.Studio.Electron.Components.Pages.Datasets.CompareTrainings>());
 
         Services.AddSingleton<IStudioSettingsStore>(Settings);
-        Installations = new(Settings, Programs, LocalPages, Toolkit, new(), Clock, new(), Path.Combine(Fixture.Other, "programs"), _ => true);
+        Installations = new(Settings, Programs, LocalPages, Toolkit, new FakeUpdater(), new(), Clock, new(), Path.Combine(Fixture.Other, "programs"), _ => true);
         Services.AddSingleton<DiffusionNexus.Studio.Electron.Services.Installs.IInstallations>(Installations);
         Services.AddSingleton<IContentModeService>(Mode);
         Services.AddScoped<DiffusionNexus.Studio.Electron.Services.Console.ConsolePanelState>();

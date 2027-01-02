@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
 using DiffusionNexus.Studio.Core.Installations;
+using DiffusionNexus.Studio.Core.Installations.Updating;
 using Microsoft.Win32;
 using Microsoft.Win32.SafeHandles;
 
@@ -29,11 +30,13 @@ public sealed class WindowsStartedPrograms : IStartedPrograms
 {
     private const uint ExtendedStartup = 0x00080000, UnicodeEnvironment = 0x00000400, NoWindow = 0x08000000, Breakaway = 0x01000000;
     private const uint JobQuery = 0x0004, JobTerminate = 0x0008, QueryLimited = 0x1000, Terminate = 0x0001, AllProcesses = 0x0002;
-    private const int UseStandardHandles = 0x0100, ProcessList = 3, AccessDenied = 5, MoreData = 234;
+    private const int UseStandardHandles = 0x0100, ProcessList = 3, FromTheEnd = 2, AccessDenied = 5, MoreData = 234;
     private const nint HandleList = 0x00020002, JobList = 0x0002000D;
 
     // What the app was started with is no business of another program's: Electron's variables turn a node into something else.
     private static readonly string[] StudiosOwn = ["ELECTRON", "ASPNETCORE_", "DOTNET_", "DIFFUSIONNEXUS_"];
+
+    internal static bool IsStudiosOwn(string variable) => StudiosOwn.Any(s => variable.StartsWith(s, StringComparison.OrdinalIgnoreCase));
 
     private static readonly TimeSpan EndLimit = TimeSpan.FromSeconds(10);
 
@@ -60,7 +63,8 @@ public sealed class WindowsStartedPrograms : IStartedPrograms
             catch (AbandonedMutexException) { hasTurn = true; }
             if (!hasTurn || IsRunning(id)) return false;
 
-            Create(id, command, outputFile);
+            var shell = Path.Combine(Environment.SystemDirectory, "cmd.exe");
+            Create(id, shell, $"\"{shell}\" {command.CommandLine}", command.Folder, VariablesFor(command.Variables, command.PathFirst), outputFile, isNew: true).Dispose();
             return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or Win32Exception)
@@ -70,6 +74,39 @@ public sealed class WindowsStartedPrograms : IStartedPrograms
         finally
         {
             if (hasTurn) turn.ReleaseMutex();
+        }
+    }
+
+    public async Task<int> RunAsync(string id, string program, ToolCall call, string outputFile, CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(id);
+        ArgumentNullException.ThrowIfNull(call);
+        cancellationToken.ThrowIfCancellationRequested();
+        try
+        {
+            using var process = await Task.Run(() => Create(id, program, ToolCommand.Line(program, call.Arguments), call.Folder, VariablesFor(call.Variables, pathFirst: null), outputFile, isNew: false), CancellationToken.None).ConfigureAwait(false);
+            using var hasEnded = new ProcessWait(process);
+            var end = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var wait = ThreadPool.RegisterWaitForSingleObject(hasEnded, (_, _) => end.TrySetResult(), null, Timeout.Infinite, executeOnlyOnce: true);
+            try
+            {
+                await end.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                await Task.Run(() => End(id), CancellationToken.None).ConfigureAwait(false);
+                throw;
+            }
+            finally
+            {
+                wait.Unregister(null);
+            }
+
+            return GetExitCodeProcess(process, out var code) ? (int)code : -1;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or Win32Exception)
+        {
+            throw new InstallationException($"Windows did not start it: {ex.Message}", ex);
         }
     }
 
@@ -273,10 +310,13 @@ public sealed class WindowsStartedPrograms : IStartedPrograms
         return IsIn(file, Environment.GetFolderPath(Environment.SpecialFolder.Windows)) || shared.Contains(folder, StringComparer.OrdinalIgnoreCase) ? null : folder;
     }
 
-    private static void Create(string id, LaunchCommand command, string outputFile)
+    // The handle of what was started; the caller closes it.
+    private static SafeProcessHandle Create(string id, string program, string commandLine, string folder, string environment, string outputFile, bool isNew)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(outputFile)!);
-        using var output = File.OpenHandle(outputFile, FileMode.Create, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete | FileShare.Inheritable);
+        using var output = File.OpenHandle(outputFile, isNew ? FileMode.Create : FileMode.OpenOrCreate, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete | FileShare.Inheritable);
+
+        if (!isNew && !SetFilePointerEx(output, 0, 0, FromTheEnd)) throw new Win32Exception();
 
         // Nobody can press a key for it.
         using var input = File.OpenHandle("NUL", FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Inheritable);
@@ -310,18 +350,16 @@ public sealed class WindowsStartedPrograms : IStartedPrograms
                 },
                 Attributes = list
             };
-            var shell = Path.Combine(Environment.SystemDirectory, "cmd.exe");
-            var environment = VariablesFor(command);
             const uint Flags = ExtendedStartup | UnicodeEnvironment | NoWindow;
 
             // Whatever has put Studio into a job of its own may end that with Studio. Not every job lets go.
             if (!Create(Flags | Breakaway, out var started) && (Marshal.GetLastPInvokeError() != AccessDenied || !Create(Flags, out started))) throw new Win32Exception();
 
             CloseHandle(started.Thread);
-            CloseHandle(started.Process);
+            return new SafeProcessHandle(started.Process, ownsHandle: true);
 
             bool Create(uint flags, out ProcessInformation process) =>
-                CreateProcess(shell, new StringBuilder($"\"{shell}\" {command.CommandLine}"), 0, 0, true, flags, environment, command.Folder, ref startup, out process);
+                CreateProcess(program, new StringBuilder(commandLine), 0, 0, true, flags, environment, folder, ref startup, out process);
         }
         finally
         {
@@ -333,22 +371,28 @@ public sealed class WindowsStartedPrograms : IStartedPrograms
     }
 
     // "name=value", sorted by name as Windows wants it, each ended by a zero, and one more at the end.
-    private static string VariablesFor(LaunchCommand command)
+    private static string VariablesFor(IReadOnlyDictionary<string, string?> changed, string? pathFirst)
     {
         var all = new SortedDictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (DictionaryEntry variable in Environment.GetEnvironmentVariables())
         {
-            if (variable.Key is string name && !StudiosOwn.Any(s => name.StartsWith(s, StringComparison.OrdinalIgnoreCase))) all[name] = variable.Value as string ?? "";
+            if (variable.Key is string name && !IsStudiosOwn(name)) all[name] = variable.Value as string ?? "";
         }
 
-        foreach (var (name, value) in command.Variables)
+        foreach (var (name, value) in changed)
         {
             if (value is null) all.Remove(name);
             else all[name] = value;
         }
 
-        if (command.PathFirst is { } first) all["PATH"] = all.TryGetValue("PATH", out var path) ? $"{first};{path}" : first;
+        if (pathFirst is { } first) all["PATH"] = all.TryGetValue("PATH", out var path) ? $"{first};{path}" : first;
         return string.Concat(all.Select(v => $"{v.Key}={v.Value}\0")) + "\0";
+    }
+
+    // Windows sets a process's own handle when it has ended.
+    private sealed class ProcessWait : WaitHandle
+    {
+        public ProcessWait(SafeProcessHandle process) => SafeWaitHandle = new SafeWaitHandle(process.DangerousGetHandle(), ownsHandle: false);
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -439,6 +483,12 @@ public sealed class WindowsStartedPrograms : IStartedPrograms
     private static extern bool CreateProcess(
         string application, StringBuilder commandLine, nint processAttributes, nint threadAttributes, bool inheritHandles, uint flags, string environment, string folder, ref StartupInfoEx startup,
         out ProcessInformation process);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool GetExitCodeProcess(SafeProcessHandle process, out uint code);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool SetFilePointerEx(SafeFileHandle file, long distance, nint position, int from);
 
     [DllImport("kernel32.dll")]
     private static extern bool CloseHandle(nint handle);

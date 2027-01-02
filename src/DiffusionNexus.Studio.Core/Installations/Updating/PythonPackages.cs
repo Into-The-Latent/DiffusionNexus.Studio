@@ -36,7 +36,7 @@ internal sealed partial class PythonPackages(string code, PythonPlace python, st
 
     public static UpdateFinding Unfinished { get; } = new("Its Python packages are not all in yet.");
 
-    public static string Done(string folder) => GitVersion.Of(folder) is { } version ? $"It is up to date now: {version}." : "It is up to date now.";
+    public static string Done(string folder, InstallationKind kind) => GitVersion.Of(folder, kind) is { } version ? $"It is up to date now: {version}." : "It is up to date now.";
 
     private string Requirements => Path.Combine(code, "requirements.txt");
 

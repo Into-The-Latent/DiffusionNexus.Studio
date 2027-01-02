@@ -78,7 +78,7 @@ public static class ComfyUpdate
             packages.Mark(false);
         }
 
-        return PythonPackages.Done(git.Folder);
+        return PythonPackages.Done(git.Folder, InstallationKind.ComfyUi);
     }
 
     // In ComfyUI's own package it lies in a folder below.

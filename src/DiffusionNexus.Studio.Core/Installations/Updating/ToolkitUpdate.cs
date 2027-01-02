@@ -61,7 +61,7 @@ public static class ToolkitUpdate
             await packages.CheckAsync(cancellationToken).ConfigureAwait(false);
         }
 
-        return PythonPackages.Done(git.Folder);
+        return PythonPackages.Done(git.Folder, InstallationKind.AiToolkit);
     }
 
     private static GitFolder Of(string folder, IUpdateTools tools) => GitFolder.Of([InstallationFolder.ToolkitRoot(folder), folder], tools);

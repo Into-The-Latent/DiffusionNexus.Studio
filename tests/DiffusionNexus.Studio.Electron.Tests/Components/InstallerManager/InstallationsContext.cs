@@ -29,6 +29,8 @@ public abstract class InstallationsContext : InstallerManagerContext
 
     internal FakeAiToolkit Toolkit { get; } = new(new ToolkitFolders(@"X:\sets", @"X:\out"));
 
+    internal FakeUpdater Updater { get; } = new();
+
     internal FakeContentModeService Mode { get; } = new() { Mode = ContentMode.Nsfw };
 
     internal FakeOldInstallations Old { get; } = new();
@@ -41,7 +43,7 @@ public abstract class InstallationsContext : InstallerManagerContext
 
     protected override void AddMore()
     {
-        Sut = new Installations(Store, Programs, Pages, Toolkit, new GalleryFolderChanges(), Clock, Log.Secrets, Path.Combine(Root, "out"), _ => true, Log.For<Installations>());
+        Sut = new Installations(Store, Programs, Pages, Toolkit, Updater, new GalleryFolderChanges(), Clock, Log.Secrets, Path.Combine(Root, "out"), _ => true, Log.For<Installations>());
         Programs.Ended = Pages.Answering.Clear;
         Services.AddSingleton<IInstallations>(Sut);
         Services.AddSingleton<IContentModeService>(Mode);
