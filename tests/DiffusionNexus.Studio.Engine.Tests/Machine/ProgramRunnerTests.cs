@@ -139,8 +139,9 @@ public sealed class ProgramRunnerTests : IDisposable
     [Fact]
     public async Task A_program_that_ended_in_time_keeps_its_code_when_its_output_does_not_end()
     {
-        var result = await Runner().RunAsync(Cmd("start /b ping -n 60 127.0.0.1& echo begun& exit 3") with { Timeout = TimeSpan.FromSeconds(2) })
-            .WaitAsync(TimeSpan.FromSeconds(30));
+        // It has to have ended by then, also on a busy PC: 2 seconds were not enough there once (#178).
+        var result = await Runner().RunAsync(Cmd("start /b ping -n 600 127.0.0.1& echo begun& exit 3") with { Timeout = TimeSpan.FromSeconds(15) })
+            .WaitAsync(Wait.Guard);
 
         result.ExitCode.Should().Be(3);
         result.StandardOutput.Should().Contain("begun");
