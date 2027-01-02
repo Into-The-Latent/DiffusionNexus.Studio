@@ -60,7 +60,7 @@ p{margin:0 0 10px}
 .price dl{display:grid;grid-template-columns:1fr auto;gap:4px 10px;margin:12px 0;padding-top:12px;border-top:1px solid var(--border)}
 .price dt{color:var(--muted)}.price dd{margin:0;text-align:right}
 .price .q{font-size:12.5px;margin:0}
-fieldset{margin:10px 0 0;padding:0;border:0}legend{margin-bottom:5px;font-weight:600;font-size:13px}.price .opt{padding:7px 10px;margin-bottom:6px}.opt small.good{color:#9fe3d9}.opt small.bad{color:#ff9c9c}
+fieldset{margin:10px 0 0;padding:0;border:0}legend{margin-bottom:5px;font-weight:600;font-size:13px}.price .opt{padding:5px 10px;margin-bottom:6px}.opt small.good{color:#9fe3d9}.opt small.bad{color:#ff9c9c}
 .note{padding:9px 12px;margin-bottom:12px;border:1px solid #84691f;border-radius:7px;background:#372c10;color:#ffe2a3}
 .fits{border-color:#1f6f66;background:#12302c;color:#cfe9e5}
 .cost{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px;margin-bottom:18px}
@@ -118,6 +118,7 @@ const open = ['Open on Civitai','Shows this training on Civitai\'s own page, in 
 const add = ['Add to my LoRAs…','Puts the saved LoRAs into your LoRA folder and the library, as with AI-Toolkit.'];
 const local = run('lighthouse_v1','AI-Toolkit','Finished','good','2,500 steps, 31 December · 5 LoRAs saved',[['Test pictures','Every test picture, by steps and prompts.'],add]);
 const head = `<h1>Lighthouse, V2</h1><p class="q">${pictures} pictures, ${pictures} captions</p><div class="steps"><span>Images</span><span>Captions</span><span>Check</span><span class="on">Train</span></div>`;
+const money = () => s.buzz === 'blue' ? 'none, it is earned' : 'about '+dollars(price());
 const said1 = () => short(s.buzz) ? `You have too little ${s.buzz} Buzz. Choose another kind, or fewer steps.` : 'Nothing has been sent or paid yet.';
 const buttons = `<div class="row"><button class="btn go" title="On this PC, with the AI-Toolkit you have.">Train with AI-Toolkit…</button><button class="btn" data-go="set" title="On Civitai's computers, paid with your Buzz. You see the price before anything is sent.">Train at Civitai…</button><button class="btn">Export for training…</button></div>`;
 const step = () => `${head}${buttons}<h2>Trainings</h2>${s.started?run(s.name,'Civitai','Waiting','wait',`3 trainings are before yours. ${bases[s.base][0]}, ${n(s.steps)} steps, ${n(price())} ${s.buzz} Buzz paid`,[open]):''}${local}`;
@@ -132,7 +133,7 @@ ${run('Lighthouse g','Civitai','Not reachable right now','q','Last known: Traini
 ${local}`;
 const field = (label, tip, control) => `<label class="f" title="${tip}"><span>${label}</span>${control}</label>`;
 const pick = () => `<fieldset title="Civitai has three kinds of Buzz. Only the kind you choose is used, never another one.">${s.page==='set'?'<legend>Pay with</legend>':''}${Object.entries(kinds).map(([id,k])=>`<label class="opt"><input type="radio" name="b" value="${id}" ${s.buzz===id?'checked':''}><span class="dot" style="background:${k[1]}"></span><span class="kind"><b>${k[0]}</b><b class="have" title="What you have of it right now. Civitai says so.">You have ${n(have[id])}</b><small data-left="${id}" class="${short(id)?'bad':'good'}">${left(id)}</small><small>${k[2]}</small></span></label>`).join('')}</fieldset>`;
-const side = extra => { const b = bases[s.base], p = price(); return `<aside class="price" title="Civitai's own answer, asked anew at every change. Studio never works out a price itself."><div class="n" id="buzz">${n(p)} ${s.buzz} Buzz</div>${s.page==='set'?pick():''}<dl>${s.page==='pay'?`<dt>Base model</dt><dd>${b[0]}</dd><dt>Steps</dt><dd>${n(s.steps)}</dd>`:''}<dt title="1,000 bought Buzz cost one dollar. Blue Buzz is earned and costs nothing.">In dollars</dt><dd id="usd">about ${dollars(p)}</dd><dt>LoRAs you get</dt><dd id="sv">${s.saved}</dd><dt>Each picture is seen</dt><dd id="seen">about ${n(Math.round(s.steps*b[7]/(s.page==='pay'?59:pictures)))}×</dd></dl><p class="q">${extra}</p></aside>`; };
+const side = extra => { const b = bases[s.base], p = price(); return `<aside class="price" title="Civitai's own answer, asked anew at every change. Studio never works out a price itself."><div class="n" id="buzz">${n(p)} ${s.buzz} Buzz</div>${s.page==='set'?pick():''}<dl>${s.page==='pay'?`<dt>Base model</dt><dd>${b[0]}</dd><dt>Steps</dt><dd>${n(s.steps)}</dd>`:''}<dt title="1,000 bought Buzz cost one dollar. Blue Buzz is earned and costs nothing.">In dollars</dt><dd id="usd">${money()}</dd><dt>LoRAs you get</dt><dd id="sv">${s.saved}</dd><dt>Each picture is seen</dt><dd id="seen">about ${n(Math.round(s.steps*b[7]/(s.page==='pay'?59:pictures)))}×</dd></dl><p class="q">${extra}</p></aside>`; };
 const views = {
   nokey: () => [`<h3>Connect Studio to your Civitai account</h3>
 <div class="cost"><div><b>The key is free</b><p>Making one costs nothing. Having one costs nothing. Asking for a price costs nothing.</p></div><div><b>A training started with it costs Buzz</b><p>Buzz is Civitai's virtual currency, and the key lets Studio pay with yours. Studio always shows you the price first and pays nothing until you click on it.</p></div></div>
@@ -191,7 +192,7 @@ document.addEventListener('input', e => {
   if (e.target.id === 'steps' && v > 0) s.steps = Math.min(v, 10000);
   if (e.target.id === 'saved' && v > 0) s.saved = Math.min(v, 20);
   if ($('base')) [...$('base').querySelectorAll('option')].forEach(o => o.textContent = named(+o.value));
-  if ($('buzz')) { const p = price(); $('buzz').textContent = n(p)+' '+s.buzz+' Buzz'; document.querySelectorAll('[data-left]').forEach(e => { e.textContent = left(e.dataset.left); e.className = short(e.dataset.left) ? 'bad' : 'good'; }); if ($('next1')) { $('next1').disabled = !!short(s.buzz); $('said1').textContent = said1(); } $('usd').textContent = 'about '+dollars(p); $('sv').textContent = s.saved; $('seen').textContent = 'about '+n(Math.round(s.steps*bases[s.base][7]/pictures))+'×'; }
+  if ($('buzz')) { const p = price(); $('buzz').textContent = n(p)+' '+s.buzz+' Buzz'; document.querySelectorAll('[data-left]').forEach(e => { e.textContent = left(e.dataset.left); e.className = short(e.dataset.left) ? 'bad' : 'good'; }); if ($('next1')) { $('next1').disabled = !!short(s.buzz); $('said1').textContent = said1(); } $('usd').textContent = money(); $('sv').textContent = s.saved; $('seen').textContent = 'about '+n(Math.round(s.steps*bases[s.base][7]/pictures))+'×'; }
 });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && views[s.page]) go('step'); });
 const hot = window.claude?.hot, begin = d => { Object.assign(s, d ?? {}); draw(); };
