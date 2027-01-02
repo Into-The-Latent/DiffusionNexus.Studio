@@ -70,7 +70,7 @@ public static class VarietyRules
             var isOneOutfit = aspect == VarietyAspect.Outfit && top / known >= Mostly;
 
             // Of other clothes it was not said.
-            var isAnswered = clothing is not null && clothes.Any(c => (clothing.Outfit.Length == 0 || c.Word == clothing.Outfit) && c.Wear.Count >= Mostly * known);
+            var isAnswered = clothing is not null && isOneOutfit && BelongsRules.IsOfThese(clothing, values[0], scores);
             if (isOneOutfit && isAnswered && clothing!.Belongs) return new VarietyAxis(aspect, values, unknown, DatasetLevel.Strong, [], false, IsSettled: true);
 
             // The ones nobody can tell may be others: that speaks for the set, but only a little.

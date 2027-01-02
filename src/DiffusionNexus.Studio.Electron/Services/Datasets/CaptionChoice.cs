@@ -24,6 +24,11 @@ public sealed record CaptionChoice(IReadOnlyList<DatasetPictureItem> Items, Capt
         CaptionAsk.Of(setting.Instruction) is { } ask && CaptionPresets.OriginOf(setting, presets) is null && Belonging.Into(version, ask) is var own && own != ask
             ? setting with { Instruction = own.Instruction } : setting;
 
+    /// <summary>As it is kept for the next dataset: what the choices say of this character does not go along. A text of the user's own, and a preset's, is no choice.</summary>
+    public static CaptionDialogSetting ForTheNext(CaptionDialogSetting setting) =>
+        setting.Preset is null && setting.Instruction != setting.Own?.Trim() && setting.Instruction != setting.Other?.Instruction.Trim() && CaptionAsk.Of(setting.Instruction) is { } ask
+            ? setting with { Instruction = Belonging.General(ask).Instruction } : setting;
+
     /// <summary>The same for whoever saves it later: what could not be read must not be written over with the defaults that stand in for it.</summary>
     public static async Task<(CaptionDialogSetting Setting, IReadOnlyList<CaptionPreset> Presets, bool IsUnread)> LoadAsync(IStudioSettingsStore settings)
     {

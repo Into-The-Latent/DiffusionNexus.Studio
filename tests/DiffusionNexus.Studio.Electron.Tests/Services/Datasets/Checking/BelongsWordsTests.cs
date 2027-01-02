@@ -106,7 +106,7 @@ public sealed class BelongsWordsTests : IDisposable
 
         RatingWords.Small(view, RatingPart.Belongs).Should().Be("Say what belongs to it");
         BelongsWords.Origin(view).Should().Be("Tick what always belongs to the character, and Studio looks for the picture that differs.");
-        BelongsWords.Says(Trait(view, SetTraits.Hair)).Should().Be("May change");
+        BelongsWords.Says(Trait(view, SetTraits.Hair)).Should().Be("Not said yet");
         RatingWords.Word(view).Should().Be("Good");
         RatingWords.Help(view).Should().Be("Nobody has said yet what always belongs to it. Tick it under “Belongs together”, and Studio looks for the picture that differs.");
         RatingWords.Help(View(26, Mo)).Should().StartWith("“Strong” needs the pictures compared too");
@@ -164,7 +164,7 @@ public sealed class BelongsWordsTests : IDisposable
         CheckFinding Of(SetTraits trait, string most, string here) => new(CheckKind.Differs, CheckWeight.Look, ["a.png"], false, "", new CheckFacts(Trait: trait, Says: [most], Sees: [here], Count: 19, Of: 20));
         CheckWords.Title(Of(SetTraits.Accessories, "none", "hat")).Should().Be("Accessories: a hat here, none in 19 of 20");
         CheckWords.Title(Of(SetTraits.Accessories, "glasses", "none")).Should().Be("Accessories: none here, glasses in 19 of 20");
-        CheckWords.Title(Of(SetTraits.Skin, "light", "coloured")).Should().Be("Skin: another colour here, light in 19 of 20");
+        CheckWords.Title(Of(SetTraits.Skin, "light", "coloured")).Should().Be("Skin: coloured here, light in 19 of 20");
         CheckWords.Title(Of(SetTraits.Body, "woman", "man")).Should().Be("Body: a man here, a woman in 19 of 20");
         CheckWords.Title(Of(SetTraits.Clothing, "red_jacket", "blue_dress")).Should().Be("Clothing: blue dress here, red jacket in 19 of 20");
     }

@@ -71,7 +71,7 @@ public class BelongsPartTests : DatasetPagesContext
         var cut = Page(Mo);
         Text(cut.Find(".ck-from")).Should().Be("Tick what always belongs to the character, and Studio looks for the picture that differs.");
         cut.FindAll(".ck-ax > label").Select(Text).Should().Equal("Hair", "Eyes", "Skin", "Body", "Clothing", "Accessories");
-        Says(cut, "Eyes").Should().Be("May change");
+        Says(cut, "Eyes").Should().Be("Not said yet");
         Rows(cut).Should().NotContain(r => r.Contains("Eyes:"));
 
         Tick(cut, "Eyes");
@@ -162,5 +162,16 @@ public class BelongsPartTests : DatasetPagesContext
         var cut = Page(Mo);
 
         cut.FindAll(".ck-ax > label").Should().HaveCount(6).And.OnlyContain(l => l.GetAttribute("title")!.StartsWith(Text(l) + ". "));
+    }
+
+    // A part of a bar for no picture would be a button to nothing.
+    [Fact]
+    public void AThingThatIsInNoPicture_HasNoPartForIt()
+    {
+        var cut = Page(_ => ["tree", "outdoors"], new Belonging(LoraKind.Concept, SetTraits.Thing, "paper_lantern"), LoraKind.Concept);
+
+        Trait(cut, "Paper lantern").QuerySelectorAll(".ck-bar button").Select(Text).Should().Equal("Not seen 26");
+        Says(cut, "Paper lantern").Should().Be("Not in 26 pictures");
+        cut.Markup.Should().Contain("Paper lantern: not in many").And.Contain("It has to be in the pictures. Untick it when it is not what the LoRA is to learn.");
     }
 }

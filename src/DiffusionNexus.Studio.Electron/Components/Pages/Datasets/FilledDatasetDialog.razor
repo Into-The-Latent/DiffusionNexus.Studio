@@ -372,7 +372,7 @@ else
         var isToCheck = isFilled && _isToCheck && Pictures > 0 && (isToWrite || WithoutCaption == 0);
 
         // Also for "Recaption" on one picture of it.
-        if (isToWrite && Chosen.WrittenWith(_presets) is var kept && kept != _setting) await CaptionChoice.KeepAsync(Settings, kept, _isUnread, Logger);
+        if (isToWrite && CaptionChoice.ForTheNext(Chosen.WrittenWith(_presets)) is var kept && kept != _setting) await CaptionChoice.KeepAsync(Settings, kept, _isUnread, Logger);
 
         if (isToWrite && CaptionPresets.OriginOf(Chosen, _presets) is null && CaptionAsk.Of(Chosen.Instruction) is { } ask) await KeepAnswerAsync(folder, ask);
 

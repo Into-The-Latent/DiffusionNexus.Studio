@@ -36,30 +36,31 @@ public sealed record Belonging(LoraKind Kind, SetTraits Always, string? Thing = 
     private static readonly (SetTraits Trait, CharacterTraits Named)[] Both =
         [(SetTraits.Hair, CharacterTraits.Hair), (SetTraits.Eyes, CharacterTraits.Eyes), (SetTraits.Skin, CharacterTraits.Skin), (SetTraits.Body, CharacterTraits.Body), (SetTraits.Accessories, CharacterTraits.Accessories)];
 
-    /// <summary>What the captions of a character are to leave out is what it always has. Nulls: nothing was said of that.</summary>
-    public static (Belonging? Belongs, ClothingAnswer? Clothing) From(CaptionAsk ask)
-    {
-        ArgumentNullException.ThrowIfNull(ask);
+    /// <summary>Of the choices for the captions, those that say what a character always has. The others change from picture to picture.</summary>
+    public const CharacterTraits Asked = CharacterTraits.Hair | CharacterTraits.Eyes | CharacterTraits.Skin | CharacterTraits.Body | CharacterTraits.Clothing | CharacterTraits.Accessories;
 
-        if (ask.Subject != CaptionSubject.Character) return (null, null);
-
-        // Nobody has looked at the clothes yet: whatever most pictures show.
-        var isClothed = ask.Named.HasFlag(CharacterTraits.Clothing);
-        return (new Belonging(LoraKind.Character, Those(isNamed: false), MayChange: Those(isNamed: true) | (isClothed ? SetTraits.Clothing : SetTraits.None)), isClothed ? null : new ClothingAnswer(true, ""));
-
-        SetTraits Those(bool isNamed) => Both.Where(b => ask.Named.HasFlag(b.Named) == isNamed).Aggregate(SetTraits.None, (all, b) => all | b.Trait);
-    }
-
-    /// <summary>The version's settings with what the choices for its captions say. Of anything but a character they say nothing.</summary>
-    public static CheckSettings Answer(CheckSettings settings, CaptionAsk ask)
+    /// <summary>The version's settings with what the choices for its captions say: what the captions of a character leave out is what it always has. Of anything but a character they say nothing.</summary>
+    /// <param name="which">Of these alone: what nobody has chosen is no answer.</param>
+    public static CheckSettings Answer(CheckSettings settings, CaptionAsk ask, CharacterTraits which = Asked)
     {
         ArgumentNullException.ThrowIfNull(settings);
+        ArgumentNullException.ThrowIfNull(ask);
 
-        var (belongs, clothing) = From(ask);
-        if (belongs is null) return settings;
+        if (ask.Subject != CaptionSubject.Character || (which & Asked) == 0) return settings;
 
-        // An answer that says the same knows which clothes were meant. Clothes the captions name belong to nobody, and whether others are missing was not asked.
-        return settings with { Belongs = belongs, Clothing = settings.Clothing?.Belongs == (clothing is not null) ? settings.Clothing : clothing };
+        var (always, may) = settings.Belongs is { Kind: LoraKind.Character } said ? (said.Always, said.MayChange) : (SetTraits.None, SetTraits.None);
+        foreach (var (trait, name) in Both.Where(b => which.HasFlag(b.Named))) (always, may) = ask.Named.HasFlag(name) ? (always & ~trait, may | trait) : (always | trait, may & ~trait);
+
+        var clothing = settings.Clothing;
+        if (which.HasFlag(CharacterTraits.Clothing))
+        {
+            // An answer that says the same knows which clothes were meant. Of new ones nobody has looked at any yet: whatever most pictures show. And whether others are missing was not asked.
+            var isLeftOut = !ask.Named.HasFlag(CharacterTraits.Clothing);
+            if (clothing?.Belongs != isLeftOut) clothing = isLeftOut ? new ClothingAnswer(true, "") : null;
+            may = isLeftOut ? may & ~SetTraits.Clothing : may | SetTraits.Clothing;
+        }
+
+        return settings with { Belongs = new Belonging(LoraKind.Character, always, MayChange: may), Clothing = clothing };
     }
 
     /// <summary>The same the other way round: the choices for the captions, as this version's answer has them. What has no answer stays.</summary>
@@ -81,16 +82,10 @@ public sealed record Belonging(LoraKind Kind, SetTraits Always, string? Thing = 
         return ask with { Named = named };
     }
 
-    /// <summary>The choices as they are kept for the next dataset: what this version has an answer for is about its own character, and stays as it was before.</summary>
-    /// <param name="last">What was kept until now.</param>
-    public static CaptionAsk General(CheckSettings settings, CaptionAsk ask, CaptionAsk? last)
+    /// <summary>The choices as they are kept for the next dataset: its character is another one.</summary>
+    public static CaptionAsk General(CaptionAsk ask)
     {
         ArgumentNullException.ThrowIfNull(ask);
-
-        if (ask.Subject != CaptionSubject.Character) return ask;
-
-        // What comes out the same whatever went in has an answer.
-        var answered = ~(Into(settings, ask with { Named = CharacterTraits.None }).Named ^ Into(settings, ask with { Named = (CharacterTraits)~0 }).Named);
-        return ask with { Named = (ask.Named & ~answered) | ((last is { Subject: CaptionSubject.Character } ? last.Named : CaptionAsk.UsuallyNamed) & answered) };
+        return ask.Subject == CaptionSubject.Character ? ask with { Named = (ask.Named & ~Asked) | (CaptionAsk.UsuallyNamed & Asked) } : ask;
     }
 }

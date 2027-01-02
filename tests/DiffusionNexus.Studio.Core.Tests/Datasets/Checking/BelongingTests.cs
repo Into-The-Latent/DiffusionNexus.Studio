@@ -8,12 +8,14 @@ namespace DiffusionNexus.Studio.Core.Tests.Datasets.Checking;
 /// <summary>What the captions of a character leave out is what it always has (#215): one answer, asked in several places.</summary>
 public class BelongingTests
 {
+    private static (Belonging? Belongs, ClothingAnswer? Clothing) From(CaptionAsk ask) => Belonging.Answer(CheckSettings.Default, ask) is var said ? (said.Belongs, said.Clothing) : default;
+
     private static CaptionAsk Character(CharacterTraits named) => new(CaptionSubject.Character, CaptionForm.Sentences, named);
 
     [Fact]
     public void WhatTheCaptionsLeaveOut_BelongsToIt()
     {
-        var (belongs, clothing) = Belonging.From(Character(CaptionAsk.UsuallyNamed));
+        var (belongs, clothing) = From(Character(CaptionAsk.UsuallyNamed));
 
         belongs!.Always.Should().Be(SetTraits.Hair | SetTraits.Eyes | SetTraits.Skin | SetTraits.Body);
         belongs.MayChange.Should().Be(SetTraits.Clothing | SetTraits.Accessories);
@@ -23,7 +25,7 @@ public class BelongingTests
     [Fact]
     public void ClothesAndAccessories_ToldToBeLeftOut_BelongToIt()
     {
-        var (belongs, clothing) = Belonging.From(Character(CharacterTraits.Hair | CharacterTraits.Pose));
+        var (belongs, clothing) = From(Character(CharacterTraits.Hair | CharacterTraits.Pose));
 
         belongs!.Always.Should().Be(SetTraits.Eyes | SetTraits.Skin | SetTraits.Body | SetTraits.Accessories);
         clothing.Should().Be(new ClothingAnswer(true, ""));
@@ -33,7 +35,7 @@ public class BelongingTests
     [InlineData(CaptionSubject.Everything)]
     [InlineData(CaptionSubject.Style)]
     [InlineData(CaptionSubject.Concept)]
-    public void OfAnythingElse_NothingWasSaid(CaptionSubject subject) => Belonging.From(new CaptionAsk(subject, CaptionForm.Tags, CharacterTraits.None)).Should().Be(((Belonging?)null, (ClothingAnswer?)null));
+    public void OfAnythingElse_NothingWasSaid(CaptionSubject subject) => From(new CaptionAsk(subject, CaptionForm.Tags, CharacterTraits.None)).Should().Be(((Belonging?)null, (ClothingAnswer?)null));
 
     [Fact]
     public void TheAnswerOfTheCheck_IsThatOfTheCaptions()
@@ -54,7 +56,7 @@ public class BelongingTests
     {
         foreach (var named in new[] { CharacterTraits.None, CaptionAsk.UsuallyNamed, CharacterTraits.Hair | CharacterTraits.Clothing, CharacterTraits.Eyes | CharacterTraits.Accessories })
         {
-            var (belongs, clothing) = Belonging.From(Character(named));
+            var (belongs, clothing) = From(Character(named));
             Belonging.Into(CheckSettings.Default with { Belongs = belongs, Clothing = clothing }, Character(named)).Named.Should().Be(named);
         }
     }
@@ -132,16 +134,26 @@ public class BelongingTests
         Belonging.Into(settings, Character(CharacterTraits.Pose)).Named.Should().HaveFlag(CharacterTraits.Clothing);
     }
 
-    // The next dataset's character is another one.
+    // One tick in the caption dialog says nothing of the boxes beside it.
     [Fact]
-    public void WhatAVersionHasAnAnswerFor_IsNotKeptForTheNextOne()
+    public void OneTick_AnswersForItselfAlone()
     {
-        var settings = CheckSettings.Default with { Belongs = new Belonging(LoraKind.Character, SetTraits.Accessories, MayChange: SetTraits.Eyes), Clothing = new ClothingAnswer(true, "") };
-        var here = Belonging.Into(settings, Character(CaptionAsk.UsuallyNamed)) with { Form = CaptionForm.Tags };
-        here = here with { Named = here.Named | CharacterTraits.Face };
+        var settings = CheckSettings.Default with { Belongs = new Belonging(LoraKind.Character, SetTraits.Hair) };
+        var ask = Character(CaptionAsk.UsuallyNamed | CharacterTraits.Eyes);
 
-        Belonging.General(settings, here, Character(CaptionAsk.UsuallyNamed)).Should().Be(new CaptionAsk(CaptionSubject.Character, CaptionForm.Tags, CaptionAsk.UsuallyNamed | CharacterTraits.Face));
-        Belonging.General(settings, here, new CaptionAsk(CaptionSubject.Style, CaptionForm.Tags, CharacterTraits.None)).Named.Should().Be(CaptionAsk.UsuallyNamed | CharacterTraits.Face, "of a style nothing was ticked");
-        Belonging.General(CheckSettings.Default, here, Character(CaptionAsk.UsuallyNamed)).Should().Be(here, "nobody has said anything of this version");
+        Belonging.Answer(settings, ask, CharacterTraits.Eyes).Should().Be(settings with { Belongs = new Belonging(LoraKind.Character, SetTraits.Hair, MayChange: SetTraits.Eyes) });
+        Belonging.Answer(settings, ask, CharacterTraits.Expression).Should().BeSameAs(settings);
+        Belonging.Answer(CheckSettings.Default, ask, CharacterTraits.Hair | CharacterTraits.Pose).Should().Be(CheckSettings.Default with { Belongs = new Belonging(LoraKind.Character, SetTraits.Hair) });
+    }
+
+    [Fact]
+    public void TheClothes_AreAnsweredLikeTheRest()
+    {
+        var left = Character(CharacterTraits.None);
+        Belonging.Answer(CheckSettings.Default, left, CharacterTraits.Clothing).Clothing.Should().Be(new ClothingAnswer(true, ""));
+        Belonging.Answer(CheckSettings.Default with { Clothing = new ClothingAnswer(true, "red_jacket") }, left, CharacterTraits.Eyes).Clothing.Should().Be(new ClothingAnswer(true, "red_jacket"));
+
+        var named = Belonging.Answer(CheckSettings.Default with { Clothing = new ClothingAnswer(true, "red_jacket") }, Character(CharacterTraits.Clothing), CharacterTraits.Clothing);
+        (named.Clothing, named.Belongs!.MayChange).Should().Be((null, SetTraits.Clothing));
     }
 }

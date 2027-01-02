@@ -198,7 +198,7 @@
     private static List<Piece> PiecesOf(string bar, IReadOnlyList<VarietyValue> values, Func<string, string> name, IReadOnlyList<string> unknown)
     {
         var total = values.Sum(v => v.Pictures.Count) + unknown.Count;
-        List<Piece> all = [.. values.Select(v => new Piece(bar, v.Key, name(v.Key), v.Pictures, total))];
+        List<Piece> all = [.. values.Where(v => v.Pictures.Count > 0).Select(v => new Piece(bar, v.Key, name(v.Key), v.Pictures, total))];
         if (all.Count > MostPieces) all = [.. all.Take(MostPieces - 1), new Piece(bar, "|others", "Others", [.. all.Skip(MostPieces - 1).SelectMany(p => p.Pictures)], total)];
         if (unknown.Count > 0) all.Add(new Piece(bar, "|unknown", "Not known", unknown, total, "unknown"));
         return all;

@@ -25,6 +25,9 @@ public enum BelongsState
 /// <param name="Word">The tagger's word, for the thing of a concept alone.</param>
 public sealed record BelongsTrait(SetTraits Trait, IReadOnlyList<VarietyValue> Values, IReadOnlyList<string> Unknown, bool IsTicked, IReadOnlyList<string> Differ, BelongsState State, string? Word = null)
 {
+    /// <summary>The user has said something of it. What nobody has said is captioned as usual, so "may change" would not be true.</summary>
+    public bool IsSaid { get; init; } = true;
+
     public VarietyValue? Top => Values.Count > 0 ? Values[0] : null;
 
     public int Known => Values.Sum(v => v.Pictures.Count);
@@ -106,14 +109,17 @@ public static class BelongsRules
         if (holder.Last is { } last && last.Item1.IsThatOf(key)) return last.Item2;
 
         var said = settings.Belongs?.Kind == kind ? settings.Belongs : null;
+        var isCharacter = kind == LoraKind.Character;
         var always = said?.Always ?? (kind == LoraKind.Style ? SetTraits.DrawnAs | SetTraits.Colours : SetTraits.None);
         IEnumerable<BelongsTrait> traits = kind switch
         {
-            LoraKind.Character => OfACharacter.Select(t => t == SetTraits.Clothing ? Clothes(all, scores, variety, settings.Clothing) : Trait(t, all, always.HasFlag(t), p => Of(t, p, scores))),
+            LoraKind.Character => OfACharacter.Select(t => (t == SetTraits.Clothing ? Clothes(all, scores, variety, settings.Clothing) : Trait(t, all, always.HasFlag(t), p => Of(t, p, scores))) is var trait
+                && (trait.IsTicked || said?.MayChange.HasFlag(t) == true || (t == SetTraits.Clothing && settings.Clothing is { Belongs: false })) ? trait : trait with { IsSaid = false }),
             LoraKind.Style => OfAStyle.Select(t => Trait(t, all, always.HasFlag(t), p => Of(t, p, scores))),
             _ => Things(all, scores, said, key.Trigger)
         };
-        var report = new BelongsReport([.. traits], kind == LoraKind.Style || said is not null || (kind == LoraKind.Character && settings.Clothing is { Belongs: true }), kind);
+        List<BelongsTrait> made = [.. traits];
+        var report = new BelongsReport(made, kind == LoraKind.Style || said is not null || (isCharacter && made.Any(t => t.IsTicked)), kind);
         holder.Last = Tuple.Create(key, report);
         return report;
     }
@@ -190,11 +196,21 @@ public static class BelongsRules
         var isTicked = answer is { Belongs: true };
         if (variety.Axes.FirstOrDefault(a => a.Aspect == VarietyAspect.Outfit) is not { Top: { } top } axis) return new BelongsTrait(SetTraits.Clothing, [], pictures, isTicked, [], StateOf(isTicked, 0, 0));
 
-        // It was given for other clothes: the variety asks again. They may have another name there: a jacket and a skirt are seen in the same pictures.
-        if (isTicked && answer!.Outfit.Length > 0 && top.Key != answer.Outfit && top.Pictures.Count(p => scores.Of(p, answer.Outfit) >= IsSeen) * 2 < top.Pictures.Count) isTicked = false;
+        // It was given for other clothes: the variety asks again.
+        if (isTicked && !IsOfThese(answer!, top, scores)) isTicked = false;
 
         string[] differ = [.. axis.Values.Skip(1).SelectMany(v => v.Pictures.Where(p => scores.Of(p, v.Key) >= IsSure && scores.Of(p, top.Key) < IsNotThere))];
         return new BelongsTrait(SetTraits.Clothing, axis.Values, axis.Unknown, isTicked, differ, StateOf(isTicked, axis.Values.Sum(v => v.Pictures.Count), differ.Length));
+    }
+
+    /// <summary>Whether an answer about the clothes is about those that most pictures show. They may have another name by now: a jacket and a skirt are seen in the same pictures.</summary>
+    public static bool IsOfThese(ClothingAnswer answer, VarietyValue top, WordScores scores)
+    {
+        ArgumentNullException.ThrowIfNull(answer);
+        ArgumentNullException.ThrowIfNull(top);
+        ArgumentNullException.ThrowIfNull(scores);
+
+        return answer.Outfit.Length == 0 || top.Key == answer.Outfit || top.Pictures.Count(p => scores.Of(p, answer.Outfit) >= IsSeen) * 2 >= top.Pictures.Count;
     }
 
     // ---------- the thing of a concept ----------
@@ -206,9 +222,12 @@ public static class BelongsRules
             .OrderByDescending(w => w.Count).ThenBy(w => w.Word, StringComparer.Ordinal).Select(w => w.Word)];
 
         // Nobody has said it: then the trigger word may hold it. The longest: a "paper lantern" is a lantern too.
-        var thing = said is not null ? said.Always.HasFlag(SetTraits.Thing) ? said.Thing : null : string.IsNullOrEmpty(trigger) ? null : shared.Where(w => Holds(trigger, w)).MaxBy(w => w.Length);
-        List<string> offered = [.. shared.Take(MostThings)];
-        if ((said?.Thing ?? thing) is { } last && !offered.Contains(last)) offered = [.. offered.Take(MostThings - 1), last];
+        var named = string.IsNullOrEmpty(trigger) ? null : shared.Where(w => Holds(trigger, w)).MaxBy(w => w.Length);
+        var thing = said is null ? named : said.Always.HasFlag(SetTraits.Thing) ? said.Thing : null;
+
+        // These stay, whatever is ticked: a row that went could not be ticked again.
+        List<string> stay = [.. new[] { said?.Thing, named }.OfType<string>().Distinct()];
+        List<string> offered = [.. stay.Concat(shared.Except(stay).Take(MostThings - stay.Count)).OrderBy(w => shared.IndexOf(w) is >= 0 and var at ? at : int.MaxValue)];
         return offered.Select(word => Trait(SetTraits.Thing, pictures, word == thing, p => scores.Of(p, word) switch
         {
             >= IsSeen and var a => new Seen("seen", a, _ => 1 - a),

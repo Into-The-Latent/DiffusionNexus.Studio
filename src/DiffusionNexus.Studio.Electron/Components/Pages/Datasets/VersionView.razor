@@ -114,7 +114,7 @@ else
 }
 @if (_captionSetting is { } setting && _items is not null)
 {
-    <WriteCaptionsDialog Items="_items" Kind="CheckNow().Kind" Selected="_selection.Selected" Setting="setting.Setting" Presets="setting.Presets" IsUnread="setting.IsUnread" Form="_captionForm" Trigger="@_check.Settings.Trigger" Known="@(CheckNow().Kind == LoraKind.Character ? _check.Settings : null)" OnAnswer="AnsweredAsync" OnWrite="WriteAskedAsync" OnClose="() => _captionSetting = null" />
+    <WriteCaptionsDialog Items="_items" Kind="CheckNow().Kind" Selected="_selection.Selected" Setting="setting.Setting" Presets="setting.Presets" IsUnread="setting.IsUnread" Form="_captionForm" Trigger="@_check.Settings.Trigger" Known="@(CheckNow().Kind == LoraKind.Character ? KnownNow : null)" IsCheckRead="_isCheckRead" OnAnswer="AnsweredAsync" OnWrite="WriteAskedAsync" OnClose="() => _captionSetting = null" />
 }
 @if (_question is { } question)
 {
@@ -634,12 +634,15 @@ else
     private async Task<(CaptionDialogSetting Setting, IReadOnlyList<CaptionPreset> Presets, bool IsUnread)> CaptionSettingAsync()
     {
         var (setting, presets, isUnread) = await CaptionChoice.LoadAsync(Settings);
-        return (CheckNow().Kind == LoraKind.Character ? CaptionChoice.For(_check.Settings, setting, presets) : setting, presets, isUnread);
+        return (CheckNow().Kind == LoraKind.Character ? CaptionChoice.For(KnownNow, setting, presets) : setting, presets, isUnread);
     }
 
+    // An answer about clothes these pictures do not show is none, as the check says. Without the tagger's words nobody can tell, and then it counts.
+    private CheckSettings KnownNow => _check.Settings is { Clothing.Belongs: true } settings && CheckNow().Belongs.Traits.Any(t => t is { Trait: SetTraits.Clothing, IsTicked: false }) ? settings with { Clothing = null } : _check.Settings;
+
     // What the captions leave out is what the character always has: one answer, here and in the check.
-    private Task AnsweredAsync(CaptionAsk ask) =>
-        CheckNow().Kind == LoraKind.Character && Belonging.Answer(_check.Settings, ask) is var said && said != _check.Settings ? SetCheckAsync(said) : Task.CompletedTask;
+    private Task AnsweredAsync((CaptionAsk Ask, CharacterTraits Which) said) =>
+        CheckNow().Kind == LoraKind.Character && Belonging.Answer(KnownNow, said.Ask, said.Which) is var now && now != _check.Settings ? SetCheckAsync(now) : Task.CompletedTask;
 
     private async Task AskWhatToWriteAsync(CaptionForm? form)
     {

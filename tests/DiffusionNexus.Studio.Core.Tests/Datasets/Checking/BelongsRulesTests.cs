@@ -259,4 +259,44 @@ public class BelongsRulesTests
         Trait(judged, SetTraits.Clothing).State.Should().Be(BelongsState.MayChange);
         Differ(judged).Should().BeEmpty();
     }
+
+    // ---------- what the second review found ----------
+
+    // The trigger names it, whatever else was clicked since.
+    [Fact]
+    public void WhatTheTriggerNames_StaysInTheList()
+    {
+        var judged = Judge(Set(20, _ => [("apple", 0.9), ("bench", 0.9), ("chair", 0.9), ("desk", 0.9), ("easel", 0.9)]), SetTraits.Thing, LoraKind.Concept, thing: "apple", trigger: "my easel");
+
+        judged.Belongs.Traits.Select(t => t.Word).Should().Equal("apple", "bench", "chair", "easel");
+        judged.Belongs.Traits.Where(t => t.IsTicked).Select(t => t.Word).Should().Equal("apple");
+    }
+
+    // Nobody has said that nothing belongs to it.
+    [Fact]
+    public void AnAnswerAboutOtherClothes_IsNoneAtAll()
+    {
+        Judge(Set(20, _ => [.. Mo, ("blue_dress", 0.9)]), always: null, clothing: new ClothingAnswer(true, "red_jacket")).Belongs.IsAnswered.Should().BeFalse();
+        Judge(Set(20, _ => [.. Mo, ("red_jacket", 0.9)]), always: null, clothing: new ClothingAnswer(true, "red_jacket")).Belongs.IsAnswered.Should().BeTrue();
+    }
+
+    // The variety asked for an answer that counted here.
+    [Theory]
+    [InlineData(12, true)]
+    [InlineData(6, false)]
+    public void WhetherTheAnswerStillCounts_IsOneRule(int jackets, bool counts)
+    {
+        var judged = Judge(Set(20, i => i < jackets ? [.. Mo, ("blue_dress", 0.9), ("red_jacket", 0.9)] : [.. Mo, ("blue_dress", 0.9)]), clothing: new ClothingAnswer(true, "red_jacket"));
+
+        (Trait(judged, SetTraits.Clothing).IsTicked, judged.Variety.Axes.Single(a => a.Aspect == VarietyAspect.Outfit).IsAsked).Should().Be((counts, !counts));
+    }
+
+    [Fact]
+    public void WhatNobodyHasSaidAnythingOf_IsToldApart()
+    {
+        var settings = CheckSettings.Default with { Belongs = new Belonging(LoraKind.Character, SetTraits.Hair, MayChange: SetTraits.Eyes) };
+        var judged = CheckRules.JudgeAll(Pictures(20), [], settings, LoraKind.Character, Set(20, _ => Mo));
+
+        judged.Belongs.Traits.Where(t => t.IsSaid).Select(t => t.Trait).Should().Equal(SetTraits.Hair, SetTraits.Eyes);
+    }
 }

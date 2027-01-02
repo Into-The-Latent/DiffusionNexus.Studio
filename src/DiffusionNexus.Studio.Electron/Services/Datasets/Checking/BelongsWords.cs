@@ -41,7 +41,6 @@ internal static class BelongsWords
     // In a sentence, before "here" or "in 25 of 26".
     private static string Said(SetTraits trait, string? key) => (trait, key) switch
     {
-        (SetTraits.Skin, "coloured") => "another colour",
         (SetTraits.Body, _) => $"a {key}",
         (SetTraits.Accessories, "hat") => "a hat",
         (SetTraits.Accessories, "glasses_and_hat") => "glasses and a hat",
@@ -57,7 +56,7 @@ internal static class BelongsWords
         var n = trait.Differ.Count;
         return trait.State switch
         {
-            BelongsState.MayChange => "May change",
+            BelongsState.MayChange => trait.IsSaid ? "May change" : "Not said yet",
             BelongsState.CannotTell => "Too few to tell",
             BelongsState.Same => "The same in all",
             BelongsState.DiffersMuch when trait.Trait == SetTraits.Thing => $"Not in {DatasetText.Pictures(n)}",
@@ -95,7 +94,7 @@ internal static class BelongsWords
         if (view.Variety.Seen == 0) return "Not looked at yet";
 
         var open = Open(view);
-        if (open.FirstOrDefault(f => f.Kind == CheckKind.DiffersMuch) is { } much) return $"{Name(much.Facts.Trait ?? SetTraits.None, much.Facts.Word)}: many differ";
+        if (open.FirstOrDefault(f => f.Kind == CheckKind.DiffersMuch) is { } much) return $"{Name(much.Facts.Trait ?? SetTraits.None, much.Facts.Word)}: {(much.Facts.Trait == SetTraits.Thing ? "not in many" : "many differ")}";
         if (CheckRating.Faulty(open) is > 0 and var n) return $"{DatasetText.Pictures(n)} {(n == 1 ? "differs" : "differ")}";
         if (!belongs.Traits.Any(t => t.IsTicked)) return belongs.IsAnswered ? "Nothing always belongs to it" : view.Kind == LoraKind.Concept && belongs.Traits.Count == 0 ? "The tagger cannot tell" : "Say what belongs to it";
         if (view.MayBeSeen < BelongsRules.LeastKnown) return "Too few pictures to tell";
@@ -118,7 +117,7 @@ internal static class BelongsWords
                 SetTraits.Thing => $"{Title(much)}.",
                 { } own when HasOneWord(own) => $"{Name(own, null)}: {Share(much.Facts)} are not {Said(own, much.Facts.Says?[0])}.",
                 _ => $"{Title(much)} from the others."
-            }, Several);
+            }, much.Facts.Trait == SetTraits.Thing ? "It has to be in the pictures. Untick it when it is not what the LoRA is to learn." : Several);
 
         var here = open.Count(f => f.Facts.Trait == first.Facts.Trait);
         var (trait, name) = (first.Facts.Trait!.Value, Name(first.Facts.Trait!.Value, first.Facts.Word));

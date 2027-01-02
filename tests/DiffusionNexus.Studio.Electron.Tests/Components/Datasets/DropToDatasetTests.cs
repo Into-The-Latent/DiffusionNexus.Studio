@@ -174,7 +174,8 @@ public class DropToDatasetTests : DatasetPagesContext
         });
 
         cut.WaitForAssertion(() => Writer.Orders.Should().ContainSingle().Which.Wish.Should().Be(new CaptionWish(ask.Instruction, "", 30, "")), PatientWaits.Guard);
-        Settings.SavedCaptionDialogs.Should().Equal(new CaptionDialogSetting(ask.Instruction, 30, ""));
+        // The eyes are this character's (#215).
+        Settings.SavedCaptionDialogs.Should().Equal(new CaptionDialogSetting((ask with { Named = CaptionAsk.UsuallyNamed }).Instruction, 30, ""));
     }
 
     [Fact]
@@ -1237,5 +1238,21 @@ public class DropToDatasetTests : DatasetPagesContext
         await CreateAsync(_ => { });
 
         CheckFile.Read(Folder).Record.Settings.Belongs.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task WhatThisCharacterHas_IsNotKeptForTheNextDataset()
+    {
+        var ask = new CaptionAsk(CaptionSubject.Character, CaptionForm.Sentences, CaptionAsk.UsuallyNamed);
+        Settings.Settings = Settings.Settings with { CaptionDialog = CaptionDialogSetting.Default };
+
+        await CreateAsync(c =>
+        {
+            Do(c, () => c.Find(".nd-category").Change("0"));
+            foreach (var (name, isNamed) in new[] { ("Eyes", true), ("Pose and action", false) }) Do(c, () => c.FindAll(".ca-trait").Single(l => l.TextContent.Trim() == name).QuerySelector("input")!.Change(isNamed));
+        });
+
+        CaptionAsk.Of(Settings.Settings.CaptionDialog.Instruction).Should().Be(ask with { Named = CaptionAsk.UsuallyNamed & ~CharacterTraits.Pose });
+        CheckFile.Read(Folder).Record.Settings.Belongs!.MayChange.Should().HaveFlag(SetTraits.Eyes);
     }
 }

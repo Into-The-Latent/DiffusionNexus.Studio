@@ -42,6 +42,7 @@ Measured once more in the finished check (`CheckRealRatings`, 20 sets, hair, eye
 - The drop dialog writes what it is ("a style") into the check as well, when the category does not say it.
 - Never Weak (review round 1): from 15 % of the pictures on it was, and one more picture that differed made it Fair again.
 - What the user has said may change is kept as well (`mayChange`): the captions name it, and what nobody has said anything of stays as it usually is.
+- What a character always has is not kept for the next dataset (review round 2); the other ticks are, as before.
 - Known limits: there is one answer for a version, so ticking boxes as a style takes the place of what was said of it as a character. And three pictures whose eyes differ hold less back than two, because then the tagger is doubted.
 - Without "Also create captions" the drop dialog asks nothing, so there is no answer then, and the check asks.
 - `shell.js` is loaded before Blazor's script: the page could ask for `dnShell` before it was there (seen in the headless look, older than this).
