@@ -791,12 +791,12 @@ window.dnShell = (() => {
             (stopsOf(dialog)[0] || dialog).focus();
         },
 
-        // What had the focus is gone from the page (the star of a tile that left the Gallery's grid, #77), and the keys would reach
-        // nobody. Nothing happens when the user has gone somewhere else meanwhile.
         scrollIntoView(element) {
             if (element) element.scrollIntoView({ block: 'nearest', inline: 'nearest' });
         },
 
+        // What had the focus is gone from the page (the star of a tile that left the Gallery's grid, #77), and the keys would reach
+        // nobody. Nothing happens when the user has gone somewhere else meanwhile.
         focusIfNone(element) {
             const focused = document.activeElement;
             if (element && (!focused || focused === document.body)) element.focus({ preventScroll: true });

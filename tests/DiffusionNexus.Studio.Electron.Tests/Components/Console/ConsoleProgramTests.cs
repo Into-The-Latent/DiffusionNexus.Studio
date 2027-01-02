@@ -1,3 +1,6 @@
+using DiffusionNexus.Studio.Core.Training;
+using DiffusionNexus.Studio.Core.Installations;
+using AngleSharp.Dom;
 using Bunit;
 using DiffusionNexus.Studio.Core.Content;
 using DiffusionNexus.Studio.Core.Logging;
@@ -197,7 +200,7 @@ public sealed class ConsoleProgramTests : InstallationsContext
         cut.WaitForAssertion(() => cut.Find("[aria-label='Restart Trainer']").HasAttribute("disabled").Should().BeTrue(), PatientWaits.Guard);
 
         var ending = Services.GetRequiredService<ProgramEnding>();
-        await cut.InvokeAsync(() => ending.EndAsync(Sut.Current.Rows.Single(), isRestart: true));
+        await cut.InvokeAsync(() => ending.EndAsync(Sut.Current.Rows.Single(), isRestart: true, this));
         cut.Instance.Dispose();
         await cut.InvokeAsync(answer.SetResult);
         await stop;
@@ -349,7 +352,7 @@ public sealed class ConsoleProgramTests : InstallationsContext
     }
 
     [Fact]
-    public async Task AnExport_HoldsNothingOfAProgram()
+    public async Task WhatAProgramWrites_IsNotAmongStudiosLines()
     {
         var id = await AddComfy();
         Programs.Writes = "a very naughty prompt";
@@ -389,5 +392,82 @@ public sealed class ConsoleProgramTests : InstallationsContext
         until.SetResult("Done.");
         await update;
         Drawn(() => (State(cut), cut.Find(".con-more-state").TextContent).Should().Be(("Not running", "Done.")), cut);
+    }
+
+    // ---------- review round 2 ----------
+
+    // Nothing else asks for one that is not Studio's.
+    [Fact]
+    public async Task OneThatWasStartedOutside_IsLookedAtAgain_WhenTheUserComesBack()
+    {
+        var id = await AddComfy();
+        Programs.Elsewhere.Add(Path.Combine(Root, "Comfy"));
+        await Sut.LookAsync();
+        var cut = Drawer(id);
+        cut.WaitForAssertion(() => State(cut).Should().Be("Running"), PatientWaits.Guard);
+        Programs.Elsewhere.Clear();
+        Focus.RaiseReturned();
+        await Wait.Until(() => Sut.Current.Rows[0].State == ProgramState.Off, "the look");
+        Drawn(() => State(cut).Should().Be("Not running"), cut);
+    }
+
+    // The lines of the run before would look like the reason.
+    [Fact]
+    public async Task AStartThatComesToNothing_ShowsNoOldLines()
+    {
+        var id = await AddComfy();
+        Programs.Writes = "old run\n";
+        await Sut.StartAsync(id);
+        await Sut.StopAsync(id);
+        var cut = Drawer(id);
+        cut.WaitForAssertion(() => Text(cut).Should().Contain("old run"), PatientWaits.Guard);
+
+        Programs.StartError = new InstallationException("no");
+        await Sut.StartAsync(id);
+        Drawn(() => State(cut).Should().Be("Failed"), cut);
+        cut.WaitForAssertion(() => cut.Find(".con-output").TextContent.Trim().Should().Be("It has not written anything yet."), PatientWaits.Guard);
+    }
+
+    [Theory]
+    [InlineData("Cancel")]
+    [InlineData("Stop it")]
+    public async Task AfterTheQuestion_TheKeyboardIsOnTheTileThatAsked_WhateverTheAnswer(string answer)
+    {
+        var id = await AddToolkit();
+        Programs.Running.Add(id);
+        Pages.Answering.Add(ToolkitPage);
+        Toolkit.Before = _ => throw new ToolkitException(ToolkitProblem.NotThere, "busy");
+        var page = Render<DiffusionNexus.Studio.Electron.Components.Pages.InstallerManager.InstallationsPage>();
+        var cut = Drawer();
+        cut.WaitForAssertion(() => cut.FindAll("[aria-label='Stop Trainer']").Should().ContainSingle(), PatientWaits.Guard);
+        await cut.InvokeAsync(() => cut.Find("[aria-label='Stop Trainer']").ClickAsync(new()));
+        JSInterop.Invocations["dnShell.focusIfNone"].Should().BeEmpty();
+        await Click(Question, answer, ".dlg");
+        await Wait.Until(() => JSInterop.Invocations["dnShell.focusIfNone"].Count > 0, "the focus");
+        JSInterop.Invocations["dnShell.focusIfNone"].Should().ContainSingle("the card did not ask");
+        page.FindAll(".in-card").Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task ShowIt_GivesTheKeyboardToTheLines()
+    {
+        var id = await AddComfy();
+        await Sut.StartAsync(id);
+        Mode.Mode = ContentMode.Sfw;
+        var cut = Drawer(id);
+        await Click(cut, "Show it");
+        cut.WaitForAssertion(() => JSInterop.Invocations["dnShell.focusIfNone"].Should().ContainSingle(), PatientWaits.Guard);
+    }
+
+    [Fact]
+    public async Task ADoubleClickOnAName_ShowsTheProgram()
+    {
+        await AddComfy();
+        var cut = Drawer();
+        IElement Name() => cut.FindAll(".con-pick").Single(b => b.TextContent.Trim() == "Comfy");
+        await cut.InvokeAsync(() => Name().ClickAsync(new()));
+        await cut.InvokeAsync(() => Name().ClickAsync(new()));
+        cut.WaitForAssertion(() => cut.FindAll(".con-output").Should().ContainSingle(), PatientWaits.Guard);
+        cut.Find(".con-more-state").HasAttribute("title").Should().BeTrue();
     }
 }

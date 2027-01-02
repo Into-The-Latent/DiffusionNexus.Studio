@@ -87,6 +87,13 @@ The owner on 2027-01-01, after a start that took its minute: "maybe it's doing s
 - Looked at on 2027-01-02 in a browser at 1,000 and 1,280 px in both modes, with a made-up program that writes 1,500 lines at once.
 - After review round 1: a key of which only the first half is written yet is hidden too. "The last of it … ago" is what the file says, also when nobody had looked for hours. The question before a training is ended is the window's, not the card's or the tile's. A tile is as wide whatever its program does, so nothing moves under the mouse. What changes every second is not read out by a screen reader.
 
+After review round 2:
+
+- The open console looks again when the user comes back to the window, so one that was started or ended outside Studio is right there too.
+- A start that comes to nothing shows no lines of the run before.
+- "Failed" is kept for what this Studio has started and whose page never came, and for an own script that ends within 10 seconds of its start. One that somebody else has run meanwhile leaves no old failure behind.
+- The keyboard focus has a place after every answer to the question, and after "Show it".
+
 ## As built: updates (issue 169)
 
 The owner on 2027-01-01: "I seem to be unable to update AI Toolkit." The old app could, and its two update services are ported with their rules.

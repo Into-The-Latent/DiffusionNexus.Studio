@@ -10286,7 +10286,6 @@ button.rp-title:hover {
     font-size: 12.5px;
 }
 
-/* Drawn from its lower end up: the browser keeps that end in view while lines are added, unless the user has scrolled away. */
 /* AI-Toolkit started from the training window. */
 .ts {
     /* What stands in it comes and goes, and the window is centred: it keeps its place. */

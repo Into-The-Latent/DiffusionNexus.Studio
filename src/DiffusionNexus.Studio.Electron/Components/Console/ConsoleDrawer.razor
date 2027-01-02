@@ -12,6 +12,7 @@
 @inject IClipboard Clipboard
 @inject IDesktopShell Desktop
 @inject TimeProvider Clock
+@inject WindowFocus Focus
 @inject ILogger<ConsoleDrawer> Logger
 @inject IJSRuntime JS
 
@@ -102,7 +103,7 @@
     private string? _said;
     private bool _isExporting;
     private ElementReference _list;
-    private bool _isFollowing;
+    private string? _followed;
     private RedrawLimit? _redraw;
 
     /// <summary>How often it was drawn, for the test of the limit.</summary>
@@ -126,19 +127,22 @@
         Panel.Changed += Redraw;
         ContentModes.Changed += OnModeChanged;
         Programs.Changed += _redraw.Ask;
-        _ = Programs.LookAsync();
+        Focus.Returned += LookAgain;
+        LookAgain();
     }
+
+    // Nobody asks Windows by himself whether one that was started outside Studio still runs.
+    private void LookAgain() => _ = Programs.LookAsync();
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
         Renders++;
 
-        // The list is another element each time it takes the place of a program's output.
-        var isThere = Programs.Current.Rows.All(r => r.Installation.Id != Panel.Program);
-        if (isThere == _isFollowing) return;
+        // The list is another element each time it takes the place of a program's output. Without one this is the last that was there.
+        if (_list.Id is null || _list.Id == _followed) return;
 
-        _isFollowing = isThere;
-        if (isThere) await JS.InvokeVoidAsync("dnShell.followEnd", _list);
+        _followed = _list.Id;
+        await JS.InvokeVoidAsync("dnShell.followEnd", _list);
     }
 
     private void Redraw()
@@ -241,5 +245,6 @@
         _redraw?.Dispose();
         Panel.Changed -= Redraw;
         ContentModes.Changed -= OnModeChanged;
+        Focus.Returned -= LookAgain;
     }
 }

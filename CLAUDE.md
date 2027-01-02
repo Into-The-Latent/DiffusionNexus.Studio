@@ -664,12 +664,14 @@ same format**: both apps work on them side by side. There is no database and no 
 - **Pictures dropped on the Datasets page** (#157, plan `docs/superpowers/plans/2026-12-31-drop-to-dataset.md`): `FilledDatasetDialog` makes a dataset of them with `NewDatasetDialog` and `AddPicturesDialog`.
   - **It looks before anything is made** (`DatasetImport.PlanAsync` without a version) and says what is there and what is left out. Without a picture or a video nothing can be created. The very same plan is then added, so the import's dialog covers the page from "Create" on.
   - What comes out of the folder of a version that is marked NSFW is NSFW (`NsfwFolders`), and the tick cannot be taken away.
+  - "Also create captions" is off at every drop (#172, the owner's wish), and the check's tick comes with it unless every picture has a caption. The set opens on its Captions step only when they were asked for.
   - Everything that decides how the captions are written is asked or said in the dialog (#161): nobody sees the caption dialog here. What was chosen is kept as that dialog's, so "Recaption" does the same.
   - **It and "Write captions…" have one size whatever is in them** (#164, plan `docs/superpowers/plans/2026-12-31-drop-window.md`): they stand in the middle, so a window that grows moves everything under the
     mouse. What grows scrolls inside. Every field and choice there has a `title` that says what it is; a new one needs it too (`EveryChoice_SaysWhatItIs`).
   - Beside the settings stand the pictures (`DroppedPictures`), whole. In SFW mode they are shown as the dataset will show them: not at all when it is going to be marked NSFW. They are not drawn again when a key is pressed.
   - What the user ticked there (captions for the pictures without one, then the check) goes to the new version's page in `NewSetErrand`, **never in the address: a reload would write the captions again.** `VersionView.RunErrandAsync` takes it once and uses its own ways, so a full card asks as ever.
   - The check begins only when that very run of captions ended by itself (`_checkAfter`), or at once when no picture needs one, and never asks for the tagger's download: nobody would see the question.
+  - An errand is for the folder it was left for, not for its name (`FileIdentity.OfFolder`, #176): another dataset that gets the name of a deleted one gets nothing.
   - A version that SFW mode hides keeps its errand until it is shown. A page that is left while the files arrive stops them, and the set says so when it is opened.
   - **What is not settled goes back into the errand when the version's page is left** (`_pending`: captions that were not begun; `_checkAfter`: a check that waits). When another run of captions has begun since, the captions themselves say whether the check can begin.
 
@@ -1275,6 +1277,10 @@ installs, starts, stops and removes a ComfyUI of its own; its first job is capti
   - **In SFW mode the last line is never shown, in no place:** only how much it has written. Whoever shows something of a program's output goes through `ProgramWords.Progress` or `ProgramView`.
   - The console reads the last 300,000 bytes once a second while it is open. Its lines keep their numbers (`ProgramView.Gone`), so what is marked in them stays when older ones go.
   - Stop and Restart with the question about a training go through `ProgramEnding` alone (one per window), for the cards and the tiles; its dialog is the layout's (`ProgramEnd`), because the console may be closed while AI-Toolkit takes its time to answer.
+  - A start takes the last run's file away first: should it come to nothing, its lines would look like the reason.
+  - "Failed" is said only of what this Studio has started: an AI-Toolkit of an earlier one may have been too busy to answer for hours. An own script (kind "Other") has no page Studio knows; it has failed when it ends within 10 s.
+  - What changes every second is not read out, so the card and the console keep a `role="status"` for the lasting sentence alone, which is there before it says something.
+  - Whoever asks `ProgramEnding` says who it is (`asker`): only that one gives the keyboard focus a place afterwards, whatever the answer was.
   - The end of what is still being written may be the first half of a key: `LogSecrets.RedactUnfinished`, never `Redact`, for a text that grows.
 - **Updates** (#169) of an AI-Toolkit and a ComfyUI, and of nothing else (`InstallationUpdater.Knows`). `Core/Installations/Updating/` is a port of the old app's two update services with what they had learnt on real AI-Toolkits; it
   works through `IUpdateTools` alone, so it starts nothing itself. Its rules about half deleted packages and the order of its steps come from faults that happened: read the comments before changing one.

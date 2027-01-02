@@ -1,3 +1,4 @@
+using DiffusionNexus.Studio.Core.Files;
 using DiffusionNexus.Studio.Engine.Captions;
 
 namespace DiffusionNexus.Studio.Electron.Services.Datasets;
@@ -18,18 +19,20 @@ public sealed record NewSetTask(string Said, string? Problem, CaptionWish? Wish,
 /// </summary>
 public sealed class NewSetErrand
 {
-    private readonly Dictionary<string, NewSetTask> _tasks = new(StringComparer.OrdinalIgnoreCase);
+    // With the folder it is for, not only its name: a dataset may be deleted and another one get its name (#176).
+    private readonly Dictionary<string, (NewSetTask Task, FileIdentity? Folder)> _tasks = new(StringComparer.OrdinalIgnoreCase);
 
     public void Leave(string versionFolder, NewSetTask task)
     {
         ArgumentNullException.ThrowIfNull(task);
-        _tasks[Path.TrimEndingDirectorySeparator(versionFolder)] = task;
+        _tasks[Path.TrimEndingDirectorySeparator(versionFolder)] = (task, FileIdentity.OfFolder(versionFolder));
         Left?.Invoke(versionFolder);
     }
 
     /// <summary>For this version's folder: its page may be open already.</summary>
     public event Action<string>? Left;
 
-    /// <summary>What is to be done with this version. Only once; null: nothing.</summary>
-    public NewSetTask? Take(string versionFolder) => _tasks.Remove(Path.TrimEndingDirectorySeparator(versionFolder), out var task) ? task : null;
+    /// <summary>What is to be done with this version. Only once; null: nothing, or it was for one that had this folder's name before.</summary>
+    public NewSetTask? Take(string versionFolder) =>
+        _tasks.Remove(Path.TrimEndingDirectorySeparator(versionFolder), out var left) && left.Folder == FileIdentity.OfFolder(versionFolder) ? left.Task : null;
 }
