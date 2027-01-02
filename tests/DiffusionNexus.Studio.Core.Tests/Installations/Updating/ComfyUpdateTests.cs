@@ -1,3 +1,4 @@
+using DiffusionNexus.Studio.Core.Installations;
 using DiffusionNexus.Studio.Core.Installations.Updating;
 using FluentAssertions;
 using Xunit;
@@ -289,5 +290,70 @@ public sealed class ComfyUpdateTests : IDisposable
         _git.Publish("main.py", "two");
         (await FluentActions.Awaiting(() => Update()).Should().ThrowAsync<UpdateProblemException>()).Which.Message.Should().Be("Studio did not find the Python it runs with, so its packages could not be updated with the code. Nothing was changed.");
         _git.ReadHere("main.py").Should().Be("one");
+    }
+
+    // ---------- git says "done" to a release although it could not replace a file ----------
+
+    private const string HalfNew = "The new code could not be put in place, and some of its files are new already, so it may not start. Close what uses its folder, then update it again.";
+
+    private FileStream Hold() => File.Open(Path.Combine(_git.Here, "main.py"), FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+
+    private static bool IsMove(string arguments) => arguments.Contains("refs/tags/v0.10.0") && arguments.Contains("checkout");
+
+    [Fact]
+    public async Task AFileThatIsHeld_LeavesTheReleaseAsItWas()
+    {
+        Manager("stable-comfyui");
+        MadeRepository.Write(_git.There, "new.py", "new");
+        _git.Publish("main.py", "two", "v0.10.0");
+        var before = _git.HeadOf(_git.Here);
+        using (Hold()) (await FluentActions.Awaiting(() => Update()).Should().ThrowAsync<UpdateProblemException>()).Which.Message.Should().Be("The new code could not be put in place, so everything is as it was. Close what uses its folder, then try again.");
+        (_git.HeadOf(_git.Here), _git.ReadHere("main.py"), File.Exists(Path.Combine(_git.Here, "new.py"))).Should().Be((before, "one", false));
+        (await Update()).Should().Be("It is up to date now: v0.10.0.");
+        _git.ReadHere("main.py").Should().Be("two");
+    }
+
+    [Fact]
+    public async Task OneThatIsHeldForAMoment_IsNewAllTheSame()
+    {
+        Manager("stable-comfyui");
+        _git.Publish("main.py", "two", "v0.10.0");
+        FileStream? held = null;
+        _tools.Answers = (_, a) => { if (IsMove(a)) held = Hold(); return null; };
+        _tools.After = a => { if (IsMove(a)) held!.Dispose(); };
+        await Update();
+        _git.ReadHere("main.py").Should().Be("two");
+    }
+
+    [Fact]
+    public async Task OneThatStaysHeld_IsHalfNew_AndTheNextTryMendsIt()
+    {
+        Manager("stable-comfyui");
+        _git.Publish("main.py", "two", "v0.10.0");
+        FileStream? held = null;
+        _tools.Answers = (_, a) => { if (IsMove(a)) held = Hold(); return null; };
+        (await FluentActions.Awaiting(() => Update()).Should().ThrowAsync<UpdateProblemException>()).Which.Message.Should().Be(HalfNew);
+        var installed = new Installation("1", "x", _git.Here, InstallationKind.ComfyUi, null, false);
+        UpdateState.IsUnfinished(installed).Should().BeTrue();
+        held!.Dispose();
+        _tools.Answers = (_, _) => null;
+        await Update();
+        (_git.ReadHere("main.py"), _git.Git(_git.Here, "status", "--porcelain"), UpdateState.IsUnfinished(installed)).Should().Be(("two", "", false));
+    }
+
+    // The older release is there then, but for a file: it could not read the database that would come back.
+    [Fact]
+    public async Task OneThatIsHalfBack_KeepsTheDatabaseAside()
+    {
+        var finding = await NewerDatabase();
+        _git.Publish("main.py", "two");
+        Manager("nightly-comfyui");
+        await Update();
+        Manager("stable-comfyui");
+        FileStream? held = null;
+        _tools.Answers = (_, a) => { if (a.Contains("refs/tags/v0.9.0") && a.Contains(" checkout ")) held = Hold(); return null; };
+        (await FluentActions.Awaiting(() => Update(finding.Question)).Should().ThrowAsync<UpdateProblemException>()).Which.Message.Should().Be(HalfNew);
+        held!.Dispose();
+        User.Should().ContainSingle().Which.Should().EndWith(".bak");
     }
 }

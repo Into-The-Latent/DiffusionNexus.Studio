@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text;
 using DiffusionNexus.Studio.Core.Installations.Updating;
 
 namespace DiffusionNexus.Studio.Core.Tests.Installations.Updating;
@@ -48,7 +49,7 @@ internal sealed class StandInTools : IUpdateTools
 
         if (HasNoNews) return new ToolAnswer(0, arguments.Contains("symbolic-ref") ? "main\n" : arguments.Contains("rev-list") ? "0\n" : "1111111\n", "");
 
-        var start = new ProcessStartInfo("git") { WorkingDirectory = call.Folder, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true };
+        var start = new ProcessStartInfo("git") { WorkingDirectory = call.Folder, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true, StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8 };
         foreach (var argument in call.Arguments) start.ArgumentList.Add(argument);
         foreach (var (name, value) in MadeRepository.Own) start.Environment[name] = value;
         foreach (var (name, value) in call.Variables)
