@@ -106,7 +106,7 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
   - The input uses `@bind:get` / `@bind:set`, never `value` + `@oninput`: only a bind tells the renderer what the
     browser shows, so a late answer cannot put an older text back. A key renders the box alone. The prerendered box is
     disabled: the circuit's first render replaces it, and what was typed into it would be lost.
-- **`wwwroot/shell.js` is the pages' only JavaScript file** (Electron's main process has `ElectronHostHook/`, #81)**:** Ctrl K (into the search box), Ctrl+Shift+N (content mode),
+- **`wwwroot/shell.js` is the pages' only JavaScript file** (Electron's main process has `ElectronHostHook/`, #81, #191)**:** Ctrl K (into the search box), Ctrl+Shift+N (content mode),
   Ctrl+A inside a `.sgrid` only stops the browser selecting page text (the grid selects in C#), scrolling a row or
   a tile into view, keeping a list's scroll place per window (`keepScroll`: Browse Civitai, Recipes, Gallery), measuring a windowed
   grid (#74), dropped files, the Image Comparer's stage, rows and self-hiding bar (#113), a dialog's
@@ -1352,12 +1352,28 @@ Automatic1111, Fooocus and ACE-Step: `/installer-manager/new` (which one), `/ins
   - An error while it looks or deletes is a sentence on the card, never an exception for the page.
 - **A card keeps its place** (`PendingInstall.Begun`), also when it is finished, as long as Studio runs: one that moves takes its buttons from under the mouse.
 - **A new AI-Toolkit takes the training only from the one that had it when it was begun** (`InsteadOf`): an hour later the user may have chosen another one.
-- **Closing Studio ends it** (its programs are in `ChildProcesses`; Windows' setup programs are never killed halfway). Nothing begins again by itself.
+- **Closing Studio ends it** (its programs are in `ChildProcesses`; Windows' setup programs are never killed halfway). Nothing begins again by itself. Studio asks before it closes ("Closing while something is installed").
 - After "done" of the SDK Studio looks itself whether there is a program of that kind it can start. What is missing and not needed is named on the card.
 - npm is started by `NpmInstallStep` instead of the SDK's own step: that one would go on after "Stop".
 - What it prints goes to the program's own file, never into the log; each try is a run of the history.
 - Sizes are measured or estimated (`ProgramKind`), so the page says "about". A new program is a row in `ProgramKind`.
 - Tests use `FakeInstaller`, `FakeProgramCatalog` and `FakeProgramSdk`. **No test and no check installs anything; a click on "Install" in a scratch copy does.** The first installation of each real program is the owner's.
+
+### Closing while something is installed
+
+#191 (plan `docs/superpowers/plans/2027-01-02-closing-asks.md`, with what Electron.NET can and cannot do about a window that is being closed). Studio asks before its window closes, and before it restarts for an update, while a program or its own engine is being installed
+or waits for its turn.
+
+- **It must never be possible that Studio cannot be closed.** So whatever is in doubt closes it: the connection to .NET is gone, the page has crashed or does not say within 10 seconds that its question is on the screen, an error in the hook. Windows that ends and an update that
+  installs are never held. Whoever changes `ClosingGuard` keeps every scene of `run-closing.js`.
+- **Only the hook can hold a closing** (`ClosingGuard` in `ElectronHostHook/index.js`, and the same bytes in `index.ts`): Electron.NET's `OnClose` only reports, and its `BeforeQuit` and `WillQuit` prevent the end and then need .NET to quit, so they are never used. The caption
+  button, Alt+F4 and the taskbar all come as that one event.
+  - The hook is told beforehand that something is under way, so a closing without an installation asks nobody and waits for nothing.
+  - The 10 seconds do not start anew with another press, and every press has to be answered anew.
+- **`StudioClosing` is the one that decides** (a singleton; `Program.cs` gives it the window). What counts is its `UnderWay`: **another kind of installation that ends with Studio goes in there.** One that is being stopped, or that another Studio does, does not count.
+- **The page says "shown" only after a round trip through the browser** (`dnShell.answers`): a page whose connection is gone renders into nothing.
+- **Nobody calls `AutoUpdater.QuitAndInstall` but through `StudioClosing.Restart`:** it starts the setup program first and ends Studio then, so nothing can be asked after it.
+- The question follows what happens: what has ended stays in its row ("is over"), and Studio never closes by itself then. Its text is true of the engine's step (`ClosingWords`): its model goes on by itself at the next start, everything before that begins anew.
 
 ## Installer Manager: the install history
 
@@ -2199,7 +2215,7 @@ Copied from the installer on 2026-12-07 (`DiffusionNexus.Installer.Electron/Serv
 **A fix to one of these belongs in the other repo too.** Studio's differences:
 - the channel comes from `IUpdateChannelService` (`%LocalAppData%\DiffusionNexus.Studio\settings.json`,
   env override `DIFFUSIONNEXUS_CATALOG_CHANNEL`), not from the catalog;
-- `autoInstallOnAppQuit` is turned off on every check: an update installs only on "Restart and install";
+- `autoInstallOnAppQuit` is turned off on every check: an update installs only on "Restart and install", which asks first while something is being installed (#191, `StudioClosing.Restart`);
 - a channel switch forgets an update downloaded on the old channel (`UpdaterLog.ForgetDownload`),
   also when its download finishes later. The page forgets it right at the switch (#119), because the check may wait up to
   90 s for its turn, and the check forgets again when its turn comes;

@@ -53,13 +53,32 @@ The messages, all from .NET to the hook: `dnx-closing-hold` [window id, on or of
 
 Each one test first, and green with `dotnet test tests/DiffusionNexus.Studio.Electron.Tests --filter "FullyQualifiedName~<class>"`.
 
-- [ ] **1. The hook.** `HostHookTests`: not held when off; held and in front when on; closes after ten seconds without an answer, also with a second press in between; stays open after "shown" and after "go on"; a further press needs a further answer; closes on "close"; not held after `before-quit-for-update`, `query-session-end`, `session-end`, a crashed page, a lost connection; an older number changes nothing; an error inside never holds.
-- [ ] **2. `StudioClosing`.** What counts and what does not; the hook is told on a change only; a press with nothing under way closes; go on, close, restart; rows that end meanwhile; the log's lines without names in the message.
-- [ ] **3. The dialog and the update's button.** Words, tooltips, focus, the round trip before "shown", 400 ms; "Restart and install" asks or runs at once.
-- [ ] **4. Wiring** in `Program.cs`, the container, `MainLayout`; `dotnet build` with 0 warnings.
-- [ ] **5. A real window once,** with a scratch data folder and a made-up installation, on the second monitor: caption button, Alt+F4, minimised and closed from the taskbar, go on, close all the same.
-- [ ] **6. `CLAUDE.md`,** the whole test run, the pull request, three reviews.
+- [x] **1. The hook.** `HostHookTests`: not held when off; held and in front when on; closes after ten seconds without an answer, also with a second press in between; stays open after "shown" and after "go on"; a further press needs a further answer; closes on "close"; not held after `before-quit-for-update`, `query-session-end`, `session-end`, a crashed page, a lost connection; an older number changes nothing; an error inside never holds.
+- [x] **2. `StudioClosing`.** What counts and what does not; the hook is told on a change only; a press with nothing under way closes; go on, close, restart; rows that end meanwhile; the log's lines without names in the message.
+- [x] **3. The dialog and the update's button.** Words, tooltips, focus, the round trip before "shown", 400 ms; "Restart and install" asks or runs at once.
+- [x] **4. Wiring** in `Program.cs`, the container, `MainLayout`; `dotnet build` with 0 warnings.
+- [x] **5. A real window once,** with a scratch data folder and a made-up installation, where it disturbs nobody: caption button, Alt+F4, minimised and closed from the taskbar, go on, close all the same.
+- [x] **6. `CLAUDE.md`,** the whole test run, the pull request, three reviews.
 
 ## Out of scope
 
 Asking for running captions, downloads, updates of programs or trainings; going on with an installation after a restart; the install pages and cards.
+
+## As built (2027-01-02)
+
+Tried once in the real app, with a scratch data folder and a stand-in for the installer that installs nothing. The app ran on a Windows desktop of its own that nobody sees (`CreateDesktop`), so it took no focus; the window got the messages Windows sends (`SC_CLOSE` as from the caption button and the taskbar, Alt+F4).
+
+| Tried | What came of it |
+|---|---|
+| Closing without an installation | The window is gone within 0.2 s, as before |
+| Closing with two installations, one waiting | The question after 0.13 s; it stays for longer than the 10 seconds |
+| Go on, Esc | Everything goes on |
+| Minimised, then closed | The window comes back with the question |
+| One ends, then both, while it is open | The rows stay, the height of the dialog does not change |
+| Close all the same | The window is gone after 0.12 s; the next start says "Studio was closed while it was installed" |
+| The page hangs, closed twice | Closed 10 s after the first time |
+| The page crashes with the question open | Closed after 1 s |
+| The .NET part is gone with the question open | Closed after 0.2 s |
+| Windows ends (`WM_QUERYENDSESSION`, `WM_ENDSESSION`) with the question open | Answered with yes at once, and Studio has ended |
+
+Not tried: the real "Restart and install", because it needs an installed Studio and a newer release; a real shutdown of Windows.
