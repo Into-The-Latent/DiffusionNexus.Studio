@@ -314,7 +314,59 @@ public sealed class InstallationsTests : IDisposable
         await _sut.RestartAsync(id);
 
         _programs.Running.Should().Contain(id);
-        Row(id).Said.Should().Be("It was not restarted: its folder is not there right now.");
+        (Row(id).State, Row(id).Said).Should().Be((ProgramState.Starting, "It was not restarted: its folder is not there right now."));
+        _log.Messages.Should().Contain("A program was not restarted: its folder is not there.");
+    }
+
+    // Review round 3: a stop while the restart still looked at the folder was undone.
+    [Fact]
+    public async Task ARestart_CountsFromTheClickOn()
+    {
+        var isSlow = false;
+        var look = new TaskCompletionSource();
+        using var sut = New(_ =>
+        {
+            if (Volatile.Read(ref isSlow)) look.Task.Wait();
+            return new FolderFacts(true, null);
+        });
+        var id = await sut.AddAsync(new Installation("", "Comfy", Folder("Comfy", "run.bat"), InstallationKind.ComfyUi, "run.bat"));
+        await sut.FoldersSettled;
+        await sut.StartAsync(id);
+        await sut.FoldersSettled;
+        Volatile.Write(ref isSlow, true);
+
+        var restart = sut.RestartAsync(id);
+        sut.Current.Rows.Single().State.Should().Be(ProgramState.Stopping);
+        await sut.StopAsync(id);
+        _programs.Running.Should().Contain(id, "the restart ends it");
+        look.SetResult();
+        await restart;
+        (sut.Current.Rows.Single().State, _programs.Starts.Count).Should().Be((ProgramState.Starting, 2));
+    }
+
+    // All AI-Toolkits use one address: the one that is restarted still has it.
+    [Fact]
+    public async Task ARestart_MakesNoOtherOneLookStarted()
+    {
+        var id = await AddToolkit();
+        var other = await AddToolkit("Other");
+        await _sut.StartAsync(id);
+        _pages.Answering.Add(ToolkitPage);
+        await Later(1);
+        List<ProgramState> seen = [];
+        _sut.Changed += () => { lock (seen) seen.Add(Row(other).State); };
+        var restart = _sut.RestartAsync(id);
+        await Wait.Until(() => !_programs.Running.Contains(id), "its end");
+        _clock.Advance(TimeSpan.FromMilliseconds(500));
+        await Task.Delay(50);
+        _pages.Answering.Clear();
+        while (!restart.IsCompleted)
+        {
+            _clock.Advance(TimeSpan.FromMilliseconds(500));
+            await Task.WhenAny(restart, Task.Delay(5));
+        }
+
+        lock (seen) seen.Should().OnlyContain(s => s == ProgramState.Off);
     }
 
     // What was said of Studio's own run is not about the one somebody else has started since.
