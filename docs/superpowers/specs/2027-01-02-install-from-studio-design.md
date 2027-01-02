@@ -156,10 +156,10 @@ Each is one PR that can be judged on screen.
 
 1. **Install a program:** the two pages for the ones without models (AI-Toolkit, ComfyUI with its Manager, Forge, Automatic1111, Fooocus, ACE-Step), the card that installs, its output, stop, try again, remove, the history.
 2. **Closing Studio asks** while something is installed, the engine included.
-3. **The catalog stays up to date.**
-4. **ComfyUI workloads:** memory size, models through the queue, the shared model folder, custom nodes and workflows.
-5. **"Workloads…" on a ComfyUI's card:** the old app's table for one that is there: what is installed, what is missing, ticks, "Install", "Repair". Its version and its PyTorch stay as they are; a workload that needs a newer one says so before.
-6. **Only the models** of a workload, into the model folder.
+3. **The catalog stays up to date** (#192).
+4. **ComfyUI workloads** (#193): memory size, models through the queue, the shared model folder, custom nodes and workflows.
+5. **"Workloads…" on a ComfyUI's card** (#194): the old app's table for one that is there: what is installed, what is missing, ticks, "Install", "Repair". Its version and its PyTorch stay as they are; a workload that needs a newer one says so before.
+6. **Only the models** (#195) of a workload, into the model folder.
 
 The first installation of each real program is a hand test and needs the owner's word; the automatic tests use made-up programs.
 
@@ -168,6 +168,123 @@ The first installation of each real program is a hand test and needs the owner's
 1. **Graphics memory:** Studio marks the size that fits the card, and the user can take another one.
 2. **Models go into the shared folder** when there is one.
 3. **The catalog:** a new list is offered, and a tick "Always take the new list" does it without asking. The tick is off, as in the old app. This replaces "by itself" in question 3.
+
+## The screens of #192 to #195
+
+**Proposed on 2027-01-02, not yet seen by the owner.** The mock-up is [assets/2027-01-02-install-from-studio/mockup-workloads.html](assets/2027-01-02-install-from-studio/mockup-workloads.html): one file, open it in a browser.
+The yellow bar on top is the mock-up's own: the first line picks the issue, the second one of its states. Everything in the app below it can be clicked too, and "Install" plays through what follows.
+The PC in it, its folders, speeds and times are made up. The workloads, their files and their sizes are those of the Preview catalog of 29 December 2026 (sizes as their servers gave them on 2 January; a few that did not answer, and those on Civitai, are estimated).
+
+What holds for all four:
+
+- **Nothing changes its size with its state.** The strip with the list, a card, a row of a model, the box at the right and the place of "Install" in it are as high when all is well as when something failed. So nothing moves under the mouse. What may come is a warning that is there from the first moment of a page (no graphics card, an older PyTorch).
+- **Everything has a tooltip** that says what it is, in words for somebody who does not know the technology.
+- **No button is off without a sentence** right under it that says why, and what to do about it.
+- **How much is downloaded, how long that takes at 100 Mbit/s and what is free on which drive** stands beside "Install", before the click.
+
+### The list stays up to date (#192)
+
+A strip between the title of "What do you want to install?" and the programs. It is always there: one that came and went would push the tiles away just when somebody clicks one.
+
+- **At the left** what Studio knows, in two lines: which list is shown, and what a newer one brings by name ("New: MOSS-Image. Changed: Krea-2-Turbo").
+- **At the right** the one button that fits ("Take it (2.6 MB)", "Look again", "Try again", "Open Updates"), and the tick "Always take the new list", off.
+- It looks when the page is opened, at most once an hour, and never at the start of Studio. The channel is Studio's own.
+- What is new or changed has a mark on its tile, as long as the page is open.
+
+| What happens | What the page does |
+|---|---|
+| It still looks | The list that is there can be used. Nothing is replaced by itself |
+| No connection, or nobody answers | It says so, names the day of the list shown, and has "Look again". No warning: nothing is wrong with the PC |
+| Taking it fails | The old list stays whole. "Try again" |
+| Something is being installed | The new list is offered, and can be taken afterwards, because an installation still reads the old one. With the tick on it is taken then |
+| The new list needs a newer Studio | It says so and leads to Updates |
+| The tick is on and the user is on the second page already | That page keeps what it shows; the new list is there the next time the first page is opened |
+
+The engine stays on the list Studio brings along. What is installed never changes because a list did.
+
+### A ComfyUI that is ready for something (#193)
+
+**Page 1** gets the group "Workloads: ComfyUI, ready for one thing": tiles with the catalog's own pictures, what it makes, for which cards, and how many of its models are here already. "All / Image / Video / Audio" and "Older ones too" are as decided, and the header's search narrows both groups.
+Above them a switch "A new ComfyUI with it / Only its models": the second half is #195. The line below it names the ComfyUIs that are there and leads to their workloads (#194), so that nobody installs a second one because they did not find the way.
+
+**Page 2** is the page #190 has, with three parts more:
+
+- **Graphics memory as a row of buttons**, not the list to fold out that the first mock-up had: each says for how much memory it is and how large all its models are together, and "★ fits" stands at the one for this card. So what the choice costs is seen before it is made. The sentence below says what a larger or a smaller one means.
+- **Where the models go**, the two choices as decided. Without a model folder the first one is off, says why, and has "Set one…".
+- **The models**, one row each: the file, what it is for in plain words, where it goes. "Already here" has no tick, is not fetched and not counted.
+
+Workflows, custom nodes and the shortcuts are under "More", because nobody has to decide anything there.
+
+**The card** afterwards: it installs, or it waits; then it is "Ready" while its models still arrive, with a thin bar in a place that is always kept free, and it can be started already.
+When a model or a custom node did not arrive, the card says which one and why, in orange and not in red, because everything else works. "1 missing…" leads to the page of that workload (#194), where "Install" tries it again. So there is one place for repairing, not two.
+
+| What happens | What the page does |
+|---|---|
+| The card has less memory than the smallest size | That size is chosen, nothing says "fits", and the sentence says that it may be slow or stop. It is not forbidden |
+| No NVIDIA card | The warning and the tick of #190 |
+| Every model is here | "Models to download: none", and "Install" fetches the program alone |
+| A file of that name is here with another size | It may be half a file or another model. The row says so and has no tick. With the tick the right one is fetched, and the old one goes to the Recycle Bin |
+| Too little space on one of the drives | "Install" is off. The sentence has both numbers and what helps: untick a model, less graphics memory, the other drive |
+| No connection | "Install" is off, with "Look again". The sizes are not known then, because they are not in the catalog (below) |
+| The program itself fails | The card of #190. No model has been asked for yet, so nothing is lost |
+| Civitai or Hugging Face want a key | The row says so and leads to Accounts |
+
+### Workloads for a ComfyUI that is there (#194)
+
+**Each ComfyUI's card gets "Workloads…"** at its foot. It opens the old app's table as a page: what is here, all or a part of it, stands on top, the rest below. Each row says in words what is missing ("2 models and 2 custom nodes missing").
+
+**"Partly here" means that something is here that only this workload brings.** In the old app nearly every row says "Partial" as soon as ComfyUI-Manager is there, because many workloads share it. What is here of the others is said as a number ("6 of its 17 parts are here already").
+
+**The page of one workload** is page 2 once more, with the custom nodes and workflows in the open, because here they are what one comes for. What is missing has a tick, what is here has none. The box at the right has "Install", and under it "Repair" with what it does: it installs the Python packages of this workload's custom nodes once more, and deletes nothing.
+
+- **The order:** custom nodes, workflows, then the models through Studio's downloads. ComfyUI can be started again as soon as the custom nodes are in.
+- **The work goes on when the page is left.** The card shows the same step and has "Stop". What is finished stays; the custom node that is being installed is taken away again.
+- **One at a time,** together with the installations. It waits in the same line.
+- **A custom node that failed** is red, keeps its tick and says what went wrong. Studio remembers it, and the next try deletes its folder and fetches it anew. Only a folder that Studio has made itself is ever deleted.
+- **A workflow that is there is never written over,** because the user may have changed it.
+
+| What happens | What the page does |
+|---|---|
+| Everything is here | "Everything of it is here." "Repair" can still be used |
+| This ComfyUI runs, and custom nodes are ticked | The button says "Stop ComfyUI and install…" and asks first; a tick, on, starts it again afterwards |
+| It runs, and only models or workflows are ticked | It can go on running |
+| It was started outside Studio | "Install" is off: it has to be stopped where it was started |
+| The workload is made for a newer PyTorch | A warning at the top of the page: see the questions |
+| The models go into the shared folder, and this ComfyUI does not know it | It is said at that choice, before the click: see the questions |
+| Portable, Desktop, or without a virtual environment | The page says why no workload can be added, and offers a new ComfyUI beside it, or the models alone |
+
+Not in the first version, and said here so that nobody expects it: there is no way back. Studio writes the versions of all Python packages into the run's log before it begins, so that somebody can find out what changed, but it does not put them back. Removing a workload is not part of it either.
+
+### Only the models (#195)
+
+"Only its models" on page 1 shows the same tiles, without the workloads that have no models. A tile leads to a page with the memory, the folder, the models and nothing else. The button says what it does: "Download 3 models". After the click the rows show how far each one is, and Downloads has them as it has every other file. There is no card and no run in the history, because nothing was installed.
+
+- **"Where they go"** has the model folders of the settings and "Another folder…", for this download only. In it each model goes where ComfyUI looks for it.
+- **Here already** is what lies in one of the model folders, by name and size. It has no tick.
+
+| What happens | What the page does |
+|---|---|
+| Everything is here | "All its models are here. Nothing has to be downloaded." |
+| No model folder is set | "Choose a folder…" stands right there. The chosen one becomes the model folder in the settings, and the page says so |
+| Too little space, no connection | As in #193 |
+| A download failed | Its row says why, and "Download 1 model" fetches it again; so does "Try again" in Downloads |
+
+### What was found while this was designed
+
+Read in the Installer SDK on 2027-01-02, none of it tried:
+
+- **Nothing holds PyTorch today.** The SDK installs a custom node's packages with a plain `pip install -r requirements.txt`, and a custom node that names another torch replaces it. "PyTorch stays as it is" needs a file of constraints with the installed versions of torch, torchvision and torchaudio for every such call. That belongs into the SDK, and it is the first thing to do for #194. A custom node that cannot live with it then fails, and is named.
+- **The sizes of the files are not in the catalog.** They are asked from the server of each file. Without a connection they are not known, so they should be kept with the list once they were asked for. Better would be a field in the catalog.
+- **The SDK writes `extra_model_paths.yaml` whole,** with a copy of the old one. For a ComfyUI that is there Studio has to add its part and leave the rest.
+- **It skips every custom node whose folder is there,** as said above. So Studio's own note of what failed is needed.
+- **A workload names the PyTorch it was made with,** not the oldest one it runs with, and no version of ComfyUI at all. So Studio can only say "made for a newer one", never "does not run".
+
+### Questions for the owner
+
+1. **May Studio tell a ComfyUI that is there about your model folder?** Without that it does not see the models Studio fetches for it. It means a change of its file `extra_model_paths.yaml`; what is in there stays, and a copy of the old file is kept. The other way is that the models go into this ComfyUI's own folder, and then lie on the disk twice as soon as a second one needs them.
+   **Recommended: yes.** The page says so before the click, and the other choice is right below it.
+2. **A workload that was made for a newer PyTorch than a ComfyUI has: allow it, or refuse it?** Many run all the same, and nobody can know it before. To refuse is safe, but forbids what would work.
+   **Recommended: allow it with a tick,** and offer a new ComfyUI for it beside it. That one takes about 9.5 GB, because the models are shared.
 
 ## As built
 
