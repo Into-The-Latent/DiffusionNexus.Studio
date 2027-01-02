@@ -1,3 +1,4 @@
+using DiffusionNexus.Studio.Core.Datasets;
 using DiffusionNexus.Studio.Core.Comparing;
 using DiffusionNexus.Studio.Core.Gallery;
 using DiffusionNexus.Studio.Core.Library;
@@ -226,6 +227,19 @@ internal sealed class FakeStudioSettingsStore : IStudioSettingsStore
             after = next is null ? settings.Installations : [.. next];
             return next is null ? null : settings with { Installations = after };
         }, "installations", ct);
+        return after;
+    }
+
+    public async Task<IReadOnlyList<CaptionPreset>> EditCaptionPresetsAsync(
+        Func<IReadOnlyList<CaptionPreset>, IReadOnlyList<CaptionPreset>?> edit, Func<CaptionDialogSetting, IReadOnlyList<CaptionPreset>, CaptionDialogSetting>? follow = null, CancellationToken ct = default)
+    {
+        IReadOnlyList<CaptionPreset> after = [];
+        await SaveAfterGate(settings =>
+        {
+            var next = edit(settings.CaptionPresets);
+            after = next is null ? settings.CaptionPresets : [.. next];
+            return next is null ? null : settings with { CaptionPresets = after, CaptionDialog = follow?.Invoke(settings.CaptionDialog, settings.CaptionPresets) ?? settings.CaptionDialog };
+        }, "captionPresets", ct);
         return after;
     }
 

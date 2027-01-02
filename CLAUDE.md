@@ -605,7 +605,8 @@ same format**: both apps work on them side by side. There is no database and no 
     them out without a word). Only the copy is changed, never the dataset. A new picture type in `DatasetFiles.ImageExtensions` needs an answer in `DatasetExport.BecomesPng`.
     - **An export never goes into a dataset, its own or any other, whatever the path looks like** (`DatasetExport.WhyNotTo`): a junction, a `subst` drive or a share may lead there. What it replaces goes to the bin as one folder, "{name}, replaced".
       A caption nobody can read as text (UTF-16 without a mark in a script Studio cannot tell) stops the export with the file's name. `FileIdentity.HoldsFolder` decides, before the copies are
-      made and once more right before anything at the target is touched. A new folder gets its name only when it is whole.
+      made and once more right before anything at the target is touched. A new folder gets its name only when it is whole. Only when a copy is held open does it get it before, and is filled file by file: an export that gives up then takes back
+      what it has placed and nothing else (`TakeBack`, #178), because somebody else may have put a file into it meanwhile. The NSFW mark stays as long as one of its pictures does.
   - Failures are a `DatasetFileException` whose message is a sentence for the page.
   - **Whether two paths are one file is `FileIdentity.IsSameFile`'s answer** (`Core/Files`, #80: Windows' volume and file number), never a comparison of the
     texts, wherever a file is replaced or deleted because there is another one: through a junction, a `subst` drive or a share one file has several
@@ -1223,6 +1224,7 @@ installs, starts, stops and removes a ComfyUI of its own; its first job is capti
   programs of Git and of Microsoft's runtime, which must not be killed halfway. The engine starts when something needs it (`IEngineProcess.NeedAsync`), listens on
   127.0.0.1 on a free port that is never 8188, and is stopped after 10 minutes without work. One the user stopped is not started again by a run, nor by
   anything that only cleans up (`IEngineProcess.Running` instead of `NeedAsync`). Waiting counts by steps with an upper limit each: a PC that slept has not waited.
+  - That it has ended and that its last line is there are two things (`IRunningProgram.Exited`, `AllSaid`, #178): the first is acted on at once, or captions ask an engine that is gone; the log waits for the second, because the reason is in those lines.
 - **Resolving a service starts nothing.** `StartAsync` in `Program.cs` only looks whether there is an engine.
 - **Captions:** one run in the whole app, one picture one job.
   - **What the user typed wins, always:** a text is saved with `DatasetEditor.SaveCaptionIfStillAsync`, which writes only when the file still holds what it
@@ -1238,6 +1240,19 @@ installs, starts, stops and removes a ComfyUI of its own; its first job is capti
   - A dataset's category answers "What is it?" until the user has, and one that is taken back takes its answer along. An own instruction from last time stays until a choice or a category takes its place;
     its text and its limit are kept beside the setting all the same (`CaptionDialogSetting.Own`, `OwnMostWords`). A text in the box takes their place only when it is left or kept, never per key, and never a blank one.
   - **`WordLimit` knows whether the user typed the number.** Studio's own number (200 for sentences, 50 for tags) goes with the instruction it came with, a typed one stays, an emptied box too.
+  - **The user's own presets** (#173, `CaptionPresets` in Core): a name, the instruction, the word limit and the words to leave out, never the trigger word. They have a key of their own in the settings (`captionPresets`) and change only through
+    `EditCaptionPresetsAsync`, on the list as the file holds it then. An entry nobody can read is left out and written back as it is.
+    - `CaptionDialogSetting.Preset` names the preset a setting came from, and "changed" is found by comparing with it, never stored. What is changed and not saved is the own text (`After`, with `OwnPreset` and `OwnLeaveOut`).
+      So whoever makes a new `CaptionDialogSetting` beside an older one uses `After`, or a text of the user's is lost.
+    - The limit and the words to leave out belong to the preset, and to the own text: who leaves it gets back the general ones, also at another opening (`PlainMostWords`, `PlainIsTyped`, `PlainLeaveOut`; null: what is in the setting is general).
+      `CaptionPresets.PlainOf` is the one place that says what they are, and the drop dialog's own choices start from it too (review round 2). At an opening only a deleted preset's are replaced by them: a number typed beside a style stays.
+    - **What the dialog was left at goes along with its preset in the same write** (`CaptionPresets.Follow`, review round 1): without it a saved preset came back with its old text, as "changed", and "Recaption" wrote with that.
+    - **Nothing but a text somebody has written takes the place of the kept own text** (`TakesOwnPlace`): not a deleted preset's (its name stays in `Preset`, which finds nothing any more), and not a preset's with another number, nor a text the
+      choices made in place of one he wrote (review round 2: a tick in a preset deleted it).
+    - No name is there twice, whatever the case or what one cannot see of it, nor one that the lists use themselves, "…, changed" too (`WhyNotName`).
+      A new preset with the name of a deleted one has nothing to do with that one (`Forget`, in the same write). Its text stays "of a deleted one" all the same
+      (`Preset` is empty then, never null), and only another **text** makes one the user's own, never another number alone (review round 3: both cost him the kept text).
+    - The buttons, the box for a name and the question before a deletion share one line of the dialog, and the line for what came of it is always there, so nothing moves. Esc there ends the question alone.
   - What the engine is told to call a character (`CaptionAsk.PlainWords`: "woman", "man", …) is never proposed as a trigger word, in the captions and in the check.
   - **A `select` that code moves is set by its `value`,** never by `selected` on an option: a browser takes no notice of that once the user has picked one, and bunit does not see it.
   - **75 is no word limit of SDXL:** tokens, and one chunk of its text encoders. Of the programs AI-Toolkit cuts there. Whoever names a length says which program and which unit.
@@ -1247,7 +1262,7 @@ installs, starts, stops and removes a ComfyUI of its own; its first job is capti
 ## Installer Manager: the installations
 
 #166 (design `docs/superpowers/specs/2026-12-31-installations-design.md`, plan `docs/superpowers/plans/2026-12-31-installations.md`). The AI programs the user has (AI-Toolkit, ComfyUI, Forge, …): a list in the settings
-(`installations`), and Studio starts, opens and stops them. It installs, updates and deletes none. Studio's own engine is not in it.
+(`installations`), and Studio starts, opens, stops and updates them. It installs and deletes none. Studio's own engine is not in it.
 
 - **`IInstallations` is the one door** (a singleton in `Services/Installs/`). It never remembers that a program runs: Windows is asked at each look, every second while one starts, every 5 s while one runs, else only when
   a page is opened or the window comes back.
@@ -1282,6 +1297,32 @@ installs, starts, stops and removes a ComfyUI of its own; its first job is capti
   - What changes every second is not read out, so the card and the console keep a `role="status"` for the lasting sentence alone, which is there before it says something.
   - Whoever asks `ProgramEnding` says who it is (`asker`): only that one gives the keyboard focus a place afterwards, whatever the answer was.
   - The end of what is still being written may be the first half of a key: `LogSecrets.RedactUnfinished`, never `Redact`, for a text that grows.
+- **Updates** (#169) of an AI-Toolkit and a ComfyUI, and of nothing else (`InstallationUpdater.Knows`). `Core/Installations/Updating/` is a port of the old app's two update services with what they had learnt on real AI-Toolkits; it
+  works through `IUpdateTools` alone, so it starts nothing itself. Its rules about half deleted packages and the order of its steps come from faults that happened: read the comments before changing one.
+  - **Nothing is updated without a click, and never while anything runs from the folder** (`Installations.WhyNoUpdate`, asked of Windows right before the first step). An AI-Toolkit at the address that Studio has not started may be this one, and may be training.
+    While one is updated neither it nor another entry of the same place can be started; the state is `ProgramState.Updating`.
+  - The look (`LookForUpdatesAsync`) is begun when the page is opened, at most every ten minutes, and ends after two ("Check for updates" gets half an hour). Two entries of one place are looked at one after the other, and never while it is updated. It fetches and changes no file of the program. That nobody answers is no warning and nothing on the card; only "Check for updates" says it.
+  - **New code is all there or not at all** (`GitFolder.MoveAsync`, review rounds 1 and 2). When git cannot write a file (one that is held), `merge` leaves the files it has written and stays; **`checkout` leaves the old file, goes on and says that all is well.** Every later
+    update would take either for the user's own changes. So Studio asks before whether a file is held, notes which files are going to change (`MoveMark`, in git's own folder), and **looks at them after every move, also a good one** (`SettleAsync`): they become those of the commit git stands at, whichever that is.
+    When Studio or the PC was ended in that moment, the next update does so first. Whether the code is new is decided by where git stands, never by its exit code (a hook may fail), and it is **one** move: never to the old local branch first.
+    - **Which files are right is compared with a list of its own** (`DifferentAsync`, `GIT_INDEX_FILE`): git's index is half new itself after an end in the middle. It is set right afterwards, or a file that is not there counts as deleted by the user.
+    - A file the user has changed is never in the record. In a later mend only what is git's for certain is touched: the old or the new content, or the beginning of one (git opens a file and is ended before it is written).
+    - **Git does not list a file as changed that it was told not to look at** (`update-index --assume-unchanged`, `--skip-worktree`: a usual way to keep a change of one's own), and refuses to replace it all the same. `PlanAsync` compares
+      those itself before anything is touched, and names them like every other change of his (review round 3: one was overwritten).
+    - Nothing of his goes: `--no-overwrite-ignore` (also what git ignores), `--no-autostash`, commits on no branch (`CheckItsHistoryAsync`), and a merge or rebase he is in the middle of stops it.
+  - **A git that was ended leaves its locks, and every later fetch would fail.** What Studio ends, it tidies up after: the locks since that fetch began, once it is really gone (`UpdateTools.AskAsync` waits for that). Older ones than a minute go before an update, and when a fetch fails.
+    `index.lock` goes only beside a record of Studio's own: an editor that waits for the words of a commit holds one for minutes.
+  - Before the code is touched, the Python and its pip or uv have to be there: new code whose packages cannot follow may not start any more.
+  - **The mark for the packages goes only when the code is back where it was** (`GitFolder.IsMoving`): a move that ended half new is brought to its end by the next update, and without the mark nobody would know that the packages are still missing.
+  - "Close what uses its folder" is said only when git could not write a file. Any other refusal that is not known says that the console has git's words.
+  - `UpdateState` reads from the files alone that an update is not finished: the card and the training window say it without a network, too.
+  - What pip and uv call gets git's place and asks nobody for a password. `UpdateTools.Tell` never throws: it is called between steps that have to be finished or taken back.
+  - Known limit: two Studios on one settings folder do not see each other's look.
+  - **Until the packages are in, a mark in the folder says so** (the old app's own file name, because both may work on one folder), so an update that ended anywhere is offered again.
+  - git and pip run in the job `{id}.update` (`IStartedPrograms.RunAsync`) and go on to their end when Studio is closed; the next Studio sees that. "Stop" ends what fetches or installs, never the moment in which new code is put in place.
+  - Programs are looked for in PATH by Studio itself (`UpdateTools.Find`): Windows would take a git.exe out of the user's folder first. What comes from outside Studio (an argument with blanks) goes through `ToolCommand`.
+  - ComfyUI goes where its Manager would. When that is back to an older release, the button says so, and `UpdateFinding.Question` is asked; the update refuses when the question would be another one by now.
+  - Fixed words are the steps (`IUpdateTools.Step`), for the card in every mode and for the log; everything else goes to the program's own file (`Tell`).
 - The old app's installations are offered once (`OldInstallations`, by the rule of `OldAppFolder`); its database is only read. "No, thanks" is for good.
 - "Open the whole file" and the training window's "Show what it writes" open the file in Windows' editor, whole and in both modes: outside Studio, as "Open folder" does. The console lies behind the training window, so that window says itself how the start goes.
 - Taking one off the list deletes nothing but Studio's file of what it wrote.

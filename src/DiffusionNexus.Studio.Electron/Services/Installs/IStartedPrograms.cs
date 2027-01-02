@@ -13,6 +13,13 @@ public interface IStartedPrograms
     /// <exception cref="InstallationException">Windows did not start it.</exception>
     bool Start(string id, LaunchCommand command, string outputFile);
 
+    /// <summary>Runs a tool to its end, without a window. What it writes goes to the end of the file. It goes on to its end when Studio is closed.</summary>
+    /// <param name="program">A full path; the call's own name for it does not count.</param>
+    /// <param name="cancellationToken">Ends it, and everything it has started.</param>
+    /// <returns>Its exit code.</returns>
+    /// <exception cref="InstallationException">Windows did not start it.</exception>
+    Task<int> RunAsync(string id, string program, Core.Installations.Updating.ToolCall call, string outputFile, CancellationToken cancellationToken);
+
     /// <summary>Whether it, or anything it has started, runs.</summary>
     bool IsRunning(string id);
 

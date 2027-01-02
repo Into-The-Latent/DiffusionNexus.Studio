@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using DiffusionNexus.Studio.Core.Installations;
+using DiffusionNexus.Studio.Core.Installations.Updating;
 using DiffusionNexus.Studio.Electron.Services.Installs;
 using DiffusionNexus.Studio.Electron.Tests.Support;
 using FluentAssertions;
@@ -208,4 +209,36 @@ public sealed class WindowsStartedProgramsTests : IDisposable
             await process.WaitForExitAsync();
         }
     }
+
+    // ---------- the tools of an update (#169) ----------
+
+    private static readonly string Shell = Path.Combine(Environment.SystemDirectory, "cmd.exe");
+
+    private ToolCall Tool(params string[] arguments) => new("cmd", _root, new Dictionary<string, string?> { ["DNX_SAYS"] = "green", ["PATHEXT"] = ".EXE" }, arguments);
+
+    [Fact]
+    public async Task ATool_WritesToTheEnd_AndItsCodeIsKnown()
+    {
+        File.WriteAllText(Output, "before\n");
+        (await _programs.RunAsync(_id, Shell, Tool("/c", "echo %DNX_SAYS%& exit 3"), Output, CancellationToken.None)).Should().Be(3);
+        (await _programs.RunAsync(_id, Shell, Tool("/c", "echo next"), Output, CancellationToken.None)).Should().Be(0);
+        Written().ReplaceLineEndings("\n").Should().Be("before\ngreen\nnext\n");
+        _programs.IsRunning(_id).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task AToolThatIsStopped_EndsWithAllItHasStarted()
+    {
+        using var stop = new CancellationTokenSource();
+        var run = _programs.RunAsync(_id, Shell, Tool("/c", "echo begun& ping -n 120 127.0.0.1 >nul"), Output, stop.Token);
+        await Wait.Until(() => File.Exists(Output) && Written().Contains("begun"), "its first words");
+        _programs.IsRunning(_id).Should().BeTrue();
+        await stop.CancelAsync();
+        await FluentActions.Awaiting(() => run).Should().ThrowAsync<OperationCanceledException>();
+        _programs.IsRunning(_id).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task AToolThatIsNotThere_IsSaid() =>
+        await FluentActions.Awaiting(() => _programs.RunAsync(_id, Path.Combine(_root, "none.exe"), Tool(), Output, CancellationToken.None)).Should().ThrowAsync<InstallationException>();
 }

@@ -1481,6 +1481,68 @@ public class JsonStudioSettingsStoreTests : IDisposable
         (await Store().LoadAsync()).Settings.CaptionDialog.Own.Should().BeNull();
     }
 
+    // ---------- the user's own presets (#173) ----------
+
+    private static readonly CaptionPreset Portraits = new("Portraits", "Describe the face.", 40, "hat, text"), Places = new("Places", "Say where it is.", null, "");
+
+    [Fact]
+    public async Task CaptionPresets_are_saved_and_read()
+    {
+        (await Store().LoadAsync()).Settings.CaptionPresets.Should().BeEmpty();
+        await Store().EditCaptionPresetsAsync(_ => [Portraits]);
+        (await Store().EditCaptionPresetsAsync(now => [.. now, Places])).Should().Equal(Portraits, Places);
+        (await Store().LoadAsync()).Settings.CaptionPresets.Should().Equal(Portraits, Places);
+
+        (await Store().EditCaptionPresetsAsync(_ => null)).Should().Equal(Portraits, Places);
+        await Store().SaveCaptionDialogAsync(CaptionDialogSetting.Default with { Preset = "Portraits", Own = "x", OwnPreset = "Places", OwnLeaveOut = "y", PlainLeaveOut = "z", PlainIsTyped = true });
+        var settings = (await Store().LoadAsync()).Settings;
+        settings.CaptionPresets.Should().HaveCount(2);
+        settings.CaptionDialog.Should().Be(CaptionDialogSetting.Default with { Preset = "Portraits", Own = "x", OwnPreset = "Places", OwnLeaveOut = "y", PlainLeaveOut = "z", PlainIsTyped = true });
+    }
+
+    // In one write: between two, a Studio that ends would bring the old text back.
+    [Fact]
+    public async Task CaptionPresets_take_the_dialogs_setting_along()
+    {
+        var left = new CaptionDialogSetting("Describe the face.", 40, "hat, text") { Preset = "Portraits", PlainLeaveOut = "watermark", PlainMostWords = 120 };
+        await Store().EditCaptionPresetsAsync(_ => [Portraits], (_, _) => throw new InvalidOperationException("nothing is there yet"));
+        (await Store().LoadAsync()).Settings.CaptionDialog.Should().Be(CaptionDialogSetting.Default);
+        await Store().SaveCaptionDialogAsync(left);
+
+        await Store().EditCaptionPresetsAsync(_ => null, (_, _) => throw new InvalidOperationException("nothing was changed"));
+        await Store().EditCaptionPresetsAsync(_ => [Places], (last, before) =>
+        {
+            (last, before.Single()).Should().Be((left, Portraits));
+            return last with { Preset = "Places" };
+        });
+
+        (await Store().LoadAsync()).Settings.CaptionDialog.Should().Be(left with { Preset = "Places" });
+    }
+
+    // A newer Studio's, or a slip of somebody's hand: it is left out, and not thrown away with the next save.
+    [Fact]
+    public async Task CaptionPresets_nobody_can_read_are_left_out_and_stay()
+    {
+        WriteFile("""
+            {"captionPresets":[{"name":"Portraits","instruction":"Describe the face.","mostWords":40,"leaveOut":"hat, text"},17,null,{"name":"No text"},
+            {"name":"Odd","instruction":"x","mostWords":"many","leaveOut":""},{"name":"portraits","instruction":"twice","mostWords":null,"leaveOut":""}]}
+            """);
+
+        (await Store().LoadAsync()).Settings.CaptionPresets.Should().Equal(Portraits);
+        await Store().EditCaptionPresetsAsync(now => [.. now, Places]);
+        (await Store().LoadAsync()).Settings.CaptionPresets.Should().Equal(Portraits, Places);
+        File.ReadAllText(SettingsPath).Should().Contain("No text").And.Contain("many").And.Contain("twice");
+    }
+
+    [Theory]
+    [InlineData("""{"captionPresets":"none"}""")]
+    [InlineData("""{"captionPresets":{"name":"x"}}""")]
+    public async Task CaptionPresets_that_are_no_list_are_none(string file)
+    {
+        WriteFile(file);
+        (await Store().LoadAsync()).Settings.CaptionPresets.Should().BeEmpty();
+    }
+
     // One value nobody can read does not cost the others.
     [Fact]
     public async Task CaptionDialog_is_read_part_by_part()
