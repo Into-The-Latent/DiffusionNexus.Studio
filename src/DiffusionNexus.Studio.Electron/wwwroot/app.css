@@ -10252,10 +10252,14 @@ button.rp-title:hover {
     cursor: default;
 }
 
+/* In the smallest window an update stands beside it, and the gear has to stay in the card. */
 .in-star {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     color: #ffc46b;
     font-size: 12px;
-    white-space: nowrap;
 }
 
 .in-note {
