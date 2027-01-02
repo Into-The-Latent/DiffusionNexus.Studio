@@ -57,7 +57,7 @@ public sealed class BelongsWordsTests : IDisposable
 
         CheckWords.Title(Found(view)).Should().Be("Eyes: green here, blue in 25 of 26");
         CheckWords.Why(Found(view)).Should().Be("You said the eyes always belong to this character.");
-        CheckWords.Solution(Found(view), false).Should().Be(("You:", "take the picture out, or say that it is fine when Studio has seen it wrong."));
+        CheckWords.Solution(Found(view), Solver.You).Should().Be(("You:", "take the picture out, or say that it is fine when Studio has seen it wrong."));
         RatingWords.Word(view).Should().Be("Fair");
         RatingWords.Why(view).Should().Be(("Held back by: 1 picture that does not belong.", "Eyes: blue in 25 of 26, but green in this one."));
         RatingWords.Help(view).Should().Be("Take it out, or say that it is fine when Studio has seen it wrong.");
@@ -85,7 +85,7 @@ public sealed class BelongsWordsTests : IDisposable
 
         CheckWords.Title(Found(view)).Should().Be("Hair: 6 of 20 differ");
         CheckWords.Why(Found(view)).Should().Be("With so many it may not belong to this character at all.");
-        CheckWords.Solution(Found(view), false).Should().Be(("You:", "untick it under “Belongs together”, and nothing is looked for there. Or take the others out."));
+        CheckWords.Solution(Found(view), Solver.You).Should().Be(("You:", "untick it under “Belongs together”, and nothing is looked for there. Or take the others out."));
         RatingWords.Why(view).Should().Be(("Held back by: what does not belong together.", "Hair: 6 of 20 are not brown."));
         RatingWords.Help(view).Should().Be("Take them out, or untick what may change.");
         RatingWords.Small(view, RatingPart.Belongs).Should().Be("Hair: many differ");
@@ -99,7 +99,7 @@ public sealed class BelongsWordsTests : IDisposable
 
         Found(view).Weight.Should().Be(CheckWeight.Note);
         CheckWords.Why(Found(view)).Should().Be("The tagger reads the colour of eyes by the light and is often wrong, so look yourself.");
-        CheckWords.Solution(Found(view), false).Should().BeNull("it is only a note");
+        CheckWords.Solution(Found(view), Solver.You).Should().BeNull("it is only a note");
         RatingWords.Small(view, RatingPart.Belongs).Should().Be("The tagger cannot tell");
         RatingWords.Word(view).Should().Be("Good");
     }
@@ -138,7 +138,7 @@ public sealed class BelongsWordsTests : IDisposable
 
         CheckWords.Title(Found(view)).Should().Be("Drawn as: a photo here, drawn in 23 of 24");
         CheckWords.Why(Found(view)).Should().Be("A style has one look, and the LoRA would learn two.");
-        CheckWords.Solution(Found(view), false).Should().Be(("You:", "take the picture out, or say that it is fine when Studio has seen it wrong."));
+        CheckWords.Solution(Found(view), Solver.You).Should().Be(("You:", "take the picture out, or say that it is fine when Studio has seen it wrong."));
         BelongsWords.Origin(view).Should().Be("A style has one look: these have to be the same in every picture.");
         CheckWords.Title(Found(View(24, i => i == 5 ? ["monochrome", "tree"] : ["tree"], always: null, LoraKind.Style))).Should().Be("Colours: black and white here, in colour in 23 of 24");
     }
@@ -150,7 +150,7 @@ public sealed class BelongsWordsTests : IDisposable
 
         CheckWords.Title(Found(view)).Should().Be("Paper lantern: not to be seen here, but in 23 of 24");
         CheckWords.Why(Found(view)).Should().Be("What the LoRA is to learn has to be in every picture.");
-        CheckWords.Solution(Found(view), false).Should().Be(("You:", "take the picture out, or say that it is fine when Studio has seen it wrong."));
+        CheckWords.Solution(Found(view), Solver.You).Should().Be(("You:", "take the picture out, or say that it is fine when Studio has seen it wrong."));
         RatingWords.Why(view).What.Should().Be("Paper lantern: in 23 of 24, but not in this one.");
         BelongsWords.Says(view.Belongs.Traits.Single(t => t.IsTicked)).Should().Be("Not in 1 picture");
         view.Belongs.Traits.Select(BelongsWords.Name).Should().BeEquivalentTo("Tree", "Paper lantern");

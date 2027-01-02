@@ -209,12 +209,11 @@ internal static class CheckWords
     }
 
     /// <summary>What solves it, and who (#220). Null: it is only a note, and there is nothing to solve.</summary>
-    /// <param name="isTried">Studio has written this caption already.</param>
-    public static (string Who, string What)? Solution(CheckFinding finding, bool isTried)
+    public static (string Who, string What)? Solution(CheckFinding finding, Solver solver)
     {
         ArgumentNullException.ThrowIfNull(finding);
         if (finding.Weight == CheckWeight.Note) return null;
-        if (CheckFixes.IsAboutCaption(finding) && !isTried)
+        if (solver == Solver.Studio)
         {
             return ("Studio can do it:", finding.Kind switch
             {
@@ -238,7 +237,8 @@ internal static class CheckWords
             CheckKind.SamePicture => "keep the best one, and rate the others Trash.",
             CheckKind.Repeats => Lower(RatingWords.Bring(finding.Facts.Aspect ?? VarietyAspect.Outfit, finding.Facts.Word ?? "", finding.Facts.Missing ?? [])),
             CheckKind.Differs or CheckKind.DiffersMuch => Lower(BelongsWords.Solution(finding)),
-            _ when isTried => "Studio has written it, and it is still doubted. Write it yourself, or say that it is fine.",
+            _ when solver == Solver.Tried => "Studio has written it, and it is still doubted. Write it yourself, or say that it is fine.",
+            CheckKind.NoCaption => "write one. The engine cannot read this picture.",
             _ => "have a look at it, and say when it is fine."
         });
     }

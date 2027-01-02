@@ -18,12 +18,12 @@ public sealed class CheckFixesTests : IDisposable
 
     public void Dispose() => _fixture.Dispose();
 
-    private DatasetPictureItem Item(string name, string caption) => new(
-        new DatasetItem(new DatasetMedia(name, _fixture.PathOf("set", name), false, 100, Then, null), caption, ImageRating.None, null), new DatasetMediaKeys(), new DatasetPreviews(_fixture.Previews));
+    private DatasetPictureItem Item(string name, string caption, string? error = null) => new(
+        new DatasetItem(new DatasetMedia(name, _fixture.PathOf("set", name), false, 100, Then, null), caption, ImageRating.None, error), new DatasetMediaKeys(), new DatasetPreviews(_fixture.Previews));
 
     private const string Refused = "I'm sorry, I can't help with that.";
 
-    private CheckView View(IReadOnlyDictionary<string, string>? written, params (string Name, string Caption, bool IsSmall)[] set)
+    private CheckView View(IReadOnlyDictionary<string, WrittenCaption>? written, params (string Name, string Caption, bool IsSmall)[] set)
     {
         var items = set.Select(s => Item(s.Name, s.Caption)).ToList();
         var record = CheckRecord.Empty with
@@ -34,83 +34,106 @@ public sealed class CheckFixesTests : IDisposable
         return CheckView.Of(record, items, LoraKind.Character, written: written);
     }
 
+    private static IReadOnlyList<CheckKind> Of(CheckView view, params Solver[] solvers) => [.. view.Open.Where(f => solvers.Contains(view.Fixes.Of(f))).Select(f => f.Kind)];
+
+    private static Dictionary<string, WrittenCaption> Written(string picture, string text, long length = 100) => new() { [CheckFixes.KeyOf(picture)] = new WrittenCaption(picture, length, Then, text) };
+
     private static (string, string, bool)[] Set(params (string, string, bool)[] faults) =>
         [.. Enumerable.Range(0, 20).Select(i => ($"{i:00}.png", $"A robot stands at place number {i}.", false)).ToDictionary(p => p.Item1).Values.Select(p => faults.FirstOrDefault(f => f.Item1 == p.Item1) is { Item1: not null } f ? f : p)];
 
     [Fact]
     public void WhatTheEngineCanWrite_IsStudios_AndTheRestIsTheUsers()
     {
-        var fixes = View(null, Set(("01.png", "", false), ("02.png", Refused, false), ("03.png", "A robot, close.", true))).Fixes;
+        var view = View(null, Set(("01.png", "", false), ("02.png", Refused, false), ("03.png", "A robot, close.", true)));
 
-        fixes.Studio.Select(f => f.Kind).Should().BeEquivalentTo([CheckKind.NoCaption, CheckKind.Refusal]);
-        fixes.Pictures.Should().Equal("01.png", "02.png");
-        fixes.You.Select(f => f.Kind).Should().Contain(CheckKind.TooSmall).And.NotContain([CheckKind.NoCaption, CheckKind.Refusal]);
+        Of(view, Solver.Studio).Should().BeEquivalentTo([CheckKind.NoCaption, CheckKind.Refusal]);
+        Of(view, Solver.You, Solver.Tried).Should().Equal(CheckKind.TooSmall);
+        view.Fixes.Pictures.Should().Equal("01.png", "02.png");
     }
 
     [Fact]
     public void SeveralWithOneCaption_AreAllWrittenAnew()
     {
-        var fixes = View(null, Set(("01.png", "A robot waves to us.", false), ("02.png", "A robot waves to us.", false))).Fixes;
+        var view = View(null, Set(("01.png", "A robot waves to us.", false), ("02.png", "A robot waves to us.", false)));
 
-        fixes.Studio.Should().ContainSingle(f => f.Kind == CheckKind.SameCaption);
-        fixes.Pictures.Should().Equal("01.png", "02.png");
+        Of(view, Solver.Studio).Should().Equal(CheckKind.SameCaption);
+        view.Fixes.Pictures.Should().Equal("01.png", "02.png");
     }
 
-    [Fact]
-    public void WithoutAnyCaption_AllAreWritten()
+    [Theory]
+    [InlineData("", CheckKind.NoCaptions)]
+    [InlineData("A robot waves to us.", CheckKind.SameCaptionOnAll)]
+    public void WhatIsAboutTheWholeSet_IsWrittenForEach(string caption, CheckKind kind)
     {
-        var fixes = View(null, [.. Set().Select(p => (p.Item1, "", false))]).Fixes;
+        var view = View(null, [.. Set().Select(p => (p.Item1, caption, false))]);
 
-        fixes.Studio.Should().ContainSingle(f => f.Kind == CheckKind.NoCaptions);
-        fixes.Pictures.Should().HaveCount(20);
-    }
-
-    [Fact]
-    public void OneCaptionOnAll_IsWrittenAnewForEach()
-    {
-        var fixes = View(null, [.. Set().Select(p => (p.Item1, "A robot waves to us.", false))]).Fixes;
-
-        fixes.Studio.Should().ContainSingle(f => f.Kind == CheckKind.SameCaptionOnAll);
-        fixes.Pictures.Should().HaveCount(20);
+        Of(view, Solver.Studio).Should().Equal(kind);
+        view.Fixes.Pictures.Should().HaveCount(20);
     }
 
     // Or "Fix all" would write the same picture for ever.
     [Fact]
     public void WhatStudioHasJustWritten_IsNotWrittenAgain()
     {
-        var written = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["02.PNG"] = Refused };
         var set = Set(("01.png", "", false), ("02.png", Refused, false));
 
-        var fixes = View(written, set).Fixes;
+        var view = View(Written("02.PNG", Refused), set);
 
-        fixes.Pictures.Should().Equal("01.png");
-        fixes.You.Should().ContainSingle(f => f.Kind == CheckKind.Refusal);
-        fixes.IsTried(fixes.You.Single(f => f.Kind == CheckKind.Refusal)).Should().BeTrue();
-        fixes.StillDoubted.Should().Be(1);
+        view.Fixes.Pictures.Should().Equal("01.png");
+        Of(view, Solver.Tried).Should().Equal(CheckKind.Refusal);
+        view.Fixes.Doubted.Should().Equal("02.png");
 
-        // Another text is another matter.
-        written["02.png"] = "A robot in the rain.";
-        View(written, set).Fixes.Pictures.Should().Equal("01.png", "02.png");
+        // Another text is another matter, and so is another picture under the name.
+        View(Written("02.png", "A robot in the rain."), set).Fixes.Pictures.Should().Equal("01.png", "02.png");
+        View(Written("02.png", Refused, length: 99), set).Fixes.Pictures.Should().Equal("01.png", "02.png");
     }
 
+    // One of two pictures with one caption file was shown to the engine.
     [Fact]
-    public void WhatCountsForNothing_IsInNeither()
+    public void ItsTwin_IsWrittenToo()
     {
-        var fixes = View(null, Set(("01.png", "The image shows a robot at a gate.", false))).Fixes;
+        var view = View(Written("02.webp", Refused, length: 7), Set(("02.png", Refused, false)));
 
-        fixes.Studio.Should().BeEmpty();
-        fixes.You.Should().NotContain(f => f.Weight == CheckWeight.Note);
+        Of(view, Solver.Tried).Should().Equal(CheckKind.Refusal);
     }
 
     [Fact]
-    public void WhatWasCalledFine_IsInNeither()
+    public void WhatCannotBeRead_IsNotStudios()
+    {
+        var set = Set(("01.png", "", false), ("02.png", Refused, false));
+        var record = View(null, set).Record;
+        record = record with { Pictures = new Dictionary<string, PictureMeasure>(record.Pictures, StringComparer.OrdinalIgnoreCase) { ["01.png"] = record.Pictures["01.png"] with { State = MeasureState.Unreadable } } };
+        var items = set.Select(s => s.Item1 == "02.png" ? Item(s.Item1, "", "In use") : Item(s.Item1, s.Item2)).ToList();
+
+        var view = CheckView.Of(record, items, LoraKind.Character);
+
+        view.Fixes.Pictures.Should().BeEmpty("the engine reads neither the picture, nor is a caption replaced that nobody can read");
+        var missing = view.Open.Single(f => f.Kind == CheckKind.NoCaption);
+        CheckWords.Solution(missing, view.Fixes.Of(missing)).Should().Be(("You:", "write one. The engine cannot read this picture."));
+    }
+
+    [Fact]
+    public void WhenOneCaptionOnAllCannotBeReadForOne_ThatOneIsLeftOut()
+    {
+        var record = View(null, [.. Set().Select(p => (p.Item1, "A robot waves to us.", false))]).Record;
+        var items = Set().Select(s => Item(s.Item1, "A robot waves to us.", s.Item1 == "07.png" ? "In use" : null)).ToList();
+
+        var fixes = CheckView.Of(record, items, LoraKind.Character).Fixes;
+
+        fixes.Pictures.Should().HaveCount(19).And.NotContain("07.png");
+    }
+
+    [Fact]
+    public void WhatCountsForNothing_IsNotWritten() => View(null, Set(("01.png", "The image shows a robot at a gate.", false))).Fixes.Pictures.Should().BeEmpty();
+
+    [Fact]
+    public void WhatWasCalledFine_IsNotWritten()
     {
         var set = Set(("01.png", Refused, false));
         var view = View(null, set);
-        var fine = view.Record with { Fine = view.Fixes.Studio.Select(f => f.Fingerprint).ToHashSet() };
-        var items = set.Select(s => Item(s.Item1, s.Item2)).ToList();
+        var fine = view.Record with { Fine = view.Open.Select(f => f.Fingerprint).ToHashSet() };
 
-        CheckView.Of(fine, items, LoraKind.Character).Fixes.Studio.Should().BeEmpty();
+        CheckView.Of(fine, [.. set.Select(s => Item(s.Item1, s.Item2))], LoraKind.Character).Fixes.Pictures.Should().BeEmpty();
     }
 
     // A view is kept while nothing changes, and this is a change.
@@ -122,6 +145,6 @@ public sealed class CheckFixesTests : IDisposable
         var items = set.Select(s => Item(s.Item1, s.Item2)).ToList();
 
         CheckView.Of(view.Record, items, LoraKind.Character, before: view).Should().BeSameAs(view);
-        CheckView.Of(view.Record, items, LoraKind.Character, before: view, written: new Dictionary<string, string> { ["02.png"] = Refused }).Fixes.Studio.Should().BeEmpty();
+        CheckView.Of(view.Record, items, LoraKind.Character, before: view, written: Written("02.png", Refused)).Fixes.Pictures.Should().BeEmpty();
     }
 }

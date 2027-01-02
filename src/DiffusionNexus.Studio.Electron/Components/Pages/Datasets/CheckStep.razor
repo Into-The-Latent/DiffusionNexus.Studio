@@ -14,7 +14,7 @@
     <CheckHead View="View" Run="Run" IsRunHere="IsRunHere" Problem="@Problem" OnStart="() => BeginOrStop(OnStart)" OnStop="() => BeginOrStop(OnStop)" OnCompare="() => BeginOrStop(OnCompare)" OnSettings="OnSettings" OnHow="() => _isAskingHow = true" />
     @if (View.WasChecked)
     {
-        <FixBoxes View="View" Studio="_counts[CheckFilter.Studio]" You="_counts[CheckFilter.You]" Run="Writing" IsFix="IsFix" CanWrite="CanWrite" IsBusy="Writer.IsRunning" How="@How" CaptionsLink="@CaptionsLink"
+        <FixBoxes View="View" Studio="_counts[CheckFilter.Studio]" You="_counts[CheckFilter.You]" Run="Writing" CanWrite="CanWrite" IsBusy="Writer.IsRunning" How="@How" CaptionsLink="@CaptionsLink"
                   OnFix="() => BeginOrStop(OnFixAll)" OnStop="() => BeginOrStop(OnStopWriting)" OnUndo="() => BeginOrStop(OnUndoAll)" OnShow="ShowYoursAsync" />
     }
     <CheckParts View="View" ItemOf="name => _items.GetValueOrDefault(name)" OnOpen="OnOpen" OnClothing="ClothingAsync" OnBelongs="BelongsAsync" />
@@ -86,9 +86,6 @@
 
     /// <summary>The run of captions of this version that goes on, or ran last.</summary>
     [Parameter] public CaptionRun? Writing { get; set; }
-
-    /// <summary>"Fix all" began it (#220).</summary>
-    [Parameter] public bool IsFix { get; set; }
 
     /// <summary>How "Fix all" writes: "as tags".</summary>
     [Parameter] public string How { get; set; } = "";
@@ -199,14 +196,16 @@
 
     private async Task ShowYoursAsync()
     {
+        // A row is under the mouse in a moment.
+        _lastAnswer = Clock.GetTimestamp();
         Pick(CheckFilter.You);
         try
         {
             await JS.InvokeVoidAsync("dnShell.scrollToTop", _filters);
         }
-        catch (JSDisconnectedException)
+        catch (Exception ex) when (ex is JSException or JSDisconnectedException)
         {
-            // The window is closing.
+            // The rows are there all the same, further down.
         }
     }
 

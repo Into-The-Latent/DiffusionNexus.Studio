@@ -13,7 +13,11 @@ public sealed record CaptionWish(string Instruction, string Trigger, int? MostWo
 public sealed record CaptionTarget(DatasetMedia Media, string Text);
 
 /// <param name="Targets">Pictures, in the order they are written. Of two that share a caption file only one.</param>
-public sealed record CaptionOrder(string Dataset, DatasetVersion Version, IReadOnlyList<CaptionTarget> Targets, CaptionWish Wish);
+public sealed record CaptionOrder(string Dataset, DatasetVersion Version, IReadOnlyList<CaptionTarget> Targets, CaptionWish Wish)
+{
+    /// <summary>The check of the dataset asked for it ("Fix all", #220): there is where its end is told, also to somebody who was away meanwhile.</summary>
+    public bool IsFix { get; init; }
+}
 
 public enum CaptionStep
 {

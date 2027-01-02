@@ -19,7 +19,7 @@ public sealed record CheckView(
     int Videos, int Animated, int Trash, int NotMeasured, int UnreadCaptions, int Captions, int NotCompared, int CannotSay, VarietyReport Variety, CheckRating Rating, BelongsReport Belongs)
 {
     private WordScores? _scores;
-    private IReadOnlyDictionary<string, string>? _written;
+    private IReadOnlyDictionary<string, WrittenCaption>? _written;
 
     // How each caption fits that could be held against the pictures at all.
     private Dictionary<string, CaptionFit> _fits = [];
@@ -81,8 +81,8 @@ public sealed record CheckView(
     /// <param name="proposed">What the LoRA learns, unless the user has said it.</param>
     /// <param name="scores">What the tagger saw in the pictures; null: nobody has looked for it.</param>
     /// <param name="before">The last view: it is given back when it would be the same.</param>
-    /// <param name="written">What Studio's engine wrote last for a picture, by its name: one that still says so is not written again.</param>
-    public static CheckView Of(CheckRecord record, IReadOnlyList<DatasetPictureItem> items, LoraKind proposed, WordScores? scores = null, CheckView? before = null, IReadOnlyDictionary<string, string>? written = null)
+    /// <param name="written">What Studio's engine wrote last, by <see cref="CheckFixes.KeyOf"/>: a caption that still says so is not written again.</param>
+    public static CheckView Of(CheckRecord record, IReadOnlyList<DatasetPictureItem> items, LoraKind proposed, WordScores? scores = null, CheckView? before = null, IReadOnlyDictionary<string, WrittenCaption>? written = null)
     {
         ArgumentNullException.ThrowIfNull(record);
         ArgumentNullException.ThrowIfNull(items);

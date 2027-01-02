@@ -65,7 +65,8 @@ public sealed record CheckRow(
 }
 
 /// <param name="Finding">As it held last.</param>
-public sealed record CheckRowFinding(CheckFinding Finding, CheckRowState State);
+/// <param name="Solver">Who could solve it when it held last. What a row says of that stays when it is settled: the line would change its length.</param>
+public sealed record CheckRowFinding(CheckFinding Finding, CheckRowState State, Solver Solver);
 
 public static class CheckRows
 {
@@ -79,7 +80,7 @@ public static class CheckRows
         {
             CheckFinding[] findings = [.. g];
             var isOfOne = IsOfOne(findings[0]);
-            return new CheckRow(g.Key, isOfOne, findings[0].Pictures, [.. findings.Select(f => new CheckRowFinding(f, CheckRowState.Open))], isOfOne && findings.Any(f => f.Group == CheckGroup.Caption));
+            return new CheckRow(g.Key, isOfOne, findings[0].Pictures, [.. findings.Select(f => new CheckRowFinding(f, CheckRowState.Open, view.Fixes.Of(f)))], isOfOne && findings.Any(f => f.Group == CheckGroup.Caption));
         })];
     }
 
@@ -186,28 +187,28 @@ public static class CheckRows
 
             return
             [
-                .. row.Findings.Select(f => now.FirstOrDefault(n => IsTheSame(n, f)) ?? NotListed(f.Finding, row)),
+                .. row.Findings.Select(f => now.FirstOrDefault(n => IsTheSame(n, f)) ?? NotListed(f.Finding, f.Solver, row)),
                 .. now.Where(n => !row.Findings.Any(f => IsTheSame(n, f)))
             ];
         }
 
         // One that this filter does not list any more.
-        CheckRowFinding NotListed(CheckFinding finding, CheckRow row)
+        CheckRowFinding NotListed(CheckFinding finding, Solver solver, CheckRow row)
         {
             // It may hold all the same, also for another text than the one it was called fine for.
             if (findings.TryGetValue(finding.Id, out var now))
-                return new CheckRowFinding(now, view.IsFine(now) ? CheckRowState.Ignored : filter == CheckFilter.Ignored ? CheckRowState.CountsAgain : CheckRowState.Open);
+                return new CheckRowFinding(now, view.IsFine(now) ? CheckRowState.Ignored : filter == CheckFilter.Ignored ? CheckRowState.CountsAgain : CheckRowState.Open, view.Fixes.Of(now));
 
             if (row.IsOfOnePicture)
             {
-                if (!there.TryGetValue(row.Pictures[0], out var item)) return new CheckRowFinding(finding, CheckRowState.Gone);
-                if (item.Rating == ImageRating.Trash) return new CheckRowFinding(finding, CheckRowState.Trash);
+                if (!there.TryGetValue(row.Pictures[0], out var item)) return new CheckRowFinding(finding, CheckRowState.Gone, solver);
+                if (item.Rating == ImageRating.Trash) return new CheckRowFinding(finding, CheckRowState.Trash, solver);
             }
 
-            if (row.Pictures.Any(p => pictures.TryGetValue(p, out var it) && it.Measure is null)) return new CheckRowFinding(finding, CheckRowState.Changed);
+            if (row.Pictures.Any(p => pictures.TryGetValue(p, out var it) && it.Measure is null)) return new CheckRowFinding(finding, CheckRowState.Changed, solver);
             if (finding.Kind == CheckKind.Repeats && view.Variety.Axes.FirstOrDefault(a => a.Aspect == finding.Facts.Aspect) is { Level: <= DatasetLevel.Fair, IsAsked: false } axis)
-                return new CheckRowFinding(finding, axis.Level > view.Variety.Level ? CheckRowState.StillRepeats : CheckRowState.Better);
-            return new CheckRowFinding(finding, view.CanTell(finding, row.IsOfOnePicture ? pictures.GetValueOrDefault(row.Pictures[0]) : null) ? CheckRowState.InOrder : CheckRowState.Unknown);
+                return new CheckRowFinding(finding, axis.Level > view.Variety.Level ? CheckRowState.StillRepeats : CheckRowState.Better, solver);
+            return new CheckRowFinding(finding, view.CanTell(finding, row.IsOfOnePicture ? pictures.GetValueOrDefault(row.Pictures[0]) : null) ? CheckRowState.InOrder : CheckRowState.Unknown, solver);
         }
 
         static bool IsTheSame(CheckRowFinding a, CheckRowFinding b) => string.Equals(a.Finding.Id, b.Finding.Id, StringComparison.OrdinalIgnoreCase);
@@ -224,8 +225,8 @@ public static class CheckRows
             CheckFilter.Ignored => false,
             CheckFilter.Notes => finding.Weight == CheckWeight.Note,
             _ when finding.Weight == CheckWeight.Note => false,
-            CheckFilter.Studio => view.Fixes.IsByStudio(finding),
-            CheckFilter.You => !view.Fixes.IsByStudio(finding),
+            CheckFilter.Studio => view.Fixes.Of(finding) == Solver.Studio,
+            CheckFilter.You => view.Fixes.Of(finding) != Solver.Studio,
             CheckFilter.Variety => finding.Group == CheckGroup.Variety,
             CheckFilter.Belongs => finding.Group == CheckGroup.Belongs,
             CheckFilter.Caption => finding.Group == CheckGroup.Caption,

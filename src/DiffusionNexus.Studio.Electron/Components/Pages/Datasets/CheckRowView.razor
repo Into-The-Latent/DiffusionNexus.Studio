@@ -104,11 +104,11 @@
 
     // What does not hold any more stays to be read, and says so in its own line: nothing below it moves.
     private RenderFragment Findings => @<text>
-        @foreach (var (finding, state) in Row.Findings)
+        @foreach (var (finding, state, solver) in Row.Findings)
         {
             <div class="ck-finding @finding.Weight.ToString().ToLowerInvariant() @(state == CheckRowState.Open ? null : "done")" @key="finding.Id">
                 <span class="ck-weight">@CheckWords.Weight(finding.Weight)</span>
-                <div class="ck-what"><b>@CheckWords.Title(finding)</b>@if (CheckWords.State(state) is { } text) { <span class="ck-state" role="status">@text</span> }<p>@CheckWords.Why(finding)</p>@if (CheckWords.Solution(finding, View.Fixes.IsTried(finding)) is var (who, what)) { <p class="ck-solve @(who[0] == 'S' ? "studio" : null)"><strong>@who</strong> @what</p> }</div>
+                <div class="ck-what"><b>@CheckWords.Title(finding)</b>@if (CheckWords.State(state) is { } text) { <span class="ck-state" role="status">@text</span> }<p>@CheckWords.Why(finding)</p>@if (CheckWords.Solution(finding, solver) is var (who, what)) { <p class="ck-solve @(solver == Solver.Studio ? "studio" : null)"><strong>@who</strong> @what</p> }</div>
                 @if (View.IsFine(finding))
                 {
                     <button type="button" class="eng-btn" @onclick="() => OnFine.InvokeAsync((finding, false))">Take it back</button>

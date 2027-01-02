@@ -137,12 +137,14 @@ public class CheckWordsTests
         {
             var finding = new CheckFinding(kind, CheckWeight.Look, ["a.png"], false, "", new CheckFacts(Word: "x", Count: 3, Of: 9, Aspect: VarietyAspect.Outfit, Trait: SetTraits.Hair));
 
-            var (who, what) = CheckWords.Solution(finding, false)!.Value;
+            foreach (var solver in Enum.GetValues<Solver>())
+            {
+                var (who, what) = CheckWords.Solution(finding, solver)!.Value;
 
-            who.Should().Be(CheckFixes.IsAboutCaption(finding) ? "Studio can do it:" : "You:");
-            what.Should().EndWith(".").And.MatchRegex("^[a-z]");
-            CheckWords.Solution(finding with { Weight = CheckWeight.Note }, false).Should().BeNull();
-            CheckWords.Solution(finding, true)!.Value.Who.Should().Be("You:");
+                who.Should().Be(solver == Solver.Studio ? "Studio can do it:" : "You:");
+                what.Should().EndWith(".").And.MatchRegex("^([a-z]|Studio)");
+                CheckWords.Solution(finding with { Weight = CheckWeight.Note }, solver).Should().BeNull();
+            }
         }
     }
 }

@@ -54,7 +54,7 @@ else
             case "captions":
                 <CaptionsStep @ref="_captions" Items="_items" OnOpen="Open" OnCommitted="SaveCaptionAsync" OnWrite="WriteOneAsync" CanWrite="_canWrite">
                     <Above>
-                        @if (_run is { } run && (run.End == CaptionRunEnd.None || run.Entries.Count > 1 || run.Problem is not null))
+                        @if (_run is { } run && (run.End == CaptionRunEnd.None || run.Entries.Count > 1 || run.Problem is not null || run.Order.IsFix))
                         {
                             <CaptionRunBar Run="run" NextLink="@DatasetLinks.Page(Dataset.Name, Version.Number, "check")" OnStop="Writer.Stop" OnShow="ShowFailedAsync" OnTakeBack="TakeBackAsync" OnClose="Writer.Dismiss" />
                         }
@@ -63,7 +63,7 @@ else
                 break;
             case "check":
                 <CheckStep View="CheckNow()" Items="_items" Run="Checks.Current" IsRunHere="@IsOfThis(Checks.Current)" Problem="@CheckProblem" CaptionsLink="@DatasetLinks.Page(Dataset.Name, Version.Number, "captions")"
-                           CanWrite="_canWrite" Wish="WishAsync" Writing="_run" IsFix="@(_run is not null && _run.Id == _fixRun)" How="@_how" OnFixAll="FixAllAsync" OnStopWriting="Writer.Stop" OnUndoAll="TakeBackAsync"
+                           CanWrite="_canWrite" Wish="WishAsync" Writing="_run" How="@_how" OnFixAll="FixAllAsync" OnStopWriting="Writer.Stop" OnUndoAll="TakeBackAsync"
                            OnStart="() => AskForCheckAsync(false)" OnStop="Checks.Stop" OnCompare="() => AskForCheckAsync(true)" OnSettings="SetCheckAsync" OnFine="SetFineAsync"
                            OnOpen="Open" OnCommitted="SaveCaptionAsync" OnRate="RateAsync" OnMore="OpenMenu" />
                 break;
@@ -219,6 +219,7 @@ else
     {
         // What is written from here on changes the boxes; what was written before is in the files this view is about to read.
         _run = Mine(Writer.Current);
+        if (_run is not null) TakeWritten(_run);
         _canWrite = CanWrite;
         Writer.Changed += OnWriter;
         Engine.Changed += OnEngine;
@@ -696,11 +697,8 @@ else
 
     // ---------- "Fix all" in the check (#220) ----------
 
-    // The run it began, as long as this page is open.
-    private int? _fixRun;
-
-    // What the engine wrote last for each picture, as far as this page has seen it: it is not written again when it is doubted.
-    private IReadOnlyDictionary<string, string>? _written;
+    // What the engine wrote last for each caption file, as far as this page has seen it: it is not written again when it is doubted.
+    private Dictionary<string, WrittenCaption>? _written;
 
     private string _how = "";
 
@@ -727,18 +725,19 @@ else
 
     private void TakeWritten(CaptionRun run)
     {
-        var all = new Dictionary<string, string>(_written ?? new Dictionary<string, string>(), StringComparer.OrdinalIgnoreCase);
-        var isNew = false;
-        foreach (var entry in run.Entries.Where(e => e is { Step: CaptionStep.Written, IsTakenBack: false, Text: not null }))
+        Dictionary<string, WrittenCaption>? all = null;
+        foreach (var entry in run.Entries)
         {
-            foreach (var item in (_items ?? []).Where(i => SharesCaption(i.Media, entry.Target.Media) && all.GetValueOrDefault(i.Media.Name) != entry.Text))
-            {
-                all[item.Media.Name] = entry.Text!;
-                isNew = true;
-            }
+            if (entry is not { Step: CaptionStep.Written, IsTakenBack: false, Text: { } text, Target.Media: var media }) continue;
+
+            var (key, now) = (CheckFixes.KeyOf(media.Name), new WrittenCaption(media.Name, media.Length, media.LastWriteUtc, text));
+            if ((all ?? _written)?.GetValueOrDefault(key) == now) continue;
+
+            all ??= _written is null ? [] : new Dictionary<string, WrittenCaption>(_written);
+            all[key] = now;
         }
 
-        if (isNew) _written = all;
+        _written = all ?? _written;
     }
 
     private async Task WriteCaptionsAsync(CaptionChoice choice)
@@ -778,20 +777,22 @@ else
 
         // As they are now: a look may have replaced one meanwhile, or the user has typed something that could not be saved.
         var now = (_items ?? []).ToDictionary(i => i.Key, StringComparer.OrdinalIgnoreCase);
+
+        // Nobody has named these: one whose caption is in order by now, because the user has typed it while the card was asked, is not written.
+        var wanted = choice.IsFix ? CheckNow().Fixes.Pictures.ToHashSet(StringComparer.OrdinalIgnoreCase) : null;
         CaptionTarget[] targets =
-            [.. CaptionChoice.Writable(choice.Items.Select(i => now.GetValueOrDefault(i.Key)).OfType<DatasetPictureItem>()).Select(i => new CaptionTarget(i.Media, i.SavedCaption))];
+            [.. CaptionChoice.Writable(choice.Items.Select(i => now.GetValueOrDefault(i.Key)).OfType<DatasetPictureItem>().Where(i => wanted?.Contains(i.Media.Name) != false)).Select(i => new CaptionTarget(i.Media, i.SavedCaption))];
 
         // What the run before wrote last must be taken over before it is forgotten.
         TakeRun();
-        if (Writer.Start(new CaptionOrder(Dataset.Name, Version, targets, choice.Wish)))
+        if (Writer.Start(new CaptionOrder(Dataset.Name, Version, targets, choice.Wish) { IsFix = choice.IsFix }))
         {
             _checkAfter = choice.ThenCheck ? Writer.Current?.Id : null;
-            if (choice.IsFix) _fixRun = Writer.Current?.Id;
             return;
         }
 
         Writer.DoneTrying();
-        Say(targets.Length == 0 ? "Nothing was written: your own text is not saved yet, or the picture is gone." : "Studio is writing captions already.");
+        Say(targets.Length == 0 && choice.IsFix ? "Nothing was written: nothing is left that Studio can write." : targets.Length == 0 ? "Nothing was written: your own text is not saved yet, or the picture is gone." : "Studio is writing captions already.");
     }
 
     private async Task TakeBackAsync()

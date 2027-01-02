@@ -3,6 +3,7 @@
 @using DiffusionNexus.Studio.Electron.Services.Console
 @using DiffusionNexus.Studio.Electron.Services.Datasets.Checking
 @using DiffusionNexus.Studio.Electron.Services.Engine
+@using DiffusionNexus.Studio.Electron.Services.Viewer
 @using DiffusionNexus.Studio.Engine
 @using DiffusionNexus.Studio.Engine.Captions
 @using DiffusionNexus.Studio.Engine.Running
@@ -24,13 +25,13 @@
         <div class="ck-fix-acts">
             @if (IsWriting)
             {
-                <button type="button" class="eng-btn" disabled="@Run!.IsStopping" title="Ends the writing. What is written stays" @onclick="OnStop">@(Run.IsStopping ? "Stopping…" : "Stop")</button>
+                <button type="button" class="eng-btn" disabled="@Run!.IsStopping" title="Ends the writing. What is written stays" @onclick="() => Do(OnStop)">@(Run.IsStopping ? "Stopping…" : "Stop")</button>
             }
             else
             {
-                @if (IsDone && CaptionWords.CanTakeBack(Run!))
+                @if (CanUndo)
                 {
-                    <button type="button" class="eng-btn" title="Brings back what every caption was before, unless you changed it since" @onclick="OnUndo">Undo all</button>
+                    <button type="button" class="eng-btn" title="Brings back what every caption was before, unless you changed it since" @onclick="() => Do(OnUndo)">Undo all</button>
                 }
                 @if (Count > 0 && !CanWrite && !IsBusy)
                 {
@@ -38,7 +39,7 @@
                 }
                 else if (Count > 0 || !IsDone)
                 {
-                    <button type="button" class="eng-btn go" disabled="@(Count == 0 || !CanWrite)" title="Studio writes these captions, one after the other" @onclick="OnFix">Fix all</button>
+                    <button type="button" class="eng-btn go" disabled="@(Count == 0 || !CanWrite)" title="Studio writes these captions, one after the other" @onclick="() => Do(OnFix)">Fix all</button>
                 }
             }
         </div>
@@ -69,9 +70,6 @@
     /// <summary>The run of captions of this version that goes on, or ran last.</summary>
     [Parameter] public CaptionRun? Run { get; set; }
 
-    /// <summary>It was "Fix all" that began it. Of another one nothing is said when it is over: that is the Captions step's.</summary>
-    [Parameter] public bool IsFix { get; set; }
-
     /// <summary>The engine can write captions right now.</summary>
     [Parameter] public bool CanWrite { get; set; }
 
@@ -93,17 +91,34 @@
 
     private RedrawLimit? _redraw;
 
-    private int Count => View.Fixes.Pictures.Count;
+    private int Count => View.Fixes.Captions;
 
     // Nothing found and nothing looked at are two things.
     private bool IsLookedAt => View.Summary.Judged > 0;
 
     private bool IsWriting => Run is { End: CaptionRunEnd.None };
 
-    private bool IsDone => IsFix && Run is { End: not CaptionRunEnd.None };
+    /// <summary>Of a run another step began nothing is said when it is over: that is the Captions step's.</summary>
+    private bool IsDone => Run is { End: not CaptionRunEnd.None, Order.IsFix: true };
+
+    private bool CanUndo => IsDone && CaptionWords.CanTakeBack(Run!);
+
+    // Which buttons stand there. They change by themselves, e.g. when a run ends, and the click that was meant for one must not reach the next.
+    private (bool, bool, bool) _buttons;
+    private long _changed;
+
+    protected override void OnParametersSet()
+    {
+        var now = (IsWriting, CanUndo, Count > 0);
+        if (now == _buttons) return;
+
+        (_buttons, _changed) = (now, Clock.GetTimestamp());
+    }
+
+    private Task Do(EventCallback what) => Clock.GetElapsedTime(_changed) < ViewerSession.MeantForTheOneBefore ? Task.CompletedTask : what.InvokeAsync();
 
     private string Says => IsWriting ? CaptionWords.Progress(Run!, Engine.Current.Power == EnginePower.Starting)
-        : IsDone ? FixWords.Done(Run!, View.Fixes.StillDoubted)
+        : IsDone ? FixWords.Done(Run!, View.Fixes.Doubted)
         : Count == 0 ? IsLookedAt ? FixWords.Nothing : FixWords.NotLooked
         : IsBusy ? FixWords.Elsewhere
         : CanWrite ? FixWords.Offer(Count, How)

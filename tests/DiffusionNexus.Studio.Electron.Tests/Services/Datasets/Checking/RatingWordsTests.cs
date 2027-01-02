@@ -164,7 +164,7 @@ public sealed class RatingWordsTests : IDisposable
 
         CheckWords.Title(finding).Should().Be("22 of 22 pictures show the upper body");
         CheckWords.Why(finding).Should().Be("The LoRA takes what is always there for a part of its subject.");
-        CheckWords.Solution(finding, false).Should().Be(("You:", "bring some from nearer and from further away."));
+        CheckWords.Solution(finding, Solver.You).Should().Be(("You:", "bring some from nearer and from further away."));
     }
 
     [Fact]
@@ -289,7 +289,7 @@ public sealed class RatingWordsTests : IDisposable
         var view = View(24, i => [.. Varied(i).Where(w => w is not ("looking_at_viewer" or "from_side" or "from_behind")), i < 20 ? "looking_at_viewer" : "from_side"], belongs: false);
 
         RatingWords.Help(view).Should().Be("Bring some from behind.");
-        CheckWords.Solution(view.Findings.Single(f => f.Kind == CheckKind.Repeats), false)!.Value.What.Should().Be("bring some from behind.");
+        CheckWords.Solution(view.Findings.Single(f => f.Kind == CheckKind.Repeats), Solver.You)!.Value.What.Should().Be("bring some from behind.");
     }
 
     [Fact]
@@ -322,7 +322,7 @@ public sealed class RatingWordsTests : IDisposable
         var view = View(24, i => [.. Varied(i).Where(w => w is not ("upper_body" or "full_body" or "portrait")), distance]);
 
         RatingWords.Help(view).Should().Be(help);
-        CheckWords.Solution(view.Findings.Single(f => f.Kind == CheckKind.Repeats), false)!.Value.What.Should().Be($"b{help[1..]}");
+        CheckWords.Solution(view.Findings.Single(f => f.Kind == CheckKind.Repeats), Solver.You)!.Value.What.Should().Be($"b{help[1..]}");
     }
 
     [Theory]

@@ -22,20 +22,22 @@ internal static class FixWords
         : "with your own instruction";
 
     /// <summary>"Writes 7 captions as whole sentences. “Undo all” brings the old ones back."</summary>
-    public static string Offer(int pictures, string how) =>
-        $"Writes {DatasetText.Captions(pictures)}{(how.Length > 0 ? $" {how}" : "")}. “Undo all” brings the old ones back.";
+    public static string Offer(int captions, string how) =>
+        $"Writes {DatasetText.Captions(captions)}{(how.Length > 0 ? $" {how}" : "")}. “Undo all” brings the old ones back.";
 
     /// <summary>What became of it.</summary>
-    /// <param name="doubted">How many of the captions still do not fit their pictures.</param>
-    public static string Done(CaptionRun run, int doubted)
+    /// <param name="doubted">Pictures with a caption of Studio's that is still doubted, also of an earlier run.</param>
+    public static string Done(CaptionRun run, IReadOnlySet<string> doubted)
     {
-        var (written, failed, kept) = (CaptionWords.Count(run, CaptionStep.Written), CaptionWords.Count(run, CaptionStep.Failed), CaptionWords.Count(run, CaptionStep.Skipped));
+        var there = run.Entries.Where(e => e is { Step: CaptionStep.Written, IsTakenBack: false }).ToList();
+        var still = there.Count(e => doubted.Contains(e.Target.Media.Name));
+        var (written, failed, kept) = (there.Count, CaptionWords.Count(run, CaptionStep.Failed), CaptionWords.Count(run, CaptionStep.Skipped));
         return string.Join(' ', new[]
         {
             run.Problem,
             run.End == CaptionRunEnd.Stopped ? "Stopped." : null,
             written == 0 ? "No caption was written." : $"{DatasetText.Captions(written)} written.",
-            written == 0 || doubted == 0 ? null : doubted == 1 ? "1 is still doubted: see “Only you”." : $"{LibraryText.Number(doubted)} are still doubted: see “Only you”.",
+            written == 0 || still == 0 ? null : still == 1 ? "1 is still doubted: see “Only you”." : $"{LibraryText.Number(still)} are still doubted: see “Only you”.",
             failed == 0 ? null : $"{LibraryText.Number(failed)} did not work.",
             kept == 0 ? null : kept == 1 ? "1 was left as it is." : $"{LibraryText.Number(kept)} were left as they are."
         }.OfType<string>());
