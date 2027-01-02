@@ -105,14 +105,15 @@ public static class BelongsRules
         var holder = Made.GetOrCreateValue(scores);
         if (holder.Last is { } last && last.Item1.IsThatOf(key)) return last.Item2;
 
-        var always = settings.Belongs?.Always ?? (kind == LoraKind.Style ? SetTraits.DrawnAs | SetTraits.Colours : SetTraits.None);
+        var said = settings.Belongs?.Kind == kind ? settings.Belongs : null;
+        var always = said?.Always ?? (kind == LoraKind.Style ? SetTraits.DrawnAs | SetTraits.Colours : SetTraits.None);
         IEnumerable<BelongsTrait> traits = kind switch
         {
             LoraKind.Character => OfACharacter.Select(t => t == SetTraits.Clothing ? Clothes(all, scores, variety, settings.Clothing) : Trait(t, all, always.HasFlag(t), p => Of(t, p, scores))),
             LoraKind.Style => OfAStyle.Select(t => Trait(t, all, always.HasFlag(t), p => Of(t, p, scores))),
-            _ => Things(all, scores, settings.Belongs, key.Trigger)
+            _ => Things(all, scores, said, key.Trigger)
         };
-        var report = new BelongsReport([.. traits], kind == LoraKind.Style || settings.Belongs is not null || (kind == LoraKind.Character && settings.Clothing is { Belongs: true }), kind);
+        var report = new BelongsReport([.. traits], kind == LoraKind.Style || said is not null || (kind == LoraKind.Character && settings.Clothing is { Belongs: true }), kind);
         holder.Last = Tuple.Create(key, report);
         return report;
     }

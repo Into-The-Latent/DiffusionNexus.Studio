@@ -170,7 +170,7 @@ public static class CheckFile
 
         var json = new JsonObject();
         if (settings.Clothing is { } clothing) (json["clothing"], json["outfit"]) = (clothing.Belongs, clothing.Outfit);
-        if (settings.Belongs is { } belongs) (json["always"], json["thing"]) = (new JsonArray([.. Enum.GetValues<SetTraits>().Where(t => t != SetTraits.None && belongs.Always.HasFlag(t)).Select(t => (JsonNode)t.ToString())]), belongs.Thing);
+        if (settings.Belongs is { } belongs) (json["of"], json["always"], json["thing"]) = (belongs.Kind.ToString(), new JsonArray([.. Enum.GetValues<SetTraits>().Where(t => t != SetTraits.None && belongs.Always.HasFlag(t)).Select(t => (JsonNode)t.ToString())]), belongs.Thing);
         return json;
     }
 
@@ -227,8 +227,8 @@ public static class CheckFile
     private static ClothingAnswer? ClothingOf(JsonObject? json) => Value<bool>(json?["clothing"]) is { } belongs && Text(json?["outfit"]) is { } outfit ? new ClothingAnswer(belongs, outfit) : null;
 
     // None of them is an answer as well.
-    private static Belonging? AlwaysOf(JsonObject? json) => json?["always"] is JsonArray always
-        ? new Belonging(always.Select(Word<SetTraits>).Aggregate(SetTraits.None, (all, t) => all | (t ?? SetTraits.None)), Text(json["thing"]))
+    private static Belonging? AlwaysOf(JsonObject? json) => json?["always"] is JsonArray always && Word<LoraKind>(json["of"]) is { } kind
+        ? new Belonging(kind, always.Select(Word<SetTraits>).Aggregate(SetTraits.None, (all, t) => all | (t ?? SetTraits.None)), Text(json["thing"]))
         : null;
 
     private static PictureMeasure? MeasureOf(JsonObject? json) =>

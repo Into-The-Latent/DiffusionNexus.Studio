@@ -54,7 +54,7 @@ public class CheckWordsTests
     [MemberData(nameof(Kinds))]
     public void EveryKind_HasATitleAndAReason(CheckKind kind)
     {
-        var finding = new CheckFinding(kind, CheckWeight.Look, ["a.png", "b.png"], false, "", new CheckFacts(640, 480, 3, "sks", SameHow.Picture, false, ["a", "b"], ["c"], [new SharedWord("indoors", 9)], 10));
+        var finding = new CheckFinding(kind, CheckWeight.Look, ["a.png", "b.png"], false, "", new CheckFacts(640, 480, 3, "sks", SameHow.Picture, false, ["a", "b"], ["c"], [new SharedWord("indoors", 9)], 10, Trait: SetTraits.Hair));
 
         foreach (var text in new[] { CheckWords.Title(finding), CheckWords.Why(finding) }) text.Should().NotBeNullOrWhiteSpace().And.NotContain("  ");
         CheckWords.Title(finding).Should().NotEndWith(".");

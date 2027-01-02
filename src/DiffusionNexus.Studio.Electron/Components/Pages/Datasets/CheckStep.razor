@@ -11,7 +11,7 @@
 @* Step 3 (#139): is this version ready to train, and if not, what to look at. It blocks nothing. *@
 <div class="ck-main">
     <CheckHead View="View" Run="Run" IsRunHere="IsRunHere" Problem="@Problem" OnStart="() => BeginOrStop(OnStart)" OnStop="() => BeginOrStop(OnStop)" OnCompare="() => BeginOrStop(OnCompare)" OnSettings="OnSettings" OnHow="() => _isAskingHow = true" />
-    <CheckParts View="View" ItemOf="name => _items.GetValueOrDefault(name)" OnOpen="OnOpen" OnClothing="ClothingAsync" />
+    <CheckParts View="View" ItemOf="name => _items.GetValueOrDefault(name)" OnOpen="OnOpen" OnClothing="ClothingAsync" OnBelongs="BelongsAsync" />
 
     @if (View.WasChecked)
     {
@@ -151,6 +151,19 @@
     private string? Outfit => View.Variety.Axes.FirstOrDefault(a => a.Aspect == VarietyAspect.Outfit)?.Top?.Key;
 
     private Task ClothingAsync(bool? belongs) => IsMeant() ? OnSettings.InvokeAsync(View.Record.Settings with { Clothing = belongs is { } said && Outfit is { } outfit ? new ClothingAnswer(said, outfit) : null }) : Task.CompletedTask;
+
+    // No guard against a second click: a box that did not follow would show what is not true.
+    private Task BelongsAsync((BelongsTrait Trait, bool IsTicked) answer)
+    {
+        var (trait, settings) = (answer.Trait, View.Record.Settings);
+        if (trait.Trait == SetTraits.Clothing) return OnSettings.InvokeAsync(settings with { Clothing = new ClothingAnswer(answer.IsTicked, trait.Top?.Key ?? "") });
+
+        // One thing at a time is what a concept learns.
+        if (trait.Trait == SetTraits.Thing) return OnSettings.InvokeAsync(settings with { Belongs = answer.IsTicked ? new Belonging(View.Kind, SetTraits.Thing, trait.Word) : new Belonging(View.Kind, SetTraits.None) });
+
+        var always = View.Belongs.Traits.Where(t => t.IsTicked && t.Trait != SetTraits.Clothing).Aggregate(SetTraits.None, (all, t) => all | t.Trait);
+        return OnSettings.InvokeAsync(settings with { Belongs = new Belonging(View.Kind, answer.IsTicked ? always | trait.Trait : always & ~trait.Trait) });
+    }
 
     private void Pick(CheckFilter filter)
     {

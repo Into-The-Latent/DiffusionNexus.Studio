@@ -1,11 +1,14 @@
 @implements IDisposable
 @using System.Globalization
 @using DiffusionNexus.Studio.Core.Datasets
+@using DiffusionNexus.Studio.Core.Datasets.Checking
 @using DiffusionNexus.Studio.Core.Files
 @using DiffusionNexus.Studio.Core.Library
+@using DiffusionNexus.Studio.Core.Logging
 @using DiffusionNexus.Studio.Core.Settings
 @using DiffusionNexus.Studio.Electron.Components.Pages.LoraViewer
 @using DiffusionNexus.Studio.Electron.Services.Datasets
+@using DiffusionNexus.Studio.Electron.Services.Datasets.Checking
 @using DiffusionNexus.Studio.Electron.Services.Engine
 @using DiffusionNexus.Studio.Engine
 @using DiffusionNexus.Studio.Engine.Captions
@@ -342,6 +345,24 @@ else
         _ = List.RefreshAsync();
     }
 
+    // What the captions leave out is what it always has: the check looks for the picture that differs (#215). And what it is, where the category does not say it.
+    private async Task KeepAnswerAsync(string folder, CaptionAsk ask)
+    {
+        var kind = TriggerWords.KindOf(ask.Subject);
+        try
+        {
+            await Task.Run(() => CheckFile.Change(folder, r => r with
+            {
+                Settings = Belonging.Answer(r.Settings, ask) with { Kind = kind is not null && kind != CheckView.Proposed(_category) ? kind : r.Settings.Kind }
+            }));
+        }
+        catch (DatasetFileException ex)
+        {
+            // The check asks for it then.
+            Logger.Warning("What belongs to a new dataset's character could not be kept.", ex.Message);
+        }
+    }
+
     private async Task AddedAsync((string Message, string? Problem) done)
     {
         var folder = _made!.Versions[0].Folder;
@@ -352,6 +373,8 @@ else
 
         // Also for "Recaption" on one picture of it.
         if (isToWrite && Chosen.WrittenWith(_presets) is var kept && kept != _setting) await CaptionChoice.KeepAsync(Settings, kept, _isUnread, Logger);
+
+        if (isToWrite && CaptionAsk.Of(Chosen.Instruction) is { } ask) await KeepAnswerAsync(folder, ask);
 
         // The page was left while the files were on their way. Nobody asked to be taken there, but when not all of them came, that has to be said.
         var problem = _isGone && _result is not { Cancelled: false } ? $"The page was left while the files were being added, so not all of them are here. {done.Message}. {done.Problem}".TrimEnd() : done.Problem;

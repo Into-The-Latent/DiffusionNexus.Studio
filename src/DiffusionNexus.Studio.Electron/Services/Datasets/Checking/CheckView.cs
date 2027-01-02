@@ -13,9 +13,10 @@ namespace DiffusionNexus.Studio.Electron.Services.Datasets.Checking;
 /// <param name="CannotSay">Those whose pictures it has seen, but which could not be compared: too few words it knows, or too few pictures.</param>
 /// <param name="Variety">What repeats in the pictures (#199).</param>
 /// <param name="Rating">How good the version is (#200).</param>
+/// <param name="Belongs">What has to be the same in all pictures, and whether it is (#215).</param>
 public sealed record CheckView(
     CheckRecord Record, IReadOnlyList<CheckedPicture> Pictures, IReadOnlyList<CheckFinding> Findings, CheckSummary Summary, LoraKind Kind,
-    int Videos, int Animated, int Trash, int NotMeasured, int UnreadCaptions, int Captions, int NotCompared, int CannotSay, VarietyReport Variety, CheckRating Rating)
+    int Videos, int Animated, int Trash, int NotMeasured, int UnreadCaptions, int Captions, int NotCompared, int CannotSay, VarietyReport Variety, CheckRating Rating, BelongsReport Belongs)
 {
     private WordScores? _scores;
 
@@ -65,6 +66,9 @@ public sealed record CheckView(
             CheckKind.WrongColour => _scores?.Has(finding.Pictures[0]) == true && _fits.GetValueOrDefault(finding.Pictures[0], CaptionFit.Fits) == CaptionFit.Fits,
             CheckKind.Writing => _scores?.Has(finding.Pictures[0]) == true,
             CheckKind.Shared => Seen >= CaptionMatch.LeastPictures,
+            CheckKind.Differs => Belongs.Traits.FirstOrDefault(t => t.Trait == finding.Facts.Trait && t.Word == finding.Facts.Word) is { State: BelongsState.Same or BelongsState.Differs } trait
+                && !trait.Unknown.Contains(finding.Pictures[0], StringComparer.OrdinalIgnoreCase),
+            CheckKind.DiffersMuch => Belongs.Traits.Any(t => t.Trait == finding.Facts.Trait && t.Word == finding.Facts.Word && t.State is BelongsState.Same or BelongsState.Differs),
             CheckKind.Repeats => Variety.Axes.Any(a => a.Aspect == finding.Facts.Aspect && a.Level is not null),
             _ => true
         };
@@ -96,9 +100,9 @@ public sealed record CheckView(
 
         // Plain "Ready" is said only when nothing was left out.
         var isAll = record.IsComplete && videos + animated + notMeasured + unread + notCompared + cannotSay == 0;
-        var rating = CheckRating.Of(pictures, findings, record.Pairs, record.Fine, variety, notCompared + cannotSay + unread == 0, record.IsComplete, videos);
+        var rating = CheckRating.Of(pictures, findings, record.Pairs, record.Fine, variety, notCompared + cannotSay + unread == 0, record.IsComplete, videos, belongs);
         return new CheckView(
-            record, pictures, findings, CheckSummary.Of(pictures, findings, record.Fine, isAll), kind, videos, animated, trash, notMeasured, unread, captions.Count, notCompared, cannotSay, variety, rating)
+            record, pictures, findings, CheckSummary.Of(pictures, findings, record.Fine, isAll), kind, videos, animated, trash, notMeasured, unread, captions.Count, notCompared, cannotSay, variety, rating, belongs)
         {
             Open = [.. findings.Where(f => f.Weight != CheckWeight.Note && !(record.Fine.Count > 0 && record.Fine.Contains(f.Fingerprint)))],
             _scores = scores, _fits = compared.Where(j => j.Fit != CaptionFit.CannotSay).ToDictionary(j => j.Picture, j => j.Fit, StringComparer.OrdinalIgnoreCase)

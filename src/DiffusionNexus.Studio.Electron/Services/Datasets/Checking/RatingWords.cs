@@ -30,7 +30,7 @@ internal static class RatingWords
         RatingPart.Quality => ("Held back by: picture quality.",
             $"{LibraryText.Number(Faults(view, CheckGroup.Picture, CheckGroup.Twice))} of {DatasetText.Pictures(view.Summary.Judged)} {(Faults(view, CheckGroup.Picture, CheckGroup.Twice) == 1 ? "has" : "have")} a fault."),
         RatingPart.Amount => ("Held back by: the amount.", view.Rating.Different == 1 ? view.Summary.Judged == 1 ? "There is only 1 picture." : "There is only 1 different picture." : $"There are only {LibraryText.Number(view.Rating.Different)} different pictures."),
-        RatingPart.Belongs => ("Held back by: pictures that do not belong.", ""),
+        RatingPart.Belongs => BelongsWords.Why(view) is var (by, what, _) ? (by, what) : default,
         _ => ("Held back by: variety.", Repeated(view))
     };
 
@@ -38,6 +38,7 @@ internal static class RatingWords
     {
         null when view.Rating.Level is null && IsLooking(view, run) => "The word comes when it is done.",
         null when view.Rating.Level is null => NoWord(view).Help,
+        null when BelongsWords.IsToAsk(view) => "Nobody has said yet what always belongs to it. Tick it under “Belongs together”, and Studio looks for the picture that differs.",
         null => $"“Strong” needs the pictures compared too: whether all show the same {(view.Kind == LoraKind.Character ? "character" : view.Kind == LoraKind.Style ? "style" : "thing")}. Studio cannot do that yet.",
         RatingPart.Captions => Has(view, CheckKind.NoCaptions) ? "Studio can write them, in the step Captions." : Has(view, CheckKind.SameCaptionOnAll) ? "Studio can write one for each, in the step Captions." : "The step Check lists each, and Studio can write a better one.",
         RatingPart.Quality => (OnlyTwice(view), Faults(view, CheckGroup.Picture, CheckGroup.Twice) == 1) switch
@@ -48,7 +49,7 @@ internal static class RatingWords
             _ => "Take them out or bring better ones. The step Check lists each."
         },
         RatingPart.Amount => "Most LoRAs need 15 to 40 different ones.",
-        RatingPart.Belongs => "",
+        RatingPart.Belongs => BelongsWords.Why(view).Help,
         _ => HelpVariety(Worst(view))
     };
 
@@ -128,7 +129,12 @@ internal static class RatingWords
     {
         RatingPart.Amount => "How many different pictures there are. One that is there twice counts once.",
         RatingPart.Variety => kind == LoraKind.Character ? "How much repeats: distance, view, background, clothes, pose, expression, light." : "How much repeats: what is shown, background, distance, light.",
-        RatingPart.Belongs => "Whether all pictures show the same one. Studio cannot tell that yet.",
+        RatingPart.Belongs => kind switch
+        {
+            LoraKind.Style => "Whether all pictures have one look: photo or drawn, colour or black and white.",
+            LoraKind.Concept => "Whether what the LoRA is to learn is in every picture.",
+            _ => "Whether what always belongs to the character is the same in all of them. Studio does not compare faces yet, so Good is the best word so far."
+        },
         RatingPart.Captions => "Whether each picture has one, and whether it fits its picture.",
         _ => "Blur, damage, colour, size, and pictures that are there twice."
     };
@@ -136,7 +142,6 @@ internal static class RatingWords
     /// <summary>The line under its name.</summary>
     public static string Small(CheckView view, RatingPart part) => part switch
     {
-        RatingPart.Belongs => "Studio cannot tell yet",
         _ when view.Stills == 0 => "No still picture",
         _ when !view.Record.IsComplete && CheckRating.IsNearlyAll(view.NotMeasured, view.Stills) && view.Rating.Parts.Single(p => p.Part == part).Level is null => "The check was stopped",
         RatingPart.Amount when !CheckRating.IsNearlyAll(view.NotMeasured, view.Stills) => $"{Share(view.Summary.Judged, view.Stills)} looked at",
@@ -145,6 +150,7 @@ internal static class RatingWords
             $"{Share(view.Rating.Different, all)} can be read",
         RatingPart.Amount when view.Rating.Different == 1 && view.Summary.Judged > 1 => $"1 different one of {LibraryText.Number(view.Summary.Judged)}",
         RatingPart.Amount => view.Rating.Different == view.Summary.Judged ? DatasetText.Pictures(view.Summary.Judged) : $"{LibraryText.Number(view.Rating.Different)} different ones of {LibraryText.Number(view.Summary.Judged)}",
+        RatingPart.Belongs => BelongsWords.Small(view),
         RatingPart.Variety => view.Variety.Level switch
         {
             null or >= DatasetLevel.Good when view.MayBeSeen < VarietyRules.LeastPictures => "Too few pictures to tell",
@@ -166,7 +172,7 @@ internal static class RatingWords
     /// <summary>What was counted for a part without bars.</summary>
     public static IReadOnlyList<string> Facts(CheckView view, RatingPart part)
     {
-        if (view.Stills == 0 && part is not (RatingPart.Amount or RatingPart.Belongs)) return ["There is no still picture in it."];
+        if (view.Stills == 0 && part is not RatingPart.Amount) return ["There is no still picture in it."];
 
         if (view.Summary.Judged == 0 && part is (RatingPart.Captions or RatingPart.Quality)) return ["Nobody has looked at these pictures as they are now."];
 
@@ -182,8 +188,6 @@ internal static class RatingWords
                 if (view.NotMeasured > 0) amount.Add($"{LibraryText.Number(view.NotMeasured)} {(view.NotMeasured == 1 ? "was not looked at yet, and is" : "were not looked at yet, and are")} not counted.");
                 if (view.Videos > 0) amount.Add($"{DatasetText.Videos(view.Videos)} {(view.Videos == 1 ? "is" : "are")} not in it.");
                 return amount;
-            case RatingPart.Belongs:
-                return [$"Studio cannot compare yet whether all pictures show the same {(view.Kind == LoraKind.Character ? "character" : view.Kind == LoraKind.Style ? "style" : "thing")}.", "So look yourself for one that does not belong. Until then no dataset is rated better than Good."];
             case RatingPart.Captions:
                 var inUse = view.Summary.Judged - Readable(view);
 

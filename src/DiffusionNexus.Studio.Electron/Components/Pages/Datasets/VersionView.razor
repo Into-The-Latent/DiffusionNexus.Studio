@@ -114,7 +114,7 @@ else
 }
 @if (_captionSetting is { } setting && _items is not null)
 {
-    <WriteCaptionsDialog Items="_items" Kind="CheckNow().Kind" Selected="_selection.Selected" Setting="setting.Setting" Presets="setting.Presets" IsUnread="setting.IsUnread" Form="_captionForm" OnWrite="WriteCaptionsAsync" OnClose="() => _captionSetting = null" />
+    <WriteCaptionsDialog Items="_items" Kind="CheckNow().Kind" Selected="_selection.Selected" Setting="setting.Setting" Presets="setting.Presets" IsUnread="setting.IsUnread" Form="_captionForm" OnAnswer="AnsweredAsync" OnWrite="WriteCaptionsAsync" OnClose="() => _captionSetting = null" />
 }
 @if (_question is { } question)
 {
@@ -630,11 +630,22 @@ else
 
     private Task AskWhatToWriteAsync() => AskWhatToWriteAsync(null);
 
+    // As the dialog was left, in whatever dataset, and with what this one always has (#215).
+    private async Task<(CaptionDialogSetting Setting, IReadOnlyList<CaptionPreset> Presets, bool IsUnread)> CaptionSettingAsync()
+    {
+        var (setting, presets, isUnread) = await CaptionChoice.LoadAsync(Settings);
+        return (CheckNow().Kind == LoraKind.Character ? CaptionChoice.For(_check.Settings, setting, presets) : setting, presets, isUnread);
+    }
+
+    // What the captions leave out is what the character always has: one answer, here and in the check.
+    private Task AnsweredAsync(CaptionAsk ask) =>
+        CheckNow().Kind == LoraKind.Character && Belonging.Answer(_check.Settings, ask) is var said && said != _check.Settings ? SetCheckAsync(said) : Task.CompletedTask;
+
     private async Task AskWhatToWriteAsync(CaptionForm? form)
     {
         await TypedCaptionsAsync();
         _captionForm = form;
-        _captionSetting = await CaptionChoice.LoadAsync(Settings);
+        _captionSetting = await CaptionSettingAsync();
     }
 
     // For a base model that wants them so (#182). The Captions step shows how the writing goes, and sets the engine up when there is none.
@@ -663,7 +674,7 @@ else
     private async Task WriteOneNowAsync(DatasetPictureItem item)
     {
         _beside = null;
-        var setting = await CaptionChoice.SettingAsync(Settings);
+        var (setting, _, _) = await CaptionSettingAsync();
         await WriteCaptionsAsync(new CaptionChoice([item], CaptionChoice.WishOf(setting, CaptionChoice.TriggerOf(_items ?? []))));
     }
 
@@ -836,7 +847,8 @@ else
                 settings.Kind != before.Kind ? settings.Kind : r.Settings.Kind,
                 settings.Model != before.Model ? settings.Model : r.Settings.Model,
                 settings.Trigger != before.Trigger ? settings.Trigger : r.Settings.Trigger,
-                settings.Clothing != before.Clothing ? settings.Clothing : r.Settings.Clothing)
+                settings.Clothing != before.Clothing ? settings.Clothing : r.Settings.Clothing,
+                settings.Belongs != before.Belongs ? settings.Belongs : r.Settings.Belongs)
         });
     }
 
@@ -884,7 +896,7 @@ else
     }
 
     // As the dialog of "Write captions…" was left, with the word the user named, or else the one the captions show.
-    private async Task<CaptionWish> WishAsync() => CaptionChoice.WishOf(await CaptionChoice.SettingAsync(Settings), _check.Settings.Trigger ?? CaptionChoice.TriggerOf(_items ?? []));
+    private async Task<CaptionWish> WishAsync() => CaptionChoice.WishOf((await CaptionSettingAsync()).Setting, _check.Settings.Trigger ?? CaptionChoice.TriggerOf(_items ?? []));
 
     // ---------- adding, replacing, exporting ----------
 

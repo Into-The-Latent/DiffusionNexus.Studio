@@ -2,10 +2,13 @@ using System.Text.RegularExpressions;
 using AngleSharp.Dom;
 using Bunit;
 using DiffusionNexus.Studio.Core.Content;
+using DiffusionNexus.Studio.Core.Datasets;
+using DiffusionNexus.Studio.Core.Datasets.Checking;
 using DiffusionNexus.Studio.Core.Settings;
 using DiffusionNexus.Studio.Core.Training;
 using DiffusionNexus.Studio.Electron.Components.Pages.Datasets;
 using DiffusionNexus.Studio.Electron.Components.Viewer;
+using DiffusionNexus.Studio.Electron.Services.Datasets;
 using DiffusionNexus.Studio.Electron.Services.Training;
 using DiffusionNexus.Studio.Electron.Services.Viewer;
 using DiffusionNexus.Studio.Electron.Tests.Support;
@@ -545,5 +548,75 @@ public class DatasetCaptionsTests : DatasetPagesContext
         cut.WaitForAssertion(() => cut.Markup.Should().NotContain("a red robot"));
         cut.FindAll(".cw-run").Should().BeEmpty();
         cut.Markup.Should().NotContain("b.png");
+    }
+
+    // ---------- what the check knows of the character (#215) ----------
+
+    private static readonly CaptionAsk Usual = new(CaptionSubject.Character, CaptionForm.Sentences, CaptionAsk.UsuallyNamed);
+
+    private CheckSettings Checked => CheckFile.Read(Fixture.PathOf("Robot", "V2")).Record.Settings;
+
+    private void Knows(Belonging? belongs, ClothingAnswer? clothing, LoraKind? kind = null) =>
+        CheckFile.Change(Fixture.PathOf("Robot", "V2"), r => r with { Settings = r.Settings with { Belongs = belongs, Clothing = clothing, Kind = kind } });
+
+    private static bool IsNamed(IRenderedComponent<IComponent> cut, string trait) => cut.FindAll(".ca-trait").Single(l => l.TextContent.Trim() == trait).QuerySelector("input")!.HasAttribute("checked");
+
+    [Fact]
+    public void WhatAlwaysBelongsToIt_IsLeftOut_AndAChangeGoesBackToTheCheck()
+    {
+        Settings.Settings = Settings.Settings with { CaptionDialog = new CaptionDialogSetting(Usual.Instruction, 200, "") };
+        Knows(new Belonging(LoraKind.Character, SetTraits.Accessories | SetTraits.Hair), new ClothingAnswer(true, "red_jacket"));
+        var cut = Page();
+
+        Press(cut, "Write captions…");
+        cut.WaitForAssertion(() => cut.FindComponents<WriteCaptionsDialog>().Should().ContainSingle());
+        (IsNamed(cut, "Accessories"), IsNamed(cut, "Hair"), IsNamed(cut, "Clothing"), IsNamed(cut, "Eyes")).Should().Be((false, false, false, true));
+        Do(cut, () => cut.FindAll(".ca-trait").Single(l => l.TextContent.Trim() == "Hair").QuerySelector("input")!.Change(true));
+        Press(cut, "Write 2 captions");
+
+        cut.WaitForAssertion(() => Checked.Should().Be(CheckSettings.Default with { Belongs = new Belonging(LoraKind.Character, SetTraits.Accessories), Clothing = new ClothingAnswer(true, "red_jacket") }), PatientWaits.Guard);
+        cut.WaitForAssertion(() => Writer.Orders.Should().ContainSingle(), PatientWaits.Guard);
+        CaptionAsk.Of(Writer.Orders[^1].Wish.Instruction)!.Named.Should().NotHaveFlag(CharacterTraits.Accessories).And.HaveFlag(CharacterTraits.Hair);
+    }
+
+    [Theory]
+    [InlineData(LoraKind.Style, false)]
+    [InlineData(LoraKind.Character, true)]
+    public void AStyle_LearnsNothingFromACharactersCaptions(LoraKind kind, bool isOwn)
+    {
+        Settings.Settings = Settings.Settings with { CaptionDialog = new CaptionDialogSetting(isOwn ? "My own words." : Usual.Instruction, 200, "") };
+        var style = new Belonging(LoraKind.Style, SetTraits.Colours);
+        Knows(style, null, kind);
+        var cut = Page();
+
+        Write(cut);
+
+        Checked.Belongs.Should().Be(style);
+    }
+
+    // One box's "Write" is told the same as all.
+    [Fact]
+    public void OnePicture_IsWrittenLikeTheVersion()
+    {
+        Settings.Settings = Settings.Settings with { CaptionDialog = new CaptionDialogSetting(Usual.Instruction, 200, "") };
+        Knows(new Belonging(LoraKind.Character, SetTraits.Accessories), null);
+        var cut = Page();
+
+        Do(cut, () => Row(cut, "b.png").QuerySelectorAll("button").Single(b => b.TextContent.Trim() is "Write" or "Recaption").Click());
+
+        cut.WaitForAssertion(() => Writer.Orders.Should().ContainSingle(), PatientWaits.Guard);
+        CaptionAsk.Of(Writer.Orders[^1].Wish.Instruction)!.Named.Should().NotHaveFlag(CharacterTraits.Accessories);
+    }
+
+    // A text he has chosen by its name says what he wants.
+    [Fact]
+    public void APresetOfTheUsers_StaysAsItIs()
+    {
+        var preset = new CaptionPreset("Mine", Usual.Instruction, 200, "");
+        var setting = new CaptionDialogSetting(preset.Instruction, 200, "") { Preset = "Mine" };
+        var version = CheckSettings.Default with { Belongs = new Belonging(LoraKind.Character, SetTraits.Accessories) };
+
+        CaptionChoice.For(version, setting, [preset]).Should().BeSameAs(setting);
+        CaptionChoice.For(version, setting with { Preset = null }, []).Instruction.Should().NotBe(Usual.Instruction);
     }
 }

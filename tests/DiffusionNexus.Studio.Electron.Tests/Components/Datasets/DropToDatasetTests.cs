@@ -2,6 +2,7 @@ using AngleSharp.Dom;
 using Bunit;
 using DiffusionNexus.Studio.Core.Content;
 using DiffusionNexus.Studio.Core.Datasets;
+using DiffusionNexus.Studio.Core.Datasets.Checking;
 using DiffusionNexus.Studio.Core.Settings;
 using DiffusionNexus.Studio.Core.Training;
 using DiffusionNexus.Studio.Electron.Components.Pages.Datasets;
@@ -1163,5 +1164,49 @@ public class DropToDatasetTests : DatasetPagesContext
 
         cut.FindAll(".dlg").Should().ContainSingle("Enter there creates nothing");
         cut.Find(".nd-trigger").GetAttribute("value").Should().Be("lenavaro");
+    }
+
+    // ---------- what the check learns of it (#215) ----------
+
+    [Fact]
+    public async Task WhatTheCaptionsLeaveOut_IsWhatTheCheckKnowsOfTheCharacter()
+    {
+        Settings.Settings = Settings.Settings with { CaptionDialog = CaptionDialogSetting.Default };
+
+        await CreateAsync(c =>
+        {
+            Do(c, () => c.Find(".nd-category").Change("0"));
+            foreach (var (name, isNamed) in new[] { ("Hair", true), ("Eyes", false), ("Skin", false), ("Body and age", true), ("Clothing", false), ("Accessories", true) })
+                Do(c, () => c.FindAll(".ca-trait").Single(l => l.TextContent.Trim() == name).QuerySelector("input")!.Change(isNamed));
+        });
+
+        var kept = CheckFile.Read(Folder).Record.Settings;
+        (kept.Belongs, kept.Clothing, kept.Kind).Should().Be((new Belonging(LoraKind.Character, SetTraits.Eyes | SetTraits.Skin), new ClothingAnswer(true, ""), null));
+    }
+
+    [Fact]
+    public async Task WhatItIs_IsKept_WhenTheCategoryDoesNotSayIt()
+    {
+        Settings.Settings = Settings.Settings with { CaptionDialog = CaptionDialogSetting.Default };
+
+        await CreateAsync(c => Do(c, () => c.Find(".ca-subject").Change("Style")));
+
+        var kept = CheckFile.Read(Folder).Record.Settings;
+        (kept.Belongs, kept.Clothing, kept.Kind).Should().Be((null, null, LoraKind.Style));
+    }
+
+    // Nobody was asked, so nothing was said.
+    [Fact]
+    public async Task WithoutCaptions_NothingIsKeptOfIt()
+    {
+        Settings.Settings = Settings.Settings with { CaptionDialog = CaptionDialogSetting.Default };
+
+        await CreateAsync(c =>
+        {
+            Do(c, () => c.Find(".nd-category").Change("0"));
+            Do(c, () => c.Find(".dlg input[data-opt=captions]").Change(false));
+        });
+
+        File.Exists(Path.Combine(Folder, ".studio-check.json")).Should().BeFalse();
     }
 }

@@ -18,7 +18,7 @@ public class BelongsRulesTests
     private static WordScores Set(int count, Func<int, (string, double)[]> picture) => Of([.. Enumerable.Range(0, count).Select(picture)]);
 
     private static CheckJudgement Judge(WordScores scores, SetTraits? always = Usual, LoraKind kind = LoraKind.Character, string? thing = null, string? trigger = null, ClothingAnswer? clothing = null) =>
-        CheckRules.JudgeAll(Pictures(scores.Count), [], CheckSettings.Default with { Trigger = trigger, Clothing = clothing, Belongs = always is { } said ? new Belonging(said, thing) : null }, kind, scores);
+        CheckRules.JudgeAll(Pictures(scores.Count), [], CheckSettings.Default with { Trigger = trigger, Clothing = clothing, Belongs = always is { } said ? new Belonging(kind, said, thing) : null }, kind, scores);
 
     private static BelongsTrait Trait(CheckJudgement judged, SetTraits trait) => judged.Belongs.Traits.Single(t => t.Trait == trait);
 
@@ -217,5 +217,14 @@ public class BelongsRulesTests
         var two = Differ(Judge(Set(26, i => i == 7 ? [("1girl", 0.95), ("upper_body", 0.8), ("blue_hair", 0.9), ("green_eyes", 0.9)] : Mo)));
         two.Should().HaveCount(2);
         two.Select(f => f.Id).Should().OnlyHaveUniqueItems();
+    }
+
+    [Fact]
+    public void AnAnswerAboutACharacter_SaysNothingOfAStyle()
+    {
+        var settings = CheckSettings.Default with { Belongs = new Belonging(LoraKind.Character, SetTraits.Hair) };
+        var judged = CheckRules.JudgeAll(Pictures(20), [], settings, LoraKind.Style, Set(20, i => i == 3 ? [("realistic", 0.9)] : [("tree", 0.9)]));
+
+        Differ(judged).Should().ContainSingle().Which.Facts.Trait.Should().Be(SetTraits.DrawnAs);
     }
 }

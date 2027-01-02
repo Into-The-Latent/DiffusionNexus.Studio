@@ -343,7 +343,7 @@ public class CheckRatingTests
         var (set, pictures) = (Set(count), new Dictionary<string, Half[]>());
         string[] words = ["1girl", "upper_body", "brown_hair", "blue_hair", "blue_eyes", "green_eyes"];
         for (var i = 0; i < (seen == 0 ? count : seen); i++) pictures[set[i].Name] = [.. words.Select(w => (Half)(w is "1girl" or "upper_body" || w == (i < others ? colour : "brown_hair") || (w == "blue_eyes" && !(i < others && colour == "green_eyes")) || (w == "brown_hair" && colour == "green_eyes") ? 0.9 : 0))];
-        var judged = CheckRules.JudgeAll(set, [], CheckSettings.Default with { Trigger = "mychar", Belongs = new Belonging(always) }, LoraKind.Character, new WordScores(words, pictures));
+        var judged = CheckRules.JudgeAll(set, [], CheckSettings.Default with { Trigger = "mychar", Belongs = new Belonging(LoraKind.Character, always) }, LoraKind.Character, new WordScores(words, pictures));
         var fine = isFine ? judged.Findings.Where(f => f.Group == CheckGroup.Belongs).Select(f => f.Fingerprint).ToHashSet() : None;
         return CheckRating.Of(set, [.. judged.Findings.Where(f => f.Group == CheckGroup.Belongs)], [], fine, Variety(Strong) with { Seen = judged.Variety.Seen, NotSeen = judged.Variety.NotSeen }, true, true, belongs: judged.Belongs);
     }

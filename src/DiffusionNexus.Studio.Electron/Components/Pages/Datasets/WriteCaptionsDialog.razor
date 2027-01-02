@@ -210,6 +210,9 @@
     /// <summary>Somebody asked for captions in this form (#182), for all pictures: those that are there are to become others. Null: as the dialog was left.</summary>
     [Parameter] public CaptionForm? Form { get; set; }
 
+    /// <summary>What the captions that are written now name, and so what they leave out (#215). Not said of a text the user has written himself.</summary>
+    [Parameter] public EventCallback<CaptionAsk> OnAnswer { get; set; }
+
     [Parameter, EditorRequired] public EventCallback<CaptionChoice> OnWrite { get; set; }
 
     [Parameter, EditorRequired] public EventCallback OnClose { get; set; }
@@ -470,6 +473,7 @@
         _isWritten = true;
         EndTry();
         await KeepAsync(isToWrite: true);
+        if (CaptionAsk.Of(_instruction) is { } ask) await OnAnswer.InvokeAsync(ask);
         await OnWrite.InvokeAsync(new CaptionChoice(_chosen, Wish));
     }
 

@@ -40,6 +40,14 @@ public class CheckRealRatingsTests(ITestOutputHelper output)
             }
         }
 
+        // What would not belong to it (#215), when everything a character usually is was ticked. Counted, never named.
+        foreach (var (set, at) in sets.Select((s, i) => (s, i + 1)))
+        {
+            var said = CheckSettings.Default with { Trigger = set.Trigger, Belongs = new Belonging(LoraKind.Character, SetTraits.Hair | SetTraits.Eyes | SetTraits.Skin | SetTraits.Body | SetTraits.Accessories) };
+            var report = CheckRules.JudgeAll(set.Pictures, set.Pairs, said, LoraKind.Character, set.Scores).Belongs;
+            output.WriteLine($"  set {at,2}, {set.Pictures.Count,3} pictures: {string.Join(", ", report.Traits.Where(t => t.IsTicked).Select(t => $"{t.Trait} {t.State} {t.Differ.Count}/{t.Known}"))}");
+        }
+
         var worse = new Dictionary<string, (int Lower, int Same, int Higher)>();
         foreach (var set in sets)
         {

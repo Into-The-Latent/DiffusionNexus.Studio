@@ -9851,6 +9851,31 @@ button.rp-title:hover {
     color: var(--muted);
 }
 
+.ck-ax > label {
+    display: flex;
+    gap: 5px;
+    align-items: center;
+    min-width: 0;
+    cursor: pointer;
+}
+
+.ck-ax > label input {
+    flex: none;
+    margin: 0;
+}
+
+.ck-ax > label span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.ck-from {
+    flex: none;
+    margin: 0 0 8px;
+    line-height: 1.4;
+}
+
 .ck-ax > span:last-child {
     overflow: hidden;
     color: var(--level);

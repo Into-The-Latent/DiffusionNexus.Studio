@@ -37,7 +37,7 @@ public class BelongingTests
     [Fact]
     public void TheAnswerOfTheCheck_IsThatOfTheCaptions()
     {
-        var settings = CheckSettings.Default with { Belongs = new Belonging(SetTraits.Hair | SetTraits.Accessories), Clothing = new ClothingAnswer(true, "red_jacket") };
+        var settings = CheckSettings.Default with { Belongs = new Belonging(LoraKind.Character, SetTraits.Hair | SetTraits.Accessories), Clothing = new ClothingAnswer(true, "red_jacket") };
 
         var ask = Belonging.Into(settings, Character(CaptionAsk.UsuallyNamed | CharacterTraits.Face));
 
@@ -64,15 +64,15 @@ public class BelongingTests
         var folder = Directory.CreateTempSubdirectory("belongs").FullName;
         try
         {
-            var settings = CheckSettings.Default with { Belongs = new Belonging(SetTraits.Hair | SetTraits.Body), Clothing = new ClothingAnswer(true, "") };
+            var settings = CheckSettings.Default with { Belongs = new Belonging(LoraKind.Character, SetTraits.Hair | SetTraits.Body), Clothing = new ClothingAnswer(true, "") };
             CheckFile.Change(folder, r => r with { Settings = settings });
             CheckFile.Read(folder).Record.Settings.Should().Be(settings);
 
-            CheckFile.Change(folder, r => r with { Settings = CheckSettings.Default with { Belongs = new Belonging(SetTraits.Thing, "paper_lantern") } });
-            CheckFile.Read(folder).Record.Settings.Should().Be(CheckSettings.Default with { Belongs = new Belonging(SetTraits.Thing, "paper_lantern") });
+            CheckFile.Change(folder, r => r with { Settings = CheckSettings.Default with { Belongs = new Belonging(LoraKind.Concept, SetTraits.Thing, "paper_lantern") } });
+            CheckFile.Read(folder).Record.Settings.Should().Be(CheckSettings.Default with { Belongs = new Belonging(LoraKind.Concept, SetTraits.Thing, "paper_lantern") });
 
-            CheckFile.Change(folder, r => r with { Settings = CheckSettings.Default with { Belongs = new Belonging(SetTraits.None) } });
-            CheckFile.Read(folder).Record.Settings.Belongs.Should().Be(new Belonging(SetTraits.None), "that nothing belongs to it is an answer too");
+            CheckFile.Change(folder, r => r with { Settings = CheckSettings.Default with { Belongs = new Belonging(LoraKind.Character, SetTraits.None) } });
+            CheckFile.Read(folder).Record.Settings.Belongs.Should().Be(new Belonging(LoraKind.Character, SetTraits.None), "that nothing belongs to it is an answer too");
 
             // As the version before wrote it.
             File.WriteAllText(Path.Combine(folder, CheckFile.FileName), """{"version":1,"settings":{"model":"Newer","belongs":{"clothing":true,"outfit":"armor"}}}""");
@@ -82,5 +82,33 @@ public class BelongingTests
         {
             Directory.Delete(folder, recursive: true);
         }
+    }
+
+    // ---------- what the caption windows say ----------
+
+    [Fact]
+    public void WhatTheCaptionsLeaveOut_IsTheAnswer_AndTheClothesKeepTheirName()
+    {
+        var ask = CaptionAsk.Default with { Subject = CaptionSubject.Character, Named = CharacterTraits.Hair };
+        var red = new ClothingAnswer(true, "red_jacket");
+        var before = CheckSettings.Default with { Trigger = "mo", Clothing = red, Belongs = new Belonging(LoraKind.Character, SetTraits.Hair) };
+
+        var after = Belonging.Answer(before, ask);
+
+        after.Should().Be(before with { Belongs = new Belonging(LoraKind.Character, SetTraits.Eyes | SetTraits.Skin | SetTraits.Body | SetTraits.Accessories) });
+        Belonging.Answer(after, ask).Should().Be(after, "nothing new was said");
+        Belonging.Answer(before, ask with { Subject = CaptionSubject.Style }).Should().BeSameAs(before);
+    }
+
+    [Theory]
+    [InlineData(true, null)]
+    [InlineData(false, false)]
+    [InlineData(null, null)]
+    public void ClothesTheCaptionsName_BelongToNobody(bool? before, bool? after)
+    {
+        var ask = CaptionAsk.Default with { Subject = CaptionSubject.Character, Named = CharacterTraits.Clothing };
+        var settings = CheckSettings.Default with { Clothing = before is { } said ? new ClothingAnswer(said, "red_jacket") : null };
+
+        (Belonging.Answer(settings, ask).Clothing?.Belongs).Should().Be(after);
     }
 }
