@@ -153,7 +153,7 @@
 </Dialog>
 @if (_isTriggerHelp)
 {
-    <TriggerHelp Kind="@((IsMadeText ? TriggerWords.KindOf(_ask.Subject) : null) ?? Kind)" Word="@(_trigger ?? "")" OnUse="UseTrigger" OnClose="() => _isTriggerHelp = false" />
+    <TriggerHelp Kind="@((IsMadeText ? TriggerWords.KindOf(_ask.Subject) : null) ?? Kind)" Word="@(_trigger ?? "")" IsNone="@(_hasNoTrigger && string.IsNullOrWhiteSpace(_trigger))" OnUse="UseTrigger" OnClose="() => _isTriggerHelp = false" />
 }
 
 @code {
@@ -222,7 +222,7 @@
     // What the choices stand at, also while the instruction is a style's or the user's own.
     private CaptionAsk _ask = CaptionAsk.Default;
     private string _trigger = "";
-    private bool _isTriggerHelp;
+    private bool _isTriggerHelp, _hasNoTrigger;
     private WordLimit _limit;
     private string _leaveOut = "";
 
@@ -297,7 +297,7 @@
         : IsMadeText ? MadeValue
         : CaptionStyles.All.Select((s, i) => (s.Name, i)).FirstOrDefault(s => s.Name == Style, (Name: "", i: -1)).i.ToString(CultureInfo.InvariantCulture);
 
-    private void UseTrigger(string word) => (_trigger, _isTriggerHelp) = (word, false);
+    private void UseTrigger(string word) => (_trigger, _isTriggerHelp, _hasNoTrigger) = (word, false, word.Length == 0);
 
     // Also a preset's, when it was made from the choices: they still change it.
     private bool IsMadeText => CaptionAsk.Of(_instruction) is not null;

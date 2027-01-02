@@ -38,7 +38,7 @@ public sealed record CivitaiSet(int Pictures, int Videos, int Trash, CaptionLook
     private const int Named = 3;
 
     /// <param name="unread">The names of the pictures whose caption file cannot be read right now.</param>
-    /// <param name="trigger">Counts for the length: it is put in front of every caption that lacks it.</param>
+    /// <param name="trigger">Counts for the length, as if it stood in front of every caption that lacks it: Studio sends nothing yet (#183).</param>
     public static CivitaiSet Of(IReadOnlyList<DatasetItem> items, string trigger, IReadOnlySet<string>? unread = null)
     {
         var usable = items.Where(i => i.Rating != ImageRating.Trash).ToList();

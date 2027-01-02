@@ -104,7 +104,7 @@
     </NewDatasetDialog>
     @if (_isTriggerHelp)
     {
-        <TriggerHelp Kind="TriggerWords.KindOf(_ask.Subject)" Word="@(_trigger ?? "")" OnUse="UseTrigger" OnClose="() => _isTriggerHelp = false" />
+        <TriggerHelp Kind="TriggerWords.KindOf(_ask.Subject)" Word="@(_trigger ?? "")" IsNone="@(_hasNoTrigger && string.IsNullOrWhiteSpace(_trigger))" OnUse="UseTrigger" OnClose="() => _isTriggerHelp = false" />
     }
 }
 else
@@ -155,7 +155,7 @@ else
     private bool _isToWrite; // Off at every drop: only when the user asks for them (#172).
     private bool _isToCheck = true;
     private string _trigger = "";
-    private bool _isTriggerHelp;
+    private bool _isTriggerHelp, _hasNoTrigger;
     private Dataset? _made;
     private ImportResult? _result;
 
@@ -328,7 +328,7 @@ else
         StateHasChanged();
     });
 
-    private void UseTrigger(string word) => (_trigger, _isTriggerHelp) = (word, false);
+    private void UseTrigger(string word) => (_trigger, _isTriggerHelp, _hasNoTrigger) = (word, false, word.Length == 0);
 
     private Task OnTriggerKeyAsync(KeyboardEventArgs e) => e.Key == "Enter" ? _dialog!.ConfirmAsync() : Task.CompletedTask;
 

@@ -20,7 +20,7 @@ Builds on the rating (#199, #200), which has to be merged first.
 
 ## Tasks
 
-1. **Core.** `Datasets/Checking/TriggerAdvice.cs`: `enum TriggerDoubt { None, KnownWord, Random }`, `TriggerAdvice.Of(string? word)`. Known: every word of it is an everyday one ("woman", "a dog", "1girl", "style"). Random: one piece of six signs or more in which letters and digits take turns at least four times, or with six consonants in a row and one vowel at most.
+1. **Core.** `Datasets/Checking/TriggerAdvice.cs`: `enum TriggerDoubt { None, KnownWord, Random }`, `TriggerAdvice.Of(string? word)`. Known: every word of it is an everyday one ("woman", "a dog", "1girl", "style"). Random: one piece of six signs or more in which letters and digits take turns at least four times, without a vowel and without 0, 1, 3 or 4, which stand for one. (As built, after two reviews: every wider rule warned of names, "porsche911gt3rs", "m4r15s4", "jnnfrlwrnc". Most random strings pass now, and "Studio knows nothing against it" promises nothing.)
    `CheckRules`: `TriggerMissing` is a `Note`. Tests: `TriggerAdviceTests`, `CheckRulesTests.AMissingTrigger_IsNoFault`, `CheckRatingTests` (the word holds nothing back).
 2. **Words.** `Services/Datasets/TriggerWords.cs`: `Link(word)`, `Advice(choice, word)`, `Choices(kind)`, `Tip`. `CheckWords` and `RatingWords` for the missing word. Tests: `TriggerWordsTests`.
 3. **The window.** `TriggerHelp.razor` (`Kind`, `Word`, `OnUse`, `OnClose`), `TriggerLink.razor` (`Word`, `OnClick`). "None" turns the box off and gives back an empty word; the sentence has a line that is always there. Tests: `TriggerHelpTests`.

@@ -102,11 +102,11 @@ else
 }
 @if (_isTraining && _items is not null && CheckNow() is { } known)
 {
-    <TrainDialog Dataset="Dataset" Version="Version" Items="_items" Kind="known.Kind" Trigger="@(known.Record.Settings.Trigger ?? known.ProposedTrigger ?? "")" OnStarted="TrainingStarted" OnCancel="() => _isTraining = false" />
+    <TrainDialog Dataset="Dataset" Version="Version" Items="_items" Kind="known.Kind" Trigger="@(known.Record.Settings.Trigger ?? known.ProposedTrigger ?? "")" HasNoTrigger="@(known.Record.Settings.Trigger == "")" OnStarted="TrainingStarted" OnCancel="() => _isTraining = false" />
 }
 @if (_isAtCivitai && _items is not null && CheckNow() is { } checkedFor)
 {
-    <CivitaiDialog Dataset="Dataset" Version="Version" Items="_items" Kind="checkedFor.Kind" Trigger="@(checkedFor.Record.Settings.Trigger ?? checkedFor.ProposedTrigger ?? "")" OnWriteCaptions="WriteAsAsync" OnCancel="() => _isAtCivitai = false" />
+    <CivitaiDialog Dataset="Dataset" Version="Version" Items="_items" Kind="checkedFor.Kind" Trigger="@(checkedFor.Record.Settings.Trigger ?? checkedFor.ProposedTrigger ?? "")" HasNoTrigger="@(checkedFor.Record.Settings.Trigger == "")" OnWriteCaptions="WriteAsAsync" OnCancel="() => _isAtCivitai = false" />
 }
 @if (_deleting is not null)
 {

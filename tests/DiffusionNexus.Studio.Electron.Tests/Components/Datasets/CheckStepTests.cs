@@ -1005,4 +1005,16 @@ public class CheckStepTests : DatasetPagesContext
         cut.Find(".ck-set .tw-link.doubt").TextContent.Should().Be("An everyday word");
         cut.Find(".ck-set .tw-link").GetAttribute("title").Should().StartWith("“woman” is a word the model knows already.");
     }
+
+    // Of a character an empty word alone would open at "A name": nobody may have said anything.
+    [Fact]
+    public void TheHelp_KnowsThatThereIsNoWord()
+    {
+        WasChecked(settings: new CheckSettings(LoraKind.Character, TrainingModel.Sdxl, ""));
+        var cut = Page();
+
+        Press(cut, "Do I need one?");
+
+        cut.Find(".dlg .tw-opt input[value=None]").HasAttribute("checked").Should().BeTrue();
+    }
 }

@@ -183,7 +183,7 @@ internal static class CheckWords
             CheckKind.Refusal => "A training would take it for the description of the picture.",
             CheckKind.TriggerMissing => "AI-Toolkit puts the trigger word in front by itself when it trains, unless it is a part of a longer word there. Civitai, or another program, may not.",
             CheckKind.TriggerTwice => $"“{word}” once is enough.",
-            CheckKind.TriggerQuestion => "Many captions begin with it. When you say so above, Studio finds the captions where it is missing.",
+            CheckKind.TriggerQuestion => "Many captions begin with it. When you say so above, Studio says how many do not hold it.",
             CheckKind.SameCaption or CheckKind.SameCaptionOnAll when finding.Weight == CheckWeight.Note => "Some train like that on purpose: everything in the pictures then belongs to that word.",
             CheckKind.SameCaption => "A caption helps when it says what is in its own picture.",
             CheckKind.SameCaptionOnAll => "A LoRA cannot tell from it what belongs to its subject and what is only in one picture.",
