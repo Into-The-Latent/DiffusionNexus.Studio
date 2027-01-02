@@ -1,4 +1,5 @@
 using System.Text;
+using DiffusionNexus.Studio.Core.Tests.Logging;
 using DiffusionNexus.Studio.Downloads.Recipes;
 using FluentAssertions;
 using Xunit;
@@ -20,10 +21,13 @@ public sealed class GenerationDataLimitsTests : IDisposable
 
     private static string Repeat(string text, int length) => string.Concat(Enumerable.Repeat(text, length / text.Length + 1))[..length];
 
+    // Ends a test that hangs, and no other: with all projects side by side, what takes 2 s alone took more than 10 (#178).
+    private static readonly TimeSpan Guard = TimeSpan.FromMinutes(2);
+
     /// <summary>On a thread of its own with a time limit, so a text that keeps the readers busy fails and does not hang the run.</summary>
     private static Task<GenerationRead> ReadAsync(params (string Key, string Value)[] texts) =>
         Task.Factory.StartNew(() => GenerationDataReader.FromTexts(new RecipeFileText(RecipeFileFormat.Png, texts.ToDictionary(t => t.Key, t => t.Value))),
-            CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default).WaitAsync(TimeSpan.FromSeconds(10));
+            CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default).WaitAsync(Guard);
 
     private static void ShouldBeLeftOut(GenerationRead read)
     {
@@ -149,19 +153,28 @@ public sealed class GenerationDataLimitsTests : IDisposable
         (await ReadAsync(("prompt", Graph("2", more)), ("parameters", "a cat\nSteps: 20"))).Data.ReadError.Should().NotBeNull();
     }
 
-    /// <summary>Not through the limits: the tracer itself is quick about it (59,000 rows took half a minute).</summary>
+    /// <summary>Not through the limits: the tracer itself is quick about it (59,000 rows took half a minute). Counted in work, not in time: eight times the rows are about eight times the work, and were 64 times.</summary>
     [Fact]
-    public async Task ALoaderOfManyRows_IsTracedAtOnce_WithTheSameAnswer()
+    public void ALoaderOfManyRows_IsTracedAtOnce_WithTheSameAnswer()
     {
-        var rows = string.Concat(Enumerable.Range(0, 40_000).Select(i => $",\"lora_{i}\":\"n{i}.safetensors\",\"strength_{i}\":0.5"));
-        var graph = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, System.Text.Json.JsonElement>>(
-            """{"1":{"class_type":"KSampler","inputs":{"model":["2",0]}},"2":{"class_type":"Lora Loader Stack (rgthree)","inputs":{"x":0""" + rows + "}}}")!;
+        Trace(5_000, out _);
+        var few = Trace(5_000, out _);
+        var many = Trace(40_000, out var traced);
 
-        var traced = await Task.Factory.StartNew(() => ComfyUiPromptTracer.Trace(graph, null, 0, 0), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default)
-            .WaitAsync(TimeSpan.FromSeconds(5));
-
+        (many / few).Should().BeLessThan(30);
         traced.Loras.Should().HaveCount(40_000);
         (traced.Loras[7].Name, traced.Loras[7].StrengthModel).Should().Be(("n7", 0.5));
+
+        static long Trace(int rows, out ImageGenerationData traced)
+        {
+            var graph = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, System.Text.Json.JsonElement>>(
+                """{"1":{"class_type":"KSampler","inputs":{"model":["2",0]}},"2":{"class_type":"Lora Loader Stack (rgthree)","inputs":{"x":0"""
+                + string.Concat(Enumerable.Range(0, rows).Select(i => $",\"lora_{i}\":\"n{i}.safetensors\",\"strength_{i}\":0.5")) + "}}}")!;
+            ImageGenerationData? answer = null;
+            var work = ThreadWork.Of(() => answer = ComfyUiPromptTracer.Trace(graph, null, 0, 0));
+            traced = answer!;
+            return work;
+        }
     }
 
     /// <summary>Whose hash is whose, with everything the old lookup did: the first entry counts, the list comes before the JSON, case says nothing.</summary>
@@ -294,7 +307,7 @@ public sealed class GenerationDataLimitsTests : IDisposable
 
         try
         {
-            await Task.Run(() => { while (Volatile.Read(ref reads) == 0) Thread.Sleep(1); }).WaitAsync(TimeSpan.FromSeconds(10));
+            await Task.Run(() => { while (Volatile.Read(ref reads) == 0) Thread.Sleep(1); }).WaitAsync(Guard);
             var step = () =>
             {
                 for (var i = 0; i < 100; i++)
@@ -312,7 +325,7 @@ public sealed class GenerationDataLimitsTests : IDisposable
         finally
         {
             Volatile.Write(ref isDone, true);
-            await reading.WaitAsync(TimeSpan.FromSeconds(10));
+            await reading.WaitAsync(Guard);
         }
     }
 

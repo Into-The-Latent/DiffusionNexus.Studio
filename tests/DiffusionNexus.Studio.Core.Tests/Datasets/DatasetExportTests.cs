@@ -729,12 +729,182 @@ public sealed class DatasetExportTests : IDisposable
         }
 
         await somebody;
-        if (File.Exists(_target.PathOf("set_V2", "mine.txt"))) _target.Names("set_V2").Should().Equal("mine.txt");
+
+        // Studio's folder may have come between his look and his file.
+        if (File.Exists(_target.PathOf("set_V2", "mine.txt"))) _target.Names("set_V2").Where(n => n != "mine.txt" && share == FileShare.Read).Should().BeEmpty();
+
+        // Somebody came while the folder was Studio's for a moment, before it gave up.
+        else if (share == FileShare.Read) Directory.Exists(_target.PathOf("set_V2")).Should().BeFalse();
         else _target.Names("set_V2").Should().Equal("a.png", "a.txt", "b.png");
     }
 
+    // ---------- an export that gives up (#178): file by file it takes a moment, and the folder has its name by then ----------
+
+    /// <summary>One of the copies is held for good, and somebody does something as soon as the first picture has its place. Again until that was in time: how fast a thread is, is not what is tested.</summary>
+    private async Task<T> GivesUpAsync<T>(string parent, Func<string, T> somebody, bool isNsfw = false) where T : class
+    {
+        var folder = Path.Combine(parent, "set_V2");
+        for (var tries = 0; tries < 50; tries++)
+        {
+            FileStream? held = null;
+            var isOver = false;
+            Task<T?> his = Task.FromResult<T?>(null);
+            try
+            {
+                await FluentActions.Awaiting(() => _export.ToFolderAsync(_items, parent, "set_V2", new Progress(p =>
+                {
+                    if (p.Done != p.Total) return;
+                    held = Hold(FileShare.Read, parent);
+                    his = Task.Factory.StartNew(() =>
+                    {
+                        while (!Volatile.Read(ref isOver))
+                        {
+                            try { if (File.Exists(Path.Combine(folder, "a.png"))) return somebody(folder); }
+                            catch (Exception ex) when (AtomicFile.IsIo(ex)) { }
+                        }
+
+                        return null;
+                    }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+                }), isNsfw: isNsfw)).Should().ThrowAsync<DatasetFileException>().ContinueWith(t => _gaveUp = t.Result.Which.Message);
+            }
+            finally
+            {
+                Volatile.Write(ref isOver, true);
+                held?.Dispose();
+            }
+
+            if (await his is { } done) return done;
+            foreach (var left in Directory.GetDirectories(parent, ".export-*").Append(folder).Where(Directory.Exists)) Directory.Delete(left, recursive: true);
+        }
+
+        throw new InvalidOperationException("Nobody came in time, fifty times.");
+    }
+
+    /// <summary>What the last one that gave up has said.</summary>
+    private string? _gaveUp;
+
+    private static string Put(string folder, string name)
+    {
+        using (var file = new StreamWriter(new FileStream(Path.Combine(folder, name), FileMode.CreateNew))) file.Write("mine");
+        return name;
+    }
+
+    // "b.png" is a picture Studio had not placed yet, "b.txt" the caption it never had.
+    [Theory]
+    [InlineData("mine.txt"), InlineData("b.png"), InlineData("b.txt")]
+    public async Task ToFolder_WhatSomebodyPutsIntoItMeanwhile_Stays(string name)
+    {
+        await GivesUpAsync(_target.Root, folder => Put(folder, name));
+
+        _target.Names("set_V2").Should().Equal(name);
+        File.ReadAllText(_target.PathOf("set_V2", name)).Should().Be("mine");
+    }
+
+    [Fact]
+    public async Task ToFolder_TheMarkOfAnNsfwOne_GoesToo()
+    {
+        var wasMarked = await GivesUpAsync(_folder.Root, folder =>
+        {
+            var marked = File.Exists(Path.Combine(folder, ".dataset", "config.json"));
+            Put(folder, "mine.txt");
+            return marked.ToString();
+        }, isNsfw: true);
+
+        wasMarked.Should().Be("True");
+        Directory.GetFileSystemEntries(Path.Combine(_folder.Root, "set_V2")).Select(Path.GetFileName).Should().Equal("mine.txt");
+    }
+
+    // As a drive that is away for a moment: what has its place there is there again when it comes back.
+    [Fact]
+    public async Task ToFolder_WhenTheFolderIsGone_ItDoesNotSayThatNothingIsThere()
+    {
+        var elsewhere = Path.Combine(_folder.Root, "elsewhere");
+
+        await GivesUpAsync(_folder.Root, folder =>
+        {
+            Directory.Move(folder, elsewhere);
+            return elsewhere;
+        }, isNsfw: true);
+
+        _gaveUp.Should().Contain("could not be taken back").And.NotContain("Nothing was exported");
+        File.Exists(Path.Combine(elsewhere, "a.png")).Should().BeTrue();
+        File.Exists(Path.Combine(elsewhere, ".dataset", "config.json")).Should().BeTrue();
+    }
+
+    // Its picture has no words of its own, so these would be thrown away as old ones, or the picture be replaced.
+    [Theory]
+    [InlineData("b.png"), InlineData("b.txt")]
+    public async Task ToFolder_WhatIsThereBeforeStudiosOwn_StopsIt(string name)
+    {
+        for (var tries = 0; tries < 200; tries++)
+        {
+            var folder = _target.PathOf("set_V2");
+            FileStream? held = null;
+            var isOver = false;
+            var his = Task.FromResult(false);
+            string? said = null;
+            try
+            {
+                await _export.ToFolderAsync(_items, _target.Root, "set_V2", new Progress(p =>
+                {
+                    if (p.Done != p.Total) return;
+
+                    // The folder cannot be renamed then, and the file all the same.
+                    held = Hold(FileShare.ReadWrite | FileShare.Delete);
+                    his = Task.Factory.StartNew(() =>
+                    {
+                        while (!Volatile.Read(ref isOver))
+                        {
+                            try { if (Directory.Exists(folder)) { Put(folder, name); return true; } }
+                            catch (Exception ex) when (AtomicFile.IsIo(ex)) { }
+                        }
+
+                        return false;
+                    }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+                }));
+            }
+            catch (DatasetFileException ex)
+            {
+                said = ex.Message;
+            }
+            finally
+            {
+                Volatile.Write(ref isOver, true);
+                held?.Dispose();
+            }
+
+            if (await his && said is not null)
+            {
+                said.Should().Contain($"{name} is there already");
+                _target.Names("set_V2").Should().Equal(name);
+                File.ReadAllText(_target.PathOf("set_V2", name)).Should().Be("mine");
+                _bin.Taken.Should().BeEmpty();
+                return;
+            }
+
+            // Too late: then Studio's own were there first.
+            foreach (var left in Directory.GetDirectories(_target.Root)) Directory.Delete(left, recursive: true);
+        }
+
+        throw new InvalidOperationException("Nobody came in time.");
+    }
+
+    // SFW mode would show it.
+    [Fact]
+    public async Task ToFolder_TheMarkStays_AsLongAsOneOfItsPicturesDoes()
+    {
+        using (await GivesUpAsync(_folder.Root, folder => new FileStream(Path.Combine(folder, "a.png"), FileMode.Open, FileAccess.Read, FileShare.Read), isNsfw: true))
+        {
+            var folder = Path.Combine(_folder.Root, "set_V2");
+            File.Exists(Path.Combine(folder, "a.png")).Should().BeTrue();
+            File.Exists(Path.Combine(folder, ".dataset", "config.json")).Should().BeTrue();
+        }
+
+        _gaveUp.Should().Contain("b.png could not be put into its place").And.Contain("could not be taken back").And.NotContain("Nothing was exported");
+    }
+
     // The copy of b.png, before it has its place.
-    private FileStream Hold(FileShare share) => new(Path.Combine(Directory.GetDirectories(_target.Root, ".export-*").Single(), "b.png"), FileMode.Open, FileAccess.Read, share);
+    private FileStream Hold(FileShare share, string? parent = null) => new(Path.Combine(Directory.GetDirectories(parent ?? _target.Root, ".export-*").Single(), "b.png"), FileMode.Open, FileAccess.Read, share);
 
     // It would arrive as a text like any other, and be learned.
     [Theory]

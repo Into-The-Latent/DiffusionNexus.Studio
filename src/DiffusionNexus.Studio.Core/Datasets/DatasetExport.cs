@@ -83,17 +83,18 @@ public sealed class DatasetExport(IRecycleBin bin, IPngMaker pngs)
                 }
 
                 var folder = TakeName(Directory.CreateDirectory(TempIn(parent)).FullName, parent, name);
+                var placed = new List<string>();
                 try
                 {
                     if (mark) Mark(folder);
-                    await MoveInAsync(pictures, temp, folder, replaced: null);
+                    await MoveInAsync(pictures, temp, folder, replaced: null, placed);
                     return folder;
                 }
-                catch
+                catch (Exception ex)
                 {
-                    // Studio made it a moment ago, and it holds only copies.
-                    DatasetImport.TryDeleteFolder(folder);
-                    throw;
+                    if (TakeBack(folder, placed, mark)) throw;
+
+                    throw new DatasetFileException($"{ex.Message.Replace(NothingExported, "")} Some of the files could not be taken back: look into {folder}.", ex);
                 }
             }
             finally
@@ -252,6 +253,40 @@ public sealed class DatasetExport(IRecycleBin bin, IPngMaker pngs)
         }
     }
 
+    /// <summary>
+    /// Studio made the folder a moment ago, but it has had its name since then, and what somebody else has put into it is his. So only what Studio has placed goes, and the folder when nothing is left in it.
+    /// </summary>
+    /// <returns>False: something of Studio's is still there, or nobody can tell.</returns>
+    private static bool TakeBack(string folder, IReadOnlyList<string> placed, bool isMarked)
+    {
+        // Patience for one file, not for each: a drive that is gone would take a quarter of an hour.
+        var isLeft = false;
+        foreach (var name in placed)
+        {
+            // Renamed, or its drive is away: what was placed is there, wherever that is now, and so has the mark to be.
+            if (!Directory.Exists(folder)) return false;
+
+            try { AtomicFile.Patiently(() => File.Delete(Path.Combine(folder, name)), isLeft ? 1 : 5); }
+            catch (Exception ex) when (AtomicFile.IsIo(ex)) { isLeft = true; }
+        }
+
+        // The picture that is still there is NSFW as before.
+        if (isLeft) return false;
+
+        var settings = DatasetSettingsFile.PathIn(folder);
+        if (isMarked) AtomicFile.TryDelete(settings);
+        foreach (var empty in isMarked ? new[] { Path.GetDirectoryName(settings)!, folder } : [folder])
+        {
+            try { Directory.Delete(empty); }
+            catch (Exception ex) when (AtomicFile.IsIo(ex))
+            {
+                // Something of somebody else's is in it.
+            }
+        }
+
+        return true;
+    }
+
     // Whether one of the files that were taken out of the folder is another one than what has its place now.
     private static bool HasOther(string replaced, string folder)
     {
@@ -376,8 +411,9 @@ public sealed class DatasetExport(IRecycleBin bin, IPngMaker pngs)
     private static void Mark(string folder) => DatasetSettingsFile.Update(folder, c => c.SetNsfw(1, true));
 
     // One picture after the other with its caption, so that each is whole when one of them cannot be replaced.
-    /// <param name="replaced">Where the files go whose place is taken. Null: the folder is Studio's own and goes again when it cannot be filled.</param>
-    private async Task MoveInAsync(IReadOnlyList<Handed> pictures, string from, string folder, string? replaced)
+    /// <param name="replaced">Where the files go whose place is taken. Null: the folder is Studio's own, so what is there came from somebody else, and the export gives up.</param>
+    /// <param name="placed">Gets the name of every file that has its place.</param>
+    private async Task MoveInAsync(IReadOnlyList<Handed> pictures, string from, string folder, string? replaced, List<string>? placed = null)
     {
         // The words of a picture that stays are not to be removed.
         // A BMP an older Studio brought there itself is no such picture: its PNG has come in its place.
@@ -394,10 +430,12 @@ public sealed class DatasetExport(IRecycleBin bin, IPngMaker pngs)
             {
                 // Both or none: a new picture with the words of the old one would be trained like that.
                 var names = File.Exists(Path.Combine(from, caption)) ? new[] { caption, name } : [name];
-                MoveTogether(names, from, folder, replaced ?? from);
+                MoveTogether(names, from, folder, replaced, placed);
 
-                if (names.Length == 1 && !pictures[i].HasCaption && !staying.Contains(DatasetFiles.BaseName(name)) && File.Exists(old)
-                         && !await bin.MoveAsync(old, CancellationToken.None))
+                var hasOld = names.Length == 1 && !pictures[i].HasCaption && !staying.Contains(DatasetFiles.BaseName(name)) && File.Exists(old);
+                if (hasOld && replaced is null) throw new IOException($"{caption} is there already.");
+
+                if (hasOld && !await bin.MoveAsync(old, CancellationToken.None))
                 {
                     // It replaced a picture that had words: trained with them it would learn something wrong.
                     throw new IOException($"its old caption {caption} is still there and could not be removed");
@@ -406,12 +444,14 @@ public sealed class DatasetExport(IRecycleBin bin, IPngMaker pngs)
             catch (Exception ex) when (AtomicFile.IsIo(ex))
             {
                 throw new DatasetFileException(
-                    replaced is null ? $"{name} could not be put into its place: {ex.Message} Nothing was exported." : $"{i} of {pictures.Count} exported into {folder}, then it stopped at {name}: {ex.Message}", ex);
+                    replaced is null ? $"{name} could not be put into its place: {ex.Message}{NothingExported}" : $"{i} of {pictures.Count} exported into {folder}, then it stopped at {name}: {ex.Message}", ex);
             }
         }
     }
 
-    private static void MoveTogether(IReadOnlyList<string> names, string from, string folder, string replaced)
+    private const string NothingExported = " Nothing was exported.";
+
+    private static void MoveTogether(IReadOnlyList<string> names, string from, string folder, string? replaced, List<string>? placed)
     {
         var aside = new List<string>();
         var moved = new List<string>();
@@ -419,6 +459,8 @@ public sealed class DatasetExport(IRecycleBin bin, IPngMaker pngs)
         {
             foreach (var name in names.Where(n => File.Exists(Path.Combine(folder, n))))
             {
+                if (replaced is null) throw new IOException($"{name} is there already.");
+
                 Directory.CreateDirectory(replaced);
                 AtomicFile.Patiently(() => File.Move(Path.Combine(folder, name), Path.Combine(replaced, name), overwrite: true));
                 aside.Add(name);
@@ -426,14 +468,23 @@ public sealed class DatasetExport(IRecycleBin bin, IPngMaker pngs)
 
             foreach (var name in names)
             {
-                AtomicFile.Patiently(() => File.Move(Path.Combine(from, name), Path.Combine(folder, name)));
+                try { AtomicFile.Patiently(() => File.Move(Path.Combine(from, name), Path.Combine(folder, name))); }
+                catch (IOException) when (replaced is null && File.Exists(Path.Combine(folder, name))) { throw new IOException($"{name} is there already."); }
+
                 moved.Add(name);
+                placed?.Add(name);
             }
         }
         catch (Exception ex) when (AtomicFile.IsIo(ex))
         {
-            foreach (var name in moved) AtomicFile.TryDelete(Path.Combine(folder, name));
-            foreach (var name in aside) AtomicFile.Patiently(() => File.Move(Path.Combine(replaced, name), Path.Combine(folder, name), overwrite: true));
+            foreach (var name in moved)
+            {
+                AtomicFile.TryDelete(Path.Combine(folder, name));
+
+                // What comes under this name from now on is somebody else's.
+                if (Directory.Exists(folder) && !File.Exists(Path.Combine(folder, name))) placed?.Remove(name);
+            }
+            foreach (var name in aside) AtomicFile.Patiently(() => File.Move(Path.Combine(replaced!, name), Path.Combine(folder, name), overwrite: true));
             throw;
         }
     }

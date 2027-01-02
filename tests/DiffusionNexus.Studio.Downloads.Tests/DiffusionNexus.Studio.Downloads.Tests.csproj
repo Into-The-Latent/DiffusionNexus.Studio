@@ -28,5 +28,6 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="..\DiffusionNexus.Studio.Core.Tests\Support\TestLog.cs" Link="Support\TestLog.cs" />
+    <Compile Include="..\DiffusionNexus.Studio.Core.Tests\Logging\ThreadWork.cs" Link="Support\ThreadWork.cs" />
   </ItemGroup>
 </Project>
