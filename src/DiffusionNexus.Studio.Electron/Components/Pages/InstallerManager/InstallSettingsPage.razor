@@ -1,0 +1,181 @@
+@page "/installer-manager/new/{Id:guid}"
+@using DiffusionNexus.Studio.Core
+@using DiffusionNexus.Studio.Core.Installations
+@using DiffusionNexus.Studio.Core.Logging
+@using DiffusionNexus.Studio.Electron.Components.Pages.LoraViewer
+@using DiffusionNexus.Studio.Electron.Services
+@using DiffusionNexus.Studio.Electron.Services.Console
+@using DiffusionNexus.Studio.Electron.Services.Installs
+@using DiffusionNexus.Studio.Engine.Programs
+@inject IProgramCatalog Catalog
+@inject IInstallations Programs
+@inject IDesktopShell Desktop
+@inject ConsolePanelState Panel
+@inject NavigationManager Navigation
+@inject ILogger<InstallSettingsPage> Logger
+
+@* The second page (#190): everything is filled in, and what it needs of this PC is said before the click. *@
+<PageTitle>DiffusionNexus Studio</PageTitle>
+<PageHeader Title="Installer Manager" />
+
+<div class="im-page ni-page">
+    <a class="im-back" href="installer-manager/new">← All programs</a>
+    @if (_offer is not { } offer)
+    {
+        if (_failure is null)
+        {
+            <LibraryWaiting Class="im-loading" Text="Looking at this PC" />
+        }
+        else
+        {
+            <p class="im-empty" role="alert">@_failure</p>
+        }
+    }
+    else
+    {
+        var program = offer.Program;
+        <div class="ni-head">
+            <img src="@InstallationsPage.LogoOf(program.Kind)" alt="" width="54" height="54" draggable="false" />
+            <div>
+                <h2 class="ni-title">@program.Name</h2>
+                <p class="im-lead">@program.About</p>
+            </div>
+        </div>
+        <div class="ni-set">
+            <div>
+                @if (_mine.Count > 0)
+                {
+                    <p class="ni-note">You have @(_mine.Count == 1 ? "one" : _mine.Count.ToString(System.Globalization.CultureInfo.InvariantCulture)) already: @string.Join(", ", _mine.Select(m => $"{m.Name} in {m.Folder}")). @(program.Kind == InstallationKind.AiToolkit ? "Only one can run at a time, because all use the same address." : "The new one has its own folder and changes nothing there.")</p>
+                }
+                @if (offer.CardWarning is { } warning)
+                {
+                    <div class="ni-note warn">
+                        <p>@warning</p>
+                        @if (offer.AsksForProcessor)
+                        {
+                            <label class="ni-check ni-processor" title="Without this tick it is not installed, because it needs a graphics card for everything else"><input type="checkbox" checked="@_isForProcessor" @onchange="@(e => _isForProcessor = e.Value is true)" /> Install it for the processor alone</label>
+                        }
+                    </div>
+                }
+                <label class="ni-field">Name<input class="ni-name" type="text" maxlength="80" title="What it is called in your list" @bind="_name" @bind:event="oninput" /></label>
+                <div class="ni-field">
+                    <label for="ni-folder">Folder</label>
+                    <div class="in-pick">
+                        <input id="ni-folder" type="text" title="Everything of this installation is in this folder" @bind:get="_folder" @bind:set="LookAsync" />
+                        <button type="button" class="eng-btn" title="Choose another folder" @onclick="ChooseAsync">Browse…</button>
+                    </div>
+                    <p class="ni-hint @(offer.Problem is null ? "ok" : null)" role="status">@(_isLooking ? "Looking at the folder…" : offer.Problem is null ? $"It goes to {offer.GoesTo}, which is made for it." : null)</p>
+                </div>
+                @if (program.Kind == InstallationKind.AiToolkit)
+                {
+                    <label class="ni-check ni-training" title="&quot;Train with AI-Toolkit…&quot; in a dataset starts and uses this one"><input type="checkbox" checked="@_isForTraining" @onchange="@(e => _isForTraining = e.Value is true)" /> <span>Use this one for training<small>"Train with AI-Toolkit…" starts it then.</small></span></label>
+                }
+            </div>
+            <div class="ni-sum">
+                <dl>
+                    <dt>The program</dt><dd title="With everything it loads from the internet">about @SizeText.Of(program.Bytes)</dd>
+                    @if (offer.FreeBytes is { } free)
+                    {
+                        <dt>Free on @Path.GetPathRoot(offer.Folder)?.TrimEnd('\\')</dt><dd>@SizeText.Of(free)</dd>
+                    }
+                </dl>
+                <ul>
+                    @foreach (var missing in offer.AlsoInstalls)
+                    {
+                        <li><b>@missing is missing.</b> It is installed for Windows too, and Windows may ask you for it.</li>
+                    }
+                    @if (offer.AlsoInstalls.Count == 0)
+                    {
+                        <li>Everything it needs from Windows is here already.</li>
+                    }
+                </ul>
+                <button type="button" class="eng-btn go wide ni-go" disabled="@(Why is not null || _isLooking || _isBeginning)" title="Begins it. You see every step on its card and in the Console." @onclick="InstallAsync">Install</button>
+                <p class="ni-why" role="status">@(_isLooking ? null : _problem ?? Why)</p>
+            </div>
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter] public Guid Id { get; set; }
+
+    private ProgramOffer? _offer;
+    private IReadOnlyList<Installation> _mine = [];
+    private string _name = "", _folder = "";
+    private string? _failure, _problem;
+    private bool _isForProcessor, _isForTraining, _isLooking, _isBeginning;
+    private int _looks;
+
+    // Why it cannot be installed like this.
+    private string? Why => _offer is not { } offer ? null
+        : offer.Problem ?? (string.IsNullOrWhiteSpace(_name) ? "Give it a name." : offer.AsksForProcessor && !_isForProcessor ? "Say at the top that it may be installed for the processor alone." : null);
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!RendererInfo.IsInteractive) return;
+
+        if (!Programs.Current.IsKnown) await Programs.LookAsync();
+        if (await OfferAsync(null) is not { } offer) return;
+
+        var kind = offer.Program.Kind;
+        _mine = [.. Programs.Current.Rows.Where(r => r.IsInstalled && r.Installation.Kind == kind).Select(r => r.Installation)];
+        _isForTraining = kind == InstallationKind.AiToolkit && Programs.ForTraining is null;
+        _name = offer.Program.Name;
+        for (var number = 2; Programs.Current.Rows.Any(r => r.Installation.Name.Equals(_name, StringComparison.OrdinalIgnoreCase)); number++) _name = $"{offer.Program.Name} {number.ToString(System.Globalization.CultureInfo.InvariantCulture)}";
+        (_offer, _folder) = (offer, offer.Folder);
+    }
+
+    private async Task<ProgramOffer?> OfferAsync(string? folder)
+    {
+        try
+        {
+            if (await Catalog.OfferAsync(Id, folder, [.. Programs.Current.Rows.Select(r => r.Installation.Folder)]) is { } offer) return offer;
+
+            _failure = "Studio cannot install this program.";
+        }
+        catch (Exception ex)
+        {
+            Logger.Warning("Studio could not find out what a program needs.", folder, ex);
+            _failure = "Studio could not find out what it needs. The Console shows why.";
+        }
+
+        return null;
+    }
+
+    private async Task ChooseAsync()
+    {
+        if (await Desktop.PickFolderAsync("Choose the folder it goes into", _folder) is { } folder) await LookAsync(folder);
+    }
+
+    // What comes back may be another folder: one that holds something gets a new one in it.
+    private async Task LookAsync(string? folder)
+    {
+        var look = ++_looks;
+        (_folder, _isLooking, _problem) = ((folder ?? "").Trim().Trim('"'), true, null);
+        StateHasChanged();
+        var offer = await OfferAsync(_folder.Length > 0 ? _folder : null);
+        if (look != _looks) return;
+
+        _isLooking = false;
+        if (offer is null) _problem = _failure;
+        else (_offer, _folder) = (offer, offer.Folder);
+    }
+
+    private async Task InstallAsync()
+    {
+        // A folder that was typed a moment ago is still being looked at: the click came with leaving its box.
+        if (_offer is not { } offer || _isBeginning || _isLooking || Why is not null) return;
+
+        (_isBeginning, _problem) = (true, null);
+        try
+        {
+            var id = await Programs.InstallAsync(new InstallDraft(offer.Program.Id, offer.Program.Kind, _name, offer.Folder, offer.AsksForProcessor && _isForProcessor, _isForTraining));
+            Panel.OpenProgram(id);
+            Navigation.NavigateTo("installer-manager");
+        }
+        catch (InstallationException ex)
+        {
+            (_isBeginning, _problem) = (false, ex.Message);
+        }
+    }
+}

@@ -33,7 +33,7 @@ public sealed class InstallationsTests : IDisposable
         Directory.Delete(_root, recursive: true);
     }
 
-    private Installations New(Func<string, FolderFacts>? look = null) => new(_store, _programs, _pages, _toolkit, new FakeUpdater(), _gallery, _clock, _log.Secrets, Path.Combine(_root, "out"), _ => true, _log.For<Installations>(), look);
+    private Installations New(Func<string, FolderFacts>? look = null) => new(_store, _programs, _pages, _toolkit, new FakeUpdater(), new FakeInstaller(), new PendingInstalls(Path.Combine(_root, "installing")), _gallery, _clock, _log.Secrets, Path.Combine(_root, "out"), _ => true, _log.For<Installations>(), look);
 
     private string Folder(string name, params string[] files)
     {

@@ -1,0 +1,80 @@
+using DiffusionNexus.Studio.Core.Files;
+using DiffusionNexus.Studio.Engine.Programs;
+
+namespace DiffusionNexus.Studio.Electron.Tests.Support;
+
+/// <summary>Installs a folder with a script in it, when a test says so. Nothing is fetched or started.</summary>
+internal sealed class FakeInstaller : IProgramInstaller
+{
+    public List<Run> Runs { get; } = [];
+
+    /// <summary>What the next one waits for before its own work begins.</summary>
+    public string? WaitsFor { get; set; }
+
+    /// <summary>What somebody has put into the folder since.</summary>
+    public IReadOnlyList<string> Newer { get; set; } = [];
+
+    public string? RemoveProblem { get; set; }
+
+    public Task RemoveUntil { get; set; } = Task.CompletedTask;
+
+    public List<string> Removed { get; } = [];
+
+    public DateTimeOffset? LookedFor { get; private set; }
+
+    public Run Last => Runs[^1];
+
+    public async Task<ProgramEnd> RunAsync(ProgramOrder order, ProgramReports reports, CancellationToken ct)
+    {
+        var run = new Run(order, reports);
+        lock (Runs) Runs.Add(run);
+        using var stop = ct.Register(() => run.End.TrySetResult(new ProgramEnd(reports.IsAppEnding() ? ProgramOutcome.Cut : ProgramOutcome.Stopped, null, [])));
+        if (WaitsFor is { } other) reports.WaitsFor(other);
+        else run.Begin();
+        return await run.End.Task;
+    }
+
+    public Task<ProgramLeftover?> LookAsync(string folder, FileIdentity identity, DateTimeOffset end, CancellationToken ct = default)
+    {
+        LookedFor = end;
+        return Task.FromResult(FileIdentity.OfFolder(folder) == identity ? new ProgramLeftover(folder, 1_500_000_000, Newer.Count, Newer) : null);
+    }
+
+    public async Task<string?> RemoveAsync(string folder, FileIdentity identity)
+    {
+        await RemoveUntil;
+        if (RemoveProblem is not null) return RemoveProblem;
+        if (FileIdentity.OfFolder(folder) != identity) return null;
+
+        Directory.Delete(folder, recursive: true);
+        lock (Removed) Removed.Add(folder);
+        return null;
+    }
+
+    internal sealed class Run(ProgramOrder order, ProgramReports reports)
+    {
+        public ProgramOrder Order => order;
+
+        public ProgramReports Reports => reports;
+
+        public TaskCompletionSource<ProgramEnd> End { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        /// <summary>Its turn has come.</summary>
+        public void Begin()
+        {
+            Directory.CreateDirectory(order.Folder);
+            reports.Made(FileIdentity.OfFolder(order.Folder));
+            reports.Step(new ProgramStep("Getting the program", 1, 8));
+        }
+
+        public void Finish(params string[] missing)
+        {
+            var program = Directory.CreateDirectory(Path.Combine(order.Folder, "program", "comfy")).Parent!.FullName;
+            File.WriteAllText(Path.Combine(program, "main.py"), "");
+            File.WriteAllText(Path.Combine(program, "run.bat"), "");
+            End.SetResult(new ProgramEnd(ProgramOutcome.Done, null, missing));
+        }
+
+        public void Fail(string reason) => End.SetResult(new ProgramEnd(ProgramOutcome.Failed, reason, []));
+    }
+}

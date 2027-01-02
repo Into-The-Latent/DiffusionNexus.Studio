@@ -1,5 +1,6 @@
 using DiffusionNexus.Studio.Core.Installations;
 using DiffusionNexus.Studio.Core.Installations.Updating;
+using DiffusionNexus.Studio.Engine.Programs;
 
 namespace DiffusionNexus.Studio.Electron.Services.Installs;
 
@@ -18,8 +19,31 @@ public enum ProgramState
     Updating,
 
     /// <summary>It runs, and not because of Studio: Studio neither starts nor stops it.</summary>
-    Elsewhere
+    Elsewhere,
+
+    /// <summary>It will be installed when another one is.</summary>
+    Waiting,
+    Installing,
+
+    /// <summary>What an installation that did not work has left is taken away.</summary>
+    Removing,
+
+    /// <summary>Its installation never came to its end.</summary>
+    NotInstalled
 }
+
+/// <summary>What the user wants to have installed.</summary>
+/// <param name="ProgramId">As <see cref="IProgramCatalog"/> has it.</param>
+/// <param name="Folder">The installation's own (<see cref="ProgramOffer.Folder"/>).</param>
+public sealed record InstallDraft(Guid ProgramId, InstallationKind Kind, string Name, string Folder, bool IsForProcessor = false, bool IsForTraining = false);
+
+/// <summary>How an installation goes that is not finished.</summary>
+/// <param name="Seconds">Since its own work began; null: it has not, or another Studio does it.</param>
+/// <param name="Step">What it is at, in fixed words.</param>
+/// <param name="Number">0: nobody knows yet.</param>
+/// <param name="WaitsFor">The name of the one before it.</param>
+/// <param name="IsDone">It is installed, and only the list could not be saved: there is nothing to take away.</param>
+public sealed record InstallProgress(int? Seconds, string? Step, int Number, int Of, string? WaitsFor, bool IsDone = false);
 
 /// <summary>How a start goes.</summary>
 /// <param name="Seconds">Since it was started; null: an earlier Studio did that.</param>
@@ -48,9 +72,17 @@ public sealed record ProgramText(RunLogEnd End, long Bytes, int QuietSeconds);
 /// <param name="Update">What is new for it; null: nothing, or nobody knows.</param>
 /// <param name="Updating">Only while it is updated.</param>
 /// <param name="Version">What its git says; null: nobody can tell, or nobody has looked yet.</param>
+/// <param name="Installing">It is not installed yet, or its installation did not work: it can neither be started nor used.</param>
+/// <param name="IsNew">Studio has just installed it, and it was not started since.</param>
 public sealed record InstallationRow(Installation Installation, ProgramState State, string? Address = null, string? Said = null, string? WhyNoStart = null, bool HasOutput = false, bool IsMissing = false, string? Version = null,
-    StartProgress? Start = null, bool HasFailed = false, UpdateFinding? Update = null, UpdateProgress? Updating = null)
+    StartProgress? Start = null, bool HasFailed = false, UpdateFinding? Update = null, UpdateProgress? Updating = null,
+    InstallProgress? Installing = null, bool IsNew = false)
 {
+    public bool IsInstalled => Installing is null;
+
+    /// <summary>Studio works on it or runs it, and can end that. What another Studio installs is that one's.</summary>
+    public bool CanStop => State is ProgramState.Starting or ProgramState.Running or ProgramState.Updating or ProgramState.Waiting || State == ProgramState.Installing && Said is null;
+
     public bool CanStart => State == ProgramState.Off && WhyNoStart is null;
 
     public bool CanUpdate => State == ProgramState.Off && !IsMissing && InstallationUpdater.Knows(Installation.Kind);
@@ -122,4 +154,22 @@ public interface IInstallations
 
     /// <summary>The file with all of it; null: there is none.</summary>
     string? OutputFileOf(string id);
+
+    /// <summary>Installs a program. It is in the list at once, and its row says how it goes and what came of it; <see cref="StopAsync"/> ends it.</summary>
+    /// <returns>The new one's id, also once it is installed.</returns>
+    Task<string> InstallAsync(InstallDraft draft);
+
+    /// <summary>What an installation that did not work has left. Null: nothing.</summary>
+    Task<ProgramLeftover?> LookAtLeftoverAsync(string id);
+
+    /// <summary>Takes away what it has left and begins anew.</summary>
+    /// <param name="isAgreed">The user knows that there are files in it which are newer than the installation.</param>
+    /// <returns>There are such files, and nothing was done: the user has to be asked. Null: it goes on.</returns>
+    Task<ProgramLeftover?> TryAgainAsync(string id, bool isAgreed = false);
+
+    /// <summary>Deletes for good what an installation that did not work has left, and takes it off the list. The row says why when it cannot.</summary>
+    Task RemoveLeftoverAsync(string id);
+
+    /// <summary>Studio is closing: what is being installed ends, and can be tried again next time.</summary>
+    Task EndInstallingAsync();
 }

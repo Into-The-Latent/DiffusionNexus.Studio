@@ -1,0 +1,594 @@
+using System.Text;
+using DiffusionNexus.Studio.Core.Installations;
+using DiffusionNexus.Studio.Core.Library;
+using DiffusionNexus.Studio.Core.Logging;
+using DiffusionNexus.Studio.Core.Settings;
+using DiffusionNexus.Studio.Engine.Programs;
+
+namespace DiffusionNexus.Studio.Electron.Services.Installs;
+
+/// <summary>Programs that are being installed, and those whose installation did not work (#190). They are rows of the list, but not in the settings before they are finished.</summary>
+/// <remarks>
+/// What is deleted here is deleted for good, so three things hold: only a folder this installation has made (its Windows identity is in the note), only while it was never finished, and only by the Studio
+/// that holds the note. One that is finished is put into the settings, and if that fails again and again it stays as it is.
+/// </remarks>
+public sealed partial class Installations
+{
+    private static readonly TimeSpan AtWorkEvery = TimeSpan.FromSeconds(15);
+
+    // A Studio that was killed has said that it is at work up to 15 seconds before, and its programs end a moment later.
+    private static readonly TimeSpan Margin = TimeSpan.FromMinutes(1);
+
+    // All of it under _gate.
+    private readonly Dictionary<string, InstallRun> _installs = [];
+
+    // Those this Studio is taking something away of, or asks whether it may. True: it is being deleted.
+    private readonly Dictionary<string, bool> _removing = [];
+    private readonly HashSet<string> _installedElsewhere = [];
+    private readonly HashSet<string> _fresh = [];
+
+    // Ends that could not be written yet: the file still says that there is none.
+    private readonly Dictionary<string, PendingInstall> _unwritten = [];
+    private readonly FirstOfARow _unsaved = new(), _notesUnread = new(), _notInList = new();
+    private IReadOnlyList<PendingInstall> _pendings = [];
+    private bool _isEnding;
+
+    // ---------- begin and end ----------
+
+    public async Task<string> InstallAsync(InstallDraft draft)
+    {
+        ArgumentNullException.ThrowIfNull(draft);
+        Check(draft.Name);
+        if (!Path.IsPathFullyQualified(draft.Folder)) throw new InstallationException("This is no folder Studio can install into.");
+
+        var folder = Path.TrimEndingDirectorySeparator(Path.GetFullPath(draft.Folder));
+        var id = Guid.NewGuid().ToString("N");
+        await InTurnAsync(async () =>
+        {
+            await AskAsync(isWhole: true).ConfigureAwait(false);
+            string? owner;
+            lock (_gate) owner = _list.FirstOrDefault(i => FolderPaths.Same(i.Folder, folder) || FolderPaths.IsInside(i.Folder, folder))?.Name;
+            if ((owner ?? WhoHas(folder)) is { } name) throw new InstallationException($"This folder belongs to “{name}” in your list. Choose another one.");
+
+            Begin(new PendingInstall(id, draft.Name.Trim(), draft.Kind, draft.ProgramId, folder, draft.IsForProcessor, draft.IsForTraining && draft.Kind == InstallationKind.AiToolkit), null);
+        }).ConfigureAwait(false);
+        return id;
+    }
+
+    /// <param name="held">The note, when this Studio has it already. It is the run's from here on, or given back.</param>
+    private void Begin(PendingInstall install, IDisposable? held)
+    {
+        var id = install.Id;
+        InstallRun run;
+        try
+        {
+            lock (_gate)
+            {
+                if (_isEnding) throw new InstallationException("Studio is closing.");
+            }
+
+            held ??= _pending.Hold(id) ?? throw new IOException("another Studio has it");
+            _pending.Write(install);
+            run = new InstallRun(install, held);
+        }
+        catch (Exception ex)
+        {
+            held?.Dispose();
+            if (ex is InstallationException) throw;
+
+            _log.Warning("An installation could not be noted, so it was not begun.", install.Folder, ex);
+            throw new InstallationException($"Studio could not note it down, so nothing was installed: {ex.Message}", ex);
+        }
+
+        // What the last try wrote.
+        TakeAway(FileOf(id));
+        lock (_gate)
+        {
+            _installs[id] = run;
+            _pendings = [.. _pendings.Where(p => p.Id != id), install];
+            _said.Remove(id);
+            _unwritten.Remove(id);
+            _removing.Remove(id);
+            _sizes.Remove(id);
+            _written.Add(id);
+
+            // Under the lock: whoever finds the run finds its work.
+            run.Work = Task.Run(() => InstallAloneAsync(run));
+        }
+
+        Publish();
+        LookLater();
+    }
+
+    // Never throws: a page waits for it after "Stop", and nobody otherwise.
+    private async Task InstallAloneAsync(InstallRun run)
+    {
+        try
+        {
+            var id = run.Install.Id;
+            ProgramEnd end;
+            await using (var output = OpenOutput(id))
+            {
+                end = await _installer.RunAsync(new ProgramOrder(run.Install.ProgramId, run.Install.Name, run.Install.Folder, run.Install.IsForProcessor), ReportsOf(run, output), run.Stop.Token).ConfigureAwait(false);
+            }
+
+            await InTurnAsync(async () =>
+            {
+                PendingInstall install;
+                lock (_gate)
+                {
+                    install = run.Install = run.Install with
+                    {
+                        At = _clock.GetUtcNow(), Reason = end.Reason,
+                        End = end.Outcome switch { ProgramOutcome.Done => PendingEnd.Done, ProgramOutcome.Stopped => PendingEnd.Stopped, ProgramOutcome.Failed => PendingEnd.Failed, _ => PendingEnd.None }
+                    };
+                }
+
+                // First that it is finished: from here on nothing deletes it any more, whatever becomes of the list.
+                if (!Note(install)) lock (_gate) _unwritten[id] = install;
+                if (install.End == PendingEnd.Done) await CompleteAsync(install, end.Missing).ConfigureAwait(false);
+                lock (_gate) _installs.Remove(id);
+                run.Held.Dispose();
+                await AskAsync(isWhole: true).ConfigureAwait(false);
+            }).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _log.Error("An installation could not be brought to its end.", ex, run.Install.Folder);
+            lock (_gate) _installs.Remove(run.Install.Id);
+            run.Held.Dispose();
+            Publish();
+        }
+    }
+
+    private ProgramReports ReportsOf(InstallRun run, TextWriter? output)
+    {
+        return new ProgramReports
+        {
+            IsAppEnding = () => run.IsAppEnding,
+            Line = Write,
+            WaitsFor = name =>
+            {
+                lock (_gate) run.WaitsFor = name;
+                Write($"It waits until {name} is installed.");
+                Publish();
+            },
+            Made = identity =>
+            {
+                PendingInstall install;
+                lock (_gate) install = run.Install = run.Install with { Made = identity };
+
+                // Throws when it cannot be written: nothing may be put into a folder nobody would know again.
+                _pending.Write(install);
+            },
+            Step = step =>
+            {
+                PendingInstall install;
+                lock (_gate)
+                {
+                    (run.Step, run.WaitsFor) = (step, null);
+                    run.Since ??= _clock.GetTimestamp();
+                    install = run.Install = run.Install with { Step = step.Words };
+                }
+
+                Note(install);
+                Publish();
+            }
+        };
+
+        // Several programs print at once.
+        void Write(string line)
+        {
+            if (output is null) return;
+
+            try
+            {
+                lock (output) output.WriteLine(_secrets.Redact(line));
+            }
+            catch (Exception ex) when (ex is IOException or ObjectDisposedException)
+            {
+                // It is installed all the same.
+            }
+        }
+    }
+
+    // Shared with whoever shows it. Null: it goes on without.
+    private StreamWriter? OpenOutput(string id)
+    {
+        try
+        {
+            Directory.CreateDirectory(_outputs);
+            return new StreamWriter(new FileStream(FileOf(id), FileMode.Create, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete), new UTF8Encoding(false)) { AutoFlush = true };
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _log.Warning("What an installation writes cannot be kept.", FileOf(id), ex);
+            return null;
+        }
+    }
+
+    private bool Note(PendingInstall install)
+    {
+        try
+        {
+            _pending.Write(install);
+            _unsaved.Worked();
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            if (_unsaved.Failed()) _log.Warning("How an installation goes could not be noted.", install.Folder, ex);
+            return false;
+        }
+    }
+
+    /// <summary>Puts one that is finished into the user's list, at its beginning, where it stood while it was installed. In the turn.</summary>
+    /// <returns>False: the settings could not be saved. The note stays, and the next look tries it again.</returns>
+    private async Task<bool> CompleteAsync(PendingInstall install, IReadOnlyList<string> missing)
+    {
+        var (id, isNew) = (install.Id, false);
+        try
+        {
+            var look = InstallationFolder.Look(install.Folder);
+            var setting = new InstallationSetting(id, install.Name, install.Folder, install.Kind.ToString(), look.CanStartDirectly ? null : look.Best, install.IsForTraining);
+            await _store.EditInstallationsAsync(list =>
+            {
+                isNew = list.All(i => i.Id != id);
+                if (!isNew) return null;
+                if (install.IsForTraining) return [setting, .. list.Select(i => i with { IsForTraining = false })];
+
+                // Without a mark it is the first AI-Toolkit that trains, and that would be this one from now on.
+                var first = list.FirstOrDefault(i => KindOf(i.Kind) == InstallationKind.AiToolkit);
+                var isMarkNeeded = install.Kind == InstallationKind.AiToolkit && first is not null && !list.Any(i => i.IsForTraining);
+                return [setting, .. isMarkNeeded ? list.Select(i => i.Id == first!.Id ? i with { IsForTraining = true } : i) : list];
+            }).ConfigureAwait(false);
+
+            lock (_gate)
+            {
+                _unwritten.Remove(id);
+                _pendings = [.. _pendings.Where(p => p.Id != id)];
+                if (isNew)
+                {
+                    _list = [new Installation(id, setting.Name, setting.Folder, install.Kind, setting.Script, setting.IsForTraining), .. _list.Where(i => i.Id != id)];
+                    _fresh.Add(id);
+                    _said.Remove(id);
+                    if (missing.Count > 0) _said[id] = $"{string.Join(", ", missing)} could not be installed. It can be started without {(missing.Count == 1 ? "it" : "them")}.";
+                }
+            }
+
+            if (isNew) _log.Info("A program that was installed is in the list.", $"{install.Name}\n{install.Folder}");
+            _notInList.Worked();
+        }
+        catch (Exception ex)
+        {
+            if (_notInList.Failed()) _log.Warning("A program is installed and could not be put into the list.", $"{install.Name}\n{install.Folder}", ex);
+            lock (_gate) _said[id] = $"It is installed, but the list could not be saved: {ex.Message}";
+            return false;
+        }
+
+        Forget(id);
+        return true;
+    }
+
+    private bool Forget(string id)
+    {
+        try
+        {
+            _pending.Forget(id);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _log.Warning("The note of an installation could not be deleted.", exception: ex);
+            return false;
+        }
+    }
+
+    private async Task StopInstallingAsync(string id)
+    {
+        Task work;
+        lock (_gate)
+        {
+            // Of another Studio: that one stops it.
+            if (!_installs.TryGetValue(id, out var run)) return;
+
+            run.IsStopping = true;
+            _ = run.Stop.CancelAsync();
+            work = run.Work;
+        }
+
+        Publish();
+        await work.ConfigureAwait(false);
+    }
+
+    public Task EndInstallingAsync()
+    {
+        lock (_gate)
+        {
+            _isEnding = true;
+            foreach (var run in _installs.Values)
+            {
+                run.IsAppEnding = true;
+                _ = run.Stop.CancelAsync();
+            }
+
+            return Task.WhenAll(_installs.Values.Select(r => r.Work));
+        }
+    }
+
+    // ---------- what one left that did not work ----------
+
+    public async Task<ProgramLeftover?> LookAtLeftoverAsync(string id)
+    {
+        PendingInstall? install;
+        lock (_gate) install = _pendings.FirstOrDefault(p => p.Id == id);
+        return install is { Made: { } made, End: not PendingEnd.Done } ? await _installer.LookAsync(install.Folder, made, install.At + Margin).ConfigureAwait(false) : null;
+    }
+
+    public async Task<ProgramLeftover?> TryAgainAsync(string id, bool isAgreed = false)
+    {
+        if (Take(id) is not var (install, held)) return null;
+
+        IDisposable? mine = held;
+        try
+        {
+            // It is only the list it is not in yet; the look at the end does that.
+            if (install.End == PendingEnd.Done) return null;
+
+            if (install.Made is { } made)
+            {
+                var left = await _installer.LookAsync(install.Folder, made, install.At + Margin).ConfigureAwait(false);
+                if (left is { NewerFiles: > 0 } && !isAgreed) return left;
+                if (left is not null && await DeleteAsync(install, made).ConfigureAwait(false) is { } why)
+                {
+                    lock (_gate) _said[id] = why;
+                    return null;
+                }
+            }
+
+            await InTurnAsync(() =>
+            {
+                var given = mine;
+                mine = null;
+                Begin(new PendingInstall(id, install.Name, install.Kind, install.ProgramId, install.Folder, install.IsForProcessor, install.IsForTraining), given);
+                return Task.CompletedTask;
+            }).ConfigureAwait(false);
+            return null;
+        }
+        catch (InstallationException ex)
+        {
+            lock (_gate) _said[id] = ex.Message;
+            return null;
+        }
+        finally
+        {
+            await GiveBackAsync(id, mine).ConfigureAwait(false);
+        }
+    }
+
+    public async Task RemoveLeftoverAsync(string id)
+    {
+        if (Take(id) is not var (install, held)) return;
+
+        try
+        {
+            if (install.End == PendingEnd.Done) return;
+
+            if (install.Made is { } made)
+            {
+                // Should Studio be closed in the middle, the next one goes on.
+                Note(install with { IsToGo = true });
+                if (await DeleteAsync(install, made).ConfigureAwait(false) is { } why)
+                {
+                    Note(install with { IsToGo = false });
+                    lock (_gate) _said[id] = why;
+                    return;
+                }
+            }
+
+            if (!Forget(id))
+            {
+                lock (_gate) _said[id] = "Nothing of it is there any more, but it could not be taken off the list. Try it again in a moment.";
+                return;
+            }
+
+            TakeAway(FileOf(id));
+            lock (_gate)
+            {
+                _pendings = [.. _pendings.Where(p => p.Id != id)];
+                _said.Remove(id);
+                _unwritten.Remove(id);
+            }
+
+            _log.Info("An installation that did not come to its end was taken off the list.", $"{install.Name}\n{install.Folder}");
+        }
+        finally
+        {
+            await GiveBackAsync(id, held).ConfigureAwait(false);
+        }
+    }
+
+    private async Task<string?> DeleteAsync(PendingInstall install, Core.Files.FileIdentity made)
+    {
+        lock (_gate)
+        {
+            _removing[install.Id] = true;
+            _said.Remove(install.Id);
+        }
+
+        Publish();
+        return await _installer.RemoveAsync(install.Folder, made).ConfigureAwait(false);
+    }
+
+    /// <summary>Takes one that does not work for this Studio and this click. Null: somebody else has it, or there is none.</summary>
+    private (PendingInstall Install, IDisposable Held)? Take(string id)
+    {
+        lock (_gate)
+        {
+            if (_isEnding || _installs.ContainsKey(id) || !_pendings.Any(p => p.Id == id) || !_removing.TryAdd(id, false)) return null;
+        }
+
+        IDisposable? held = null;
+        PendingInstall? install = null;
+        try
+        {
+            held = _pending.Hold(id);
+
+            // As it is now: another Studio may have worked on it since the last look.
+            if (held is not null) install = _pending.Read().FirstOrDefault(p => p.Id == id);
+            lock (_gate)
+            {
+                if (install is not null) install = _unwritten.GetValueOrDefault(id) ?? install;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _log.Warning("The note of an installation could not be read.", exception: ex);
+        }
+
+        if (held is not null && install is not null) return (install, held);
+
+        held?.Dispose();
+        lock (_gate) _removing.Remove(id);
+        _ = LookAsync();
+        return null;
+    }
+
+    private async Task GiveBackAsync(string id, IDisposable? held)
+    {
+        held?.Dispose();
+        lock (_gate) _removing.Remove(id);
+        await LookAsync().ConfigureAwait(false);
+    }
+
+    // ---------- how they stand ----------
+
+    /// <summary>Reads the notes; one that is finished goes into the list. In the turn.</summary>
+    private async Task ReadPendingAsync()
+    {
+        IReadOnlyList<PendingInstall> read;
+        try
+        {
+            read = _pending.Read();
+            _notesUnread.Worked();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            if (_notesUnread.Failed()) _log.Warning("The notes of unfinished installations could not be read.", exception: ex);
+            return;
+        }
+
+        List<PendingInstall> now = [];
+        List<string> elsewhere = [], written = [], toGo = [];
+        foreach (var file in read)
+        {
+            var install = file;
+            bool isOurs;
+            lock (_gate)
+            {
+                isOurs = _removing.ContainsKey(install.Id);
+                if (_installs.TryGetValue(install.Id, out var run)) (install, isOurs) = (run.Install, true);
+                else if (_unwritten.TryGetValue(install.Id, out var end)) install = end;
+            }
+
+            if (!isOurs)
+            {
+                if (_pending.IsHeld(install.Id)) elsewhere.Add(install.Id);
+                else
+                {
+                    if (!ReferenceEquals(install, file) && Note(install)) lock (_gate) _unwritten.Remove(install.Id);
+                    if (install.End == PendingEnd.Done && await CompleteAsync(install, []).ConfigureAwait(false)) continue;
+                    if (install is { IsToGo: true, End: not PendingEnd.Done }) toGo.Add(install.Id);
+                }
+            }
+
+            if (File.Exists(FileOf(install.Id))) written.Add(install.Id);
+            now.Add(install);
+        }
+
+        lock (_gate)
+        {
+            // Of one that is begun in this moment the file may not have been there yet.
+            _pendings = [.. now, .. _installs.Values.Select(r => r.Install).Where(i => now.TrueForAll(p => p.Id != i.Id))];
+            _installedElsewhere.Clear();
+            _installedElsewhere.UnionWith(elsewhere);
+            _written.ExceptWith(now.Select(p => p.Id));
+            _written.UnionWith(written);
+        }
+
+        foreach (var id in toGo) _ = Task.Run(() => RemoveLeftoverAsync(id));
+    }
+
+    private void SayStillAtWork()
+    {
+        List<string> due = [];
+        lock (_gate)
+        {
+            foreach (var (id, run) in _installs)
+            {
+                if (run.SaidAt is { } at && _clock.GetElapsedTime(at) < AtWorkEvery) continue;
+
+                run.SaidAt = _clock.GetTimestamp();
+                due.Add(id);
+            }
+        }
+
+        foreach (var id in due) _pending.StillAtWork(id);
+    }
+
+    /// <summary>The name of the unfinished one whose folder this is, or holds, or lies in.</summary>
+    private string? WhoHas(string folder)
+    {
+        lock (_gate) return _pendings.FirstOrDefault(p => FolderPaths.Same(p.Folder, folder) || FolderPaths.IsInside(p.Folder, folder) || FolderPaths.IsInside(folder, p.Folder))?.Name;
+    }
+
+    // Under _gate.
+    private InstallationRow PendingRowOf(PendingInstall install)
+    {
+        var (id, run) = (install.Id, _installs.GetValueOrDefault(install.Id));
+        var isElsewhere = _installedElsewhere.Contains(id);
+        var state = run is { IsStopping: true } ? ProgramState.Stopping
+            : run is { WaitsFor: not null } ? ProgramState.Waiting
+            : run is not null || isElsewhere ? ProgramState.Installing
+            : _removing.GetValueOrDefault(id) ? ProgramState.Removing
+            : ProgramState.NotInstalled;
+        var said = run is not null || state == ProgramState.Removing ? null
+            : isElsewhere ? "Another Studio on this PC is at work on it."
+            : _said.GetValueOrDefault(id) ?? install.End switch
+            {
+                PendingEnd.Stopped => "The installation was stopped.",
+                PendingEnd.Failed => install.Reason ?? "The installation did not work.",
+                PendingEnd.Done => "It is installed, but not in the list yet.",
+                _ => $"Studio was closed while it was installed{(install.Step is { } step ? $", at “{step}”" : null)}."
+            };
+        return new InstallationRow(
+            new Installation(id, install.Name, install.Folder, install.Kind, null, install.IsForTraining), state, Said: said, HasOutput: _written.Contains(id),
+            HasFailed: state == ProgramState.NotInstalled && install.End == PendingEnd.Failed,
+            Installing: new InstallProgress(run?.Since is { } since ? (int)_clock.GetElapsedTime(since).TotalSeconds : null, run?.Step?.Words, run?.Step?.Number ?? 0, run?.Step?.Of ?? 0, run?.WaitsFor, run is null && install.End == PendingEnd.Done));
+    }
+
+    private sealed class InstallRun(PendingInstall install, IDisposable held)
+    {
+        public PendingInstall Install { get; set; } = install;
+
+        public IDisposable Held => held;
+
+        public CancellationTokenSource Stop { get; } = new();
+
+        public Task Work { get; set; } = Task.CompletedTask;
+
+        public ProgramStep? Step { get; set; }
+
+        public string? WaitsFor { get; set; }
+
+        /// <summary>When its own work began.</summary>
+        public long? Since { get; set; }
+
+        /// <summary>When it was said last that it is at work.</summary>
+        public long? SaidAt { get; set; }
+
+        public bool IsStopping { get; set; }
+
+        public bool IsAppEnding { get; set; }
+    }
+}

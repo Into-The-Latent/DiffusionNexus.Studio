@@ -36,8 +36,11 @@ public sealed record PendingInstall(string Id, string Name, InstallationKind Kin
     /// <summary>What it was at last, in fixed words.</summary>
     public string? Step { get; init; }
 
-    /// <summary>When it was begun; when it ended, once it has.</summary>
+    /// <summary>When it ended. As long as it has no end: when a Studio worked on it last.</summary>
     public DateTimeOffset At { get; init; }
+
+    /// <summary>The user wants it gone. A Studio that was closed meanwhile goes on with that.</summary>
+    public bool IsToGo { get; init; }
 }
 
 /// <summary>One file for each of them, in Studio's data folder: not in the settings, whose list is of what is there. Making it reads nothing and makes no folder.</summary>
@@ -66,7 +69,7 @@ public sealed class PendingInstalls(string folder, ILogger<PendingInstalls>? log
                 if (install is not { Name.Length: > 0 } || !Guid.TryParseExact(install.Id, "N", out _) || !file.Name.Equals($"{install.Id}.json", StringComparison.OrdinalIgnoreCase) || !Path.IsPathFullyQualified(install.Folder ?? ""))
                     throw new JsonException("it is not one of Studio's");
 
-                all.Add((file.CreationTimeUtc, install));
+                all.Add((file.CreationTimeUtc, install.End == PendingEnd.None ? install with { At = new DateTimeOffset(file.LastWriteTimeUtc) } : install));
                 lock (_unread) _unread.Remove(file.Name);
             }
             catch (FileNotFoundException)
@@ -92,8 +95,19 @@ public sealed class PendingInstalls(string folder, ILogger<PendingInstalls>? log
         AtomicFile.WriteAllText(FileOf(install.Id), JsonSerializer.Serialize(install, Json), durable: true);
     }
 
+    /// <summary>Notes that it is still worked on: nobody else can tell when a Studio that was killed has stopped. Said again and again, and that it did not work once is nothing.</summary>
+    public void StillAtWork(string id)
+    {
+        try { File.SetLastWriteTimeUtc(FileOf(id), DateTime.UtcNow); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+    }
+
     /// <summary>It is in the list now, or given up. Throws the original I/O error when it cannot.</summary>
-    public void Forget(string id) => File.Delete(FileOf(id));
+    public void Forget(string id)
+    {
+        // Without the folder Windows calls it an error.
+        if (File.Exists(FileOf(id))) File.Delete(FileOf(id));
+    }
 
     /// <summary>Takes it for this Studio: whoever has it works on it. Windows gives it back also when Studio is killed. Null: another Studio has it.</summary>
     public IDisposable? Hold(string id)

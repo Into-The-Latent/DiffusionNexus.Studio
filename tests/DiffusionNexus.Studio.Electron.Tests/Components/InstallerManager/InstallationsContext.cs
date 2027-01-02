@@ -31,6 +31,10 @@ public abstract class InstallationsContext : InstallerManagerContext
 
     internal FakeUpdater Updater { get; } = new();
 
+    internal FakeInstaller Installing { get; } = new();
+
+    internal FakeProgramCatalog Catalog { get; } = new();
+
     internal FakeContentModeService Mode { get; } = new() { Mode = ContentMode.Nsfw };
 
     internal FakeOldInstallations Old { get; } = new();
@@ -43,9 +47,11 @@ public abstract class InstallationsContext : InstallerManagerContext
 
     protected override void AddMore()
     {
-        Sut = new Installations(Store, Programs, Pages, Toolkit, Updater, new GalleryFolderChanges(), Clock, Log.Secrets, Path.Combine(Root, "out"), _ => true, Log.For<Installations>());
+        Sut = new Installations(Store, Programs, Pages, Toolkit, Updater, Installing, new PendingInstalls(Path.Combine(Root, "installing")), new GalleryFolderChanges(), Clock, Log.Secrets, Path.Combine(Root, "out"), _ => true, Log.For<Installations>());
         Programs.Ended = Pages.Answering.Clear;
         Services.AddSingleton<IInstallations>(Sut);
+        Services.AddSingleton<DiffusionNexus.Studio.Engine.Programs.IProgramCatalog>(Catalog);
+        Services.AddSingleton<Microsoft.Extensions.Logging.ILogger<DiffusionNexus.Studio.Electron.Components.Pages.InstallerManager.InstallSettingsPage>>(Log.For<DiffusionNexus.Studio.Electron.Components.Pages.InstallerManager.InstallSettingsPage>());
         Services.AddSingleton<IContentModeService>(Mode);
         Services.AddSingleton<IOldInstallations>(Old);
         Services.AddSingleton(Panel);
@@ -59,6 +65,7 @@ public abstract class InstallationsContext : InstallerManagerContext
         base.Dispose(disposing);
         if (!disposing || !Directory.Exists(Root)) return;
 
+        Sut.EndInstallingAsync().GetAwaiter().GetResult();
         Sut.Dispose();
         Directory.Delete(Root, recursive: true);
     }

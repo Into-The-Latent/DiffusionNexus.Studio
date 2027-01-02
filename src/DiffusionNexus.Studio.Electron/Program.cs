@@ -154,6 +154,9 @@ _ = StartUp.RunAsync(app.Services, "Looking at the engine", () => app.Services.G
 // It ends with Studio. Nobody can wait here; Windows ends whatever is left of it with this process (ChildProcesses).
 app.Lifetime.ApplicationStopping.Register(() => _ = app.Services.GetRequiredService<IEngine>().EndAsync());
 
+// The same for a program that is being installed (#190): it can be tried again next time.
+app.Lifetime.ApplicationStopping.Register(() => _ = app.Services.GetRequiredService<DiffusionNexus.Studio.Electron.Services.Installs.IInstallations>().EndInstallingAsync());
+
 // Previews of pictures nobody looked at for months. In the background, and it never throws.
 _ = StartUp.RunAsync(app.Services, "Tidying the datasets' previews", () => app.Services.GetRequiredService<DatasetPreviews>().SweepAsync());
 _ = StartUp.RunAsync(app.Services, "Tidying what the tagger saw", () => app.Services.GetRequiredService<TaggerScores>().SweepAsync());

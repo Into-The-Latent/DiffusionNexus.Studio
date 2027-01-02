@@ -48,6 +48,25 @@ public sealed class PendingInstallsTests : IDisposable
         New().Read().Should().Equal(two);
     }
 
+    // A Studio that was killed has written no end.
+    [Fact]
+    public void One_without_an_end_says_when_it_was_worked_on_last()
+    {
+        var one = Some() with { End = PendingEnd.None };
+        _sut.Write(one);
+        var file = Path.Combine(Files, $"{one.Id}.json");
+        var at = new DateTime(2026, 5, 6, 7, 8, 9, DateTimeKind.Utc);
+        File.SetLastWriteTimeUtc(file, at);
+        New().Read().Single().At.Should().Be(new DateTimeOffset(at));
+
+        _sut.StillAtWork(one.Id);
+        New().Read().Single().At.Should().BeAfter(new DateTimeOffset(at));
+
+        _sut.Forget(one.Id);
+        _sut.StillAtWork(one.Id);
+        New().Read().Should().BeEmpty();
+    }
+
     // Its folder may be deleted: what somebody has written there by hand leads nowhere.
     [Theory]
     [InlineData("{ half")]

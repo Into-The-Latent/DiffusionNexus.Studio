@@ -1,14 +1,17 @@
 @page "/installer-manager"
 @implements IDisposable
+@using DiffusionNexus.Studio.Core
 @using DiffusionNexus.Studio.Core.Content
 @using DiffusionNexus.Studio.Core.Installations
 @using DiffusionNexus.Studio.Core.Installations.Updating
+@using DiffusionNexus.Studio.Core.Logging
 @using DiffusionNexus.Studio.Electron.Components.Installs
 @using DiffusionNexus.Studio.Electron.Components.Pages.LoraViewer
 @using DiffusionNexus.Studio.Electron.Services
 @using DiffusionNexus.Studio.Electron.Services.Console
 @using DiffusionNexus.Studio.Electron.Services.Installs
 @using DiffusionNexus.Studio.Electron.Services.Viewer
+@using DiffusionNexus.Studio.Engine.Programs
 @inject IInstallations Programs
 @inject IOldInstallations Old
 @inject IDesktopShell Desktop
@@ -27,7 +30,8 @@
     <InstallerTabs />
     <div class="in-head">
         <p class="im-lead">The AI programs on this PC that Studio can start for you. They go on running when Studio is closed.</p>
-        <button type="button" class="eng-btn go" disabled="@(!_state.IsKnown)" @onclick="() => (_isDialogOpen, _edited) = (true, null)">+ Add Existing</button>
+        <a class="eng-btn go" href="installer-manager/new" title="Installs a program that is not on this PC yet">+ New Installation</a>
+        <button type="button" class="eng-btn" disabled="@(!_state.IsKnown)" title="Adds a program that is on this PC already" @onclick="() => (_isDialogOpen, _edited) = (true, null)">+ Add Existing</button>
     </div>
     @if (_state.Problem is { } problem)
     {
@@ -60,14 +64,14 @@
         }
         @if (_state.Rows.Count == 0 && _state.IsKnown)
         {
-            <p class="im-empty">No programs yet. Add the folder of your AI-Toolkit or your ComfyUI, and Studio can start it.</p>
+            <p class="im-empty">No programs yet. Install one, or add the folder of your AI-Toolkit or your ComfyUI, and Studio can start it.</p>
         }
         <div class="in-cards">
             @foreach (var row in _state.Rows)
             {
                 var (id, installation) = (row.Installation.Id, row.Installation);
-                var isOn = row.State is ProgramState.Starting or ProgramState.Running or ProgramState.Updating or ProgramState.Stopping;
-                <article class="in-card @(row.State is ProgramState.Running or ProgramState.Elsewhere ? "on" : isOn ? "busy" : null)" @key="id" data-id="@id" aria-label="@installation.Name">
+                var isOn = row.State is ProgramState.Starting or ProgramState.Running or ProgramState.Updating or ProgramState.Stopping or ProgramState.Waiting or ProgramState.Installing or ProgramState.Removing;
+                <article class="in-card @(row.State is ProgramState.Running or ProgramState.Elsewhere ? "on" : isOn ? "busy" : row.State == ProgramState.NotInstalled ? "bad" : null)" @key="id" data-id="@id" aria-label="@installation.Name">
                     <div class="in-top">
                         <div class="in-logo"><img src="@LogoOf(installation.Kind)" alt="@InstallationKinds.Name(installation.Kind)" width="120" height="120" draggable="false" title="@InstallationKinds.Name(installation.Kind): @InstallationKinds.Purpose(installation.Kind)" />
                             @if (installation.Kind != InstallationKind.Other && LogoOf(installation.Kind) == LogoOf(InstallationKind.Other))
@@ -91,14 +95,21 @@
                                 {
                                     <button type="button" class="in-update" disabled="@(!row.CanUpdate)" title="@update.Summary @(row.CanUpdate ? "Click to update it." : row.State == ProgramState.Off ? row.WhyNoStart : "It can be updated when it does not run.")" @onclick="() => MeantAsync(() => AskToUpdateAsync(row, update))">@(update.BackTo is { } release ? $"⬇ Back to {release}" : "⬆ Update Available")</button>
                                 }
+                                @if (row.IsInstalled)
+                                {
                                 <button type="button" class="in-sign" aria-label="Settings of @installation.Name" title="Settings" @onclick="() => Meant(() => (_isDialogOpen, _edited) = (true, installation))">⚙</button>
+                                }
                             </div>
                             <div class="in-line in-run">
-                                @if (isOn)
+                                @if (row is { State: ProgramState.NotInstalled, Installing.IsDone: false })
                                 {
-                                    var isBusy = row.State == ProgramState.Stopping || Ending.IsAsking(id);
-                                    <button type="button" class="in-stop" disabled="@isBusy" title="@(row.State == ProgramState.Updating ? "Stops the update. It can be done again." : null)" @onclick="() => MeantAsync(() => Ending.EndAsync(row, isRestart: false, this))">Stop</button>
-                                    @if (row.State != ProgramState.Updating)
+                                    <button type="button" class="in-remove" title="Deletes what the installation has made so far, and nothing else. Asks first." @onclick="() => MeantAsync(() => AskToRemoveAsync(row))">Remove what is there…</button>
+                                }
+                                else if (isOn && row.State != ProgramState.Removing)
+                                {
+                                    var isBusy = !row.CanStop || Ending.IsAsking(id);
+                                    <button type="button" class="in-stop" disabled="@isBusy" title="@(row.State == ProgramState.Updating ? "Stops the update. It can be done again." : row.IsInstalled ? null : "Ends the installation. You can try it again.")" @onclick="() => MeantAsync(() => Ending.EndAsync(row, isRestart: false, this))">Stop</button>
+                                    @if (row.IsInstalled && row.State != ProgramState.Updating)
                                     {
                                         <button type="button" class="in-restart" disabled="@isBusy" @onclick="() => MeantAsync(() => Ending.EndAsync(row, isRestart: true, this))">Restart</button>
                                     }
@@ -113,20 +124,24 @@
                     else
                     {
                         var message = Ending.IsAsking(id) ? "Asking it whether a training is running…" : Message(row);
-                        var isChanging = row is { State: ProgramState.Starting or ProgramState.Updating, Said: null } && !Ending.IsAsking(id);
+                        var isChanging = ProgramWords.IsChanging(row) && !Ending.IsAsking(id);
                         @* What changes every second is not read out; what is, is so only where a status was before. *@
                         <div class="in-said" title="@message"><span class="im-badge @ProgramWords.Look(row)" role="status">@ProgramWords.Of(row)</span> <span class="im-message"><span role="status">@(isChanging ? null : message)</span>@(isChanging ? message : null)</span></div>
                     }
                     @* One button for all states: it keeps the keyboard focus when it becomes another one. *@
-                    <button type="button" class="in-main @(isOn ? "console" : row.State == ProgramState.Elsewhere ? "web" : "launch")" @ref="_main[id]" disabled="@(row.State == ProgramState.Off ? !row.CanStart : row is { State: ProgramState.Elsewhere, Address: null })" @onclick="() => MeantAsync(() => MainAsync(row))">@(isOn ? "Console" : row.State == ProgramState.Off ? "Launch" : row.Address is null ? "Started outside Studio" : "Open Web UI")</button>
+                    <button type="button" class="in-main @(isOn ? "console" : row.State switch { ProgramState.Elsewhere => "web", ProgramState.NotInstalled => "again", _ => "launch" })" title="@(row.State == ProgramState.NotInstalled ? "Begins anew. What was downloaded is used again where possible." : null)" @ref="_main[id]" disabled="@(row.State == ProgramState.Off ? !row.CanStart : row is { State: ProgramState.Elsewhere, Address: null })" @onclick="() => MeantAsync(() => MainAsync(row))">@(isOn ? "Console" : row.State == ProgramState.NotInstalled ? "Try again" : row.State == ProgramState.Off ? "Launch" : row.Address is null ? "Started outside Studio" : "Open Web UI")</button>
                     <div class="in-foot">
                         @if (row is { State: ProgramState.Running, Address: { } address })
                         {
                             <button type="button" class="in-link web" title="Opens @address in your browser" @onclick="() => MeantAsync(() => Desktop.OpenLocalPageAsync(address))">Open Web UI</button>
                         }
-                        else if (row is { State: ProgramState.Off, HasOutput: true })
+                        else if (row.State is ProgramState.Waiting or ProgramState.Installing)
                         {
-                            <button type="button" class="in-link" title="What it wrote when it ran last" @onclick="() => Meant(() => Panel.OpenProgram(id))">Console</button>
+                            <span class="in-goon">You can go on working. Leaving this page stops nothing.</span>
+                        }
+                        else if (row is { State: ProgramState.Off or ProgramState.NotInstalled, HasOutput: true })
+                        {
+                            <button type="button" class="in-link" title="@(row.IsInstalled && !row.IsNew ? "What it wrote when it ran last" : "What its installation wrote")" @onclick="() => Meant(() => Panel.OpenProgram(id))">Console</button>
                         }
                     </div>
                 </article>
@@ -151,6 +166,34 @@
         }
     </Dialog>
 }
+@if (_again is var (again, newer))
+{
+    <Dialog Title="@($"Install {again.Name} anew?")" ConfirmLabel="Delete and try again" Danger OnConfirm="() => TryAgainAsync(again.Id, isAgreed: true)" OnCancel="() => _again = null">
+        <p>@Newer(newer)</p>
+        <p>To try again, Studio deletes the whole folder for good, with these files: <b>@newer.Folder</b></p>
+    </Dialog>
+}
+@if (_leftover is var (given, left, isLooking))
+{
+    <Dialog Title="@($"Remove what is there of {given.Name}?")" ConfirmLabel="Delete" Danger ConfirmDisabled="isLooking" OnConfirm="() => RemoveLeftoverAsync(given)" OnCancel="() => _leftover = null">
+        @if (isLooking)
+        {
+            <p role="status">Looking at what is there…</p>
+        }
+        else if (left is null)
+        {
+            <p>Nothing of it is on the disk any more. It only leaves the list.</p>
+        }
+        else
+        {
+            <p>Studio deletes this folder for good, about @SizeText.Of(left.Bytes): <b>@left.Folder</b></p>
+            if (left.NewerFiles > 0)
+            {
+                <p>@Newer(left)</p>
+            }
+        }
+    </Dialog>
+}
 @if (_removed is { } removed)
 {
     <Dialog Title="@($"Remove {removed.Name} from the list?")" ConfirmLabel="Remove" OnConfirm="() => RemoveAsync(removed)" OnCancel="() => _removed = null">
@@ -168,6 +211,8 @@
     private string? _problem;
     private Installation? _edited, _removed;
     private (InstallationRow Row, UpdateFinding Finding)? _goesBack;
+    private (Installation Installation, ProgramLeftover Left)? _again;
+    private (Installation Installation, ProgramLeftover? Left, bool IsLooking)? _leftover;
     private readonly Dictionary<string, ElementReference> _main = [];
     private long _lastClick;
 
@@ -220,6 +265,8 @@
             ProgramState.Starting when row.Start is { } start => ProgramWords.Time(start) + (ProgramWords.Progress(start, Mode.Mode == ContentMode.Sfw) ?? Patience(row)),
             ProgramState.Starting => Patience(row),
             ProgramState.Updating => ProgramWords.Progress(row.Updating),
+            ProgramState.Waiting or ProgramState.Installing => ProgramWords.Progress(row.Installing),
+            ProgramState.Removing => "What its installation has left is being deleted.",
             ProgramState.Running => row.Address,
             ProgramState.Elsewhere => "It was started outside Studio, so it is stopped there too.",
             _ => null
@@ -270,10 +317,39 @@
             return Programs.StartAsync(row.Installation.Id);
         }
 
+        if (row.State == ProgramState.NotInstalled) return TryAgainAsync(row.Installation.Id, isAgreed: false);
         if (row.State == ProgramState.Elsewhere) return row.Address is { } address ? Desktop.OpenLocalPageAsync(address) : Task.CompletedTask;
 
         Panel.OpenProgram(row.Installation.Id);
         return Task.CompletedTask;
+    }
+
+    private static string Newer(ProgramLeftover left) =>
+        $"{LogText.Count(left.NewerFiles, "file in it is", "files in it are")} newer than the installation, so somebody may have used it: {string.Join(", ", left.NewerNames)}{(left.NewerFiles > left.NewerNames.Count ? ", …" : null)}.";
+
+    private async Task TryAgainAsync(string id, bool isAgreed)
+    {
+        _again = null;
+        Panel.OpenProgram(id);
+        if (await Programs.TryAgainAsync(id, isAgreed) is { } left && Programs.Current.Rows.FirstOrDefault(r => r.Installation.Id == id)?.Installation is { } installation) _again = (installation, left);
+        await FocusAsync(id);
+    }
+
+    private async Task AskToRemoveAsync(InstallationRow row)
+    {
+        var installation = row.Installation;
+        _leftover = (installation, null, true);
+        StateHasChanged();
+        var left = await Programs.LookAtLeftoverAsync(installation.Id);
+
+        // It may have been answered with "Cancel" meanwhile.
+        if (_leftover is { IsLooking: true } open && open.Installation.Id == installation.Id) _leftover = (installation, left, false);
+    }
+
+    private Task RemoveLeftoverAsync(Installation installation)
+    {
+        _leftover = null;
+        return Programs.RemoveLeftoverAsync(installation.Id);
     }
 
     private Task AskToUpdateAsync(InstallationRow row, UpdateFinding update)
@@ -299,6 +375,12 @@
     {
         var installation = row.Installation;
         var isToolkit = installation.Kind == InstallationKind.AiToolkit;
+        if (!row.IsInstalled)
+        {
+            _menu.Open(e, [new("Open folder", () => Desktop.OpenFolderAsync(installation.Folder))]);
+            return;
+        }
+
         List<PopMenuItem> items =
         [
             Item("Settings…", () => (_isDialogOpen, _edited) = (true, installation)),

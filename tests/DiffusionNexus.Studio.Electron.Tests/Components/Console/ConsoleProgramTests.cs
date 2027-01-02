@@ -183,6 +183,24 @@ public sealed class ConsoleProgramTests : InstallationsContext
         Drawn(() => Signs().Should().Equal("Launch Trainer"), cut);
     }
 
+    [Fact]
+    public async Task OneThatIsBeingInstalled_SaysItsStep_AndCanOnlyBeStopped()
+    {
+        var id = await Sut.InstallAsync(new InstallDraft(Guid.NewGuid(), InstallationKind.ComfyUi, "New one", Path.Combine(Root, "new")));
+        await Wait.Until(() => Sut.Current.Rows[0].Installing?.Step is not null, "its first step");
+        var cut = Drawer(id);
+        string[] Signs() => [.. cut.FindAll($".con-tile[data-id='{id}'] .con-sign").Select(b => b.GetAttribute("aria-label")!)];
+
+        cut.WaitForAssertion(() => State(cut).Should().Be("Installing"), PatientWaits.Guard);
+        cut.Find(".con-more-state").TextContent.Should().Contain("Getting the program · step 1 of 8");
+        Signs().Should().Equal("Stop New one");
+
+        Clock.Advance(TimeSpan.FromMilliseconds(500));
+        await cut.InvokeAsync(() => cut.Find("[aria-label='Stop New one']").ClickAsync(new()));
+        Drawn(() => State(cut).Should().Be("Not finished"), cut);
+        Signs().Should().BeEmpty("it cannot be started, and trying again is asked on its card");
+    }
+
     // Review round 1 (#170): the tile and the card did not know of each other, and the older "Stop it" ended the fresh start.
     [Fact]
     public async Task WhileItIsAsked_NobodyElseCanAsk_AndTheQuestionComesAlsoWhenTheConsoleIsClosed()

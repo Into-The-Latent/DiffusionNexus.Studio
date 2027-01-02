@@ -1,5 +1,6 @@
 using System.Globalization;
 using DiffusionNexus.Studio.Core.Installations;
+using DiffusionNexus.Studio.Core.Library;
 using DiffusionNexus.Studio.Core.Logging;
 using DiffusionNexus.Studio.Downloads;
 using DiffusionNexus.Studio.Engine.Installing;
@@ -34,7 +35,7 @@ internal sealed class ProgramCatalog(IProgramSdk sdk, IGraphicsCards cards, IFre
         }
     }
 
-    private static InstallableProgram Of(ProgramEntry entry) => new(entry.Configuration.Id, entry.Kind.Kind, entry.Kind.Name, entry.Kind.About, entry.Kind.Bytes);
+    private static InstallableProgram Of(ProgramEntry entry) => new(entry.Configuration.Id, entry.Kind.Kind, entry.Kind.Name, entry.Kind.Short, entry.Kind.About, entry.Kind.Bytes);
 
     public async Task<ProgramOffer?> OfferAsync(Guid id, string? folder, IReadOnlyList<string> beside, CancellationToken ct = default)
     {
@@ -45,7 +46,7 @@ internal sealed class ProgramCatalog(IProgramSdk sdk, IGraphicsCards cards, IFre
         var kind = entry.Kind;
         var (home, free, problem, missing) = await Task.Run(() =>
         {
-            var found = folder is null ? Propose(beside, kind.FolderName) : FolderFor(folder, kind);
+            var found = folder is null ? Propose(beside, kind.FolderName) : FolderFor(folder, kind, beside);
             if (found is null) return (folder!.Trim(), null, NotAFolder, new List<string>());
 
             var bytes = space.FreeBytes(found);
@@ -70,7 +71,7 @@ internal sealed class ProgramCatalog(IProgramSdk sdk, IGraphicsCards cards, IFre
 
     // ---------- where ----------
 
-    private string Propose(IReadOnlyList<string> beside, string name) => NewIn(beside.Select(PlaceOf).FirstOrDefault(p => p is not null) ?? bestPlace(), name);
+    private string Propose(IReadOnlyList<string> beside, string name) => NewIn(beside.Select(PlaceOf).FirstOrDefault(p => p is not null) ?? bestPlace(), name, beside);
 
     /// <summary>The folder a program that is here lies in; null: it is gone, or no drive's.</summary>
     private static string? PlaceOf(string folder)
@@ -85,7 +86,7 @@ internal sealed class ProgramCatalog(IProgramSdk sdk, IGraphicsCards cards, IFre
     }
 
     /// <summary>The user's own choice, when it is free; else a new folder in it. Null: it is no folder of a drive.</summary>
-    private static string? FolderFor(string chosen, ProgramKind kind)
+    private static string? FolderFor(string chosen, ProgramKind kind, IReadOnlyList<string> beside)
     {
         chosen = chosen.Trim();
         if (!Room.IsOnADrive(chosen)) return null;
@@ -93,8 +94,8 @@ internal sealed class ProgramCatalog(IProgramSdk sdk, IGraphicsCards cards, IFre
         var folder = Path.TrimEndingDirectorySeparator(Path.GetFullPath(chosen));
         while (IsAProgram(folder) && Above(folder) is { } above) folder = above;
 
-        var isNoHome = Path.GetPathRoot(folder) == folder || IsTaken(folder) || Path.GetFileName(folder).Equals(kind.Repository, StringComparison.OrdinalIgnoreCase);
-        return isNoHome ? NewIn(folder, kind.FolderName) : folder;
+        var isNoHome = Path.GetPathRoot(folder) == folder || IsTaken(folder, beside) || Path.GetFileName(folder).Equals(kind.Repository, StringComparison.OrdinalIgnoreCase);
+        return isNoHome ? NewIn(folder, kind.FolderName, beside) : folder;
     }
 
     private static string? Above(string folder) => Path.GetDirectoryName(folder);
@@ -102,15 +103,18 @@ internal sealed class ProgramCatalog(IProgramSdk sdk, IGraphicsCards cards, IFre
     // Nothing is installed into another program's folder.
     private static bool IsAProgram(string folder) => InstallationFolder.ProgramRoot(folder) == folder || OfAHome.Any(n => Path.Exists(Path.Combine(folder, n)));
 
-    private static string NewIn(string place, string name)
+    private static string NewIn(string place, string name, IReadOnlyList<string> beside)
     {
         var folder = Path.Combine(place, name);
-        for (var number = 2; IsTaken(folder); number++) folder = Path.Combine(place, $"{name}-{number.ToString(CultureInfo.InvariantCulture)}");
+        for (var number = 2; IsTaken(folder, beside); number++) folder = Path.Combine(place, $"{name}-{number.ToString(CultureInfo.InvariantCulture)}");
         return folder;
     }
 
-    private static bool IsTaken(string folder)
+    private static bool IsTaken(string folder, IReadOnlyList<string> beside)
     {
+        // One that waits for its turn has no folder yet.
+        if (beside.Any(b => FolderPaths.Same(b, folder))) return true;
+
         try
         {
             return File.Exists(folder) || EngineFolder.HoldsSomething(folder);

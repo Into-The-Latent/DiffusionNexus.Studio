@@ -46,6 +46,15 @@ public sealed class ProgramCatalogTests : IDisposable
     }
 
     [Fact]
+    public async Task The_folder_of_one_that_waits_is_not_proposed_again_though_it_is_not_there_yet()
+    {
+        _folder.File(@"AI\x");
+        var waits = _folder.At("AI", "Toolkit");
+        (await Offer(null, null, waits)).Folder.Should().Be(_folder.At("AI", "Toolkit-2"));
+        (await Offer(waits.ToUpperInvariant(), null, waits)).Folder.Should().EndWithEquivalentOf(@"\AI\Toolkit\Toolkit");
+    }
+
+    [Fact]
     public async Task A_program_nobody_knows_has_no_offer() => (await Sut.OfferAsync(Guid.NewGuid(), null, [], default)).Should().BeNull();
 
     [Fact]

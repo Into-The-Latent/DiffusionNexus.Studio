@@ -27,10 +27,10 @@
                 {
                     <button type="button" class="con-sign" aria-label="Launch @name" title="@(row.WhyNoStart ?? "Launch")" disabled="@(!row.CanStart)" @onclick="() => MeantAsync(() => StartAsync(id))">▶</button>
                 }
-                else if (row.State != ProgramState.Elsewhere)
+                else if (row.CanStop || row.State == ProgramState.Stopping)
                 {
                     <button type="button" class="con-sign" aria-label="Stop @name" title="Stop" disabled="@isBusy" @onclick="() => MeantAsync(() => Ending.EndAsync(row, isRestart: false, this))">■</button>
-                    if (row.State != ProgramState.Updating)
+                    if (row.IsInstalled && row.State != ProgramState.Updating)
                     {
                         <button type="button" class="con-sign" aria-label="Restart @name" title="Restart" disabled="@isBusy" @onclick="() => MeantAsync(() => Ending.EndAsync(row, isRestart: true, this))">↻</button>
                     }

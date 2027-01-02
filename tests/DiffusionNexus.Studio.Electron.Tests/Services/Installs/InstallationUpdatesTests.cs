@@ -36,7 +36,7 @@ public sealed class InstallationUpdatesTests : IDisposable
     }
 
     private Installations New() =>
-        new(_store, _programs, _pages, new FakeAiToolkit(new ToolkitFolders(@"X:\sets", @"X:\out")), _updater, new GalleryFolderChanges(), _clock, _log.Secrets, Path.Combine(_root, "out"), _ => true, _log.For<Installations>());
+        new(_store, _programs, _pages, new FakeAiToolkit(new ToolkitFolders(@"X:\sets", @"X:\out")), _updater, new FakeInstaller(), new PendingInstalls(Path.Combine(_root, "installing")), new GalleryFolderChanges(), _clock, _log.Secrets, Path.Combine(_root, "out"), _ => true, _log.For<Installations>());
 
     private string Folder(string name)
     {
