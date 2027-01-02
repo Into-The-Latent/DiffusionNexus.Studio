@@ -71,10 +71,11 @@ public static class HostServiceCollectionExtensions
         // The AI programs the user has registered (#166). Resolving them asks nobody and starts nothing.
         services.AddSingleton<Installs.IStartedPrograms, Installs.WindowsStartedPrograms>();
         services.AddSingleton<Installs.ILocalPages, Installs.LocalPages>();
+        services.AddSingleton<Installs.IInstallationUpdater, Installs.InstallationUpdater>();
         services.AddSingleton<Installs.IInstallations>(sp => new Installs.Installations(
             sp.GetRequiredService<IStudioSettingsStore>(), sp.GetRequiredService<Installs.IStartedPrograms>(), sp.GetRequiredService<Installs.ILocalPages>(),
-            sp.GetRequiredService<Core.Training.IAiToolkit>(), sp.GetRequiredService<GalleryFolderChanges>(), sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<LogSecrets>(),
-            StudioPaths.ProgramOutputFolder, logger: sp.GetRequiredService<ILogger<Installs.Installations>>()));
+            sp.GetRequiredService<Core.Training.IAiToolkit>(), sp.GetRequiredService<Installs.IInstallationUpdater>(), sp.GetRequiredService<GalleryFolderChanges>(), sp.GetRequiredService<TimeProvider>(),
+            sp.GetRequiredService<LogSecrets>(), StudioPaths.ProgramOutputFolder, logger: sp.GetRequiredService<ILogger<Installs.Installations>>()));
         services.AddSingleton<Installs.IOldInstallations>(sp => new Installs.OldInstallations(
             sp.GetRequiredService<IStudioSettingsStore>(), () => sp.GetRequiredService<Data.Legacy.ILegacyImportService>().ResolveSourcePathAsync(),
             path => Data.Legacy.LegacyInstallations.ReadAsync(path, CancellationToken.None), StudioPaths.HasOwnDataFolder,

@@ -10289,10 +10289,35 @@ button.rp-title:hover {
     text-decoration: underline;
 }
 
-.in-star {
-    color: #ffc46b;
+.in-update {
+    height: 24px;
+    padding: 0 9px;
+    border: 0;
+    border-radius: 6px;
+    background: #b85c00;
+    color: #fff;
     font-size: 12px;
     white-space: nowrap;
+    cursor: pointer;
+}
+
+.in-update:hover:not(:disabled) {
+    background: #d06a04;
+}
+
+.in-update:disabled {
+    opacity: .6;
+    cursor: default;
+}
+
+/* In the smallest window an update stands beside it, and the gear has to stay in the card. */
+.in-star {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: #ffc46b;
+    font-size: 12px;
 }
 
 .in-note {
