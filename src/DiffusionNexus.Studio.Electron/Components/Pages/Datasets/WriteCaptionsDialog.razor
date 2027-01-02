@@ -457,7 +457,8 @@
 
     private void MakeOfThis(CaptionAsk ask)
     {
-        Make(Belonging.Into(_answer, ask));
+        // What the boxes still have of a preset is another character's.
+        Make(Belonging.Into(_answer, _isOfThis || Known is null ? ask : Belonging.General(ask)));
         _isOfThis = _isCheckRead;
     }
 
@@ -528,7 +529,9 @@
         // What was ticked is an answer, whether or not anything is written, and whatever text was taken after it. Of the other boxes only writing says something, while they show this character.
         if (isToWrite && _isOfThis && _origin is null && CaptionAsk.Of(_instruction) is { Subject: CaptionSubject.Character } ask) await OnAnswer.InvokeAsync((ask, Belonging.Asked));
         else if (_ticked != CharacterTraits.None) await OnAnswer.InvokeAsync((Belonging.Into(_answer, new CaptionAsk(CaptionSubject.Character, CaptionForm.Sentences, CharacterTraits.None)), _ticked));
-        if (Known is not null) setting = CaptionChoice.ForTheNext(setting);
+
+        // What a deleted preset wrote is no answer, so nothing but the setting knows it, and "Recaption" goes by that.
+        if (Known is not null && (_isOfThis || !_isCheckRead)) setting = CaptionChoice.ForTheNext(setting);
 
         await CaptionChoice.KeepAsync(Settings, isToWrite ? setting.WrittenWith(_presets) : setting, IsUnread, Logger);
     }

@@ -299,4 +299,26 @@ public class BelongsRulesTests
 
         judged.Belongs.Traits.Where(t => t.IsSaid).Select(t => t.Trait).Should().Equal(SetTraits.Hair, SetTraits.Eyes);
     }
+
+    // ---------- what the third review found ----------
+
+    // Five of its six boxes are still open.
+    [Fact]
+    public void OneAnswer_IsNotAllOfThem()
+    {
+        BelongsReport Said(SetTraits may) => CheckRules.JudgeAll(Pictures(20), [], CheckSettings.Default with { Belongs = new Belonging(LoraKind.Character, SetTraits.None, MayChange: may) }, LoraKind.Character, Set(20, _ => Mo)).Belongs;
+
+        Said(SetTraits.Hair).IsAnswered.Should().BeFalse();
+        Said(Usual | SetTraits.Clothing | SetTraits.Accessories).IsAnswered.Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData("red_jacket", false)]
+    [InlineData("blue_dress", true)]
+    public void ANoAboutOtherClothes_DoesNotCountEither(string outfit, bool counts)
+    {
+        var judged = Judge(Set(20, _ => [.. Mo, ("blue_dress", 0.9)]), clothing: new ClothingAnswer(false, outfit));
+
+        (Trait(judged, SetTraits.Clothing).IsSaid, judged.Variety.Axes.Single(a => a.Aspect == VarietyAspect.Outfit).IsAsked).Should().Be((counts, !counts));
+    }
 }

@@ -642,7 +642,7 @@ else
 
     // What the captions leave out is what the character always has: one answer, here and in the check.
     private Task AnsweredAsync((CaptionAsk Ask, CharacterTraits Which) said) =>
-        CheckNow().Kind == LoraKind.Character && Belonging.Answer(KnownNow, said.Ask, said.Which) is var now && now != _check.Settings ? SetCheckAsync(now) : Task.CompletedTask;
+        CheckNow().Kind == LoraKind.Character && Belonging.Answer(said.Which.HasFlag(CharacterTraits.Clothing) ? KnownNow : _check.Settings, said.Ask, said.Which) is var now && now != _check.Settings ? SetCheckAsync(now) : Task.CompletedTask;
 
     private async Task AskWhatToWriteAsync(CaptionForm? form)
     {
@@ -857,7 +857,7 @@ else
                 settings.Model != before.Model ? settings.Model : r.Settings.Model,
                 settings.Trigger != before.Trigger ? settings.Trigger : r.Settings.Trigger,
                 settings.Clothing != before.Clothing ? settings.Clothing : r.Settings.Clothing,
-                settings.Belongs != before.Belongs ? settings.Belongs : r.Settings.Belongs)
+                settings.Belongs != before.Belongs ? Belonging.Merge(before.Belongs, settings.Belongs, r.Settings.Belongs) : r.Settings.Belongs)
         });
     }
 

@@ -38,9 +38,11 @@ public sealed class BelongsWordsTests : IDisposable
         }, new WordScores(words, Enumerable.Range(0, count).ToDictionary(Name, i => (Half[])[.. words.Select(w => (Half)(seen(i).Contains(w) ? 0.9 : 0.01))])));
     }
 
+    private const SetTraits All = SetTraits.Hair | SetTraits.Eyes | SetTraits.Skin | SetTraits.Body | SetTraits.Clothing | SetTraits.Accessories;
+
     private CheckView View(int count, Func<int, string[]> seen, SetTraits? always = Usual, LoraKind kind = LoraKind.Character, string? thing = null, string? trigger = "", ClothingAnswer? clothing = null)
     {
-        var (items, record, scores) = Set(count, seen, always is { } said ? new Belonging(kind, said, thing) : null, trigger, clothing);
+        var (items, record, scores) = Set(count, seen, always is { } said ? new Belonging(kind, said, thing, kind == LoraKind.Character ? All & ~said : SetTraits.None) : null, trigger, clothing);
         return CheckView.Of(record, items, kind, scores);
     }
 
@@ -157,14 +159,14 @@ public sealed class BelongsWordsTests : IDisposable
     {
         foreach (var (trait, key, name) in new[]
         {
-            (SetTraits.Skin, "coloured", "Coloured"), (SetTraits.Body, "woman", "Woman"), (SetTraits.Accessories, "none", "None"), (SetTraits.Accessories, "glasses_and_hat", "Glasses and hat"), (SetTraits.DrawnAs, "photo", "Photo"),
+            (SetTraits.Skin, "coloured", "Unusual"), (SetTraits.Body, "woman", "Woman"), (SetTraits.Accessories, "none", "None"), (SetTraits.Accessories, "glasses_and_hat", "Glasses and hat"), (SetTraits.DrawnAs, "photo", "Photo"),
             (SetTraits.Colours, "black_and_white", "Black and white"), (SetTraits.Thing, "not_seen", "Not seen"), (SetTraits.Clothing, "red_jacket", "Red jacket")
         }) BelongsWords.Value(trait, key).Should().Be(name);
 
         CheckFinding Of(SetTraits trait, string most, string here) => new(CheckKind.Differs, CheckWeight.Look, ["a.png"], false, "", new CheckFacts(Trait: trait, Says: [most], Sees: [here], Count: 19, Of: 20));
         CheckWords.Title(Of(SetTraits.Accessories, "none", "hat")).Should().Be("Accessories: a hat here, none in 19 of 20");
         CheckWords.Title(Of(SetTraits.Accessories, "glasses", "none")).Should().Be("Accessories: none here, glasses in 19 of 20");
-        CheckWords.Title(Of(SetTraits.Skin, "light", "coloured")).Should().Be("Skin: coloured here, light in 19 of 20");
+        CheckWords.Title(Of(SetTraits.Skin, "light", "coloured")).Should().Be("Skin: unusual here, light in 19 of 20");
         CheckWords.Title(Of(SetTraits.Body, "woman", "man")).Should().Be("Body: a man here, a woman in 19 of 20");
         CheckWords.Title(Of(SetTraits.Clothing, "red_jacket", "blue_dress")).Should().Be("Clothing: blue dress here, red jacket in 19 of 20");
     }

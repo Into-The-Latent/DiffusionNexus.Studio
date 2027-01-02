@@ -58,7 +58,7 @@ internal static class RatingWords
 
     /// <summary>Whether the user's answer about the clothes is about these: then it can be changed.</summary>
     public static bool HasAnswer(CheckView view, VarietyAxis axis) =>
-        axis.Aspect == VarietyAspect.Outfit && view.Record.Settings.Clothing is { } said && (axis.IsSettled || string.Equals(said.Outfit, axis.Top?.Key, StringComparison.Ordinal));
+        axis.Aspect == VarietyAspect.Outfit && view.Record.Settings.Clothing is { } said && (axis.IsAnswered || string.Equals(said.Outfit, axis.Top?.Key, StringComparison.Ordinal));
 
     // The question is what holds most characters back, and it is put right with one click.
     private static string HelpVariety(List<VarietyAxis> worst)

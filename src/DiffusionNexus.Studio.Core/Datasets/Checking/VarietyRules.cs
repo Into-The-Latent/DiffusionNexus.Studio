@@ -71,7 +71,7 @@ public static class VarietyRules
 
             // Of other clothes it was not said.
             var isAnswered = clothing is not null && isOneOutfit && BelongsRules.IsOfThese(clothing, values[0], scores);
-            if (isOneOutfit && isAnswered && clothing!.Belongs) return new VarietyAxis(aspect, values, unknown, DatasetLevel.Strong, [], false, IsSettled: true);
+            if (isOneOutfit && isAnswered && clothing!.Belongs) return new VarietyAxis(aspect, values, unknown, DatasetLevel.Strong, [], false, IsSettled: true) { IsAnswered = true };
 
             // The ones nobody can tell may be others: that speaks for the set, but only a little.
             var (strict, mild) = (LevelOf(top / known), LevelOf(top / of.Length));
@@ -89,7 +89,7 @@ public static class VarietyRules
 
             var isAsked = isOneOutfit && !isAnswered;
             if (isAsked || IsNeverWeak(aspect)) level = Higher(level, DatasetLevel.Fair);
-            return new VarietyAxis(aspect, values, unknown, level, missing, isAsked, false);
+            return new VarietyAxis(aspect, values, unknown, level, missing, isAsked, false) { IsAnswered = isAnswered };
         }
     }
 

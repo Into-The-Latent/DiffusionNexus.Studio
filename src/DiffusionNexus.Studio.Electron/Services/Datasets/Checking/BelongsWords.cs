@@ -32,6 +32,7 @@ internal static class BelongsWords
     public static string Value(SetTraits trait, string key) => (trait, key) switch
     {
         (SetTraits.Colours, "colour") => "In colour",
+        (SetTraits.Skin, "coloured") => "Unusual",
         _ => Upper(Plain(key))
     };
 
@@ -41,6 +42,7 @@ internal static class BelongsWords
     // In a sentence, before "here" or "in 25 of 26".
     private static string Said(SetTraits trait, string? key) => (trait, key) switch
     {
+        (SetTraits.Skin, "coloured") => "unusual",
         (SetTraits.Body, _) => $"a {key}",
         (SetTraits.Accessories, "hat") => "a hat",
         (SetTraits.Accessories, "glasses_and_hat") => "glasses and a hat",

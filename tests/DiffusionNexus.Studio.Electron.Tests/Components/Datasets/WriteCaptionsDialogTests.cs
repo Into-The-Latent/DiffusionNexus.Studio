@@ -1590,7 +1590,7 @@ public class WriteCaptionsDialogTests : DatasetPagesContext
 
         PickOne(cut, "Made from these choices");
 
-        (NamedIn(Instruction(cut)) & Belonging.Asked).Should().Be(CharacterTraits.Eyes);
+        (NamedIn(Instruction(cut)) & Belonging.Asked).Should().Be(CharacterTraits.Eyes | CharacterTraits.Clothing, "of the clothes nobody has said anything, and the preset says nothing of them");
         Press(cut, "Write 1 caption");
 
         // And the next dataset gets neither this character nor the preset's.
@@ -1623,5 +1623,65 @@ public class WriteCaptionsDialogTests : DatasetPagesContext
         Press(cut, "Write 1 caption");
 
         NamedIn(Settings.Settings.CaptionDialog.Instruction).Should().Be(CaptionAsk.UsuallyNamed & ~CharacterTraits.Lighting);
+    }
+
+    // ---------- what the third review found ----------
+
+    // "Recaption" goes by it: another one of these pictures must not be written differently.
+    [Fact]
+    public void WhatWasWrittenWithADeletedPreset_IsWhatIsKept()
+    {
+        Settings.Settings = Settings.Settings with { CaptionPresets = [Knight] };
+        var cut = OpenKnown(As(Knight));
+        Press(cut, "Delete…");
+        _clock.Advance(TimeSpan.FromSeconds(1));
+        Press(cut, "Delete");
+        cut.WaitForAssertion(() => Said(cut).Should().Contain("is deleted"), PatientWaits.Guard);
+
+        Press(cut, "Write 1 caption");
+
+        Settings.Settings.CaptionDialog.Instruction.Should().Be(_written.Single().Wish.Instruction);
+    }
+
+    [Fact]
+    public void TheChoicesAfterAPreset_HaveNothingOfItsCharacter()
+    {
+        _known = CheckSettings.Default;
+        Settings.Settings = Settings.Settings with { CaptionPresets = [Knight] };
+        var cut = OpenKnown(As(Knight));
+        Box(cut, "Skin", isNamed: true);
+
+        PickOne(cut, "Made from these choices");
+        Press(cut, "Write 1 caption");
+
+        (NamedIn(_written.Single().Wish.Instruction) & Belonging.Asked).Should().Be(CaptionAsk.UsuallyNamed & Belonging.Asked);
+        (NamedIn(Settings.Settings.CaptionDialog.Instruction) & Belonging.Asked).Should().Be(CaptionAsk.UsuallyNamed & Belonging.Asked);
+    }
+
+    [Fact]
+    public void APresetThatIsPickedHere_SaysNothingOfThisCharacter()
+    {
+        Settings.Settings = Settings.Settings with { CaptionPresets = [Knight] };
+        var before = _known;
+        var cut = OpenKnown();
+        PickOne(cut, "Knight");
+        Press(cut, "Delete…");
+        _clock.Advance(TimeSpan.FromSeconds(1));
+        Press(cut, "Delete");
+        cut.WaitForAssertion(() => Said(cut).Should().Contain("is deleted"), PatientWaits.Guard);
+
+        Press(cut, "Write 1 caption");
+
+        _known.Should().Be(before);
+    }
+
+    [Fact]
+    public void WhatIsKeptForTheNext_LeavesTextsWithANameAlone()
+    {
+        var eyes = new CaptionDialogSetting((UsualCharacter with { Named = CharacterTraits.Eyes }).Instruction, 200, "");
+
+        CaptionChoice.ForTheNext(eyes).Instruction.Should().Be((UsualCharacter with { Named = CharacterTraits.Clothing | CharacterTraits.Accessories }).Instruction);
+        foreach (var named in new[] { eyes with { Preset = "Knight" }, eyes with { Own = eyes.Instruction }, eyes with { Other = new KeptCaption(eyes.Instruction, null, "", null) }, eyes with { Instruction = "My own words." } })
+            CaptionChoice.ForTheNext(named).Should().Be(named);
     }
 }

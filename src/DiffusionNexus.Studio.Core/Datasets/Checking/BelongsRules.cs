@@ -37,7 +37,7 @@ public sealed record BelongsTrait(SetTraits Trait, IReadOnlyList<VarietyValue> V
 }
 
 /// <summary>What has to be the same in all pictures of a version, and whether it is (#215).</summary>
-/// <param name="IsAnswered">The user has said what belongs to it. A style has one look without being asked.</param>
+/// <param name="IsAnswered">The user has said what belongs to it, or of everything that it may change. A style has one look without being asked.</param>
 public sealed record BelongsReport(IReadOnlyList<BelongsTrait> Traits, bool IsAnswered, LoraKind Kind)
 {
     public static BelongsReport None { get; } = new([], false, LoraKind.Character);
@@ -113,13 +113,12 @@ public static class BelongsRules
         var always = said?.Always ?? (kind == LoraKind.Style ? SetTraits.DrawnAs | SetTraits.Colours : SetTraits.None);
         IEnumerable<BelongsTrait> traits = kind switch
         {
-            LoraKind.Character => OfACharacter.Select(t => (t == SetTraits.Clothing ? Clothes(all, scores, variety, settings.Clothing) : Trait(t, all, always.HasFlag(t), p => Of(t, p, scores))) is var trait
-                && (trait.IsTicked || said?.MayChange.HasFlag(t) == true || (t == SetTraits.Clothing && settings.Clothing is { Belongs: false })) ? trait : trait with { IsSaid = false }),
+            LoraKind.Character => OfACharacter.Select(t => t == SetTraits.Clothing ? Clothes(all, scores, variety, settings.Clothing, said) : Trait(t, all, always.HasFlag(t), p => Of(t, p, scores)) with { IsSaid = said is not null && (said.Always | said.MayChange).HasFlag(t) }),
             LoraKind.Style => OfAStyle.Select(t => Trait(t, all, always.HasFlag(t), p => Of(t, p, scores))),
             _ => Things(all, scores, said, key.Trigger)
         };
         List<BelongsTrait> made = [.. traits];
-        var report = new BelongsReport(made, kind == LoraKind.Style || said is not null || (isCharacter && made.Any(t => t.IsTicked)), kind);
+        var report = new BelongsReport(made, isCharacter ? made.Any(t => t.IsTicked) || made.All(t => t.IsSaid) : kind == LoraKind.Style || said is not null, kind);
         holder.Last = Tuple.Create(key, report);
         return report;
     }
@@ -191,16 +190,16 @@ public static class BelongsRules
     };
 
     // What the variety calls an outfit: a picture of another one has nothing of it, and surely something else.
-    private static BelongsTrait Clothes(string[] pictures, WordScores scores, VarietyReport variety, ClothingAnswer? answer)
+    private static BelongsTrait Clothes(string[] pictures, WordScores scores, VarietyReport variety, ClothingAnswer? answer, Belonging? said)
     {
-        var isTicked = answer is { Belongs: true };
-        if (variety.Axes.FirstOrDefault(a => a.Aspect == VarietyAspect.Outfit) is not { Top: { } top } axis) return new BelongsTrait(SetTraits.Clothing, [], pictures, isTicked, [], StateOf(isTicked, 0, 0));
+        var (isTicked, isSaid) = (answer is { Belongs: true }, answer is not null || said?.MayChange.HasFlag(SetTraits.Clothing) == true);
+        if (variety.Axes.FirstOrDefault(a => a.Aspect == VarietyAspect.Outfit) is not { Top: { } top } axis) return new BelongsTrait(SetTraits.Clothing, [], pictures, isTicked, [], StateOf(isTicked, 0, 0)) { IsSaid = isSaid };
 
         // It was given for other clothes: the variety asks again.
-        if (isTicked && !IsOfThese(answer!, top, scores)) isTicked = false;
+        if (answer is not null && !IsOfThese(answer, top, scores)) (isTicked, isSaid) = (false, said?.MayChange.HasFlag(SetTraits.Clothing) == true);
 
         string[] differ = [.. axis.Values.Skip(1).SelectMany(v => v.Pictures.Where(p => scores.Of(p, v.Key) >= IsSure && scores.Of(p, top.Key) < IsNotThere))];
-        return new BelongsTrait(SetTraits.Clothing, axis.Values, axis.Unknown, isTicked, differ, StateOf(isTicked, axis.Values.Sum(v => v.Pictures.Count), differ.Length));
+        return new BelongsTrait(SetTraits.Clothing, axis.Values, axis.Unknown, isTicked, differ, StateOf(isTicked, axis.Values.Sum(v => v.Pictures.Count), differ.Length)) { IsSaid = isSaid };
     }
 
     /// <summary>Whether an answer about the clothes is about those that most pictures show. They may have another name by now: a jacket and a skirt are seen in the same pictures.</summary>

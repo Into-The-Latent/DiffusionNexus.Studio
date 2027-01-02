@@ -1,8 +1,11 @@
 using System.IO;
 using AngleSharp.Dom;
 using Bunit;
+using DiffusionNexus.Studio.Core.Datasets;
 using DiffusionNexus.Studio.Core.Datasets.Checking;
+using DiffusionNexus.Studio.Core.Settings;
 using DiffusionNexus.Studio.Electron.Tests.Support;
+using DiffusionNexus.Studio.Engine.Running;
 using FluentAssertions;
 using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.DependencyInjection;
@@ -34,17 +37,21 @@ public class BelongsPartTests : DatasetPagesContext
 
     private static string[] Mo(int i) => ["1girl", "brown_hair", i == 7 ? "green_eyes" : "blue_eyes", new[] { "upper_body", "portrait" }[i % 2], "red_jacket", new[] { "indoors", "outdoors" }[i % 2]];
 
-    private IRenderedComponent<IComponent> Page(Func<int, string[]> seen, Belonging? belongs = null, LoraKind? kind = null)
+    private void Lay(Func<int, string[]> seen, Belonging? belongs = null, LoraKind? kind = null, ClothingAnswer? clothing = null)
     {
         var pictures = Fixture.Content("Mo", 1).Items.Select(i => i.Media).ToList();
         CheckFile.Change(Folder, _ => CheckRecord.Empty with
         {
-            Settings = CheckSettings.Default with { Kind = kind, Trigger = "mo", Belongs = belongs }, IsComplete = true, History = [new CheckedOnce(DateTime.UtcNow, null, 0, 0, 0)],
+            Settings = CheckSettings.Default with { Kind = kind, Trigger = "mo", Belongs = belongs, Clothing = clothing }, IsComplete = true, History = [new CheckedOnce(DateTime.UtcNow, null, 0, 0, 0)],
             Pictures = pictures.ToDictionary(p => p.Name, p => new PictureMeasure(p.Length, p.LastWriteUtc, MeasureState.Measured, 1024, 1024, 1, 1, null, 0, 0, false), StringComparer.OrdinalIgnoreCase)
         });
         string[] words = [.. Enumerable.Range(0, Count).SelectMany(seen).Distinct()];
         for (var i = 0; i < Count; i++) Scores.Save(pictures[i], words, [.. words.Select(w => (Half)(seen(i).Contains(w) ? 0.9 : 0.01))]);
+    }
 
+    private IRenderedComponent<IComponent> Page(Func<int, string[]> seen, Belonging? belongs = null, LoraKind? kind = null, ClothingAnswer? clothing = null)
+    {
+        Lay(seen, belongs, kind, clothing);
         Services.GetRequiredService<NavigationManager>().NavigateTo("datasets/Mo?v=1&step=check");
         var cut = RenderWithHeader<PageForAddress>();
         cut.WaitForAssertion(() => cut.FindAll(".ck-rate").Should().NotBeEmpty(), PatientWaits.Guard);
@@ -173,5 +180,77 @@ public class BelongsPartTests : DatasetPagesContext
         Trait(cut, "Paper lantern").QuerySelectorAll(".ck-bar button").Select(Text).Should().Equal("Not seen 26");
         Says(cut, "Paper lantern").Should().Be("Not in 26 pictures");
         cut.Markup.Should().Contain("Paper lantern: not in many").And.Contain("It has to be in the pictures. Untick it when it is not what the LoRA is to learn.");
+    }
+
+    // ---------- what the third review found ----------
+
+    // What the page does not know yet must still be there afterwards.
+    [Fact]
+    public void ATickWhileTheFileIsInUse_TakesNothingElseAway()
+    {
+        var said = new Belonging(LoraKind.Character, SetTraits.Hair | SetTraits.Skin | SetTraits.Accessories, MayChange: SetTraits.Eyes);
+        Lay(Mo, said);
+        CharactersLast();
+        IRenderedComponent<IComponent> again;
+        using (File.Open(Path.Combine(Folder, CheckFile.FileName), FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            again = Captions();
+            Press(again, "Write captions…");
+            Named(again, "Hair", isNamed: true);
+            Do(again, () => again.FindAll(".dlg-check input")[^1].Change(true));
+            Press(again, "Write 26 captions");
+            again.WaitForAssertion(() => Writer.Orders.Should().ContainSingle(), PatientWaits.Guard);
+        }
+
+        Do(again, () => Services.GetRequiredService<DiffusionNexus.Studio.Electron.Services.WindowFocus>().RaiseReturned());
+
+        again.WaitForAssertion(() => Kept.Belongs.Should().Be(new Belonging(LoraKind.Character, SetTraits.Skin | SetTraits.Accessories, MayChange: SetTraits.Hair | SetTraits.Eyes)), PatientWaits.Guard);
+    }
+
+    // The captions follow what the check says of the clothes, and a tick of the hair is none about them.
+    [Fact]
+    public void AnAnswerAboutOtherClothes_IsNoneForTheCaptionsEither()
+    {
+        var other = new ClothingAnswer(true, "blue_dress");
+        CharactersLast();
+        var cut = Page(Mo, new Belonging(LoraKind.Character, SetTraits.Hair), clothing: other);
+        Says(cut, "Clothing").Should().Be("Not said yet");
+
+        Do(cut, () => Services.GetRequiredService<NavigationManager>().NavigateTo("datasets/Mo?v=1&step=captions"));
+        Press(cut, "Write captions…");
+        cut.WaitForAssertion(() => cut.FindAll(".ca-trait").Single(l => l.TextContent.Trim() == "Clothing").QuerySelector("input")!.HasAttribute("checked").Should().BeTrue(), PatientWaits.Guard);
+
+        Named(cut, "Hair", isNamed: true);
+        Press(cut, "Try it on this one");
+        cut.WaitForAssertion(() => (Kept.Belongs, Kept.Clothing).Should().Be((new Belonging(LoraKind.Character, SetTraits.None, MayChange: SetTraits.Hair), other)), PatientWaits.Guard);
+    }
+
+    private void CharactersLast()
+    {
+        TheEngine.Current = EngineStates.Ready(EnginePower.On);
+        Settings.Settings = Settings.Settings with
+        {
+            CaptionDialog = new CaptionDialogSetting(new CaptionAsk(CaptionSubject.Character, CaptionForm.Sentences, CaptionAsk.UsuallyNamed).Instruction, 200, "")
+        };
+    }
+
+    private IRenderedComponent<IComponent> Captions()
+    {
+        Services.GetRequiredService<NavigationManager>().NavigateTo("datasets/Mo?v=1&step=captions");
+        var cut = RenderWithHeader<PageForAddress>();
+        cut.WaitForAssertion(() => cut.FindAll("textarea").Should().HaveCountGreaterThanOrEqualTo(Count), PatientWaits.Guard);
+        return cut;
+    }
+
+    private static void Press(IRenderedComponent<IComponent> cut, string text)
+    {
+        cut.WaitForAssertion(() => cut.FindAll("button").Should().Contain(b => b.TextContent.Trim() == text && !b.HasAttribute("disabled")), PatientWaits.Guard);
+        Do(cut, () => cut.FindAll("button").First(b => b.TextContent.Trim() == text).Click());
+    }
+
+    private static void Named(IRenderedComponent<IComponent> cut, string name, bool isNamed)
+    {
+        cut.WaitForAssertion(() => cut.FindAll(".ca-trait").Should().NotBeEmpty(), PatientWaits.Guard);
+        Do(cut, () => cut.FindAll(".ca-trait").Single(l => l.TextContent.Trim() == name).QuerySelector("input")!.Change(isNamed));
     }
 }

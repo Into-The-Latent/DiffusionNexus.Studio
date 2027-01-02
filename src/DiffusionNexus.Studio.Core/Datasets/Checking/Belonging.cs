@@ -63,6 +63,16 @@ public sealed record Belonging(LoraKind Kind, SetTraits Always, string? Thing = 
         return settings with { Belongs = new Belonging(LoraKind.Character, always, MayChange: may), Clothing = clothing };
     }
 
+    /// <summary>What was changed of a character's answer, put into the one that is held: the file may know more than whoever changed it.</summary>
+    public static Belonging? Merge(Belonging? before, Belonging? after, Belonging? held)
+    {
+        if (after is not { Kind: LoraKind.Character } || held is not { Kind: LoraKind.Character }) return after;
+
+        var (always, may) = before is { Kind: LoraKind.Character } ? (before.Always, before.MayChange) : (SetTraits.None, SetTraits.None);
+        var changed = (always ^ after.Always) | (may ^ after.MayChange);
+        return held with { Always = (held.Always & ~changed) | (after.Always & changed), MayChange = (held.MayChange & ~changed) | (after.MayChange & changed) };
+    }
+
     /// <summary>The same the other way round: the choices for the captions, as this version's answer has them. What has no answer stays.</summary>
     public static CaptionAsk Into(CheckSettings settings, CaptionAsk ask)
     {
