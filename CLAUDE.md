@@ -12,6 +12,7 @@ dotnet test  DiffusionNexus.Studio.slnx --no-build
 $env:STUDIO_TESTS_CHECK_SETS = 'X:\copies'; dotnet test tests/DiffusionNexus.Studio.Electron.Tests -c Release --filter CheckRealSets  # opt-in: the dataset check's limits (#139), a folder with copies of real datasets
 $env:STUDIO_TESTS_TAGGER = 'X:\tagger'; dotnet test tests/DiffusionNexus.Studio.Electron.Tests --filter TheRealModel  # opt-in, once: the real tagger (#82), a folder with model.onnx and selected_tags.csv
 dotnet test tests/DiffusionNexus.Studio.Electron.Tests -c Release --filter CheckRealCaptions  # opt-in: captions against pictures (#141), with both variables above; the first run takes about 15 minutes
+dotnet test tests/DiffusionNexus.Studio.Electron.Tests -c Release --filter CheckRealRatings   # opt-in: the rating (#200), with both variables above and what the line before has kept: a damaged set is never rated higher
 foreach ($t in Get-ChildItem Scripts/Tests -Filter *.Tests.ps1) { pwsh -NoProfile -File $t.FullName }   # script tests, exit code = failures
 pwsh Scripts/Generate-ThirdPartyNotices.ps1 -Check                                                     # licence gate
 dotnet run --project src/DiffusionNexus.Studio.Electron                                                 # opens the Electron window itself
@@ -688,7 +689,7 @@ same format**: both apps work on them side by side. There is no database and no 
 ### The check before a training
 
 #139, #141 (design `docs/superpowers/specs/2026-12-30-dataset-pre-check-design.md` with "As built" and all measurements, plans `docs/superpowers/plans/2026-12-30-dataset-check-quick.md` and
-`2026-12-31-dataset-check-captions.md`).
+`2026-12-31-dataset-check-captions.md`, `2027-01-02-dataset-rating.md`; why the rating is as it is: `docs/superpowers/specs/2027-01-02-dataset-rating-research.md`).
 The step "Check" says whether a version is ready to train, and lists what to look at with everything to act on it. It blocks nothing, and nothing starts by itself.
 
 - **A run measures, the rules judge.** `IDatasetChecks` (one run in the app) writes numbers per picture and the pairs of equal ones into the version's `.studio-check.json`. **Findings are never
@@ -722,7 +723,18 @@ The step "Check" says whether a version is ready to train, and lists what to loo
     file name: whoever keeps one across a look at the folder may hold the scores of another file. Only the steps Check and Train read it (`VersionView.NeedsScores`).
   - **Plain "Ready"** is said only when nothing was left out: no video, no moving picture, every caption compared.
   - The first line of "left out" is always about the captions, also when all is well, and the progress line stays when the tagger is done: the rows under them must not move after a minute of work on them.
-  - The download is started by the user alone (`GetTaggerDialog`), is asked for once per start of Studio, and never when there are fewer than 10 captions.
+  - The download is started by the user alone (`GetTaggerDialog`), is asked for once per start of Studio, and never when there are fewer than 10 still pictures (a caption is not needed: what repeats is in the pictures).
+- **The rating** (#200, `CheckRating` in Core, `RatingWords`): Weak, Fair, Good or Strong for five parts (amount, variety, what belongs together, captions, picture quality), and **the weakest part is the rating.** Nothing is averaged: in the old app
+  many sharp pictures made up for a set that shows the same thing 30 times. There is no number on the screen.
+  - It always says what holds it back and what to do about it. Without the tagger there is no word at all ("Not rated yet"), only those of the parts that are known.
+  - **"Strong" needs to know whether all pictures show the same character, and nobody looks at that yet** (#215), so the best word is "Good", and the page says why. Whoever adds that look lifts the limit.
+  - It is worked out anew from the findings, like them, and only the history keeps a word. What the user called fine does not hold it back, except for the variety: the pictures are no different for it. It stops nobody from training.
+- **What repeats** (#199): `PictureTraits` reads seven things out of the tagger's scores (distance, view, background, outfit, pose, expression, light; four of them for what is no character), and `VarietyRules` says how much is the same.
+  - **A picture the tagger says nothing about is no proof of either:** the share is taken of those that are known, and the unknown ones lift the word by one step at most. One known thing of seven is no word at all, and less than half of them is "Good" at most.
+  - **Clothes may belong to the character, and only the user knows:** the page asks ("Belongs to it? Yes / No", `CheckSettings.ClothingBelongs`, in the version's file). Until it is answered they hold a set at Fair and never at Weak; "Yes" takes them out of it, "No" counts them like the rest.
+  - Only what holds the variety back is a finding (`CheckKind.Repeats`), or one set would have seven rows that say the same.
+  - The answer is kept with its `WordScores`: it is asked for at every caption that is edited, and 2,000 pictures take 0.2 s.
+  - The box and the parts have fixed heights (app.css: `.ck-rate`, `.ck-parts`), so nothing below them moves with a click or a check. A longer sentence needs a look at 1,000 px.
 
 ### A training in AI-Toolkit
 
