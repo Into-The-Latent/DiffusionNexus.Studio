@@ -265,12 +265,13 @@ public static class CheckRules
             var text = group.First().Caption!.Trim();
             string[] names = [.. group.Select(p => p.Name)];
 
-            // Some train a character with nothing but its word, and mean it.
-            var isWord = CaptionText.Words(text) == 1 || string.Equals(text, trigger, StringComparison.OrdinalIgnoreCase);
+            // Some train a character with nothing but its word, and mean it: also when one of them has more.
+            var isTrigger = string.Equals(text, trigger, StringComparison.OrdinalIgnoreCase);
+            var isWord = isTrigger || CaptionText.Words(text) == 1;
             if (names.Length < (isWord ? captions.Count : known))
             {
-                yield return new CheckFinding(CheckKind.SameCaption, CheckWeight.Look, names, IsAboutSet: false,
-                    string.Join('|', [.. group.Select(Identity), group.Key]), new CheckFacts(Count: names.Length));
+                yield return new CheckFinding(CheckKind.SameCaption, isTrigger ? CheckWeight.Note : CheckWeight.Look, names, IsAboutSet: false,
+                    string.Join('|', [.. group.Select(Identity), group.Key]), new CheckFacts(Word: isTrigger ? text : null, Count: names.Length));
                 continue;
             }
 

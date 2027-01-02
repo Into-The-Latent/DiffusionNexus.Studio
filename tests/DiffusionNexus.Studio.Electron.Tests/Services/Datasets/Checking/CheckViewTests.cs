@@ -141,8 +141,8 @@ public sealed class CheckViewTests : IDisposable
 
         view.Findings.Count(f => f.Kind == CheckKind.WrongCaption).Should().Be(2);
         CheckWords.LeftOut(view).Should().Equal("The captions were compared with what the tagger sees in their pictures.");
-        CheckWords.LeftOut(CheckView.Of(record, items, LoraKind.Style, WordScores.None)).Should().Equal("5 captions were not compared with their pictures.");
-        CheckWords.LeftOut(CheckView.Of(record, items, LoraKind.Style, ScoresOf(items.Take(5)))).Should().Equal("With fewer than 10 pictures captions cannot be compared with them.");
+        CheckWords.LeftOut(CheckView.Of(record, items, LoraKind.Style, WordScores.None)).Should().Equal("5 captions were not compared with their pictures, and 7 more pictures were not looked at by the tagger.");
+        CheckWords.LeftOut(CheckView.Of(record, items, LoraKind.Style, ScoresOf(items.Take(5)))).Should().Equal("The tagger has looked at 5 of 12 pictures.");
     }
 
     // One line before, during and after: the rows under it do not move while the tagger works.

@@ -338,7 +338,7 @@ public sealed class DatasetChecks(DatasetReader reader, ITaggerFiles files, IPic
             var all = isComplete ? pairs : pairs.Union(before.Pairs.Where(p => IsTheSame(p.A) && IsTheSame(p.B))).ToList();
             return before with
             {
-                Pictures = measures, Pairs = all, IsComplete = isComplete, History = [.. before.History, Count(DateTime.UtcNow, Checked(pictures, measures), all, before, kind, known)]
+                Pictures = measures, Pairs = all, IsComplete = isComplete, History = [.. before.History, Count(DateTime.UtcNow, Checked(pictures, measures), all, before with { IsComplete = isComplete }, kind, known)]
             };
 
             bool IsTheSame(string name) => measures.TryGetValue(name, out var now) && before.Pictures.TryGetValue(name, out var then) && now == then;

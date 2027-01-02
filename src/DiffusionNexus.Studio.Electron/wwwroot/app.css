@@ -9659,7 +9659,7 @@ button.rp-title:hover {
     gap: 4px 22px;
     align-items: center;
     box-sizing: border-box;
-    height: 158px;
+    height: 170px;
     margin-top: 14px;
     padding: 12px 18px 8px;
     border: 1px solid var(--border);
@@ -10001,6 +10001,72 @@ button.rp-title:hover {
 
     .ck-parts {
         grid-template-columns: 160px minmax(0, 1fr);
+    }
+}
+
+/* Beside the open Downloads panel: what stood side by side stands one below the other. */
+@container (max-width: 640px) {
+    .ck-rate {
+        grid-template-columns: minmax(0, 1fr) auto;
+        grid-template-rows: auto 1fr 20px;
+        height: 250px;
+    }
+
+    .ck-rate .ck-why {
+        grid-area: 2 / 1 / 3 / -1;
+    }
+
+    .ck-parts {
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-rows: auto minmax(0, 1fr);
+        height: 656px;
+    }
+
+    .ck-parts nav {
+        flex-direction: row;
+        height: 132px;
+        border-right: 0;
+        border-bottom: 1px solid var(--border);
+    }
+
+    .ck-parts nav button {
+        flex: 1 1 0;
+        grid-template-columns: minmax(0, 1fr);
+        align-content: start;
+        min-width: 0;
+        padding: 8px;
+        border-right: 1px solid var(--border);
+        border-bottom: 0;
+        font-size: 12px;
+        overflow: hidden;
+    }
+
+    .ck-parts nav button:last-child {
+        border-right: 0;
+    }
+
+    .ck-parts nav button[aria-pressed="true"] {
+        box-shadow: inset 0 3px var(--accent);
+    }
+
+    .ck-parts nav small {
+        grid-column: 1;
+        font-size: 11px;
+        line-height: 1.25;
+    }
+
+    .ck-parts nav .ck-pips {
+        grid-column: 1;
+    }
+
+    .ck-ax {
+        grid-template-columns: 72px minmax(0, 1fr);
+        grid-template-rows: 23px 20px;
+        height: 47px;
+    }
+
+    .ck-ax > span:last-child {
+        grid-column: 2;
     }
 }
 

@@ -100,14 +100,30 @@ internal static class PictureTraits
         _ => throw new ArgumentOutOfRangeException(nameof(aspect), aspect, null)
     };
 
-    /// <summary>The words for clothes that are in at least one of the pictures, and in which.</summary>
-    public static List<(string Word, List<string> Wear)> ClothesIn(IReadOnlyList<string> pictures, WordScores scores) =>
+    /// <summary>The words for clothes that are in at least one of the pictures, and in which. Dresses of several colours are several: a picture then has no "dress" beside its "red_dress".</summary>
+    public static List<(string Word, List<string> Wear)> ClothesIn(IReadOnlyList<string> pictures, WordScores scores)
+    {
+        var all = Worn(pictures, scores);
+        foreach (var garment in all.Where(w => Garments.Contains(w.Word)))
+        {
+            // Mostly one colour, and a few where the tagger does not tell it: that is one dress.
+            var coloured = all.Where(w => w.Word != garment.Word && GarmentOf(w.Word) == garment.Word).ToList();
+            var with = coloured.SelectMany(w => w.Wear).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            if (coloured.Count > 1 && coloured.Max(w => w.Wear.Count) < VarietyRules.Mostly * with.Count) garment.Wear.RemoveAll(with.Contains);
+        }
+
+        return [.. all.Where(w => w.Wear.Count > 0)];
+    }
+
+    private static List<(string Word, List<string> Wear)> Worn(IReadOnlyList<string> pictures, WordScores scores) =>
     [
         .. OfClothes.GetValue(scores.Words, words => [.. words.Where(IsTelling).Distinct()]).Select(w => (Word: w, Wear: pictures.Where(p => scores.Of(p, w) >= IsWorn).ToList())).Where(w => w.Wear.Count > 0)
     ];
 
-    private static bool IsTelling(string word) =>
-        Telling.Contains(word) || (word.IndexOf('_') is > 0 and var at && Colours.Contains(word[..at]) && Garments.Contains(word[(at + 1)..]));
+    private static bool IsTelling(string word) => Telling.Contains(word) || GarmentOf(word) is not null;
+
+    /// <summary>"dress" of "red_dress". Null: it has no colour, or is no garment.</summary>
+    private static string? GarmentOf(string word) => word.IndexOf('_') is > 0 and var at && Colours.Contains(word[..at]) && Garments.Contains(word[(at + 1)..]) ? word[(at + 1)..] : null;
 
     // The tagger is rarely sure of one of these words, and nearly always right about which of them it is.
     private static string? Distance(string picture, WordScores scores)

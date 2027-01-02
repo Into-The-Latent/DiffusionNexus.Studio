@@ -94,7 +94,7 @@ public class RatingBoxTests : DatasetPagesContext
 
         Press(cut, ".ck-parts nav strong", "Picture quality");
         Chosen(cut).Should().Be("Picture quality");
-        cut.FindAll(".ck-facts li").Select(Text).Should().Equal("No picture is blurred, damaged, empty or too small.", "No picture is there twice.");
+        cut.FindAll(".ck-facts li").Select(Text).Should().Equal("No picture is blurred, badly damaged, empty or too small.", "No picture is there twice.");
     }
 
     [Fact]

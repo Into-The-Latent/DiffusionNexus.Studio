@@ -803,7 +803,7 @@ else
         var bytes = await Task.Run(Checks.BytesToFetch);
         if (_disposed) return;
 
-        if (bytes > 0 && CheckNow().Stills >= VarietyRules.LeastPictures && (isToCompare || !Checks.IsTaggerDeclined)) _question = new TaggerQuestion(bytes, isToCompare);
+        if (bytes > 0 && CheckNow().MayBeSeen >= VarietyRules.LeastPictures && (isToCompare || !Checks.IsTaggerDeclined)) _question = new TaggerQuestion(bytes, isToCompare);
         else await StartCheckAsync(withTagger: bytes == 0);
     }
 

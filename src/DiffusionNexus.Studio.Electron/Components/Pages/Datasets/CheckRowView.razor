@@ -38,7 +38,7 @@
     {
         <div class="cap-text">
             @Findings
-            @if (Row.Findings[0].Finding.Kind == CheckKind.NoCaptions)
+            @if (Row.Findings[0].Finding is { Kind: CheckKind.NoCaptions } or { Kind: CheckKind.SameCaptionOnAll, Weight: CheckWeight.Look })
             {
                 <a class="eng-btn" href="@CaptionsLink">Go to the captions</a>
             }

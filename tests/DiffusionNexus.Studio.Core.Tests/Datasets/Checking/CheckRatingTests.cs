@@ -255,4 +255,38 @@ public class CheckRatingTests
 
         CheckRating.Faulty([Of(CheckKind.SamePicture, "a.png", "b.png", "c.png"), Of(CheckKind.Soft, "b.png"), Of(CheckKind.Soft, "d.png")]).Should().Be(3);
     }
+
+    // ---------- what the second review found ----------
+
+    // Six more were added as he was told, and nobody has looked at them: that there are only 5 is not true any more.
+    [Fact]
+    public void PicturesNobodyLookedAt_MayMakeItEnough()
+    {
+        var set = Set(11);
+        Spoil(set, 6, p => p with { Measure = null });
+        Of(Rate(set), RatingPart.Amount).Should().BeNull();
+
+        set = Set(8);
+        Spoil(set, 1, p => p with { Measure = null });
+        Of(Rate(set), RatingPart.Amount).Should().Be(Fair, "with the eighth there are as few");
+    }
+
+    [Fact]
+    public void NoCaptions_CalledFine_AreNoReasonForTheBestWord()
+    {
+        var set = Set();
+        Spoil(set, 30, Uncaptioned);
+
+        Of(Rate(set, isFine: true), RatingPart.Captions).Should().Be(Good);
+    }
+
+    // Some train a character with its word alone. One real caption among them makes that no fault.
+    [Fact]
+    public void OneRealCaptionAmongBareTriggerWords_IsNoFault()
+    {
+        var set = Set();
+        Spoil(set, 29, p => p with { Caption = "mychar" });
+
+        Of(Rate(set), RatingPart.Captions).Should().Be(Strong);
+    }
 }
