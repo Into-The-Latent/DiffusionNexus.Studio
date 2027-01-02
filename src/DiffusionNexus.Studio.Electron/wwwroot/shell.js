@@ -935,14 +935,19 @@ window.dnShell = (() => {
             list.dnHolds = true;
             // What is held, where its upper edge belongs on the screen, and how far that may lie above the list's own one.
             let held = null, top = 0, above = 0;
-            let mouse = null, scrolled = list.scrollTop, moving = 0;
+            let mouse = null, pressed = null, scrolled = list.scrollTop, moving = 0, isTyped = false;
 
+            // By its place, not by what is on top there: a window that lies over the list goes, and nothing tells of the mouse then. Between two rows it is the next one.
             const rowAt = ({ x, y }) => {
-                let e = document.elementFromPoint(x, y);
-                // Between two rows it is the next one.
-                if (e === list) return [...list.children].find(row => row.getBoundingClientRect().bottom > y);
-                while (e && e.parentElement !== list) e = e.parentElement;
-                return e;
+                const view = list.getBoundingClientRect(), rows = list.children;
+                if (x < view.left || x >= view.right || y < view.top || y >= view.bottom) return null;
+                let [from, to] = [0, rows.length];
+                while (from < to) {
+                    const middle = (from + to) >> 1;
+                    if (rows[middle].getBoundingClientRect().bottom > y) to = middle;
+                    else from = middle + 1;
+                }
+                return rows[from];
             };
             const pick = () => {
                 // Whoever writes the place ends a scroll that still glides.
@@ -950,7 +955,8 @@ window.dnShell = (() => {
                 const view = list.getBoundingClientRect();
                 const box = document.activeElement;
                 const at = box && box.tagName === 'TEXTAREA' && list.contains(box) ? box.getBoundingClientRect() : null;
-                const next = at && at.bottom > view.top && at.top < view.bottom ? box : (mouse && rowAt(mouse)) || null;
+                // Where a mouse button is down something is pulled, a box by its corner: that has to stay under the mouse.
+                const next = pressed && pressed.isConnected ? pressed : at && at.bottom > view.top && at.top < view.bottom ? box : (mouse && rowAt(mouse)) || null;
                 if (next === held) return;
                 held = next;
                 // Two that hold would move the list twice as far.
@@ -981,9 +987,21 @@ window.dnShell = (() => {
             // Somebody scrolls: until it rests the list is the browser's.
             const isScrolled = () => {
                 if (list.scrollTop === scrolled) return false;
+                // The list is too short for its place by now (a shorter caption near its end), and the browser has put it to its new end: nobody has scrolled.
+                const end = list.scrollHeight - list.clientHeight;
+                const isCut = scrolled > end && list.scrollTop >= end - 1;
                 scrolled = list.scrollTop;
+                if (isCut) return false;
+
                 held = null;
                 list.style.overflowAnchor = '';
+                // The browser has brought the cursor of somebody who types into view. That is over at once.
+                if (isTyped && !moving) {
+                    isTyped = false;
+                    pick();
+                    return true;
+                }
+
                 clearTimeout(moving);
                 moving = setTimeout(() => { moving = 0; pick(); }, 150);
                 return true;
@@ -999,8 +1017,25 @@ window.dnShell = (() => {
             list.addEventListener('scroll', isScrolled, { passive: true });
             list.addEventListener('focusin', look);
             list.addEventListener('focusout', look);
-            list.addEventListener('pointermove', e => { mouse = { x: e.clientX, y: e.clientY }; look(); }, { passive: true });
-            list.addEventListener('pointerleave', () => { mouse = null; look(); });
+            list.addEventListener('input', () => { isTyped = true; });
+            list.addEventListener('pointerdown', e => {
+                let row = e.target;
+                while (row && row.parentElement !== list) row = row.parentElement;
+                pressed = row;
+                look();
+            });
+            // On the whole page, or a mouse that rests where a window over the list was closed is not known. Until the list has gone.
+            const onMouse = e => {
+                if (!list.isConnected) {
+                    for (const name of ['pointermove', 'pointerup']) document.removeEventListener(name, onMouse);
+                    return;
+                }
+
+                mouse = { x: e.clientX, y: e.clientY };
+                if (!e.buttons) pressed = null;
+                look();
+            };
+            for (const name of ['pointermove', 'pointerup']) document.addEventListener(name, onMouse, { passive: true });
 
             const sizes = new ResizeObserver(settle);
             sizes.observe(list);

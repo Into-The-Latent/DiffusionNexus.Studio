@@ -639,6 +639,8 @@ same format**: both apps work on them side by side. There is no database and no 
   - **On the Captions step the box with the cursor stays where it is** while captions arrive above it, else the row under the mouse (`dnShell.holdPlace`, #163). The script scrolls the list, since the browser's own holding does nothing at the top of a list.
     - Whatever listens there first takes back what has grown (`settle`): the mouse and the focus are told before the sizes are. **But before that it asks whether somebody has scrolled** (`isScrolled`): they are told before the `scroll` event, too, and a wheel with a moving mouse
       or Tab would be undone (review round 1). Until a scroll has come to rest nothing is held, or a gliding End would stop halfway.
+      A list that has become too short for its place is scrolled by the browser, and told of in the same way: that is nobody's scrolling (round 2).
+    - While a mouse button is down, the row it went down on is what stays: somebody pulls its box larger.
   - **A row there has no `content-visibility`:** a row that is not drawn has a guessed height, and with captions longer than the guess one press of End stops short (200 words at 1,000 px: 425 px). The cost is small: 1,000 rows of 200 words take 0.4 s, once.
     bunit sees none of this: check a change in a real browser, headless.
 - **Pictures** (`/datasets-media/{key}`): `DatasetMediaKeys` gives out a key per file, size and time; a request never names a path.
@@ -1246,7 +1248,7 @@ installs, starts, stops and removes a ComfyUI of its own; its first job is capti
     its text and its limit are kept beside the setting all the same (`CaptionDialogSetting.Own`, `OwnMostWords`). A text in the box takes their place only when it is left or kept, never per key, and never a blank one.
   - **Two texts are kept** (#163): the user's own (`CaptionDialogSetting.Own`), and beside it the last one that came of changing anything else, one of Studio's texts or a preset (`Other`, "Made from these choices, changed"). It may be
     a slip, and then his own must still be there; it may be meant, and must not be lost either. So a changed text never takes the place of his own, until a run of captions is written with it, from "Write captions…" or with the drop dialog: then the two change places (`WrittenWith`).
-    When his own gets a name of its own, the other one is his own (`HaveAnOwn`).
+    When his own gets a name of its own, the other one is his own (`HaveAnOwn`). Ticks alone, or a preset's text with another number, are kept in the place of his own only until he writes one (`IsWritten`).
     - Which of the two the text in the box is does not follow from the text while it is being changed: the dialog remembers it (`_kept`), and what was put into the box (`_from`). Whoever adds a way to fill the box sets both.
     - Known limit: only the last changed text is kept. Changing one of Studio's texts twice, without writing captions in between, costs the first change; and a slip that captions were written with is his own like any other text, so the next change after it costs the one before.
   - **`WordLimit` knows whether the user typed the number.** Studio's own number (200 for sentences, 50 for tags) goes with the instruction it came with, a typed one stays, an emptied box too.

@@ -80,6 +80,14 @@ public static class CaptionPresets
             || (CaptionAsk.Of(setting.Instruction) is null || CaptionAsk.Of(kept) is not null)
                 && (setting.Preset is null || OriginOf(setting, presets) is { } origin && origin.Instruction.Trim() != setting.Instruction.Trim()));
 
+    /// <summary>Whether somebody has written a text that is kept: not one of ticks, and not a preset's with only another number. Such a one gives way to the next text and never pushes it beside itself (#163, review round 2).</summary>
+    /// <param name="from">The preset it was made from; null: none.</param>
+    public static bool IsWritten(string text, string? from, IReadOnlyList<CaptionPreset> presets)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        return CaptionAsk.Of(text) is null && Find(presets, from)?.Instruction.Trim() != text.Trim();
+    }
+
     /// <summary>The number and the words to leave out that belong to no preset and to no text of the user's own: the ones that are kept beside these, else the setting's.</summary>
     public static (WordLimit Limit, string LeaveOut) PlainOf(CaptionDialogSetting setting)
     {
@@ -102,9 +110,9 @@ public static class CaptionPresets
         if (next.Preset is not null) next = next.WithPlainOf(last);
         next = next with { Own = last.Own, OwnMostWords = last.OwnMostWords, OwnLeaveOut = last.OwnLeaveOut ?? (last.Own is null ? null : PlainOf(last).LeaveOut), OwnPreset = last.OwnPreset, Other = last.Other };
 
-        // Any other text than the user's own one stands beside it.
+        // Any other text than the user's own one stands beside it, when he has written that one.
         var (text, origin) = (last.Instruction.Trim(), OriginOf(last, presets)?.Name);
-        if (last.Own is null || last.Own.Trim() == text)
+        if (last.Own is null || last.Own.Trim() == text || last.Other?.Instruction.Trim() != text && !IsWritten(last.Own, last.OwnPreset, presets))
             return TakesOwnPlace(last, last.Own, presets) ? next with { Own = last.Instruction, OwnMostWords = last.MostWords, OwnLeaveOut = last.LeaveOut, OwnPreset = origin } : next;
 
         return TakesOwnPlace(last, last.Other?.Instruction, presets)

@@ -1212,6 +1212,38 @@ public class WriteCaptionsDialogTests : DatasetPagesContext
         (Instruction(again), Most(again)).Should().Be(("Describe the nose.", "40"));
     }
 
+    // Review round 2: one tick after the other made two texts nobody asked to keep, and a text that was written later stood behind them, where the next slip costs it.
+    [Fact]
+    public void Ticks_AreOneText_AndGiveWayToAWrittenOne()
+    {
+        var knight = new CaptionPreset("Knight", new CaptionAsk(CaptionSubject.Character, CaptionForm.Sentences, CaptionAsk.UsuallyNamed).Instruction, 200, "");
+        var cut = OpenWith([knight]);
+        PickOne(cut, "Knight");
+        foreach (var i in new[] { 0, 1, 2 })
+        {
+            Do(cut, () => cut.FindAll(".ca-trait input")[i].Change(true));
+            (Style(cut), Kept(cut).Count()).Should().Be(("Knight, changed", 1));
+        }
+
+        PickOne(cut, "Detailed description");
+        Do(cut, () => cut.Find(".cw-instruction").Input("I have written this."));
+        PickOne(cut, "Detailed description");
+        TypeBehind(cut, "x");
+        PickOne(cut, "Made from these choices");
+        PickOne(cut, "Own instruction");
+        Instruction(cut).Should().Be("I have written this.");
+    }
+
+    // The deleted one had the very text of one of Studio's.
+    [Fact]
+    public void AfterADelete_AChangedText_IsCalledByStudiosName()
+    {
+        var cut = DeleteFirst(new CaptionPreset("Long", CaptionStyles.All[3].Instruction, 60, ""), WithMine);
+        Style(cut).Should().Be("Detailed description");
+        TypeBehind(cut, "x");
+        Style(cut).Should().Be("Detailed description, changed");
+    }
+
     // The text was in the box while its preset was deleted, and it had the dead name again when it was left.
     [Fact]
     public void AfterADelete_TheOtherTextInTheBox_WasMadeFromNone()

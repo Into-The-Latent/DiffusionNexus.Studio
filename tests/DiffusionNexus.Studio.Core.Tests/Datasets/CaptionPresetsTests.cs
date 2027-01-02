@@ -117,6 +117,19 @@ public class CaptionPresetsTests
         nobodys.WrittenWith(All).Should().Be(nobodys, "only the number is another one");
     }
 
+    // Ticks and a number alone are kept as long as there is nothing else to keep: a text somebody writes takes their place, and does not stand behind them.
+    [Fact]
+    public void WhatNobodyHasWritten_GivesWay()
+    {
+        var number = Of(Portraits) with { MostWords = 50, Own = Portraits.Instruction, OwnMostWords = 50, OwnPreset = "Portraits" };
+        var written = CaptionDialogSetting.Default.After(number with { Instruction = "I have written this.", Preset = null }, All);
+        (written.Own, written.Other).Should().Be(("I have written this.", null));
+
+        var ticked = Of(All[1]) with { Own = new CaptionAsk(CaptionSubject.Character, CaptionForm.Sentences, CharacterTraits.Hair).Instruction, OwnPreset = "Knight" };
+        written = CaptionDialogSetting.Default.After(ticked with { Instruction = "I have written this.", Preset = null }, All);
+        (written.Own, written.Other).Should().Be(("I have written this.", null));
+    }
+
     [Theory]
     [InlineData("Portraits", "Portraits, changed")]
     [InlineData("PORTRAITS", "Portraits, changed")]

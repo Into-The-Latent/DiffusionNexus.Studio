@@ -21,7 +21,7 @@ public class HoldPlaceTests
 
     private static object[] Scroll(int by) => ["scroll", by];
 
-    private sealed record Held(double[] Tops, string Anchor);
+    private sealed record Held(double[] Tops, string Anchor, int Listening);
 
     // Twenty rows of 100 px in a list that begins at 50 and shows 600: row 4 begins at 450.
     private static Task<Held> RunAsync(int watch, int scrollTop, params object[][] steps) => RunWithAsync(0, watch, scrollTop, steps);
@@ -176,7 +176,44 @@ public class HoldPlaceTests
     [Fact]
     public async Task WhenTheMouseHasGone_NothingIsHeld()
     {
-        var held = await RunAsync(3, 0, Mouse(390), ["leave"], Grow(0, 90), Frame);
+        var held = await RunAsync(3, 0, Mouse(390), Mouse(20), Grow(0, 90), Frame);
         held.Tops[^1].Should().Be(440);
+    }
+
+    // Review round 2: a shorter caption near the end. The list is too short for its place then, and the browser scrolls it back: nobody has scrolled.
+    [Fact]
+    public async Task AShorterCaption_NearTheEnd_MovesNothing()
+    {
+        var held = await RunAsync(15, 1360, Focus(15), Mouse(300), Grow(0, -90), Frame, Grow(1, 90), Frame);
+        held.Tops[0].Should().Be(190);
+        held.Tops[3].Should().Be(190);
+        held.Tops[^1].Should().Be(190);
+        (await RunAsync(15, 1360, Focus(15), Grow(0, -90), Mouse(300), Frame)).Tops[^1].Should().Be(190, "also when the mouse is told first");
+    }
+
+    // A window over the list ("Write captions…") has the mouse, and nothing says that it has gone.
+    [Fact]
+    public async Task TheMouse_IsHeardByTheWholePage_AsLongAsTheListIsThere()
+    {
+        (await RunAsync(3, 0, Mouse(390))).Listening.Should().Be(1);
+        (await RunAsync(3, 0, Mouse(390), ["close"], Mouse(391))).Listening.Should().Be(0);
+    }
+
+    // The corner of a box that is drawn larger: it has to stay under the mouse.
+    [Fact]
+    public async Task ABoxThatIsPulledLarger_StaysUnderTheMouse()
+    {
+        var held = await RunAsync(1, 0, Focus(4), ["press", 1, 240], Grow(1, 60), ["mouse", 300, 1], Frame);
+        held.Tops[^1].Should().Be(150);
+        held = await RunAsync(4, 0, Focus(4), ["press", 1, 240], Grow(1, 60), ["mouse", 300, 1], Frame, Mouse(300), Grow(0, 90), Frame);
+        held.Tops[^1].Should().Be(510, "the button was let go, and the cursor is what counts again");
+    }
+
+    // A new line at the lower edge: the browser brings the cursor into view, and that is over at once.
+    [Fact]
+    public async Task WhoTypesAtTheEdge_IsHeldAtOnce()
+    {
+        var held = await RunAsync(4, 0, Focus(4), ["type"], Scroll(40), Frame, Grow(0, 90), Frame);
+        held.Tops[^1].Should().Be(410);
     }
 }

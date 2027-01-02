@@ -265,7 +265,7 @@
     private bool IsOwn => _origin is null ? Style == CaptionStyles.Own : IsChanged;
 
     // Whether the text in the box belongs beside the user's own one, and not in its place.
-    private bool IsBeside => IsText(_other) || !IsText(_own) && (_kept is { } kept ? kept == Kept.Other : _own is not null);
+    private bool IsBeside => IsText(_other) || !IsText(_own) && (_kept is { } kept ? kept == Kept.Other : _own is not null && CaptionPresets.IsWritten(_own.Instruction, _own.Preset, _presets));
 
     private bool IsText(CaptionDialogSetting? kept) => kept?.Instruction.Trim() == _instruction.Trim();
 
@@ -611,7 +611,7 @@
             if (_own is { } own && CaptionPresets.Find(presets, name) is { } saved && saved.Is(own)) _own = null;
             if (_other is { } second && CaptionPresets.Find(presets, name) is { } same && same.Is(second)) _other = null;
             HaveAnOwn();
-            if (!IsOwn) (_kept, _from) = (null, null);
+            if (!IsOwn) (_kept, _from) = (null, StudiosName);
             (_asking, _isRefused, _isToFocus) = (null, false, true);
             _said = name is null ? what : $"“{name}” is {what}.";
             Logger.Info(log, name ?? gone);
