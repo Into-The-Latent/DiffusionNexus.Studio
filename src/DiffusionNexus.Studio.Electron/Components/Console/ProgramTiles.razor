@@ -20,7 +20,7 @@
         var (id, name) = (row.Installation.Id, row.Installation.Name);
         var isBusy = row.State == ProgramState.Stopping || Ending.IsAsking(id);
         <div class="con-tile" @key="id" data-id="@id">
-            <button type="button" class="con-pick" aria-pressed="@(Shown == id ? "true" : "false")" title="@name: @ProgramWords.Of(row).ToLowerInvariant()" @ref="_picks[id]" @onclick="() => Panel.Show(Shown == id ? null : id)"><span class="con-dot @ProgramWords.Look(row)"></span>@name</button>
+            <button type="button" class="con-pick" aria-pressed="@(Shown == id ? "true" : "false")" title="@name: @ProgramWords.Of(row).ToLowerInvariant()" @ref="_picks[id]" @onclick="() => Pick(id)"><span class="con-dot @ProgramWords.Look(row)"></span>@name</button>
             @* As wide whatever is in it: a tile that grew would push the next one under the mouse. *@
             <span class="con-signs">
                 @if (row.State == ProgramState.Off)
@@ -29,8 +29,8 @@
                 }
                 else if (row.State != ProgramState.Elsewhere)
                 {
-                    <button type="button" class="con-sign" aria-label="Stop @name" title="Stop" disabled="@isBusy" @onclick="() => MeantAsync(() => Ending.EndAsync(row, isRestart: false))">■</button>
-                    <button type="button" class="con-sign" aria-label="Restart @name" title="Restart" disabled="@isBusy" @onclick="() => MeantAsync(() => Ending.EndAsync(row, isRestart: true))">↻</button>
+                    <button type="button" class="con-sign" aria-label="Stop @name" title="Stop" disabled="@isBusy" @onclick="() => MeantAsync(() => Ending.EndAsync(row, isRestart: false, this))">■</button>
+                    <button type="button" class="con-sign" aria-label="Restart @name" title="Restart" disabled="@isBusy" @onclick="() => MeantAsync(() => Ending.EndAsync(row, isRestart: true, this))">↻</button>
                 }
                 @if (row is { State: ProgramState.Running or ProgramState.Elsewhere, Address: { } address })
                 {
@@ -49,6 +49,7 @@
 
     private readonly Dictionary<string, ElementReference> _picks = [];
     private long _lastClick;
+    private (string Id, long At)? _lastPick;
     private string? _inView;
 
     protected override void OnInitialized()
@@ -66,7 +67,10 @@
         if (Shown is not null && _picks.TryGetValue(Shown, out var pick)) await JsAsync("dnShell.scrollIntoView", pick);
     }
 
-    private void OnEnded(string id) => _ = InvokeAsync(() => FocusAsync(id));
+    private void OnEnded(string id, object asker)
+    {
+        if (ReferenceEquals(asker, this)) _ = InvokeAsync(() => FocusAsync(id));
+    }
 
     // The sign that was clicked is gone, and the keyboard focus with it.
     private Task FocusAsync(string id) => _picks.TryGetValue(id, out var pick) ? JsAsync("dnShell.focusIfNone", pick) : Task.CompletedTask;
@@ -90,6 +94,15 @@
 
         _lastClick = Clock.GetTimestamp();
         return action();
+    }
+
+    // A second click leads back to Studio's log, but not that of a double-click.
+    private void Pick(string id)
+    {
+        if (_lastPick is var (last, at) && last == id && Clock.GetElapsedTime(at) < ViewerSession.MeantForTheOneBefore) return;
+
+        _lastPick = (id, Clock.GetTimestamp());
+        Panel.Show(Shown == id ? null : id);
     }
 
     private async Task StartAsync(string id)

@@ -22,7 +22,7 @@ public sealed class Installations : IInstallations, IDisposable
     // For the last line alone, every second.
     private const int LastRead = 16_000, LongestLine = 300, LongestKey = 1_000;
 
-    private static readonly TimeSpan WhileStarting = TimeSpan.FromSeconds(1), WhileRunning = TimeSpan.FromSeconds(5), SaidFor = TimeSpan.FromSeconds(10), Going = TimeSpan.FromMinutes(2), ForTheAddress = TimeSpan.FromMilliseconds(500);
+    private static readonly TimeSpan WhileStarting = TimeSpan.FromSeconds(1), WhileRunning = TimeSpan.FromSeconds(5), SaidFor = TimeSpan.FromSeconds(10), AtOnce = TimeSpan.FromSeconds(10), Going = TimeSpan.FromMinutes(2), ForTheAddress = TimeSpan.FromMilliseconds(500);
 
     private readonly IStudioSettingsStore _store;
     private readonly IStartedPrograms _programs;
@@ -198,6 +198,9 @@ public sealed class Installations : IInstallations, IDisposable
             var isStarted = false;
             try
             {
+                // Should it not come to a start, what the last run wrote would look like the reason.
+                if (!_programs.IsRunning(id)) TakeAway(FileOf(id));
+
                 // Somebody may have started one since the last look, and a second one would not get its port. One that trains may be too busy to answer.
                 isStarted = (installation.Kind != InstallationKind.AiToolkit || !_pages.IsTaken(AiToolkitClient.Address)) && _programs.Start(id, LaunchPlan.For(installation, _isInPath), FileOf(id));
                 if (isStarted) _log.Info("A program was started.", $"{installation.Name}\n{installation.Folder}");
@@ -230,6 +233,13 @@ public sealed class Installations : IInstallations, IDisposable
 
             await AskAsync(isWhole: true).ConfigureAwait(false);
         }).ConfigureAwait(false);
+    }
+
+    // That it cannot go is no reason not to start: the folder may not be there yet, or somebody has the file open.
+    private static void TakeAway(string path)
+    {
+        try { File.Delete(path); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }
 
     public Task StopAsync(string id) => StateOf(id) is ProgramState.Starting or ProgramState.Running ? EndAsync(id) : Task.CompletedTask;
@@ -351,6 +361,12 @@ public sealed class Installations : IInstallations, IDisposable
 
     public Task<ProgramText?> ReadOutputAsync(string id) => Task.Run(() =>
     {
+        lock (_gate)
+        {
+            // What is there is of the run before.
+            if (_asked.GetValueOrDefault(id) == ProgramState.Starting && !_mine.ContainsKey(id)) return new ProgramText(RunLogEnd.ToShow(""), 0, 0);
+        }
+
         if (OutputFileOf(id) is not { } path) return null;
 
         try
@@ -543,13 +559,15 @@ public sealed class Installations : IInstallations, IDisposable
             else _written.Remove(id);
             if (!isRunning)
             {
-                _new.Remove(id);
+                var isNew = _new.Remove(id);
                 _notEnded.Remove(id);
                 if (!_mine.Remove(id, out var was) || _asked.ContainsKey(id)) return;
 
-                var isEarly = was is null && installation.Kind != InstallationKind.Other;
-                _said[id] = isEarly ? "It ended before its page was there." : "It has ended.";
-                if (isEarly) _failed.Add(id);
+                // One that an earlier Studio started may have been too busy to answer, for hours. A script Studio does not know has no page.
+                var isEarly = isNew && was is null && installation.Kind != InstallationKind.Other;
+                var isAtOnce = installation.Kind == InstallationKind.Other && _startedAt.TryGetValue(id, out var at) && _clock.GetElapsedTime(at) < AtOnce;
+                _said[id] = isEarly ? "It ended before its page was there." : isAtOnce ? "It ended right after its start." : "It has ended.";
+                if (isEarly || isAtOnce) _failed.Add(id);
                 _log.Info("A program has ended by itself.", installation.Name);
                 return;
             }
@@ -649,7 +667,11 @@ public sealed class Installations : IInstallations, IDisposable
             if (isToolkitThere) _elsewhere.UnionWith(toolkits.Any(_restarting.Contains) ? toolkits.Where(_restarting.Contains) : toolkits);
 
             // What was said of the last run is not about the one that somebody else has started.
-            foreach (var id in _elsewhere.Except(before)) _said.Remove(id);
+            foreach (var id in _elsewhere.Except(before))
+            {
+                _said.Remove(id);
+                _failed.Remove(id);
+            }
         }
     }
 

@@ -180,11 +180,17 @@ public sealed class InstallationsPageTests : InstallationsContext
     {
         var id = await AddComfy();
         var cut = Page();
-        Row(cut, id).QuerySelector(".im-message")!.GetAttribute("role").Should().Be("status");
         await Click(cut, "Launch");
         cut.WaitForAssertion(() => Badge(cut, id).Should().Be("Starting"), PatientWaits.Guard);
-        Row(cut, id).QuerySelector(".im-message")!.HasAttribute("role").Should().BeFalse();
+        string Read() => Row(cut, id).QuerySelector(".im-message [role=status]")!.TextContent;
+        Read().Should().BeEmpty();
+        Row(cut, id).QuerySelector(".im-message")!.TextContent.Should().NotBeEmpty();
         Row(cut, id).QuerySelector(".im-badge")!.GetAttribute("role").Should().Be("status");
+
+        // Read out is what changes in a status that was there before.
+        Programs.Running.Clear();
+        await Later(1);
+        cut.WaitForAssertion(() => Read().Should().Be("It ended before its page was there."), PatientWaits.Guard);
     }
 
     // A name without a picture would be a hole in the card.
@@ -268,7 +274,7 @@ public sealed class InstallationsPageTests : InstallationsContext
         Pages.Until = answer.Task;
         var cut = Render<InstallationsPage>();
         cut.FindAll(".im-loading").Should().BeEmpty();
-        Badge(cut, id).Should().Be("Not running");
+        Badge(cut, id).Should().BeOneOf(["Not running", "Starting"], "the look goes on, and may have come this far");
 
         Pages.Answering.Add(ToolkitPage);
         answer.SetResult();

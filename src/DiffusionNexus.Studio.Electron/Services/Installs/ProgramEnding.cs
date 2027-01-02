@@ -4,7 +4,8 @@ using DiffusionNexus.Studio.Electron.Services.Console;
 namespace DiffusionNexus.Studio.Electron.Services.Installs;
 
 /// <summary>An AI-Toolkit that may be training is about to be ended.</summary>
-public sealed record EndingQuestion(InstallationRow Row, bool IsTraining, bool IsRestart);
+/// <param name="Asker">Who has the button that was clicked.</param>
+public sealed record EndingQuestion(InstallationRow Row, bool IsTraining, bool IsRestart, object Asker);
 
 /// <summary>
 /// "Stop" and "Restart" of the user's programs, for whoever has the buttons (#168, #170): an AI-Toolkit may be training, so it is asked first. One per window, so that the cards and the console know of
@@ -19,15 +20,15 @@ public sealed class ProgramEnding(IInstallations programs, ConsolePanelState pan
     /// <summary><see cref="Question"/> or <see cref="IsAsking"/> changed.</summary>
     public event Action? Changed;
 
-    /// <summary>It was ended or begun anew, by its id: the button that was clicked is gone.</summary>
-    public event Action<string>? Ended;
+    /// <summary>It is over, whatever came of it: the button that was clicked is gone or was off meanwhile, so whoever has it gives the keyboard focus a place. By the id, and who asked.</summary>
+    public event Action<string, object>? Ended;
 
     /// <summary>What the user is to answer now.</summary>
     public EndingQuestion? Question => _questions.FirstOrDefault();
 
     public bool IsAsking(string id) => _asked.Contains(id);
 
-    public async Task EndAsync(InstallationRow row, bool isRestart)
+    public async Task EndAsync(InstallationRow row, bool isRestart, object asker)
     {
         ArgumentNullException.ThrowIfNull(row);
         var id = row.Installation.Id;
@@ -48,12 +49,17 @@ public sealed class ProgramEnding(IInstallations programs, ConsolePanelState pan
             }
 
             // It may have ended while it was asked.
-            if (trains is not false && programs.Current.Rows.Any(r => r.Installation.Id == id && r.State is ProgramState.Starting or ProgramState.Running)) _questions.Add(new EndingQuestion(row, trains == true, isRestart));
+            var isGone = !programs.Current.Rows.Any(r => r.Installation.Id == id && r.State is ProgramState.Starting or ProgramState.Running);
+            if (trains is not false && !isGone) _questions.Add(new EndingQuestion(row, trains == true, isRestart, asker));
             Changed?.Invoke();
-            if (trains is not false) return;
+            if (trains is not false)
+            {
+                if (isGone) Ended?.Invoke(id, asker);
+                return;
+            }
         }
 
-        await EndNowAsync(id, isRestart);
+        await EndNowAsync(id, isRestart, asker);
     }
 
     /// <summary>The answer to <see cref="Question"/>.</summary>
@@ -63,13 +69,14 @@ public sealed class ProgramEnding(IInstallations programs, ConsolePanelState pan
 
         _questions.Remove(question);
         Changed?.Invoke();
-        if (isYes) await EndNowAsync(question.Row.Installation.Id, question.IsRestart);
+        if (isYes) await EndNowAsync(question.Row.Installation.Id, question.IsRestart, question.Asker);
+        else Ended?.Invoke(question.Row.Installation.Id, question.Asker);
     }
 
-    private async Task EndNowAsync(string id, bool isRestart)
+    private async Task EndNowAsync(string id, bool isRestart, object asker)
     {
         if (isRestart) panel.OpenProgram(id);
         await (isRestart ? programs.RestartAsync(id) : programs.StopAsync(id));
-        Ended?.Invoke(id);
+        Ended?.Invoke(id, asker);
     }
 }

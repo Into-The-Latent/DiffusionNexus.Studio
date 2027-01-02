@@ -876,4 +876,63 @@ public sealed class InstallationsTests : IDisposable
         (await _sut.ReadOutputAsync(@"..\x")).Should().BeNull();
         _sut.OutputFileOf(@"..\x").Should().BeNull();
     }
+
+    // ---------- when a start has failed (#170, review round 2) ----------
+
+    [Fact]
+    public async Task WhatSomebodyElseStarted_LeavesNoFailureBehind()
+    {
+        var id = await AddComfy();
+        await _sut.StartAsync(id);
+        _programs.Running.Clear();
+        await _sut.LookAsync();
+        Row(id).HasFailed.Should().BeTrue();
+
+        _programs.Elsewhere.Add(Path.Combine(_root, "Comfy"));
+        await _sut.LookAsync();
+        _programs.Elsewhere.Clear();
+        await _sut.LookAsync();
+        (Row(id).State, Row(id).HasFailed, Row(id).Said).Should().Be((ProgramState.Off, false, null));
+    }
+
+    // It trained for hours and was too busy to answer.
+    [Fact]
+    public async Task OneOfAnEarlierStudio_HasNotFailed_WhenItEnds()
+    {
+        var id = await AddToolkit();
+        await _sut.StartAsync(id);
+        using var next = New();
+        await next.LookAsync();
+        _programs.Running.Clear();
+        await next.LookAsync();
+        next.Current.Rows.Single().Should().BeEquivalentTo(new { State = ProgramState.Off, HasFailed = false, Said = "It has ended." });
+    }
+
+    // Nobody knows its page, so it never says "Starting".
+    [Theory]
+    [InlineData(3, true, "It ended right after its start.")]
+    [InlineData(30, false, "It has ended.")]
+    public async Task AnOwnScript_ThatEndsAtOnce_HasFailed(int seconds, bool hasFailed, string said)
+    {
+        var id = await _sut.AddAsync(new Installation("", "Own", Folder("Own", "go.bat"), InstallationKind.Other, "go.bat"));
+        await _sut.StartAsync(id);
+        _clock.Advance(TimeSpan.FromSeconds(seconds));
+        await _sut.Settled;
+        _programs.Running.Clear();
+        await _sut.LookAsync();
+        (Row(id).HasFailed, Row(id).Said).Should().Be((hasFailed, said));
+    }
+
+    // Another Studio has started it meanwhile: what it writes is its own.
+    [Fact]
+    public async Task AFileThatIsWritten_IsNotTakenAway()
+    {
+        var id = await AddComfy();
+        await _sut.StartAsync(id);
+        await _sut.StopAsync(id);
+        Write(id, "of the other one\n");
+        _programs.Running.Add(id);
+        await _sut.StartAsync(id);
+        (await _sut.ReadOutputAsync(id))!.End.Text.Should().Contain("of the other one");
+    }
 }

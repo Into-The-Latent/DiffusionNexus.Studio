@@ -92,8 +92,8 @@
                                 @if (isOn)
                                 {
                                     var isBusy = row.State == ProgramState.Stopping || Ending.IsAsking(id);
-                                    <button type="button" class="in-stop" disabled="@isBusy" @onclick="() => MeantAsync(() => Ending.EndAsync(row, isRestart: false))">Stop</button>
-                                    <button type="button" class="in-restart" disabled="@isBusy" @onclick="() => MeantAsync(() => Ending.EndAsync(row, isRestart: true))">Restart</button>
+                                    <button type="button" class="in-stop" disabled="@isBusy" @onclick="() => MeantAsync(() => Ending.EndAsync(row, isRestart: false, this))">Stop</button>
+                                    <button type="button" class="in-restart" disabled="@isBusy" @onclick="() => MeantAsync(() => Ending.EndAsync(row, isRestart: true, this))">Restart</button>
                                 }
                             </div>
                         </div>
@@ -105,8 +105,9 @@
                     else
                     {
                         var message = Ending.IsAsking(id) ? "Asking it whether a training is running…" : Message(row);
-                        @* What changes every second is not read out. *@
-                        <div class="in-said" title="@message"><span class="im-badge @ProgramWords.Look(row)" role="status">@ProgramWords.Of(row)</span> <span class="im-message" role="@(row.State == ProgramState.Starting ? null : "status")">@message</span></div>
+                        var isChanging = row.State == ProgramState.Starting;
+                        @* What changes every second is not read out; what is, is so only where a status was before. *@
+                        <div class="in-said" title="@message"><span class="im-badge @ProgramWords.Look(row)" role="status">@ProgramWords.Of(row)</span> <span class="im-message"><span role="status">@(isChanging ? null : message)</span>@(isChanging ? message : null)</span></div>
                     }
                     @* One button for all states: it keeps the keyboard focus when it becomes another one. *@
                     <button type="button" class="in-main @(isOn ? "console" : row.State == ProgramState.Elsewhere ? "web" : "launch")" @ref="_main[id]" disabled="@(row.State == ProgramState.Off ? !row.CanStart : row is { State: ProgramState.Elsewhere, Address: null })" @onclick="() => MeantAsync(() => MainAsync(row))">@(isOn ? "Console" : row.State == ProgramState.Off ? "Launch" : row.Address is null ? "Started outside Studio" : "Open Web UI")</button>
@@ -275,7 +276,10 @@
         return Task.CompletedTask;
     });
 
-    private void OnEnded(string id) => _ = InvokeAsync(() => FocusAsync(id));
+    private void OnEnded(string id, object asker)
+    {
+        if (ReferenceEquals(asker, this)) _ = InvokeAsync(() => FocusAsync(id));
+    }
 
     private async Task FocusAsync(string id)
     {

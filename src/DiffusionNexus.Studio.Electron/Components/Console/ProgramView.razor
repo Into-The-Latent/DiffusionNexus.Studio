@@ -15,7 +15,7 @@
 <div class="con-bar">
     <b class="con-name" title="@Row.Installation.Name">@Row.Installation.Name</b>
     <span class="im-badge con-state @ProgramWords.Look(Row)" role="status">@ProgramWords.Of(Row)</span>
-    <span class="con-more-state">@More</span>
+    <span class="con-more-state" title="@More"><span role="status">@(Row.State == ProgramState.Starting ? null : More)</span>@(Row.State == ProgramState.Starting ? More : null)</span>
     @if (_isRead && !IsClosed && _text is not null)
     {
         <div class="con-tools">
@@ -28,7 +28,7 @@
 {
     <div class="con-list con-closed">
         <p class="con-empty">Closed in SFW mode: a program may write anything, also names and prompts. @(_text is { Bytes: > 0 } text ? $"It has written {SizeText.Of(text.Bytes)}{(IsRunning ? $" so far, the last of it {ProgramWords.For(text.QuietSeconds)} ago" : null)}." : _isRead ? "It has not written anything yet." : null)</p>
-        <button type="button" class="con-show" @onclick="() => _isOpen = true">Show it</button>
+        <button type="button" class="con-show" @onclick="() => _isOpen = _isToFocus = true">Show it</button>
     </div>
 }
 else
@@ -64,7 +64,7 @@ else
     private ITimer? _timer;
     private ElementReference _list;
     private InstallationRow? _readFor;
-    private bool _isRead, _isReading, _isOwed, _isOpen, _isFollowing, _isDisposed;
+    private bool _isRead, _isReading, _isOwed, _isOpen, _isToFocus, _isFollowing, _isDisposed;
 
     private bool IsRunning => Row.State is ProgramState.Starting or ProgramState.Running or ProgramState.Stopping;
 
@@ -112,6 +112,12 @@ else
 
         _isFollowing = true;
         await JS.InvokeVoidAsync("dnShell.followEnd", _list);
+
+        // "Show it" is gone with its own click, and the keyboard focus with it.
+        if (!_isToFocus) return;
+
+        _isToFocus = false;
+        await JS.InvokeVoidAsync("dnShell.focusIfNone", _list);
     }
 
     private void OnMode() => Post(() =>
@@ -137,8 +143,8 @@ else
                 var text = await Programs.ReadOutputAsync(Row.Installation.Id);
                 if (_isDisposed) return;
 
-                // One that cannot be read right now is no empty one.
-                if (text is not null || !_isRead) Take(text);
+                // One that cannot be read right now is no empty one; one that is gone is.
+                if (text is not null || !_isRead || Programs.OutputFileOf(Row.Installation.Id) is null) Take(text);
             }
             while (_isOwed);
         }
