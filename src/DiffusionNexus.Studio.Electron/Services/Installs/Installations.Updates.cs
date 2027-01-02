@@ -87,7 +87,7 @@ public sealed partial class Installations
 
                 // What is there is of the program's last run.
                 Directory.CreateDirectory(_outputs);
-                File.Delete(FileOf(id));
+                TakeAway(FileOf(id));
             }).ConfigureAwait(false);
 
             _log.Info("The update of an installation began.", detail);

@@ -331,4 +331,22 @@ public sealed class InstallationUpdatesTests : IDisposable
         await _sut.StopAsync(id);
         (_programs.Running.Count, Row(id).State).Should().Be((0, ProgramState.Off));
     }
+
+    [Fact]
+    public async Task AnOldFileSomebodyHasOpen_IsNoReasonNotToUpdate()
+    {
+        var id = await Add("Trainer", InstallationKind.AiToolkit);
+        _updater.News["Trainer"] = Behind;
+        await _sut.LookForUpdatesAsync();
+        var file = Path.Combine(_root, "out", $"{id}.txt");
+        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+        await File.WriteAllTextAsync(file, "old");
+        await using (new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+        {
+            await _sut.UpdateAsync(id);
+        }
+
+        _updater.Updates.Should().ContainSingle();
+        Row(id).HasFailed.Should().BeFalse();
+    }
 }
