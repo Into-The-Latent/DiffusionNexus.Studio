@@ -3,10 +3,12 @@
 @using DiffusionNexus.Studio.Core.Settings
 @using DiffusionNexus.Studio.Electron.Services
 @using DiffusionNexus.Studio.Electron.Updates
-@using ElectronNET.API
+@using DiffusionNexus.Studio.Electron.Services.Closing
 @inject IUpdateChannelService Channels
 @inject UpdaterLog Log
 @inject AppUpdateChecker AppUpdates
+@inject IAppUpdaterShell Updater
+@inject StudioClosing Closing
 
 @* Adapted from the installer's Components/Pages/Home.razor (2026-12-07) with the catalog parts
    removed: the channel radios, the App row with its two buttons, and the updater log. *@
@@ -186,11 +188,8 @@
         }
     }
 
-    private void InstallUpdate()
-    {
-        // isSilent false: the NSIS wizard shows; isForceRunAfter true: the app starts again after it.
-        Electron.AutoUpdater.QuitAndInstall(false, true);
-    }
+    // Asks first while something is being installed (#191): the restart would end it.
+    private void InstallUpdate() => Closing.Restart(Updater.QuitAndInstall);
 
     private string AppStatusText => Log.Status switch
     {

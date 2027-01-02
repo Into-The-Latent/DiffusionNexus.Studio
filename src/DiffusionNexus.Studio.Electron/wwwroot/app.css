@@ -10968,3 +10968,43 @@ button.rp-title:hover {
     color: #ffc46b;
     font-size: 12.5px;
 }
+
+/* ---------------------------------------------------------------------------
+   The question before Studio closes (#191). It follows what happens while it is open, so its height is fixed but for the number of its rows.
+   --------------------------------------------------------------------------- */
+.cl-list {
+    max-height: 190px;
+    margin: 8px 0 10px;
+    padding: 0;
+    overflow: auto;
+    list-style: none;
+}
+
+.cl-item {
+    display: flex;
+    gap: 12px;
+    justify-content: space-between;
+    padding: 5px 0;
+    border-bottom: 1px solid var(--border);
+}
+
+.cl-name {
+    overflow: hidden;
+    color: #e6e6e6;
+    font-weight: 600;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.cl-stands {
+    flex: none;
+    color: var(--muted);
+}
+
+.dlg-body p.cl-say {
+    min-height: 2.9em; /* two lines, also when it has one to say */
+}
+
+.dlg-body p.cl-say.long {
+    min-height: 5.8em;
+}

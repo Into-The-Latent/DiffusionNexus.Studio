@@ -16,10 +16,10 @@
             {
                 <span class="dlg-sum @(IsWarning ? "warn" : null)" role="@(SummaryWarns is null ? null : "status")">@Summary</span>
             }
-            <button type="button" class="dlg-cancel" @onclick="OnCancel">@CancelLabel</button>
+            <button type="button" class="dlg-cancel" title="@CancelHint" @onclick="OnCancel">@CancelLabel</button>
             @if (Busy is null && ShowConfirm)
             {
-                <button type="button" class="dlg-go @(Danger ? "danger" : null)" disabled="@(ConfirmDisabled || _confirming)" @onclick="ConfirmAsync">@ConfirmLabel</button>
+                <button type="button" class="dlg-go @(Danger ? "danger" : null)" title="@ConfirmHint" disabled="@(ConfirmDisabled || _confirming)" @onclick="ConfirmAsync">@ConfirmLabel</button>
             }
         </div>
     </div>
@@ -44,6 +44,11 @@
 
     /// <summary>The other answer's words: "Close" where there is nothing to confirm.</summary>
     [Parameter] public string CancelLabel { get; set; } = "Cancel";
+
+    /// <summary>What each of the two buttons does, as its tooltip. Null: its words say it.</summary>
+    [Parameter] public string? ConfirmHint { get; set; }
+
+    [Parameter] public string? CancelHint { get; set; }
 
     /// <summary>False for a dialog that only tells something (a problem): it then has the one answer.</summary>
     [Parameter] public bool ShowConfirm { get; set; } = true;

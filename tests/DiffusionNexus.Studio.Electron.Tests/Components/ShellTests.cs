@@ -26,6 +26,7 @@ public class ShellTests : BunitContext
     private readonly UpdaterLog _log = new();
     private TimeProvider _clock = TimeProvider.System;
     private readonly FakeCivitaiOffers _offers = new();
+    private readonly ClosingBench _closing = new();
 
     public ShellTests()
     {
@@ -42,6 +43,7 @@ public class ShellTests : BunitContext
         Services.AddScoped<DiffusionNexus.Studio.Electron.Services.Downloads.DownloadsPanelState>();
         Services.AddScoped<DiffusionNexus.Studio.Electron.Services.Console.ConsolePanelState>();
         Services.AddScoped<DiffusionNexus.Studio.Electron.Services.Installs.ProgramEnding>();
+        Services.AddSingleton(_closing.Sut);
         Services.AddSingleton<StudioLog>();
         Services.AddSingleton(NoInstallations.It);
         Services.AddSingleton<DiffusionNexus.Studio.Electron.Services.Training.ITrainingWatch>(new FakeTrainingWatch());
@@ -68,6 +70,20 @@ public class ShellTests : BunitContext
 
     private IRenderedComponent<MainLayout> RenderLayout() =>
         Render<MainLayout>(p => p.Add(l => l.Body, (RenderFragment)(_ => { })));
+
+    // #191: on every page, and only once it is asked.
+    [Fact]
+    public void The_question_before_Studio_closes_is_in_the_layout()
+    {
+        _closing.With(ClosingBench.Row("My Comfy", DiffusionNexus.Studio.Electron.Services.Installs.ProgramState.Installing));
+        var cut = RenderLayout();
+        cut.FindAll(".dlg").Should().BeEmpty();
+
+        _closing.Sut.Pressed();
+
+        cut.WaitForAssertion(() => cut.Find(".dlg h3").TextContent.Should().Be("Close Studio?"));
+        cut.WaitForAssertion(() => _closing.Door.Told.Should().Equal("shown"));
+    }
 
     // Somebody looks at the engine while captions are written, and wants to go on where they were (#164).
     [Fact]
