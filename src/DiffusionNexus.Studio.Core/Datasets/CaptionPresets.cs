@@ -26,6 +26,9 @@ public static class CaptionPresets
     /// <summary>What the lists of the dialogs call the instruction the choices make.</summary>
     public const string Made = "Made from these choices";
 
+    /// <summary>What the lists call the second text that is kept when it is not known what it was made from (#163).</summary>
+    public const string Another = "Another own instruction";
+
     public static CaptionPreset? Find(IReadOnlyList<CaptionPreset> presets, string? name)
     {
         ArgumentNullException.ThrowIfNull(presets);
@@ -50,6 +53,19 @@ public static class CaptionPresets
 
     public static string Changed(string name) => $"{name}, changed";
 
+    /// <summary>What a kept text was made from, as it is called now; null: that preset is gone, and another one may get its name.</summary>
+    /// <param name="from"><see cref="KeptCaption.From"/>, or <see cref="CaptionDialogSetting.OwnPreset"/>.</param>
+    public static string? FromNow(string? from, IReadOnlyList<CaptionPreset> presets) => Find(presets, from)?.Name ?? Studios.FirstOrDefault(s => s == from);
+
+    /// <summary>"Portraits, changed", "Made from these choices, changed": what the lists call the text that is kept beside the user's own one (#163), which is never what they call that one.</summary>
+    /// <param name="from"><see cref="KeptCaption.From"/>.</param>
+    /// <param name="own">What the user's own one is called.</param>
+    public static string OtherNameOf(string? from, string own, IReadOnlyList<CaptionPreset> presets)
+    {
+        var name = FromNow(from, presets);
+        return name is null || IsSame(Changed(name), own) ? Another : Changed(name);
+    }
+
     /// <summary>A text nobody has under a name: it would be lost when another one takes its place.</summary>
     public static bool IsOwn(CaptionDialogSetting setting, IReadOnlyList<CaptionPreset> presets)
     {
@@ -59,7 +75,7 @@ public static class CaptionPresets
     }
 
     /// <summary>
-    /// A text that takes the place of the one that is kept as the user's own. Where one is kept, not one whose preset was deleted, and not a preset's of which only the number or the words to leave out are others: nobody has written a text then, and his
+    /// A text that takes the place of the one that is kept, as the user's own or beside it (#163: which of the two it is follows from where the text came from). Where one is kept, not one whose preset was deleted, and not a preset's of which only the number or the words to leave out are others: nobody has written a text then, and his
     /// own would be gone (#173, review round 1). Nor does a text the choices have made take the place of one he has written (round 2).
     /// </summary>
     /// <param name="kept">The text that is kept now; null: none.</param>
@@ -67,6 +83,14 @@ public static class CaptionPresets
         IsOwn(setting, presets) && (kept is null || kept.Trim() == setting.Instruction.Trim()
             || (CaptionAsk.Of(setting.Instruction) is null || CaptionAsk.Of(kept) is not null)
                 && (setting.Preset is null || OriginOf(setting, presets) is { } origin && origin.Instruction.Trim() != setting.Instruction.Trim()));
+
+    /// <summary>Whether somebody has written a text that is kept: not one of ticks, and not a preset's with only another number. Such a one gives way to the next text and never pushes it beside itself (#163, review round 2).</summary>
+    /// <param name="from">The preset it was made from; null: none.</param>
+    public static bool IsWritten(string text, string? from, IReadOnlyList<CaptionPreset> presets)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        return CaptionAsk.Of(text) is null && Find(presets, from)?.Instruction.Trim() != text.Trim();
+    }
 
     /// <summary>The number and the words to leave out that belong to no preset and to no text of the user's own: the ones that are kept beside these, else the setting's.</summary>
     public static (WordLimit Limit, string LeaveOut) PlainOf(CaptionDialogSetting setting)
@@ -82,15 +106,43 @@ public static class CaptionPresets
         return setting with { PlainMostWords = limit.Words, PlainIsTyped = limit.IsTyped, PlainLeaveOut = leaveOut };
     }
 
-    /// <summary>The next setting, which still knows what <paramref name="last"/> did: the last text of the user's own, and the number and the words to leave out that belong to no preset.</summary>
+    /// <summary>The next setting, which still knows what <paramref name="last"/> did: the last text of the user's own and the one beside it, and the number and the words to leave out that belong to no preset.</summary>
     public static CaptionDialogSetting After(this CaptionDialogSetting next, CaptionDialogSetting last, IReadOnlyList<CaptionPreset> presets)
     {
         ArgumentNullException.ThrowIfNull(next);
         ArgumentNullException.ThrowIfNull(last);
         if (next.Preset is not null) next = next.WithPlainOf(last);
-        return TakesOwnPlace(last, last.Own, presets)
-            ? next with { Own = last.Instruction, OwnMostWords = last.MostWords, OwnLeaveOut = last.LeaveOut, OwnPreset = OriginOf(last, presets)?.Name }
-            : next with { Own = last.Own, OwnMostWords = last.OwnMostWords, OwnLeaveOut = last.OwnLeaveOut ?? (last.Own is null ? null : PlainOf(last).LeaveOut), OwnPreset = last.OwnPreset };
+        next = next with { Own = last.Own, OwnMostWords = last.OwnMostWords, OwnLeaveOut = last.OwnLeaveOut ?? (last.Own is null ? null : PlainOf(last).LeaveOut), OwnPreset = last.OwnPreset, Other = last.Other };
+
+        // Any other text than the user's own one stands beside it, when he has written that one.
+        var (text, origin) = (last.Instruction.Trim(), OriginOf(last, presets)?.Name);
+        if (last.Own is null || last.Own.Trim() == text || last.Other?.Instruction.Trim() != text && !IsWritten(last.Own, last.OwnPreset, presets))
+            return TakesOwnPlace(last, last.Own, presets) ? next with { Own = last.Instruction, OwnMostWords = last.MostWords, OwnLeaveOut = last.LeaveOut, OwnPreset = origin } : next;
+
+        return TakesOwnPlace(last, last.Other?.Instruction, presets)
+            ? next with { Other = new KeptCaption(last.Instruction, last.MostWords, last.LeaveOut, origin ?? (last.Other?.Instruction.Trim() == text ? last.Other.From : null)) } : next;
+    }
+
+    /// <summary>
+    /// Captions are written with it (#163): a text that stood beside the user's own one is his own from now on, so no slip that comes later costs it, and what was his own stands beside it. Not a text nobody has written: a preset with another number or
+    /// other ticks.
+    /// </summary>
+    public static CaptionDialogSetting WrittenWith(this CaptionDialogSetting setting, IReadOnlyList<CaptionPreset> presets)
+    {
+        ArgumentNullException.ThrowIfNull(setting);
+        return setting is { Own: { } own, Other: { } other } && other.Instruction.Trim() == setting.Instruction.Trim() && TakesOwnPlace(setting, own, presets)
+            ? setting with
+            {
+                Own = other.Instruction, OwnMostWords = other.MostWords, OwnLeaveOut = other.LeaveOut, OwnPreset = Find(presets, other.From)?.Name,
+                Other = new KeptCaption(own, setting.OwnMostWords, setting.OwnLeaveOut ?? PlainOf(setting).LeaveOut, setting.OwnPreset),
+            }
+            : setting;
+    }
+
+    private static CaptionDialogSetting WithKeptFrom(this CaptionDialogSetting last, string from, string? to)
+    {
+        if (last.OwnPreset is { } own && IsSame(own, from)) last = last with { OwnPreset = to };
+        return last.Other is { From: { } other } && IsSame(other, from) ? last with { Other = last.Other with { From = to } } : last;
     }
 
     /// <summary>What the dialog was left at, after a preset was changed: it is that preset still, and not its old text under "changed".</summary>
@@ -107,7 +159,7 @@ public static class CaptionPresets
             last = isRenamed ? last with { Preset = to.Name } : last with { Preset = to.Name, Instruction = to.Instruction, MostWords = to.MostWords, LeaveOut = to.LeaveOut };
         }
 
-        return last.OwnPreset is { } own && IsSame(own, from) ? last with { OwnPreset = to.Name } : last;
+        return last.WithKeptFrom(from, to.Name);
     }
 
     /// <summary>What the dialog was left at, before a preset gets a name that only a deleted one had: it is not that one's, and its old text is not the new one's under "changed".</summary>
@@ -118,7 +170,7 @@ public static class CaptionPresets
         ArgumentNullException.ThrowIfNull(to);
         if (Find(before, to.Name) is not null) return last;
 
-        if (last.OwnPreset is { } own && IsSame(own, to.Name)) last = last with { OwnPreset = null };
+        last = last.WithKeptFrom(to.Name, null);
         if (last.Preset is not { } name || !IsSame(name, to.Name) || to.Is(last)) return last;
         if (CaptionStyles.NameOf(last.Instruction) == CaptionStyles.Own) return last with { Preset = Deleted };
 
@@ -127,11 +179,11 @@ public static class CaptionPresets
         return last with { Preset = null, MostWords = limit.For(CaptionAsk.Of(last.Instruction)).Words, LeaveOut = leaveOut, PlainMostWords = null, PlainIsTyped = null, PlainLeaveOut = null };
     }
 
-    /// <summary>The same after a preset was deleted: the text that is kept as the user's own was made from none.</summary>
+    /// <summary>The same after a preset was deleted: the texts that are kept were made from none.</summary>
     public static CaptionDialogSetting WithoutOwnPreset(this CaptionDialogSetting last, string deleted)
     {
         ArgumentNullException.ThrowIfNull(last);
-        return last.OwnPreset is { } own && IsSame(own, deleted) ? last with { OwnPreset = null } : last;
+        return last.WithKeptFrom(deleted, null);
     }
 
     /// <summary>A name as it is saved: blanks that nobody can count are one.</summary>
@@ -150,11 +202,14 @@ public static class CaptionPresets
         name = Clean(name);
         return LookOf(name).Length == 0 ? "Give it a name."
             : name.Length > MostName ? $"A name has {MostName} characters at most."
-            : CaptionStyles.All.Any(s => IsSame(s.Name, name)) || IsSame(name, CaptionStyles.Own) || IsSame(name, Made) ? "One of Studio's own has that name. Choose another one."
+            : Studios.Concat([CaptionStyles.Own, Another]).Any(s => IsSame(s, name)) ? "One of Studio's own has that name. Choose another one."
             : presets.Any(p => IsSame(p.Name, name) && (renamed is null || !IsSame(p.Name, renamed))) ? "There is a preset of that name already. Choose another one."
-            : presets.Any(p => renamed is null || !IsSame(p.Name, renamed) ? IsSame(Changed(p.Name), name) || IsSame(p.Name, Changed(name)) : false) ? "The list says “…, changed” itself when a preset was changed. Choose another name."
+            : Studios.Any(s => IsSame(Changed(s), name))
+                || presets.Any(p => renamed is null || !IsSame(p.Name, renamed) ? IsSame(Changed(p.Name), name) || IsSame(p.Name, Changed(name)) : false) ? "The list says “…, changed” itself when a text was changed. Choose another name."
             : null;
     }
+
+    private static IEnumerable<string> Studios => CaptionStyles.All.Select(s => s.Name).Append(Made);
 
     private static bool IsSame(string a, string b) => string.Equals(LookOf(a), LookOf(b), StringComparison.OrdinalIgnoreCase);
 

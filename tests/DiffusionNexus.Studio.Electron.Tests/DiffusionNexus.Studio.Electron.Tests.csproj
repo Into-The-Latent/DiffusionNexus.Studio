@@ -28,6 +28,8 @@
     <!-- By DialogKeysTests: the keys of every dialog (#164). -->
     <None Update="TestData/Shell/run-dialog-keys.js" CopyToOutputDirectory="PreserveNewest" />
     <None Update="TestData/Shell/run-answers.js" CopyToOutputDirectory="PreserveNewest" />
+    <!-- By HoldPlaceTests: what stays put while captions arrive (#163). -->
+    <None Update="TestData/Shell/run-hold-place.js" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/DiffusionNexus.Studio.Core/DiffusionNexus.Studio.Core.csproj" />
