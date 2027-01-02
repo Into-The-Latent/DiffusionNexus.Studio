@@ -371,6 +371,148 @@ public class MasonryLayoutTests
         }
     }
 
+    // ---------- between two edges that stay (#97) ----------
+
+    // The columns of the block below start at 50 and 0.
+    private static MasonryBlock Uneven() => MasonryLayout.LayOutBackward(Columns(2), [1, 1 / 1.5], LayOut(2, 1, 1));
+
+    [Fact]
+    public void ABlockBetweenTwoEdges_EndsInEveryColumnWhereTheBlockAfterItStarts()
+    {
+        // The second column has to end 50 px lower: the picture of 50 px goes there, in one column though it is a wide one. Nothing has to give.
+        var block = MasonryLayout.LayOutBetween(Columns(2), [1, 1, 2.5], null, Uneven());
+
+        Places(block).Should().Equal((0, 1, 0, 100), (1, 1, 0, 100), (1, 1, 110, 40));
+        (block.Height, block.Rise, block.Sink).Should().Be((160, 0, 50));
+        block.Roof.Should().Equal(-10, -10);
+        block.Skyline.Should().Equal(110, 160);
+    }
+
+    [Fact]
+    public void WhatDoesNotComeOutRight_IsSharedByThePictures_SoThatNoneGivesMoreThanItMust()
+    {
+        // 10 px too low in the second column: 150 px of pictures there get 4 % lower, the 100 px beside them 4 % higher.
+        var block = MasonryLayout.LayOutBetween(Columns(2), [1, 1, 2], null, Uneven());
+
+        block.Tiles.Select(t => (t.Column, t.Span, Math.Round(t.Top, 6), Math.Round(t.Height, 6))).Should().Equal((0, 1, 0, 104), (1, 1, 0, 96), (1, 1, 106, 48));
+        (block.Height, block.Sink).Should().Be((164, 50));
+    }
+
+    // One picture for two columns: it gives an eighth and no more, and the rest stays free. No block of the grid is so small.
+    [Fact]
+    public void APicture_NeverGivesMoreThanAnEighth()
+    {
+        var block = MasonryLayout.LayOutBetween(Columns(2), [1, 1, 1], null, Uneven());
+
+        block.Tiles.Select(t => (t.Column, t.Top, t.Height)).Should().Equal((0, 0, 112.5), (1, 0, 87.5), (1, 97.5, 87.5));
+        (block.Height, block.Sink).Should().Be((195, 50));
+        MasonryLayout.LayOutBetween(Columns(2), [], null, Uneven()).Tiles.Should().BeEmpty();
+        MasonryLayout.LayOutBetween(Columns(2), [1], null, Uneven()).Tiles.Should().ContainSingle();
+    }
+
+    /// <summary>
+    /// Blocks of 120, as the grid's, in walls of 1 to 40 columns. In every third wall all pictures are alike, in every third two shapes are mixed.
+    /// </summary>
+    private static IEnumerable<(int Seed, MasonryColumns Columns, Func<int, double[]> Shapes, Random Random)> WallsOfBlocks(int most)
+    {
+        for (var seed = 0; seed < 240; seed++)
+        {
+            var random = new Random(seed);
+            var tile = random.Next(6, 19) * 20;
+            var columns = MasonryLayout.ColumnsFor(random.Next(tile, most * (tile + 8)), tile);
+            double Any() => random.Next(2) == 0 ? Common[random.Next(Common.Length)] : 0.3 + random.NextDouble() * 2.5;
+            double[]? kinds = (seed % 3) switch { 0 => null, 1 => [Any()], _ => [Any(), Any()] };
+            yield return (seed, columns, count => [.. Enumerable.Range(0, count).Select(_ => kinds is null ? Any() : kinds[random.Next(kinds.Length)])], random);
+        }
+    }
+
+    // Under the top of a list, and under a wall from above; over one that grew upward, and over the flat one it grew from.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ABlockBetweenTwoWalls_LeavesNoHole_AndTouchesNothing(bool isFirst)
+    {
+        foreach (var (seed, columns, shapes, random) in WallsOfBlocks(12))
+        {
+            MasonryBlock? before = null;
+            for (var i = random.Next(1, 4); i > 0 && !isFirst; i--) before = MasonryLayout.LayOut(columns, shapes(120), before);
+            var after = MasonryLayout.LayOut(columns, shapes(random.Next(1, 121)));
+            for (var i = random.Next(0, 4); i > 0; i--) after = MasonryLayout.LayOutBackward(columns, shapes(120), after);
+            var own = shapes(120);
+
+            var block = MasonryLayout.LayOutBetween(columns, own, before, after);
+
+            InTheirBoxes(columns, [block], seed);
+            block.Rise.Should().Be(before is null ? 0 : before.Height - (int)Math.Floor(before.Skyline.Min() + 0.001), $"seed {seed}: as if it went on from it alone");
+            var start = (before?.Height ?? 0) - block.Rise;
+            var boxes = (List<(int Left, int Top, int Width, int Height)>)
+                [.. before is null ? [] : Boxes(columns, before, 0), .. Boxes(columns, block, start), .. Boxes(columns, after, start + block.Height - block.Sink)];
+            NothingTouches(boxes, seed);
+
+            for (var c = 0; c < columns.Count; c++)
+            {
+                var x = (c + .5) * (columns.Width + columns.Gap);
+                var column = boxes.Where(t => t.Left < x && x < t.Left + t.Width).OrderBy(t => t.Top).ToList();
+                if (before is null) column[0].Top.Should().BeLessThanOrEqualTo((int)(columns.Width / 4) + 1, $"seed {seed}: the top is a straight line");
+                column.Zip(column.Skip(1)).Should().OnlyContain(t => t.Second.Top - t.First.Top - t.First.Height <= 8 + columns.Width / 4 + 1, $"seed {seed}, column {c}");
+            }
+
+            // No other width, and the proportions but for an eighth.
+            block.Tiles.Zip(own).Should().OnlyContain(t =>
+                Math.Abs(t.First.Height * Math.Clamp(t.Second, 0.4, 4) / columns.WidthOf(t.First.Span) - 1) <= 0.125 + 1e-9, $"seed {seed}");
+        }
+    }
+
+    // What the eye would see: mixed pictures in up to ten columns give 2 % at most.
+    [Fact]
+    public void MixedPictures_HardlyGive()
+    {
+        foreach (var (seed, columns, shapes, _) in WallsOfBlocks(10).Where(w => w.Seed % 3 == 0))
+        {
+            var own = shapes(120);
+            var after = MasonryLayout.LayOutBackward(columns, shapes(120), MasonryLayout.LayOut(columns, shapes(50)));
+
+            var block = MasonryLayout.LayOutBetween(columns, own, MasonryLayout.LayOut(columns, shapes(120)), after);
+
+            block.Tiles.Zip(own).Max(t => Math.Abs(t.First.Height * Math.Clamp(t.Second, 0.4, 4) / columns.WidthOf(t.First.Span) - 1))
+                .Should().BeLessThan(0.022, $"seed {seed}");
+        }
+    }
+
+    // So many columns that three pictures stand in each: nothing overlaps, and what stays free is less than a picture.
+    [Fact]
+    public void AVeryWideWindow_LeavesLessThanAPicture()
+    {
+        foreach (var (seed, columns, shapes, _) in WallsOfBlocks(40).Where(w => w.Columns.Count > 12))
+        {
+            var own = shapes(120);
+            var after = MasonryLayout.LayOutBackward(columns, shapes(120), MasonryLayout.LayOut(columns, shapes(50)));
+
+            var block = MasonryLayout.LayOutBetween(columns, own, null, after);
+
+            NothingTouches([.. Boxes(columns, block, 0), .. Boxes(columns, after, block.Height - block.Sink)], seed);
+            var free = Enumerable.Range(0, columns.Count).Max(c =>
+                block.Height - block.Sink + after.Roof[c] - block.Tiles.Where(t => t.Column <= c && c < t.Column + t.Span).Max(t => t.Top + t.Height));
+            free.Should().BeLessThan(own.Max(shape => columns.Width / Math.Clamp(shape, 0.4, 4)), $"seed {seed}");
+        }
+    }
+
+    // The block it stands on leaves the list: what comes next goes on where that one began, and rises at least as far as this one sinks.
+    [Fact]
+    public void WhatFollowsABlockBetweenTwoWalls_GoesOnFromIt()
+    {
+        foreach (var (seed, columns, shapes, _) in WallsOfBlocks(12))
+        {
+            var after = MasonryLayout.LayOutBackward(columns, shapes(120), MasonryLayout.LayOut(columns, shapes(70)));
+            var block = MasonryLayout.LayOutBetween(columns, shapes(120), MasonryLayout.LayOut(columns, shapes(120)), after);
+
+            var other = MasonryLayout.LayOut(columns, shapes(120), block);
+
+            other.Rise.Should().BeGreaterThanOrEqualTo(block.Sink, $"seed {seed}");
+            NothingTouches([.. Boxes(columns, block, 0), .. Boxes(columns, other, block.Height - other.Rise)], seed);
+        }
+    }
+
     // One wall across blocks: whoever scrolls down sees no block end.
     [Fact]
     public void TwoBlocks_AreTheSameWallAsOneOfBoth()
