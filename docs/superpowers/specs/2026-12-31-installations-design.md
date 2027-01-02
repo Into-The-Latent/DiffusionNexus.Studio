@@ -70,6 +70,7 @@ The owner on 2027-01-01, with the first build in front of them: "It looks terrib
 - New: "Restart", which asks about a training as "Stop" does; the version, read from git's own files (the tag of the commit when it names a version, else branch and commit; also of a one-click package, whose program lies one folder deeper, and of a worktree); "Folder not found".
 - After review round 1: a restart whose address stays taken says that it was stopped and not started again; while it waits for the address it is "Stopping", not "started outside Studio". A folder that is asked for while it is looked at is looked at once more, and a start from the training window looks again itself.
 - After review round 2: what is left of a program that Studio has ended is looked at for two minutes more, so the card gets its "Launch" back by itself. A restart whose folder is gone ends nothing. All pages of the Installer Manager stand at the left, so its tabs do not move.
+- After review round 3: a restart counts from the click on, so a stop in its first moment is not undone, and another AI-Toolkit does not look started while the address is still taken.
 - InvokeAI, SwarmUI and FluxGym have no logo of their own: their name stands on the shared picture.
 - Known limit: an annotated tag that git has not packed is not read; then it is branch and commit.
 - Left out until something is behind them: "New Installation", "Workloads", "Delete from Disk".
