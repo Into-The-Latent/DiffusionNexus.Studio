@@ -14,6 +14,11 @@ internal sealed class FakeProgram(ProcessStartInfo info, Action<string> line, in
 
     public Task<int> Exited => _exited.Task;
 
+    /// <summary>Set: something still holds its output when it has ended, until this is completed.</summary>
+    public TaskCompletionSource? Holds { get; set; }
+
+    public Task AllSaid => Holds?.Task ?? _exited.Task;
+
     /// <summary>Whether Studio ended it.</summary>
     public bool WasEnded { get; private set; }
 

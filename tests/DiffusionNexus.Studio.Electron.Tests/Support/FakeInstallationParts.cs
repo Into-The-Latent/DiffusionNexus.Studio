@@ -1,7 +1,44 @@
 using DiffusionNexus.Studio.Core.Installations;
+using DiffusionNexus.Studio.Core.Installations.Updating;
 using DiffusionNexus.Studio.Electron.Services.Installs;
 
 namespace DiffusionNexus.Studio.Electron.Tests.Support;
+
+/// <summary>What is new is what a test says, and an update goes as it wants.</summary>
+internal sealed class FakeUpdater : IInstallationUpdater
+{
+    /// <summary>By the installation's name.</summary>
+    public Dictionary<string, UpdateFinding> News { get; } = [];
+
+    public Exception? LookError { get; set; }
+
+    /// <summary>A look is over when this is, or when it is stopped.</summary>
+    public Task LookUntil { get; set; } = Task.CompletedTask;
+
+    public List<(string Name, bool IsFetched)> Looks { get; } = [];
+
+    public List<(string Name, string? Agreed)> Updates { get; } = [];
+
+    public Func<Action<string>, CancellationToken, Task<string>> Run { get; set; } = (_, _) => Task.FromResult("It is up to date now: main @ 1a2b3c4.");
+
+    public async Task<UpdateFinding?> LookAsync(Installation installation, bool isFetched, CancellationToken cancellationToken)
+    {
+        lock (Looks) Looks.Add((installation.Name, isFetched));
+        await LookUntil.WaitAsync(cancellationToken);
+        if (LookError is not null) throw LookError;
+
+        lock (News) return News.GetValueOrDefault(installation.Name);
+    }
+
+    public async Task<string> UpdateAsync(Installation installation, string? agreed, string output, Action<string> onStep, CancellationToken cancellationToken)
+    {
+        lock (Updates) Updates.Add((installation.Name, agreed));
+        File.WriteAllText(output, "git says\n");
+        var said = await Run(onStep, cancellationToken);
+        lock (News) News.Remove(installation.Name);
+        return said;
+    }
+}
 
 /// <summary>Programs that run because a test says so.</summary>
 internal sealed class FakeStartedPrograms : IStartedPrograms
@@ -35,6 +72,8 @@ internal sealed class FakeStartedPrograms : IStartedPrograms
         File.WriteAllText(outputFile, Writes);
         return true;
     }
+
+    public Task<int> RunAsync(string id, string program, ToolCall call, string outputFile, CancellationToken cancellationToken) => throw new NotSupportedException();
 
     public bool IsRunning(string id) => Running.Contains(id);
 

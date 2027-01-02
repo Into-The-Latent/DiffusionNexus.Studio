@@ -228,6 +228,8 @@ internal sealed class EngineProcess : IEngineProcess, IDisposable
                 if (program.Exited.IsCompleted)
                 {
                     var code = await program.Exited.ConfigureAwait(false);
+                    await program.AllSaid.ConfigureAwait(false);
+                    stop.ThrowIfCancellationRequested();
                     step.Failed(detail: run.Output.Last, result: $"it ended by itself, code {code}");
                     Fail(run, "The engine did not start: it ended by itself.", $"Its process ended with code {code}.");
                     return;
@@ -303,12 +305,15 @@ internal sealed class EngineProcess : IEngineProcess, IDisposable
             if (run.IsStopping) return;
         }
 
-        run.Output!.Flush();
+        // First that it is off: whoever needs it gets a new one meanwhile.
+        Off(run, null, isHeardOut: false);
+        await program.AllSaid.ConfigureAwait(false);
+        run.Output!.Dispose();
         _log.Warning("The engine ended by itself", LogText.List([$"code {code}", run.Output.Last ?? "it printed nothing"]));
-        Off(run, null);
     }
 
-    private void Off(Run run, string? problem)
+    /// <param name="isHeardOut">False: its last lines are still to come.</param>
+    private void Off(Run run, string? problem, bool isHeardOut = true)
     {
         lock (_gate)
         {
@@ -320,7 +325,7 @@ internal sealed class EngineProcess : IEngineProcess, IDisposable
             _idle = null;
         }
 
-        run.Output!.Dispose();
+        if (isHeardOut) run.Output!.Dispose();
         run.Ended.TrySetResult();
         Changed?.Invoke();
     }
@@ -355,6 +360,9 @@ internal sealed class EngineProcess : IEngineProcess, IDisposable
             using var enough = new CancellationTokenSource();
             var isGone = await Task.WhenAny(program.Exited, Task.Delay(MostToStop, _clock, enough.Token)).ConfigureAwait(false) == program.Exited;
             await enough.CancelAsync().ConfigureAwait(false);
+
+            // What it has started has the same output: when that is over, it has ended too and holds none of the engine's files.
+            if (isGone) await program.AllSaid.ConfigureAwait(false);
             run.Output!.Flush();
             _log.Info($"The engine was stopped ({Why(reason)})", isGone ? $"process {program.Id}" : $"process {program.Id}, which has not ended yet");
         }

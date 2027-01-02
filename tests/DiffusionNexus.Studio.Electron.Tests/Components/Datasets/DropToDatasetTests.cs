@@ -207,7 +207,7 @@ public class DropToDatasetTests : DatasetPagesContext
 
         var instruction = new CaptionAsk(CaptionSubject.Style, CaptionForm.Sentences, CaptionAsk.UsuallyNamed).Instruction;
         cut.WaitForAssertion(() => Writer.Orders.Should().ContainSingle().Which.Wish.Should().Be(new CaptionWish(instruction, "", 200, "blurry")), PatientWaits.Guard);
-        Settings.SavedCaptionDialogs.Should().Equal(new CaptionDialogSetting(instruction, 200, "blurry") { Own = "Say it.", OwnMostWords = 40 });
+        Settings.SavedCaptionDialogs.Should().Equal(new CaptionDialogSetting(instruction, 200, "blurry") { Own = "Say it.", OwnMostWords = 40, OwnLeaveOut = "blurry" });
     }
 
     // Review round 1: a category that was a slip left its instruction behind.
@@ -1021,7 +1021,8 @@ public class DropToDatasetTests : DatasetPagesContext
         var cut = await CreateAsync(c => Do(c, () => c.Find(".dlg input[data-opt=nsfw]").Change(true)));
         cut.WaitForAssertion(() => cut.Find(".ds-surface-title").TextContent.Should().Contain("hidden by SFW mode"), PatientWaits.Guard);
 
-        Directory.Move(Fixture.PathOf("Robot"), Path.Combine(Fixture.Other, "deleted"));
+        // The page, or a virus scanner, may still read one of its files (#178).
+        AtomicFile.Patiently(() => Directory.Move(Fixture.PathOf("Robot"), Path.Combine(Fixture.Other, "deleted")), attempts: 500);
         Fixture.Picture(@"Robot\V1\other.png");
         await Services.GetRequiredService<IDatasetList>().RefreshAsync();
         Do(cut, () => Mode.SetModeAsync(ContentMode.Nsfw).GetAwaiter().GetResult());
@@ -1060,5 +1061,74 @@ public class DropToDatasetTests : DatasetPagesContext
 
         cut.FindAll(".dlg").Should().BeEmpty();
         cut.Find(".ds-error").TextContent.Should().Be("Choose the folder your datasets are in first. Then drop the pictures again.");
+    }
+
+    // ---------- the user's own presets (#173) ----------
+
+    [Fact]
+    public async Task APresetOfTheUsers_WritesTheCaptions()
+    {
+        var portraits = new CaptionPreset("Portraits", "Describe the face.", 30, "hat");
+        Settings.Settings = Settings.Settings with { CaptionDialog = CaptionDialogSetting.Default, CaptionPresets = [portraits] };
+
+        var cut = await CreateAsync(c =>
+        {
+            c.FindAll(".nd-source option").Select(o => o.TextContent).Should().Equal("Choose it here", "Portraits");
+            c.Find(".nd-source").GetAttribute("value").Should().Be("choices");
+            Do(c, () => c.Find(".nd-source").Change("preset:Portraits"));
+            c.FindAll(".ca-subject, .nd-most").Should().BeEmpty();
+            c.Find(".nd-how").TextContent.Should().StartWith("Written as “Portraits”, at most 30 words, without: hat.");
+            Do(c, () => c.Find(".nd-category").Change("0"));
+        });
+
+        cut.WaitForAssertion(() => Writer.Orders.Should().ContainSingle().Which.Wish.Should().Be(new CaptionWish("Describe the face.", "", 30, "hat")), PatientWaits.Guard);
+        Settings.SavedCaptionDialogs.Should().Equal(new CaptionDialogSetting("Describe the face.", 30, "hat") { Preset = "Portraits", PlainMostWords = 200, PlainIsTyped = false, PlainLeaveOut = "" });
+    }
+
+    [Fact]
+    public void ThePresetFromLastTime_IsThereOnce()
+    {
+        var portraits = new CaptionPreset("Portraits", "Describe the face.", 30, "hat");
+        Settings.Settings = Settings.Settings with { CaptionDialog = new("Describe the face.", 30, "hat") { Preset = "Portraits" }, CaptionPresets = [portraits, new("Places", "Where?", null, "")] };
+        var cut = Overview();
+        Drop(cut, _pictures);
+
+        cut.FindAll(".nd-source option").Select(o => o.TextContent).Should().Equal("As last time: Portraits", "Choose it here", "Places");
+    }
+
+    // A preset's words to leave out are not the user's general ones.
+    [Fact]
+    public async Task WhoChoosesHere_AfterAPreset_HasTheGeneralWordsToLeaveOut()
+    {
+        Settings.Settings = Settings.Settings with
+        {
+            CaptionDialog = new("Describe the face.", 30, "hat") { Preset = "Portraits", PlainLeaveOut = "text, watermark", PlainMostWords = 200 }, CaptionPresets = [new("Portraits", "Describe the face.", 30, "hat")]
+        };
+        var cut = await CreateAsync(c => Do(c, () => c.Find(".nd-source").Change("choices")));
+        cut.WaitForAssertion(() => Writer.Orders.Should().ContainSingle().Which.Wish.LeaveOut.Should().Be("text, watermark"), PatientWaits.Guard);
+    }
+
+    [Fact]
+    public async Task ChooseHere_AfterAPreset_HasTheGeneralNumber()
+    {
+        Settings.Settings = Settings.Settings with
+        {
+            CaptionDialog = new("Describe the face.", 30, "hat") { Preset = "Portraits", PlainLeaveOut = "text", PlainMostWords = 120 }, CaptionPresets = [new("Portraits", "Describe the face.", 30, "hat")]
+        };
+        var cut = await CreateAsync(c => Do(c, () => c.Find(".nd-source").Change("choices")));
+        cut.WaitForAssertion(() => Writer.Orders.Should().ContainSingle(), PatientWaits.Guard);
+        Settings.Settings.CaptionDialog.MostWords.Should().Be(120);
+    }
+
+    [Fact]
+    public async Task ChooseHere_AfterADeletedMadePreset_HasTheGeneralNumber()
+    {
+        Settings.Settings = Settings.Settings with
+        {
+            CaptionDialog = new(CaptionAsk.Default.Instruction, 30, "hat") { Preset = "Knight", PlainLeaveOut = "text", PlainMostWords = 120 }, CaptionPresets = []
+        };
+        var cut = await CreateAsync(_ => { });
+        cut.WaitForAssertion(() => Writer.Orders.Should().ContainSingle(), PatientWaits.Guard);
+        Writer.Orders[0].Wish.MostWords.Should().Be(120);
     }
 }

@@ -34,7 +34,8 @@ public sealed class ProgramEnding(IInstallations programs, ConsolePanelState pan
         var id = row.Installation.Id;
         if (IsAsking(id) || _questions.Any(q => q.Row.Installation.Id == id)) return;
 
-        if (row.Installation.Kind == InstallationKind.AiToolkit)
+        // One that is being updated runs nothing.
+        if (row is { Installation.Kind: InstallationKind.AiToolkit, State: not ProgramState.Updating })
         {
             bool? trains;
             _asked.Add(id);

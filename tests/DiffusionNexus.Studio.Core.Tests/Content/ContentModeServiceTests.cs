@@ -1,3 +1,4 @@
+using DiffusionNexus.Studio.Core.Datasets;
 using DiffusionNexus.Studio.Core.Content;
 using DiffusionNexus.Studio.Core.Gallery;
 using DiffusionNexus.Studio.Core.Library;
@@ -195,6 +196,7 @@ public class ContentModeServiceTests : IDisposable
         public Task SaveDatasetsFlattenedAsync(bool flattened, CancellationToken ct = default) => Task.CompletedTask;
 
         public Task<IReadOnlyList<InstallationSetting>> EditInstallationsAsync(Func<IReadOnlyList<InstallationSetting>, IReadOnlyList<InstallationSetting>?> edit, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<IReadOnlyList<CaptionPreset>> EditCaptionPresetsAsync(Func<IReadOnlyList<CaptionPreset>, IReadOnlyList<CaptionPreset>?> edit, Func<CaptionDialogSetting, IReadOnlyList<CaptionPreset>, CaptionDialogSetting>? follow = null, CancellationToken ct = default) => throw new NotSupportedException();
         public Task SaveOldInstallationsSettledAsync(CancellationToken ct = default) => Task.CompletedTask;
 
         public Task SaveAiToolkitFolderAsync(string path, CancellationToken ct = default) => Task.CompletedTask;

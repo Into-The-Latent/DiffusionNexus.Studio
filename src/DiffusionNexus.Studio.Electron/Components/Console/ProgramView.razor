@@ -66,10 +66,10 @@ else
     private InstallationRow? _readFor;
     private bool _isRead, _isUnread, _isReading, _isOwed, _isOpen, _isToFocus, _isFollowing, _isDisposed;
 
-    private bool IsRunning => Row.State is ProgramState.Starting or ProgramState.Running or ProgramState.Stopping;
+    private bool IsRunning => Row.State is ProgramState.Starting or ProgramState.Running or ProgramState.Updating or ProgramState.Stopping;
 
     // What changes every second is not read out; what is, is so only where a status was before.
-    private bool IsChanging => Row is { State: ProgramState.Starting, Said: null };
+    private bool IsChanging => Row is { State: ProgramState.Starting or ProgramState.Updating, Said: null };
 
     private string Nothing => _isUnread ? "What it wrote cannot be read right now." : "It has not written anything yet.";
 
@@ -84,6 +84,7 @@ else
             start.Seconds is { } seconds ? $"for {ProgramWords.For(seconds)}" : null,
             start.QuietSeconds >= 10 ? $"nothing new for {ProgramWords.For(start.QuietSeconds)}" : null
         }.OfType<string>()),
+        { State: ProgramState.Updating } => ProgramWords.Progress(Row.Updating),
         { State: ProgramState.Running } => Row.Address,
         { State: ProgramState.Elsewhere } => $"It was started outside Studio, so what it writes is there too.{(_text is { Bytes: > 0 } ? " This is from the last time Studio started it." : null)}",
         _ => null

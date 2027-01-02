@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Text;
 using DiffusionNexus.Studio.Core.Installations;
+using DiffusionNexus.Studio.Core.Installations.Updating;
 using DiffusionNexus.Studio.Core.Library;
 using DiffusionNexus.Studio.Core.Logging;
 using DiffusionNexus.Studio.Core.Settings;
@@ -11,7 +12,7 @@ namespace DiffusionNexus.Studio.Electron.Services.Installs;
 
 /// <inheritdoc cref="IInstallations"/>
 /// <remarks>Whether a program runs is Windows' answer at every look and never remembered as a fact: it may have been started by a Studio that is closed by now, and ended while none was open.</remarks>
-public sealed class Installations : IInstallations, IDisposable
+public sealed partial class Installations : IInstallations, IDisposable
 {
     // AddressIn needs the start of the output.
     private const int MostRead = 900_000;
@@ -28,6 +29,7 @@ public sealed class Installations : IInstallations, IDisposable
     private readonly IStartedPrograms _programs;
     private readonly ILocalPages _pages;
     private readonly IAiToolkit _toolkit;
+    private readonly IInstallationUpdater _updater;
     private readonly GalleryFolderChanges _gallery;
     private readonly LogSecrets _secrets;
     private readonly string _outputs;
@@ -45,8 +47,8 @@ public sealed class Installations : IInstallations, IDisposable
     private readonly Dictionary<string, ProgramState> _asked = [];
     private readonly Dictionary<string, string> _said = [];
 
-    // Since when it is said that they could not be ended, or not be started anew.
-    private readonly Dictionary<string, long> _notEnded = [];
+    // Since when it is said, for what is only true for a moment.
+    private readonly Dictionary<string, long> _saidAt = [];
 
     // When Studio has ended them.
     private readonly Dictionary<string, long> _ended = [];
@@ -70,6 +72,8 @@ public sealed class Installations : IInstallations, IDisposable
 
     // By the folder, which may be on a drive that does not answer: it is asked beside everything else, and once at a time.
     private readonly Dictionary<string, FolderFacts> _folders = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, long> _lookedAt = new(StringComparer.OrdinalIgnoreCase);
+    private long _looks;
     private readonly Dictionary<string, Task> _foldersAsked = new(StringComparer.OrdinalIgnoreCase);
 
     // Asked for again while they were looked at: what that look finds may be over by then.
@@ -87,13 +91,19 @@ public sealed class Installations : IInstallations, IDisposable
     /// <param name="isInPath">Whether Windows finds a program of this name.</param>
     /// <param name="lookAtFolder">For tests: what a look at a folder says.</param>
     public Installations(
-        IStudioSettingsStore store, IStartedPrograms programs, ILocalPages pages, IAiToolkit toolkit, GalleryFolderChanges gallery, TimeProvider clock, LogSecrets secrets, string outputs,
+        IStudioSettingsStore store, IStartedPrograms programs, ILocalPages pages, IAiToolkit toolkit, IInstallationUpdater updater, GalleryFolderChanges gallery, TimeProvider clock, LogSecrets secrets, string outputs,
         Func<string, bool>? isInPath = null, ILogger<Installations>? logger = null, Func<string, FolderFacts>? lookAtFolder = null)
     {
-        (_store, _programs, _pages, _toolkit, _gallery, _secrets, _outputs) = (store, programs, pages, toolkit, gallery, secrets, outputs);
+        (_store, _programs, _pages, _toolkit, _updater, _gallery, _secrets, _outputs) = (store, programs, pages, toolkit, updater, gallery, secrets, outputs);
         (_isInPath, _log) = (isInPath ?? IsInPath, logger ?? NullLogger<Installations>.Instance);
         _clock = clock;
-        _lookAtFolder = lookAtFolder ?? (folder => Directory.Exists(folder) ? new FolderFacts(true, GitVersion.Of(folder, KindAt(folder))) : new FolderFacts(false, null));
+        _lookAtFolder = lookAtFolder ?? (folder =>
+        {
+            if (!Directory.Exists(folder)) return new FolderFacts(false, null);
+
+            var kind = KindAt(folder);
+            return new FolderFacts(true, GitVersion.Of(folder, kind), UpdateState.IsUnfinished(new Installation("", "", folder, kind, null)));
+        });
         _timer = clock.CreateTimer(_ => { lock (_gate) _work = LookAsync(_isGoing); }, null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
     }
 
@@ -158,6 +168,7 @@ public sealed class Installations : IInstallations, IDisposable
     public async Task RemoveAsync(string id)
     {
         if (await Task.Run(() => _programs.IsRunning(id)).ConfigureAwait(false)) throw new InstallationException("It is running. Stop it first.");
+        if (StateOf(id) == ProgramState.Updating) throw new InstallationException("It is being updated. Stop that first, or wait for its end.");
 
         var output = OutputFileOf(id);
         await SaveAsync(list => [.. list.Where(i => i.Id != id)]).ConfigureAwait(false);
@@ -181,9 +192,10 @@ public sealed class Installations : IInstallations, IDisposable
         lock (_gate)
         {
             installation = _current.Rows.FirstOrDefault(r => r.Installation.Id == id && r.CanStart)?.Installation;
-            if (installation is null || !_asked.TryAdd(id, ProgramState.Starting)) return;
+            if (installation is null || IsUpdated(installation) || !_asked.TryAdd(id, ProgramState.Starting)) return;
 
             _said.Remove(id);
+            _looked.Remove(id);
             _mine.Remove(id);
             _failed.Remove(id);
             _startedAt.Remove(id);
@@ -242,7 +254,12 @@ public sealed class Installations : IInstallations, IDisposable
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }
 
-    public Task StopAsync(string id) => StateOf(id) is ProgramState.Starting or ProgramState.Running ? EndAsync(id) : Task.CompletedTask;
+    public Task StopAsync(string id) => StateOf(id) switch
+    {
+        ProgramState.Starting or ProgramState.Running => EndAsync(id),
+        ProgramState.Updating => StopUpdateAsync(id),
+        _ => Task.CompletedTask
+    };
 
     private async Task EndAsync(string id)
     {
@@ -251,6 +268,7 @@ public sealed class Installations : IInstallations, IDisposable
             if (!_mine.ContainsKey(id) || !_asked.TryAdd(id, ProgramState.Stopping)) return;
 
             _said.Remove(id);
+            _looked.Remove(id);
         }
 
         Publish();
@@ -266,7 +284,7 @@ public sealed class Installations : IInstallations, IDisposable
                     _new.Remove(id);
                     _ended[id] = _clock.GetTimestamp();
                 }
-                else (_said[id], _notEnded[id]) = ("It could not be ended. Try again in a moment.", _clock.GetTimestamp());
+                else (_said[id], _saidAt[id]) = ("It could not be ended. Try again in a moment.", _clock.GetTimestamp());
             }
 
             if (hasEnded) _log.Info("A program was stopped.");
@@ -297,7 +315,7 @@ public sealed class Installations : IInstallations, IDisposable
                 isGone = _folders.GetValueOrDefault(installation.Folder) is { IsThere: false };
                 if (isGone)
                 {
-                    (_said[id], _notEnded[id]) = ("It was not restarted: its folder is not there right now.", _clock.GetTimestamp());
+                    (_said[id], _saidAt[id]) = ("It was not restarted: its folder is not there right now.", _clock.GetTimestamp());
                     _restarting.Remove(id);
                 }
             }
@@ -435,12 +453,20 @@ public sealed class Installations : IInstallations, IDisposable
         }
     }
 
+    // Two of them may be under way. One that began earlier and answers later knows less: it would call a folder there that is gone.
     private void LookNow(string folder)
     {
         try
         {
+            var number = Interlocked.Increment(ref _looks);
             var facts = _lookAtFolder(folder);
-            lock (_gate) _folders[folder] = facts;
+            lock (_gate)
+            {
+                if (_lookedAt.GetValueOrDefault(folder) > number) return;
+
+                (_folders[folder], _lookedAt[folder]) = (facts, number);
+            }
+
             Publish();
         }
         catch (Exception ex)
@@ -551,6 +577,7 @@ public sealed class Installations : IInstallations, IDisposable
     private async Task AskAsync(Installation installation)
     {
         var id = installation.Id;
+        LookForUpdateLeft(installation);
         var (isRunning, hasOutput) = (_programs.IsRunning(id), File.Exists(FileOf(id)));
         string? page;
         lock (_gate)
@@ -560,7 +587,7 @@ public sealed class Installations : IInstallations, IDisposable
             if (!isRunning)
             {
                 var isNew = _new.Remove(id);
-                _notEnded.Remove(id);
+                _saidAt.Remove(id);
                 if (!_mine.Remove(id, out var was) || _asked.ContainsKey(id)) return;
 
                 // One that an earlier Studio started may have been too busy to answer, for hours. A script Studio does not know has no page.
@@ -573,11 +600,12 @@ public sealed class Installations : IInstallations, IDisposable
             }
 
             // The moment is over.
-            if (_notEnded.TryGetValue(id, out var since) && _clock.GetElapsedTime(since) >= SaidFor && _notEnded.Remove(id)) _said.Remove(id);
+            if (_saidAt.TryGetValue(id, out var since) && _clock.GetElapsedTime(since) >= SaidFor && _saidAt.Remove(id)) _said.Remove(id);
             if (_mine.TryAdd(id, null))
             {
                 // Another Studio has started it: what is known of the last run is not about this one.
                 _said.Remove(id);
+                _looked.Remove(id);
                 _failed.Remove(id);
                 _startedAt.Remove(id);
                 _lastLines.Remove(id);
@@ -660,12 +688,18 @@ public sealed class Installations : IInstallations, IDisposable
     private void LookElsewhere(IReadOnlyList<Installation> list)
     {
         List<Installation> others;
-        lock (_gate) others = [.. list.Where(i => !_mine.ContainsKey(i.Id))];
+        bool isOurs;
+        lock (_gate)
+        {
+            isOurs = list.Any(i => i.Kind == InstallationKind.AiToolkit && _mine.ContainsKey(i.Id));
+            others = [.. list.Where(i => !_mine.ContainsKey(i.Id) && !IsUpdated(i))];
+        }
+
         var toolkits = others.Where(i => i.Kind == InstallationKind.AiToolkit).Select(i => i.Id).ToList();
         var folders = _programs.RunningFrom([.. others.Where(i => i.Kind != InstallationKind.AiToolkit).SelectMany(InstallationFolder.ProgramFolders).Distinct(StringComparer.OrdinalIgnoreCase)]);
 
         // One of Studio's own has the address: then nobody else does.
-        var isToolkitThere = toolkits.Count > 0 && toolkits.Count == list.Count(i => i.Kind == InstallationKind.AiToolkit) && _pages.IsTaken(AiToolkitClient.Address);
+        var isToolkitThere = toolkits.Count > 0 && !isOurs && _pages.IsTaken(AiToolkitClient.Address);
         lock (_gate)
         {
             HashSet<string> before = [.. _elsewhere];
@@ -679,6 +713,7 @@ public sealed class Installations : IInstallations, IDisposable
             foreach (var id in _elsewhere.Except(before))
             {
                 _said.Remove(id);
+                _looked.Remove(id);
                 _failed.Remove(id);
             }
         }
@@ -703,14 +738,21 @@ public sealed class Installations : IInstallations, IDisposable
 
             // What is left of one Studio has just ended looks as if somebody else had started it, and goes by itself.
             _isGoing = _current.Rows.Any(r => r.State == ProgramState.Elsewhere && _ended.TryGetValue(r.Installation.Id, out var since) && _clock.GetElapsedTime(since) < Going);
-            var isStarting = _current.Rows.Any(r => r.State == ProgramState.Starting)
+            var isStarting = _updates.Count > 0 || _current.Rows.Any(r => r.State == ProgramState.Starting)
 
                 // Whether it ended at once is told by the time at which its end is seen.
                 || _list.Any(i => i.Kind == InstallationKind.Other && _mine.ContainsKey(i.Id) && _startedAt.TryGetValue(i.Id, out var at) && _clock.GetElapsedTime(at) < AtOnce);
 
             // All of it is too much for every second.
             _isGoing &= !isStarting;
-            var next = isStarting ? WhileStarting : _mine.Count > 0 || _isGoing ? WhileRunning : Timeout.InfiniteTimeSpan;
+            var next = isStarting ? WhileStarting : _mine.Count > 0 || _updatesLeft.Count > 0 || _isGoing ? WhileRunning : Timeout.InfiniteTimeSpan;
+
+            // What a check has answered goes by itself, and nobody else may look by then.
+            foreach (var (_, at) in _looked.Values)
+            {
+                if (LookedFor - _clock.GetElapsedTime(at) is var left && left > TimeSpan.Zero && (next == Timeout.InfiniteTimeSpan || left < next)) next = left;
+            }
+
             _timer.Change(next, Timeout.InfiniteTimeSpan);
         }
     }
@@ -738,17 +780,23 @@ public sealed class Installations : IInstallations, IDisposable
             : _elsewhere.Contains(id) ? ProgramState.Elsewhere
             : ProgramState.Off;
         if (_restarting.Contains(id)) state = ProgramState.Stopping;
+        if (_updates.TryGetValue(id, out var update)) state = update.IsStopping ? ProgramState.Stopping : ProgramState.Updating;
+        else if (_updatesLeft.Contains(id)) state = ProgramState.Updating;
         var isToolkit = installation.Kind == InstallationKind.AiToolkit;
         var facts = _folders.GetValueOrDefault(installation.Folder);
         var isMissing = facts is { IsThere: false };
+        var isUnfinished = facts is { IsUnfinished: true };
+        var looked = state is ProgramState.Off or ProgramState.Running or ProgramState.Elsewhere && _looked.TryGetValue(id, out var look) && (_clock.GetElapsedTime(look.At) < LookedFor || _newsAsked.ContainsKey(id)) ? look.What : null;
         return new InstallationRow(
             installation, state, state == ProgramState.Running ? page is "" ? null : page : state == ProgramState.Elsewhere && isToolkit ? AiToolkitClient.Address : null,
-            _said.GetValueOrDefault(id) ?? (state != ProgramState.Elsewhere ? state == ProgramState.Running && page is "" ? "Its page is not at this PC's own address. What it writes says where it is." : null
+            looked ?? _said.GetValueOrDefault(id) ?? (state is ProgramState.Off && isUnfinished ? "Its last update did not come to its end, so it may not start. Update it first." : state != ProgramState.Elsewhere ? state == ProgramState.Running && page is "" ? "Its page is not at this PC's own address. What it writes says where it is." : null
                 : isToolkit && _list.Count(i => i.Kind == InstallationKind.AiToolkit) > 1 ? "An AI-Toolkit is running that was started outside Studio. Studio cannot tell which one it is." : null),
             isMissing ? "Its folder is not there right now."
+                : state == ProgramState.Off && IsUpdated(installation) ? "A program in its folder is being updated."
                 : !isToolkit && installation.Script is null ? "Say first what it is started with: click “⚙”."
                 : isToolkit && toolkitThatRuns is not null && toolkitThatRuns != id ? "Another AI-Toolkit is running, and both use the same address." : null, _written.Contains(id), isMissing, facts?.Version,
-            state == ProgramState.Starting ? StartOf(id) : null, state == ProgramState.Off && _failed.Contains(id));
+            state == ProgramState.Starting ? StartOf(id) : null, state == ProgramState.Off && looked is null && _failed.Contains(id), _news.GetValueOrDefault(id) ?? (isUnfinished ? UpdateState.Unfinished : null),
+            state == ProgramState.Updating ? new UpdateProgress(update is null ? null : (int)_clock.GetElapsedTime(update.Since).TotalSeconds, update?.Step) : null);
     }
 
     // Whole seconds: rows are compared, and the same is not published twice.
