@@ -88,13 +88,20 @@ Out of scope: that the wall is laid out anew after coming back to the page; any 
 
 The table under "Decision" is the prototype's. Of the code as it is, the same 300 walls for each case:
 
-- **Step 4 is another one** (review round 1). Sought to the last percent, the middle often took the whole block, and in it no picture is wide: of a gallery of 2:3 and 3:2 in ten columns
-  nothing was left of the wide ones. It is now tried row by row, and each further row has to spare the pictures a percent. Of the wide pictures an ordinary block has, 70 % stay in seven columns (12 % before)
-  and 55 % in ten (0 %), and the pictures give 4.5 to 5 % there instead of 2 to 2.5.
-- Free at the meeting: 0 to 20 px in the median case. At most 110, 46, 31, 46 and 30 px for 3, 7, 10, 16 and 24 columns: that is the quarter column a wide picture may leave beside it, as
+- **Step 4 is another one** (review rounds 1 and 2). Sought to the last percent, the middle often took the whole block, and in it no picture is wide: of a gallery of 2:3 and 3:2 in ten columns
+  nothing was left of the wide ones. It is now tried row by row, and each picture that loses its second column has to spare the others 0.3 %. A price for each row (round 1) was too low in wide windows, where a
+  row is a seventh of the block, and it cost portraits something, which lose nothing. Of the wide pictures an ordinary block has, in a gallery of 2:3 and 3:2:
+
+  | Columns | 7 | 10 | 14 | 17 | 22 |
+  |---|---|---|---|---|---|
+  | To the last percent | 12 % | 0 % | - | 0 % | - |
+  | 1 % for each row | 70 % | 56 % | 36 % | 19 % | 9 % |
+  | 0.3 % for each landscape picture (built) | 71 % | 63 % | 54 % | 46 % | 29 % |
+  | What the pictures give then, in the middle case | 4.8 % | 5.7 % | 7.5 % | 8.1 % | 8.6 % |
+
+- Free at the meeting: 0 to 20 px in the median case. At most 110, 46, 31, 47 and 30 px for 3, 7, 10, 16 and 24 columns: that is the quarter column a wide picture may leave beside it, as
   everywhere in the wall. 0 in a gallery of one shape.
-- Higher or lower than its picture, median / most: mixed 2.0 to 2.6 % / 4.2 to 5.6 %; 2:3 and 3:2 3.8 to 6.9 % / 7.8 to 9.9 %; 2:3 with some 1:1 10.2 % at most; all of one shape 7.5 %. Other column counts can
-  ask for more (all 2:3 in 25 columns 11.7 %), never for more than an eighth.
-- A layout takes up to about 4 ms in the median case of a debug build, 28 ms at most; 1.5 ms and 16 ms in a release build.
+- Higher or lower than its picture, median / most: mixed 1.6 to 3.9 % / 3.3 to 9.9 %; 2:3 and 3:2 2.3 to 9.1 % / 5.3 to 12.5 %. Never more than an eighth.
+- A layout takes up to about 10 ms in the median case of a debug build (24 columns), some 70 ms at most; 2 ms in a release build. Once for each meeting.
 
 Seen in a headless browser, against a build of `main`: the table in the design, "No seam where two walls meet (#97)".

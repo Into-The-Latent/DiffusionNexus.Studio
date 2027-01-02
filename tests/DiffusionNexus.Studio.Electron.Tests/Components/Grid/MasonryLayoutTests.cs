@@ -480,11 +480,12 @@ public class MasonryLayoutTests
     }
 
     // A picture that takes part in the fit gets one column. Fitting to the last percent made all of them narrow (review round 1): such a block
-    // stood out in the wall more than what it was to avoid.
+    // stood out in the wall more than what it was to avoid. 17 columns are a maximized window on a screen of 3440 px, where a row is a seventh of the block.
     [Theory]
-    [InlineData(7)]
-    [InlineData(10)]
-    public void TheWidePicturesOfSuchABlock_MostlyStayWide(int count)
+    [InlineData(7, 60)]
+    [InlineData(10, 50)]
+    [InlineData(17, 40)]
+    public void ManyWidePicturesOfSuchABlock_StayWide(int count, int percent)
     {
         var columns = new MasonryColumns(count, 180, 8);
         var (wide, usual) = (0, 0);
@@ -499,7 +500,7 @@ public class MasonryLayoutTests
             usual += MasonryLayout.LayOut(columns, own, before).Tiles.Count(t => t.Span == 2);
         }
 
-        wide.Should().BeGreaterThan(usual / 2);
+        wide.Should().BeGreaterThan(usual * percent / 100);
     }
 
     // So many columns that three pictures stand in each: nothing overlaps, and what stays free is less than a picture.

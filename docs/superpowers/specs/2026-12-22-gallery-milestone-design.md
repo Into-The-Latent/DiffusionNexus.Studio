@@ -887,13 +887,15 @@ No seam where two walls meet (#97, 2027-01-02, plan `docs/superpowers/plans/2027
 |---|---|---|---|
 | End, and up to the top, seven columns | 191 px | 46 px | 46 px |
 | The same, grouped by month | 656 px | 46 px | 46 px |
+| The same in a window of 3440 × 1300, 16 columns | 655 px | 47 px | 48 px |
 | Two walls that meet after three jumps, four columns (300 px) | 586 px | 81 px | 82 px |
 
-- Calculated, 300 walls for each of 15 cases: before, up to 2,118 px; now 0 to 20 px in the middle one and the quarter column at most. The pictures of the middle give 2 to 2.6 % in the middle case of a mixed
-  gallery, 4 to 7 % in one of 2:3 and 3:2, and 10 % at most.
-- The price: none of the pictures that take part in the fit is two columns wide. A fitted block has 70 to 80 % of the wide pictures it would have elsewhere in seven columns, 53 to 70 % in ten, and few in 24, where
-  they are only five rows. Review round 1 found that it lost all of them where the fit was sought to the last percent; each further row now has to spare the pictures a percent.
-- Known limit: above some 12 columns, in a gallery of very flat pictures (4:1) with a few very high ones, a fitted block can leave more than a quarter column free (the review's made-up walls: 64 of 25,000, 1.2 columns at most).
+- Calculated, 300 walls for each of 15 cases: before, up to 2,118 px; now 0 to 20 px in the middle one and the quarter column at most. The pictures of the middle give 1.6 to 3.9 % in the middle case of a mixed
+  gallery, 2 to 9 % in one of 2:3 and 3:2 (the more, the more columns), and never more than an eighth.
+- The price: none of the pictures that take part in the fit is two columns wide. A fitted block has 70 to 80 % of the wide pictures it would have elsewhere in seven columns, 60 to 75 % in ten, 46 to 62 % in 16 and 24 to 45 % in 24,
+  where it is only five rows high. The reviews found that it lost all of them where the fit was sought to the last percent; each picture that loses its second column has to spare the others 0.3 % now.
+- Known limits, in very wide windows. In a gallery of 16:9 alone such a block has few wide ones from 17 columns on (23 %), and none in 22. Above some 12 columns very flat pictures (4:1) with a few
+  very high ones can leave more than a quarter column free (1.75 columns at most in the reviews' made-up walls), and above some 25 ordinary ones can too (0.7 columns at 40).
 - Frame by frame over more than 1,000 steps, plain and grouped, up and down, at 120, 180 and 300 px: no tile that stayed drawn moved, none overlapped, and the view was never blank.
 - **Known, as before #97:** who scrolls so fast that the blocks are not drawn in time (some 5,000 px a second in the check) sees an empty block for a moment, and when it is laid out while it
   is in the view the pictures below it shift by what its height was estimated wrongly (62 to 332 px, as often without #97). Chromium has no tile to hold on to then.

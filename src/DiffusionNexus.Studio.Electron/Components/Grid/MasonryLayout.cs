@@ -124,9 +124,9 @@ public static class MasonryLayout
     private const double MostGive = 0.125;
     private const double HardlyGives = 0.02;
 
-    // By how much less the pictures have to give for one more row of them to be worth it: no picture of such a row is wide. Without it a gallery of portraits and
-    // landscapes lost all its wide ones in ten columns, for 2 % where it is 5 now.
-    private const double WorthARow = 0.01;
+    // By how much less the pictures have to give for one more of them to lose its second column. Without it a gallery of portraits and landscapes lost all its
+    // wide ones in ten columns, for 2 to 3 % where it is 5 to 6 now.
+    private const double WorthAWideOne = 0.003;
 
     /// <summary>
     /// Lays out one block between two that stay as they are (#97): downward from the one before it, and its lower edge fits the one after it, so
@@ -134,8 +134,8 @@ public static class MasonryLayout
     /// </summary>
     /// <remarks>
     /// How high the block is, is open, so only the differences between the columns have to come out right. The pictures in its middle see to that: each has one
-    /// column, chosen for the edge below, and at last those of a column get a little higher or lower together. Each further row of them has to be worth it
-    /// (<see cref="WorthARow"/>), because a wide picture among them is not wide.
+    /// column, chosen for the edge below, and at last those of a column get a little higher or lower together. Their number grows row by row, and has to be worth
+    /// it (<see cref="WorthAWideOne"/>), because a landscape picture among them is not wide.
     /// </remarks>
     /// <param name="before">Null: the block's upper edge is a straight line, as a group's first one has.</param>
     /// <param name="after">A block that goes on from no other one: its box begins where this one's ends, less what this one sinks.</param>
@@ -147,25 +147,28 @@ public static class MasonryLayout
         for (var (rows, best, least) = (1, (MasonryBlock?)null, double.PositiveInfinity); ; rows++)
         {
             var middle = Math.Min(rows * columns.Count, proportions.Count);
-            var (block, give) = Fit(columns, proportions, before, after, middle);
+            var tail = (proportions.Count - middle) / 2;
+            var (block, give) = Fit(columns, proportions, before, after, middle, tail);
+            var narrowed = WorthAWideOne * proportions.Skip(proportions.Count - tail - middle).Take(middle).Count(p => Shape(p) >= Landscape);
 
             // One that would have to give more than it may leaves a hole: only where there is no other.
-            var price = rows * WorthARow + Math.Max(give, HardlyGives) + (give > MostGive ? 1 : 0);
+            var price = narrowed + Math.Max(give, HardlyGives) + (give > MostGive ? 1 : 0);
             if (best is null || price < least) (best, least) = (block, price);
-            if (least <= (rows + 1) * WorthARow + HardlyGives || middle == proportions.Count) return best;
+
+            // The next middle holds this one, so it costs at least as much.
+            if (least <= narrowed + HardlyGives || middle == proportions.Count) return best;
         }
     }
 
-    /// <summary>One try of <see cref="LayOutBetween"/>, with this many pictures in the middle, and what the one that gives most would have to give.</summary>
+    /// <summary>One try of <see cref="LayOutBetween"/>, with this many pictures in the middle and after it, and what the one that gives most would have to give.</summary>
     private static (MasonryBlock Block, double Give) Fit(
-        MasonryColumns columns, IReadOnlyList<double> proportions, MasonryBlock? before, MasonryBlock after, int middle)
+        MasonryColumns columns, IReadOnlyList<double> proportions, MasonryBlock? before, MasonryBlock after, int middle, int tail)
     {
         var (start, tops) = StartOn(columns, before);
         double[] roof = [.. tops.Select(t => t - columns.Gap)];
 
         // The first ones downward and the last ones upward, as in any block. Upside down everything is counted from the lowest notch of the block after it.
         var tiles = new MasonryTile[proportions.Count];
-        var tail = (tiles.Length - middle) / 2;
         var head = tiles.Length - middle - tail;
         var upper = new MasonryTile[head];
         Place(columns, tops, upper, i => i, proportions);
