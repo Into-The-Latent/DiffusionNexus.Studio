@@ -1,7 +1,30 @@
 # Installing applications from Studio
 
-Issue #171, milestone "Install applications from Studio". **For the owner to approve; nothing of it is built.**
+Issue #171, milestone "Install applications from Studio". **Approved by the owner on 2027-01-02 on a condition:** "this should be handled basically like in the old app, but … we have to look under the hood if the implementation is good." What that look found is the next section.
 The mock-up is [assets/2027-01-02-install-from-studio/mockup.html](assets/2027-01-02-install-from-studio/mockup.html): one file, open it in a browser and click through it. Its sizes, speeds and times are made up.
+
+## The old app, under the hood
+
+Looked at on 2027-01-02 (`DiffusionNexus`, `develop`, 00696e2a).
+
+- **It installs no program.** "New Installation" says "Coming Soon" (`InstallerManagerViewModel.StartNewInstallationAsync`). The Easy Workload Installer does that, with the SDK that Studio uses too.
+- **It installs workloads into a ComfyUI that is there:** a table of what is installed and what is missing, with ticks, "Install Selected", "Skip" for one download, and "Repair Dependencies" (`WorkloadInstallService`, 1,267 lines of its own beside the SDK).
+
+**What Studio keeps of it:** that table; "Full", "Partial" and "None" for each workload; models are looked for in every model folder the ComfyUI knows; the memory size that fits the card is marked; downloads go into the shared model folder when its `extra_model_paths.yaml` names one.
+
+**What Studio does not copy,** because the code is not good enough:
+
+| What it does | What comes of it |
+|---|---|
+| A custom node whose packages failed to install is reported as "Installed" | It does not load in ComfyUI, and nobody is told |
+| A node counts as installed when its folder is there | One that was cut off is never installed again |
+| There is no "Stop": the call gets a token nobody can cancel | Only closing the app ends it, in the middle |
+| The window can be closed meanwhile, and the work goes on unseen | Nobody knows whether it still works |
+| "Installation complete" in green, also when parts failed | The failure stands only in the small text |
+| No look at the space on the drive, and none whether ComfyUI runs | It ends in the middle, or changes packages under a program that uses them |
+| Downloads of its own | No pause, nothing goes on after a restart |
+
+The SDK's own way for an existing ComfyUI (`ExtendExistingInstallationFlow`, since 2.7) does most of this right and has tests. **One fault is in both:** it skips a node whose folder is there, also when its packages failed the last time. Studio therefore remembers which nodes did not come to their end, and removes those folders before the next try (issue 5).
 
 ## Why
 
@@ -135,13 +158,13 @@ Each is one PR that can be judged on screen.
 2. **Closing Studio asks** while something is installed, the engine included.
 3. **The catalog stays up to date.**
 4. **ComfyUI workloads:** memory size, models through the queue, the shared model folder, custom nodes and workflows.
-5. **"Add a workload…" in a ComfyUI's menu:** for one that is there, also several at once. Its version and its PyTorch stay as they are; a workload that needs a newer one says so before.
+5. **"Workloads…" on a ComfyUI's card:** the old app's table for one that is there: what is installed, what is missing, ticks, "Install", "Repair". Its version and its PyTorch stay as they are; a workload that needs a newer one says so before.
 6. **Only the models** of a workload, into the model folder.
 
 The first installation of each real program is a hand test and needs the owner's word; the automatic tests use made-up programs.
 
-## Open: for the owner
+## Settled by "like in the old app"
 
-1. **Graphics memory.** In the Installer the owner decided against looking at the card: the user always sets it. Studio already knows the card, because the engine needs it. Proposal: Studio marks the size that fits ("fits your RTX 5090, 32 GB"), and the user can take another one.
-2. **Models in the shared folder by default** (question 5), or in each ComfyUI's own as the Installer does it? Proposal: shared.
-3. **The catalog by itself** (question 3), or asked first as in the Installer? Proposal: by itself, because a list of things to choose from changes nothing on the PC.
+1. **Graphics memory:** Studio marks the size that fits the card, and the user can take another one.
+2. **Models go into the shared folder** when there is one.
+3. **The catalog:** a new list is offered, and a tick "Always take the new list" does it without asking. The tick is off, as in the old app. This replaces "by itself" in question 3.
