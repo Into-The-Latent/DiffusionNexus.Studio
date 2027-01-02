@@ -4572,6 +4572,12 @@ html, body {
     font-size: 12.5px;
 }
 
+/* Two lines: another base model may say more, and the fields below must not move. */
+.dlg-body p.cv-note.cv-fit {
+    box-sizing: border-box;
+    min-height: calc(3em + 14px);
+}
+
 .dlg-body p.cv-note.fits {
     border-color: #1f6f66;
     background: #12302c;
@@ -4619,6 +4625,12 @@ html, body {
     border: 1px solid #4a4a4a;
     border-radius: 9px;
     background: #1b1b1c;
+}
+
+.cv-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
 }
 
 .cv-buzz {
@@ -4682,10 +4694,11 @@ html, body {
     font-variant-numeric: tabular-nums;
 }
 
-/* Two lines, as its longest usual sentence: nothing moves when a price comes. */
+/* Two lines, as its longest usual sentence: nothing moves when a price comes, nor when Civitai says more than that. */
 .dlg-body p.cv-source {
-    min-height: 2.9em;
+    height: 2.9em;
     margin-top: 2px;
+    overflow: auto;
 }
 
 /* Under the name, a line each; a line is there also while it says nothing, so nothing moves when Civitai answers. */
@@ -4736,6 +4749,10 @@ html, body {
     font-size: 12px;
     color: var(--muted);
     overflow-wrap: anywhere;
+}
+
+.dlg-body p.cv-source.bad {
+    color: #ff9c9c;
 }
 
 .cv-cost {

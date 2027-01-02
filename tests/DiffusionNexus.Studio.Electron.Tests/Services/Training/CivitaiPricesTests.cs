@@ -169,10 +169,100 @@ public sealed class CivitaiPricesTests : IDisposable
 
         Ask();
 
-        _prices.IsKeyRefused.Should().BeTrue();
+        _prices.KeyProblem.Should().Be(PriceState.KeyRefused);
         _civitai.Asked.Count.Should().BeLessThanOrEqualTo(3, "one is enough to know it, and no more than three are on their way");
         Ask(steps: 3000);
         _civitai.Asked.Count.Should().BeLessThanOrEqualTo(3);
+    }
+
+    [Fact]
+    public void WithoutAKey_NothingMoreIsAskedEither()
+    {
+        _civitai.Price = (_, _) => new PriceAnswer(PriceState.NoKey);
+
+        Ask();
+
+        _prices.KeyProblem.Should().Be(PriceState.NoKey, "Civitai has refused nothing");
+        _civitai.Asked.Count.Should().BeLessThanOrEqualTo(3);
+    }
+
+    // Review round 1: the price of blue stood there as that of green, with "Enough".
+    [Fact]
+    public void TheAnswerForTheChosenKind_IsTheOneThatIsShown()
+    {
+        var no = new PriceAnswer(PriceState.Refused, Said: "Not with green.", Status: 400);
+        _civitai.Price = (_, kind) => kind == BuzzKind.Green ? no : FakeCivitaiTraining.Priced(500);
+        _prices.AskBalance();
+        Ask();
+
+        Ask(kind: BuzzKind.Green);
+
+        _prices.Of(Run("illustrious")).Should().Be(no);
+        _prices.Look(BuzzKind.Green).Should().Be(new BuzzLook(BuzzEnough.NoPrice, null));
+
+        Ask(kind: BuzzKind.Blue);
+
+        _prices.Of(Run("illustrious"))!.Buzz.Should().Be(500);
+        _prices.Look(BuzzKind.Green).Should().Be(new BuzzLook(BuzzEnough.NotTaken, null), "the number is enough, and Civitai has said no to it");
+    }
+
+    [Fact]
+    public void APriceThatIsNotConfirmed_IsNotShownAnyMore()
+    {
+        Ask();
+        Ask(kind: BuzzKind.Green);
+        _civitai.Price = (_, _) => new PriceAnswer(PriceState.NotReachable);
+
+        _prices.Renew();
+
+        _prices.Of(Run("illustrious"))!.State.Should().Be(PriceState.NotReachable, "the older one was for blue");
+    }
+
+    [Fact]
+    public void BackInTheWindow_WhatFailedIsAskedForAgain()
+    {
+        _civitai.Price = (run, _) => run.Base.Id == "illustrious" ? FakeCivitaiTraining.Priced(500) : new PriceAnswer(PriceState.NotReachable, Status: 429);
+        Ask();
+        _civitai.Price = (_, _) => FakeCivitaiTraining.Priced(500);
+        _civitai.Forget();
+
+        _prices.Renew();
+
+        _civitai.Asked.Should().HaveCount(9).And.OnlyHaveUniqueItems();
+        All().Should().OnlyContain(r => _prices.Of(r)!.State == PriceState.Priced);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AnOldPriceOfTheList_IsAskedForAnew(bool isBack)
+    {
+        Ask();
+        Ask(kind: BuzzKind.Green);
+        _civitai.Price = (_, _) => FakeCivitaiTraining.Priced(900);
+        _civitai.Forget();
+        _clock.Advance(TimeSpan.FromSeconds(61));
+
+        if (isBack) _prices.Renew();
+        else Ask("pony", kind: BuzzKind.Green);
+
+        _civitai.AskedFor.Should().HaveCount(9).And.OnlyHaveUniqueItems("each once, and not for ever");
+        _prices.Of(Run("pony"))!.Buzz.Should().Be(900);
+        _prices.Of(Run("flux1-dev"))!.Buzz.Should().Be(900);
+        Ask("klein-9b");
+        _prices.Of(Run("flux1-dev"))!.Buzz.Should().Be(900, "the older one was asked for with blue");
+    }
+
+    [Fact]
+    public void AnOldPrice_IsNotTheHeadlineOfAnotherBase()
+    {
+        Ask();
+        _clock.Advance(TimeSpan.FromSeconds(61));
+        _civitai.IsHeld = true;
+
+        Ask("pony");
+
+        _prices.Of(Run("pony")).Should().BeNull("it may be another one by now");
     }
 
     [Fact]
@@ -185,7 +275,7 @@ public sealed class CivitaiPricesTests : IDisposable
         _prices.Forget();
         Ask();
 
-        _prices.IsKeyRefused.Should().BeFalse();
+        _prices.KeyProblem.Should().BeNull();
         _prices.Of(Run("illustrious"))!.Buzz.Should().Be(7);
     }
 
@@ -315,6 +405,33 @@ public sealed class CivitaiPricesTests : IDisposable
     }
 
     [Fact]
+    public void TooLittleInPlaceOfAPrice_IsTooLittle()
+    {
+        _civitai.Price = (_, _) => new PriceAnswer(PriceState.Refused, IsTooLittle: true, Status: 402);
+        _prices.AskBalance();
+        Ask();
+
+        _prices.Look(BuzzKind.Blue).Should().Be(new BuzzLook(BuzzEnough.TooLittle, null));
+    }
+
+    // Review round 1: yellow was looked at, blue chosen, yellow bought. "You have 5,000", and still "too little".
+    [Fact]
+    public void BuzzThatWasBoughtOfAnotherKind_IsSeenToo()
+    {
+        _civitai.Price = (_, kind) => FakeCivitaiTraining.Priced(500, isTooLittle: kind == BuzzKind.Yellow);
+        _civitai.Balance = () => new(1000, 0, 0);
+        _prices.AskBalance();
+        Ask(kind: BuzzKind.Yellow);
+        Ask(kind: BuzzKind.Blue);
+        _civitai.Price = (_, _) => FakeCivitaiTraining.Priced(500, isTooLittle: false);
+        _civitai.Balance = () => new(1000, 0, 5000);
+
+        _prices.Renew();
+
+        _prices.Look(BuzzKind.Yellow).Should().Be(new BuzzLook(BuzzEnough.Enough, 4500));
+    }
+
+    [Fact]
     public void BackFromTheBrowser_BuzzThatWasBoughtIsSeen()
     {
         _civitai.Price = (_, _) => FakeCivitaiTraining.Priced(500, isTooLittle: true);
@@ -329,6 +446,21 @@ public sealed class CivitaiPricesTests : IDisposable
 
         _civitai.Asked.Should().Equal((Run("illustrious"), BuzzKind.Blue));
         _prices.Look(BuzzKind.Blue).Should().Be(new BuzzLook(BuzzEnough.Enough, 500));
+    }
+
+    [Fact]
+    public void BackFromTheBrowser_WhatIsOnItsWayIsAskedForAnew()
+    {
+        _civitai.IsHeld = true;
+        _civitai.Price = (_, _) => FakeCivitaiTraining.Priced(500, isTooLittle: true);
+        Ask();
+
+        _prices.Renew();
+        _civitai.Held.Select(h => h.IsStopped).Should().Equal(true, false, false, false);
+        _civitai.AnswerOne("illustrious");
+
+        _prices.Of(Run("illustrious")).Should().BeNull("that was asked for before he bought any");
+        _civitai.Held.Should().ContainSingle(h => h.Run.Base.Id == "illustrious" && !h.IsStopped);
     }
 
     [Fact]

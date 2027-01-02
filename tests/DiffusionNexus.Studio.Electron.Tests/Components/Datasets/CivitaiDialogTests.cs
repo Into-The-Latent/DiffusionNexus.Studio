@@ -250,6 +250,60 @@ public class CivitaiDialogTests : DatasetPagesContext
         Until(cut, () => cut.FindAll(".cv-cols").Should().NotBeEmpty());
     }
 
+    // What the real settings answer for a file another program holds: no error, and nothing in it.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SettingsAnotherProgramHolds_AreNotNoKey(bool isBack)
+    {
+        await Keys.SaveAsync(ApiKeyKind.Civitai, Key);
+        var cut = Page();
+        Settings.IsUnread = true;
+        Press(cut, "Train at Civitai…");
+
+        Until(cut, () => Text(cut.Find(".dlg [role=alert]")).Should().Be("Your settings cannot be read right now, so Studio does not know your key."));
+        cut.FindAll(".cv-key").Should().BeEmpty();
+        Settings.IsUnread = false;
+        if (isBack) Services.GetRequiredService<WindowFocus>().RaiseReturned();
+        else Press(cut, "Try again");
+
+        Until(cut, () => Buzz(cut).Should().Be("500 blue Buzz"));
+    }
+
+    [Fact]
+    public async Task AKeyThatIsGoneWithoutAWord_IsNoRefusedKey()
+    {
+        // Another Studio has removed it.
+        var cut = await OpenAsync();
+        Settings.Settings = new StudioSettings(UpdateChannel.Stable);
+        Civitai.Price = (_, _) => new PriceAnswer(PriceState.NoKey);
+        Type(cut, ".cv-steps", "3000");
+
+        Until(cut, () => cut.FindAll(".cv-key").Should().NotBeEmpty());
+        cut.FindAll(".cv-why").Should().BeEmpty("Civitai was not asked, so it has refused nothing");
+    }
+
+    // He has made the key in the browser, and comes back to save it.
+    [Theory]
+    [InlineData(null)]
+    [InlineData(Key)]
+    public async Task BackOnTheKeyPage_WhatWasTypedStays(string? refused)
+    {
+        Civitai.Price = (_, _) => new PriceAnswer(PriceState.KeyRefused, Status: 401);
+        if (refused is not null) await Keys.SaveAsync(ApiKeyKind.Civitai, refused);
+        var cut = Page();
+        Press(cut, "Train at Civitai…");
+        Until(cut, () => cut.FindAll(".cv-box").Should().NotBeEmpty());
+        Do(cut, () => cut.Find(".cv-box").Input(Key + "x"));
+        var asked = Civitai.Asked.Count;
+
+        Services.GetRequiredService<WindowFocus>().RaiseReturned();
+        await cut.InvokeAsync(() => { });
+
+        cut.Find(".cv-save").HasAttribute("disabled").Should().BeFalse();
+        Civitai.Asked.Should().HaveCount(asked);
+    }
+
     // ---------- the prices ----------
 
     [Fact]
@@ -356,27 +410,53 @@ public class CivitaiDialogTests : DatasetPagesContext
 
         Choose(cut, "sd15");
         (Buzz(cut), Text(cut.Find(".cv-source"))).Should().Be(("No price", "Civitai says: “This model is offline.”"));
-        cut.Find(".cv-buzz + .cv-source").Should().NotBeNull("at the end of the panel it was out of view in a low window");
+        cut.Find(".cv-source").GetAttribute("title").Should().Be("Civitai says: “This model is offline.”", "a long one is cut");
+        cut.Find(".cv-head + .cv-source").Should().NotBeNull("at the end of the panel it was out of view in a low window");
 
         Choose(cut, "pony");
-        (Buzz(cut), Text(cut.Find(".cv-source"))).Should().Be(("No price", "Civitai does not answer right now. Try again"));
+        (Buzz(cut), Text(cut.Find(".cv-source"))).Should().Be(("No price", "Civitai does not answer right now."));
+        Sum(cut).Should().Be("Civitai gives no price for this training right now.");
         Civitai.Price = (_, _) => FakeCivitaiTraining.Priced(500);
         Press(cut, "Try again");
         Until(cut, () => Buzz(cut).Should().Be("500 blue Buzz"));
     }
 
     [Theory]
-    [InlineData(PriceState.Refused, null, 400, "Civitai does not take a training with these settings.")]
-    [InlineData(PriceState.NotReachable, null, 429, "Civitai asks to wait a moment before it gives more prices. Try again")]
-    [InlineData(PriceState.Unreadable, null, 200, "There was no price in Civitai's answer. Try again")]
-    [InlineData(PriceState.KeyUnread, null, null, "Your key could not be read right now. Try again")]
-    public async Task WhyThereIsNoPrice(PriceState state, string? words, int? status, string said)
+    [InlineData(PriceState.Refused, 400, "Civitai says: “No.”")]
+    [InlineData(PriceState.NotReachable, 429, "Civitai asks to wait a moment before it gives more prices.")]
+    [InlineData(PriceState.Unreadable, 200, "There was no price in Civitai's answer.")]
+    [InlineData(PriceState.KeyUnread, null, "Your key could not be read right now.")]
+    public async Task WhyThereIsNoPrice(PriceState state, int? status, string said)
     {
-        Civitai.Price = (_, _) => new PriceAnswer(state, Said: words, Status: status);
+        Civitai.Price = (_, _) => new PriceAnswer(state, Said: state == PriceState.Refused ? "No." : null, Status: status);
 
         var cut = await OpenAsync();
 
         Until(cut, () => Text(cut.Find(".cv-source")).Should().Be(said));
+        cut.FindAll(".cv-head button").Select(Text).Should().Equal("Try again");
+    }
+
+    [Fact]
+    public async Task TooLittleInPlaceOfAPrice_IsSaid()
+    {
+        Civitai.Price = (_, _) => new PriceAnswer(PriceState.Refused, IsTooLittle: true, Status: 402);
+
+        var cut = await OpenAsync();
+
+        Until(cut, () => Text(cut.Find(".cv-source")).Should().Be("You have too little of this Buzz, so Civitai names no price."));
+        Sum(cut).Should().Be("You have too little blue Buzz. Choose another kind, or fewer steps.");
+        Prices(cut).Should().OnlyContain(p => p.EndsWith("· no price"));
+    }
+
+    [Fact]
+    public async Task AKindCivitaiDoesNotTake_SaysSo()
+    {
+        Civitai.Price = (_, kind) => kind == BuzzKind.Green ? new PriceAnswer(PriceState.Refused, Said: "No.", Status: 400) : FakeCivitaiTraining.Priced(500);
+        var cut = await OpenAsync();
+        foreach (var kind in new[] { "green", "blue" }) Do(cut, () => Kind(cut, kind).QuerySelector("input")!.Change(kind));
+
+        Until(cut, () => Said(cut, "green").Enough.Should().Be("Civitai does not take it for this training"));
+        Buzz(cut).Should().Be("500 blue Buzz");
     }
 
     [Fact]
@@ -531,6 +611,19 @@ public class CivitaiDialogTests : DatasetPagesContext
     }
 
     [Fact]
+    public async Task WithoutAPicture_ThereIsNoPrice()
+    {
+        foreach (var name in new[] { "harbour", "beach", "street" }) File.Delete(Path.Combine(Folder, name + ".png"));
+        Fixture.Write(@"Robot\V1\walk.mp4");
+
+        var cut = await OpenAsync();
+
+        (Buzz(cut), Fact(cut, "Each picture is seen")).Should().Be(("No price", "–"));
+        Text(cut.Find(".cv-set")).Should().Be("There is no picture to train with.");
+        Civitai.Asked.Should().BeEmpty();
+    }
+
+    [Fact]
     public async Task ACaptionThatIsTooLong_IsSaidBeforeTheMoney()
     {
         Fixture.Write(@"Robot\V1\beach.txt", new string('x', 9000));
@@ -582,8 +675,8 @@ public class CivitaiDialogTests : DatasetPagesContext
 
         var choices = cut.FindAll(".cv-window :is(input, select, textarea, button, summary)");
         choices.Should().HaveCountGreaterThan(2);
-        foreach (var choice in choices) choice.Closest(".cv-window [title]")?.GetAttribute("title").Should().NotBeNullOrWhiteSpace(choice.OuterHtml);
-        choices.Should().OnlyContain(c => c.Closest(".cv-window [title]") != null);
+        // Its own, or that of the label around it: the whole panel has one too, and that says nothing of a choice in it.
+        foreach (var choice in choices) (choice.GetAttribute("title") ?? choice.Closest("label")?.GetAttribute("title")).Should().NotBeNullOrWhiteSpace(choice.OuterHtml);
     }
 
     [Fact]

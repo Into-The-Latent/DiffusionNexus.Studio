@@ -285,13 +285,13 @@ Plan: `docs/superpowers/plans/2027-01-02-civitai-training-price.md`. Built as th
 
 What differs from the mock-up, or was decided while building:
 
-- **The reason why there is no price stands right under it**, where the mock-up has its last line. At 1,000 × 650 with the balance not told it was out of view at the end of the panel.
+- **The reason why there is no price stands right under it**, where the mock-up has its last line. At 1,000 × 650 with the balance not told it was out of view at the end of the panel. It has two lines; a longer one scrolls, and the tooltip has all of it.
 - **The saved LoRAs are each base model's own until the user types a number** (10 in the SDXL family, 5 for FLUX.1 dev), so that choosing a model costs what the list said. A typed number holds for all. Learning rate, size and pictures at once go back to the model's own with every choice.
 - **"Next: what is sent" is off for now**, and a line under the steps says that Studio cannot start a training yet, with a link to Civitai's trainer.
 - **Green Buzz is off for a version that is marked NSFW**, with the reason in its line.
 - **"Write them as tags…"** goes to the Captions step and opens "Write captions…" for all pictures with tags chosen. Without an engine it says where the step leads on.
-- "Too many requests" is waited for up to 30 seconds and tried three times; a longer wait is said at once, with "Try again".
-- When the window comes back to the front, the balance and the prices are asked for anew: the user may have got Buzz in the browser.
+- "Too many requests" is waited for up to 30 seconds and tried three times; a longer wait is said at once, with "Try again". The wait holds for all prices.
+- When the window comes back to the front, the balance and the chosen model's price are asked for anew: the user may have got Buzz in the browser. So are the prices of the list that failed or are older than a minute.
 
 **Not tried: the real server.** Everything was built and looked at with a made-up Civitai. Whether every base model of the list gets a price is open until the owner says yes to these requests with his key. They are free by Civitai's own pages:
 

@@ -33,7 +33,7 @@ internal static class CivitaiWords
     {
         null => isAsked ? $"{of.Name} · asking…" : of.Name,
         { State: PriceState.Priced } => $"{of.Name} · {Number(answer.Buzz)} Buzz",
-        { State: PriceState.Refused } => $"{of.Name} · refused by Civitai",
+        { State: PriceState.Refused, IsTooLittle: not true } => $"{of.Name} · refused by Civitai",
         _ => $"{of.Name} · no price",
     };
 
@@ -48,6 +48,7 @@ internal static class CivitaiWords
 
         // The number beside it says something else.
         { Enough: BuzzEnough.TooLittle } => balance?.Of(kind) is null ? "Too little for this training" : "Civitai says: too little for this training",
+        { Enough: BuzzEnough.NotTaken } => "Civitai does not take it for this training",
         { Enough: BuzzEnough.NotTold } => "Civitai does not say whether it is enough",
         _ => "",
     };
@@ -55,8 +56,8 @@ internal static class CivitaiWords
     /// <summary>Why there is no price.</summary>
     public static string WhyNoPrice(PriceAnswer answer) => answer switch
     {
+        { State: PriceState.Refused, IsTooLittle: true } => "You have too little of this Buzz, so Civitai names no price.",
         { State: PriceState.Refused, Said: { } said } => $"Civitai says: “{said}”",
-        { State: PriceState.Refused } => "Civitai does not take a training with these settings.",
         { State: PriceState.NotReachable, Status: 429 } => "Civitai asks to wait a moment before it gives more prices.",
         { State: PriceState.NotReachable } => "Civitai does not answer right now.",
         { State: PriceState.KeyUnread } => "Your key could not be read right now.",

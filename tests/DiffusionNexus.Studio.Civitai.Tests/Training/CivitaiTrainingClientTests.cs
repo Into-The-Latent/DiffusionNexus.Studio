@@ -2,8 +2,10 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
 using DiffusionNexus.Studio.Civitai.Training;
+using DiffusionNexus.Studio.Core.Settings;
 using DiffusionNexus.Studio.Electron.Tests.Support;
 using FluentAssertions;
+using Moq;
 
 namespace DiffusionNexus.Studio.Civitai.Tests.Training;
 
@@ -43,13 +45,13 @@ public sealed class CivitaiTrainingClientTests
     }
 
     [Theory]
-    [InlineData(null)]
-    [InlineData("")]
-    [InlineData("key with a blank")]
-    [InlineData("kéy")]
-    public async Task WithoutAKeyThatCanBeSent_NothingIsAsked(string? key)
+    [InlineData(null, PriceState.NoKey)]
+    [InlineData("", PriceState.NoKey)]
+    [InlineData("key with a blank", PriceState.KeyRefused)]
+    [InlineData("kéy", PriceState.KeyRefused)]
+    public async Task WithoutAKeyThatCanBeSent_NothingIsAsked(string? key, PriceState state)
     {
-        (await Client(key).PriceAsync(Run, BuzzKind.Blue)).State.Should().Be(PriceState.KeyRefused);
+        (await Client(key).PriceAsync(Run, BuzzKind.Blue)).State.Should().Be(state);
         (await Client(key).BalanceAsync()).Should().Be(BuzzBalance.Unknown);
 
         _server.Asked.Should().BeEmpty();
@@ -62,6 +64,21 @@ public sealed class CivitaiTrainingClientTests
 
         (await client.PriceAsync(Run, BuzzKind.Blue)).State.Should().Be(PriceState.KeyUnread);
         (await client.BalanceAsync()).Should().Be(BuzzBalance.Unknown);
+    }
+
+    // The settings answer "nothing" both for no key and for a file that cannot be read right now.
+    [Theory]
+    [InlineData(ApiKeyState.None, PriceState.NoKey)]
+    [InlineData(ApiKeyState.Unreadable, PriceState.NoKey)]
+    [InlineData(ApiKeyState.Unread, PriceState.KeyUnread)]
+    public async Task NoKeyInTheSettings_IsToldApart(ApiKeyState settings, PriceState state)
+    {
+        var keys = new Mock<IApiKeys>();
+        keys.Setup(k => k.GetStateAsync(ApiKeyKind.Civitai, It.IsAny<CancellationToken>())).ReturnsAsync(settings);
+
+        (await new CivitaiTrainingClient(new HttpClient(_server), new CivitaiKeyToken(keys.Object), _clock).PriceAsync(Run, BuzzKind.Blue)).State.Should().Be(state);
+
+        _server.Asked.Should().BeEmpty();
     }
 
     [Fact]
@@ -116,10 +133,21 @@ public sealed class CivitaiTrainingClientTests
     [InlineData("""{"title":"Bad Request","errors":{}}""", "Bad Request")]
     [InlineData("""{"title":"Bad Request","errors":[1],"detail":7}""", "Bad Request")]
     [InlineData("""{"detail":"Two\n  lines"}""", "Two lines")]
-    [InlineData("""{}""", null)]
-    [InlineData("""<html><body>nope</body></html>""", null)]
-    public async Task ARefusal_IsInCivitaisOwnWords(string body, string? said) =>
+    public async Task ARefusal_IsInCivitaisOwnWords(string body, string said) =>
         (await Price(body, HttpStatusCode.BadRequest)).Should().Be(new PriceAnswer(PriceState.Refused, Said: said, Status: 400));
+
+    // A page of whatever stands before Civitai says nothing of the training.
+    [Theory]
+    [InlineData(HttpStatusCode.Forbidden, "<!DOCTYPE html><title>Just a moment...</title>")]
+    [InlineData(HttpStatusCode.NotFound, "")]
+    [InlineData(HttpStatusCode.BadRequest, "{}")]
+    [InlineData(HttpStatusCode.BadRequest, """{"title":"  "}""")]
+    public async Task ANoWithoutAWord_IsNoRefusal(HttpStatusCode status, string body) =>
+        (await Price(body, status)).Should().Be(new PriceAnswer(PriceState.Unreadable, Status: (int)status));
+
+    [Fact]
+    public async Task TooLittleBuzz_IsSaidAlsoWithoutAWord() =>
+        (await Price("", HttpStatusCode.PaymentRequired)).Should().Be(new PriceAnswer(PriceState.Refused, IsTooLittle: true, Status: 402));
 
     [Fact]
     public async Task ARefusal_NeverHoldsTheKey() =>
@@ -182,6 +210,38 @@ public sealed class CivitaiTrainingClientTests
         answer.State.Should().Be(state);
         was.Should().Be(waited);
         _server.Asked.Should().HaveCount(asked, "nobody is kept waiting longer than half a minute");
+    }
+
+    // Each number that is typed asks anew: without this the wait was over with every key.
+    [Theory]
+    [InlineData(20, 2, PriceState.Priced)]
+    [InlineData(50, 1, PriceState.NotReachable)]
+    public async Task TooManyRequests_HoldBackTheNextPriceToo(int seconds, int asked, PriceState next)
+    {
+        _server.Answers =
+        [
+            _ =>
+            {
+                var refused = Server.Json("", HttpStatusCode.TooManyRequests);
+                refused.Headers.RetryAfter = new RetryConditionHeaderValue(TimeSpan.FromSeconds(seconds));
+                return refused;
+            },
+            _ => Server.Json("""{"cost":{"total":7}}"""),
+        ];
+        var client = Client();
+        using var typing = new CancellationTokenSource();
+        var first = client.PriceAsync(Run, BuzzKind.Blue, typing.Token);
+        await typing.CancelAsync();
+        if (next == PriceState.Priced) await FluentActions.Awaiting(() => first).Should().ThrowAsync<OperationCanceledException>();
+        else (await first).State.Should().Be(next, "nobody is kept waiting that long");
+
+        var second = client.PriceAsync(Run, BuzzKind.Blue);
+        _server.Asked.Should().ContainSingle("Civitai has asked for a pause");
+        var (answer, waited) = await WaitingAsync(second);
+
+        answer.State.Should().Be(next);
+        waited.Should().Be(next == PriceState.Priced ? seconds : 0);
+        _server.Asked.Should().HaveCount(asked);
     }
 
     [Fact]

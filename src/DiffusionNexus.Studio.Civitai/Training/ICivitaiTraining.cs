@@ -5,14 +5,22 @@ namespace DiffusionNexus.Studio.Civitai.Training;
 /// <summary>What the user can show Civitai for who he is. Today the key of the settings; a sign-in would be another one.</summary>
 public interface ICivitaiToken
 {
-    /// <summary>Null: there is none. Asked anew for every request, and kept by nobody.</summary>
+    /// <summary>Null: there is none. Asked anew for every request, and kept by nobody. Throws an IOException when nobody can say right now.</summary>
     Task<string?> GetAsync(CancellationToken ct = default);
 }
 
 /// <summary>The Civitai key of the settings.</summary>
 public sealed class CivitaiKeyToken(IApiKeys keys) : ICivitaiToken
 {
-    public Task<string?> GetAsync(CancellationToken ct = default) => keys.GetAsync(ApiKeyKind.Civitai, ct);
+    public async Task<string?> GetAsync(CancellationToken ct = default)
+    {
+        if (await keys.GetAsync(ApiKeyKind.Civitai, ct).ConfigureAwait(false) is { } key) return key;
+
+        // The settings answer "nothing" also for a file another program holds; "saved" means that it has just let go of it.
+        return await keys.GetStateAsync(ApiKeyKind.Civitai, ct).ConfigureAwait(false) is ApiKeyState.Unread or ApiKeyState.Saved
+            ? throw new IOException("The settings cannot be read right now.")
+            : null;
+    }
 }
 
 /// <summary>What came of asking for a price.</summary>
@@ -20,13 +28,16 @@ public enum PriceState
 {
     Priced,
 
-    /// <summary>There is no key, or Civitai does not take it.</summary>
+    /// <summary>Civitai does not take the key, or it is none that can be sent.</summary>
     KeyRefused,
+
+    /// <summary>There is none. Nobody was asked.</summary>
+    NoKey,
 
     /// <summary>The settings could not be read.</summary>
     KeyUnread,
 
-    /// <summary>Civitai does not take this training. <see cref="PriceAnswer.Said"/> may say why.</summary>
+    /// <summary>Civitai does not take this training: <see cref="PriceAnswer.Said"/> says why, or <see cref="PriceAnswer.IsTooLittle"/> does.</summary>
     Refused,
 
     /// <summary>No connection, no answer in time, or a server that is busy.</summary>

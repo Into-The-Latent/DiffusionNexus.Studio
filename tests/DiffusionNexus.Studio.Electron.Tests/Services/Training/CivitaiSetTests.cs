@@ -28,6 +28,27 @@ public sealed class CivitaiSetTests
     }
 
     [Theory]
+    [InlineData(0, false)]
+    [InlineData(1, true)]
+    [InlineData(1000, true)]
+    [InlineData(1001, false)]
+    public void OnlyASetCivitaiCanCount_HasAPrice(int pictures, bool can) => CivitaiSet.Of([.. Many(pictures, Tags), Item("v.mp4")], "").CanBePriced.Should().Be(can);
+
+    // Another program holds the file: that is no missing caption.
+    [Fact]
+    public void ACaptionThatCannotBeRead_IsNotCalledMissing()
+    {
+        IReadOnlyList<DatasetItem> items = [Item("a.png"), Item("b.png"), Item("c.png", rating: ImageRating.Trash)];
+
+        var none = CivitaiSet.Of(items, "", new HashSet<string> { "a.png", "b.png", "c.png" });
+        (none.Captions, none.UnreadSaid).Should().Be((CaptionLook.Unclear, "2 captions cannot be read right now and were not looked at."));
+
+        var one = CivitaiSet.Of([.. items, Item("d.png", Tags)], "", new HashSet<string> { "a.png" });
+        (one.Captions, one.UnreadSaid).Should().Be((CaptionLook.Tags, "1 caption cannot be read right now and was not looked at."));
+        CivitaiSet.Of(items, "").UnreadSaid.Should().BeNull();
+    }
+
+    [Theory]
     [InlineData(1, 0, "1 video stays here.")]
     [InlineData(3, 0, "3 videos stay here.")]
     [InlineData(0, 1, "1 file rated Trash stays here.")]

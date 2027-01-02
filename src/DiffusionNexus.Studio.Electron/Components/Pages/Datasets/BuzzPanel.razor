@@ -5,26 +5,21 @@
 
 @* What a training costs, and whether the user has it (#182). All three kinds stand here at once with their numbers: nothing about money is behind a click. *@
 <aside class="cv-price" title="Civitai's own answer, asked anew at every change. Studio never works out a price itself.">
-    <div class="cv-buzz" role="status">@(Price is { } price ? $"{CivitaiWords.Number(price.Buzz)} {CivitaiWords.Buzz(Kind)}" : Run is null || Answer is not null ? "No price" : "Asking Civitai…")</div>
-    <p class="cv-source">@if (Answer is { State: not PriceState.Priced } none)
+    <div class="cv-head">
+        <div class="cv-buzz" role="status">@(Price is { } price ? $"{CivitaiWords.Number(price.Buzz)} {CivitaiWords.Buzz(Kind)}" : Run is null || Answer is not null ? "No price" : "Asking Civitai…")</div>
+        @if (WhyNone is not null)
         {
-            <span class="bad">@CivitaiWords.WhyNoPrice(none)</span>
-            @if (none.State != PriceState.Refused)
-            {
-                @(" ")<button type="button" class="text-button" title="Asks Civitai once more." @onclick="Prices.AskAgain">Try again</button>
-            }
+            <button type="button" class="text-button" title="Asks Civitai once more." @onclick="Prices.AskAgain">Try again</button>
         }
-        else
-        {
-            @:The price comes from Civitai. Asking for it is free, and no picture is sent for it.
-        }
-    </p>
+    </div>
+    @* Two lines high, whatever Civitai says: what one pays with must not move under the mouse. *@
+    <p class="cv-source @(WhyNone is null ? null : "bad")" title="@WhyNone">@(WhyNone ?? "The price comes from Civitai. Asking for it is free, and no picture is sent for it.")</p>
     <fieldset title="Civitai has three kinds of Buzz. Only the kind you choose is used, never another one.">
         <legend>Pay with</legend>
         @foreach (var kind in Enum.GetValues<BuzzKind>())
         {
             var (isOff, look) = (IsNsfw && kind == BuzzKind.Green, Run is null ? null : Prices.Look(kind));
-            <label class="cv-kind @(kind == Kind ? "on" : null) @(isOff ? "off" : null)" data-kind="@kind.ToString().ToLowerInvariant()">
+            <label class="cv-kind @(kind == Kind ? "on" : null) @(isOff ? "off" : null)" title="@($"Pays this training with {CivitaiWords.Buzz(kind)}, and with no other.")" data-kind="@kind.ToString().ToLowerInvariant()">
                 <input type="radio" name="@_group" value="@kind.ToString().ToLowerInvariant()" checked="@(kind == Kind)" disabled="@isOff" @onchange="() => KindChanged.InvokeAsync(kind)" />
                 <span class="cv-dot" aria-hidden="true"></span>
                 <b>@kind</b>
@@ -64,6 +59,8 @@
     private readonly string _group = $"cv-{Guid.NewGuid():N}";
 
     private PriceAnswer? Answer => Run is null ? null : Prices.Of(Run);
+
+    private string? WhyNone => Answer is { State: not PriceState.Priced } none ? CivitaiWords.WhyNoPrice(none) : null;
 
     private PriceAnswer? Price => Answer is { State: PriceState.Priced } priced ? priced : null;
 }

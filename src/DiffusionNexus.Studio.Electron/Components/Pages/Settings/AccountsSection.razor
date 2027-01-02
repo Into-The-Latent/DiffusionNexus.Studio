@@ -157,7 +157,7 @@
         {
             var state = await Keys.GetStateAsync(block.Kind);
             // A note belongs to the key this page saved; once that is gone, so is the note.
-            if (state != ApiKeyState.Saved) block.Note = null;
+            if (state is not (ApiKeyState.Saved or ApiKeyState.Unread)) block.Note = null;
             block.State = state;
         }
     }
@@ -166,6 +166,7 @@
     {
         ApiKeyState.Saved => block.Note is null ? "A key is saved" : $"A key is saved · {block.Note}",
         ApiKeyState.Unreadable => "The saved key cannot be read on this PC. Enter it again.",
+        ApiKeyState.Unread => "The settings cannot be read right now.",
         _ => "No key",
     };
 

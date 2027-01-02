@@ -24,6 +24,10 @@ public sealed class CivitaiTrainingClient(
     private static readonly TimeSpan LongestWait = TimeSpan.FromSeconds(30);
 
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
+    private readonly Lock _gate = new();
+
+    // Civitai has asked for a pause, which holds for every price: each number that is typed asks anew.
+    private DateTimeOffset _notBefore = DateTimeOffset.MinValue;
 
     public static HttpMessageHandler NewHandler() => new SocketsHttpHandler { AllowAutoRedirect = false, PooledConnectionLifetime = TimeSpan.FromMinutes(2) };
 
@@ -37,6 +41,12 @@ public sealed class CivitaiTrainingClient(
         {
             for (var attempt = 1; ; attempt++)
             {
+                while (Pause() is var pause && pause > TimeSpan.Zero)
+                {
+                    if (pause > LongestWait) return new PriceAnswer(PriceState.NotReachable, Status: (int)HttpStatusCode.TooManyRequests);
+                    await Task.Delay(pause, _clock, ct).ConfigureAwait(false);
+                }
+
                 using var request = new HttpRequestMessage(HttpMethod.Post, $"{orchestration}/v2/consumer/workflows?whatif=true");
                 request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
                 request.Content = new StringContent(body, Encoding.UTF8, "application/json");
@@ -46,6 +56,7 @@ public sealed class CivitaiTrainingClient(
                 if (!IsForLater(response.StatusCode)) return Read(await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false), response.StatusCode, key);
 
                 var wait = WaitOf(response, attempt);
+                if (response.StatusCode == HttpStatusCode.TooManyRequests) PauseFor(wait);
                 if (attempt == Tries || wait > LongestWait) return new PriceAnswer(PriceState.NotReachable, Status: (int)response.StatusCode);
 
                 await Task.Delay(wait, _clock, ct).ConfigureAwait(false);
@@ -87,7 +98,7 @@ public sealed class CivitaiTrainingClient(
         try
         {
             var key = ApiKeys.Clean(await token.GetAsync(ct).ConfigureAwait(false));
-            return key is not null && ApiKeys.IsPlausible(key) ? (key, default) : (null, PriceState.KeyRefused);
+            return key is not null && ApiKeys.IsPlausible(key) ? (key, default) : (null, key is null ? PriceState.NoKey : PriceState.KeyRefused);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
         {
@@ -112,6 +123,20 @@ public sealed class CivitaiTrainingClient(
         return asked < usual ? usual : asked;
     }
 
+    private TimeSpan Pause()
+    {
+        lock (_gate) return _notBefore - _clock.GetUtcNow();
+    }
+
+    private void PauseFor(TimeSpan wait)
+    {
+        var until = _clock.GetUtcNow() + wait;
+        lock (_gate)
+        {
+            if (until > _notBefore) _notBefore = until;
+        }
+    }
+
     private static PriceAnswer Read(string body, HttpStatusCode status, string key)
     {
         if (status == HttpStatusCode.Unauthorized) return new PriceAnswer(PriceState.KeyRefused, Status: (int)status);
@@ -119,7 +144,13 @@ public sealed class CivitaiTrainingClient(
         using var answer = Parse(body);
         var root = answer?.RootElement;
         if ((int)status >= 400)
-            return new PriceAnswer(PriceState.Refused, IsTooLittle: status == HttpStatusCode.PaymentRequired ? true : null, Said: Shown(SaidIn(root), key), Status: (int)status);
+        {
+            // A no without a word is none to this training: it may be a page of whatever stands before Civitai.
+            var (said, isPayment) = (Shown(SaidIn(root), key), status == HttpStatusCode.PaymentRequired);
+            return said is null && !isPayment
+                ? new PriceAnswer(PriceState.Unreadable, Status: (int)status)
+                : new PriceAnswer(PriceState.Refused, IsTooLittle: isPayment ? true : null, Said: said, Status: (int)status);
+        }
 
         if ((int)status >= 300 || Number(Member(root, "cost"), "total") is not { } total) return new PriceAnswer(PriceState.Unreadable, Status: (int)status);
 

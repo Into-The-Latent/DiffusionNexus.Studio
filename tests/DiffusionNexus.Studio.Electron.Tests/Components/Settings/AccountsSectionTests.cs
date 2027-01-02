@@ -54,6 +54,14 @@ public class AccountsSectionTests : SettingsSectionContext
     }
 
     [Fact]
+    public void SettingsThatCannotBeRead_AreNotNoKey()
+    {
+        Settings.IsUnread = true;
+
+        State(RenderSection(), ApiKeyKind.Civitai).Should().Be("The settings cannot be read right now.");
+    }
+
+    [Fact]
     public async Task SavedKey_SaysSaved_AndTheBoxIsEmpty()
     {
         await Keys.SaveAsync(ApiKeyKind.Civitai, Key);

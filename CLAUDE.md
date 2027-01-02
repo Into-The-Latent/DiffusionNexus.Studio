@@ -775,14 +775,20 @@ It copies one of his jobs there with the pictures, the name, the trigger word, t
 
 - **One door:** `ICivitaiTraining` (Civitai project, `Training/`) asks, on a client of its own beside the paced one, which follows no redirect. The key comes from `ICivitaiToken` alone, so that a sign-in can take its place.
 - **The price is Civitai's answer (`whatif=true`), never Studio's number.** What has no answer says so; an old price is never shown for other settings. "No connection", "refused" and "not understood" are different things (`PriceState`).
+  **A refusal has Civitai's words in it, or is a 402;** a no without a word may be a page of whatever stands before Civitai, and can be tried again.
+  - **What came of the chosen kind of Buzz is what is shown, also a no** (review round 1): another kind's price stands in only while the chosen one is asked for.
+  - A file of the settings that cannot be read right now is no missing key (`ApiKeyState.Unread`, `PriceState.KeyUnread`), and no key is not a refused one (`NoKey`).
 - **`PriceRequest` is built from numbers only** (`TrainingRun`): no name, caption, trigger word, prompt or path can get in. **Never an `externalId`:** the real start would get the price request's answer back. Always `steps` and `epochs` together, never `resolution`.
   `NoPictureNameCaptionOrPrompt_IsInAnyRequest` holds it through the whole window.
 - **The base models are one table, `TrainingBases`.** Pony, Illustrious and NoobAI name their checkpoint: without it Civitai trains plain SDXL and says nothing.
 - **The balance is undocumented** (`buzz.getBuzzAccount`), so nothing depends on it: without it the line says so, and "enough or not" comes from a price request for each kind. It is never logged nor written down (`BuzzBalance.ToString` has no numbers).
   Where the number says "enough" and Civitai's price says no, Civitai wins.
 - `CivitaiPrices` decides what is asked when: the same again asks nothing, a typed number is asked for after 500 ms, three at a time, the chosen model first. Another key forgets everything.
+  Back in the window (`Renew`) it asks for the chosen model again, and for every one without a price or with one older than a minute. An older "too little" of Civitai's does not count against a newer balance.
+  A "too many requests" holds back every price, not only the one it answered (`CivitaiTrainingClient`).
 - **Nothing about money is behind a click or a scroll:** all three kinds, the price and why there is none stand in `BuzzPanel`, which has to fit at 1,000 × 650 also with the balance not told. What is added there needs a look at that size.
-- `CivitaiSet` says what Civitai would not take, before any price. Green Buzz is off for a version marked NSFW.
+  The reason has two lines, whatever Civitai says (the rest by scrolling, all of it in the tooltip): what one pays with must not move under the mouse.
+- `CivitaiSet` says what Civitai would not take, before any price; for no picture, or more than it takes, no price is asked. A caption file that cannot be read is not called a missing caption. Green Buzz is off for a version marked NSFW.
 - **Tests and looks at the page use a made-up server and key.** Nobody calls the real Civitai with the owner's key without his word, not even for a free price.
 
 ## Gallery
