@@ -49,7 +49,7 @@
     }
     @if (WithoutTrigger is > 0 and var lacking)
     {
-        <p class="ex-trigger">@DatasetText.Captions(lacking) @(lacking == 1 ? "does" : "do") not hold the trigger word “@Trigger.Trim()”. AI-Toolkit puts it in front by itself, unless it is a part of a longer word there. Another program may not.</p>
+        <p class="ex-trigger">@DatasetText.Captions(lacking) @(lacking == 1 ? "does" : "do") not hold the trigger word “@Trigger.Trim()”. AI-Toolkit puts it in front by itself when it is the trigger word of the job, unless it is a part of a longer word there. Another program may not.</p>
     }
     <p class="dlg-error" role="alert">@_error</p>
 </Dialog>

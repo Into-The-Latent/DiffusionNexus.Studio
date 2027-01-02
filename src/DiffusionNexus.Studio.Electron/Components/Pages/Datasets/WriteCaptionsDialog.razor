@@ -16,7 +16,7 @@
 @inject ILogger<WriteCaptionsDialog> Logger
 
 @* "Write captions…" (#117): which pictures, how the captions are to be, and a try on one picture that saves nothing. It opens as it was left, in every
-   dataset; only the trigger word comes from the captions of this version. *@
+   dataset; only the trigger word is that of this version: the one the check knows, or else the one its captions show. *@
 <Dialog Title="Write captions" ConfirmLabel="@(_chosen.Count == 0 ? "Write captions" : $"Write {LibraryText.Count(_chosen.Count, "caption", "captions")}")"
         ConfirmDisabled="@(WhyNot is not null)" Summary="@(WhyNot ?? Sum)" SummaryWarns="@(WhyNot is not null)" OnConfirm="WriteAsync" OnCancel="OnClose">
     <TrainingRunsNote />
@@ -189,6 +189,9 @@
         (Choice.All, "All pictures", "Every picture of this version. Captions they have are replaced."),
     ];
 
+    /// <summary>The word the check knows; empty: the user has said that there is none. Null: nobody has said anything.</summary>
+    [Parameter] public string? Trigger { get; set; }
+
     /// <summary>What the LoRA learns, for the help with the trigger word.</summary>
     [Parameter] public LoraKind? Kind { get; set; }
 
@@ -350,7 +353,7 @@
         else _from = StudiosName;
         HaveAnOwn();
         if (_gone is not null) BeGeneral();
-        _trigger = CaptionChoice.TriggerOf(Items);
+        (_trigger, _hasNoTrigger) = (Trigger ?? CaptionChoice.TriggerOf(Items), Trigger == "");
         if (Form is not { } form) return;
 
         _pick = Choice.All;

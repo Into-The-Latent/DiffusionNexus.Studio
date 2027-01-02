@@ -114,7 +114,7 @@ else
 }
 @if (_captionSetting is { } setting && _items is not null)
 {
-    <WriteCaptionsDialog Items="_items" Kind="CheckNow().Kind" Selected="_selection.Selected" Setting="setting.Setting" Presets="setting.Presets" IsUnread="setting.IsUnread" Form="_captionForm" OnWrite="WriteCaptionsAsync" OnClose="() => _captionSetting = null" />
+    <WriteCaptionsDialog Items="_items" Kind="CheckNow().Kind" Selected="_selection.Selected" Setting="setting.Setting" Presets="setting.Presets" IsUnread="setting.IsUnread" Form="_captionForm" Trigger="@_check.Settings.Trigger" OnWrite="WriteAskedAsync" OnClose="() => _captionSetting = null" />
 }
 @if (_question is { } question)
 {
@@ -652,7 +652,7 @@ else
     private async Task TypedCaptionsAsync() =>
         await Task.WhenAll(_captionSaves.Values).ConfigureAwait(ConfigureAwaitOptions.ContinueOnCapturedContext | ConfigureAwaitOptions.SuppressThrowing);
 
-    // One box's "Write": as the dialog was left, with the trigger word the version's captions show.
+    // One box's "Write": as the dialog was left.
     private async Task WriteOneAsync(DatasetPictureItem item)
     {
         // The click itself starts the engine, so it is a question. "Write captions…" says it in its dialog.
@@ -663,8 +663,14 @@ else
     private async Task WriteOneNowAsync(DatasetPictureItem item)
     {
         _beside = null;
-        var setting = await CaptionChoice.SettingAsync(Settings);
-        await WriteCaptionsAsync(new CaptionChoice([item], CaptionChoice.WishOf(setting, CaptionChoice.TriggerOf(_items ?? []))));
+        await WriteCaptionsAsync(new CaptionChoice([item], await WishAsync()));
+    }
+
+    // One word for the version: a new one in the dialog is that of the check too. Else it would miss the old one everywhere, and the dialog would bring that back.
+    private async Task WriteAskedAsync(CaptionChoice choice)
+    {
+        if (_check.Settings.Trigger is { } known && known != choice.Wish.Trigger) await SetCheckAsync(_check.Settings with { Trigger = choice.Wish.Trigger });
+        await WriteCaptionsAsync(choice);
     }
 
     // The engine and a training both want the graphics card (#151).
