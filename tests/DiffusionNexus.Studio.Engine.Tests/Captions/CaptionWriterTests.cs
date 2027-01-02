@@ -1,3 +1,4 @@
+using DiffusionNexus.Studio.Core.Datasets;
 using DiffusionNexus.Studio.Core.Logging;
 using DiffusionNexus.Studio.Engine.Captions;
 using DiffusionNexus.Studio.Engine.Running;
@@ -604,5 +605,92 @@ public sealed class CaptionWriterTests : IDisposable
     {
         _bench.Process.Die();
         throw new HttpRequestException("refused");
+    }
+
+    // ---------- "Fix all" (#220) ----------
+
+    private CaptionOrder Fix(params DatasetMedia[] pictures) => _bench.Order(pictures) with { IsFix = true };
+
+    private string VersionFolder => _bench.Order(_bench.Picture("a.png")).Version.Folder;
+
+    [Fact]
+    public async Task What_several_fixes_have_written_is_taken_back_as_one()
+    {
+        var pictures = _bench.Pictures3();
+        foreach (var name in (string[])["a", "b", "c"]) _bench.SetCaption($"{name}.png", $"old {name}");
+        await _bench.RunAsync(Fix(pictures[0], pictures[1]));
+        _bench.Writer.Dismiss();
+        await _bench.RunAsync(Fix(pictures[2]));
+        await _bench.RunAsync(_bench.Order(_bench.Picture("d.png")));
+        _bench.Writer.WrittenIn(VersionFolder).Select(w => (w.Target.Media.Name, w.IsFix)).Should().Equal(("a.png", true), ("b.png", true), ("c.png", true), ("d.png", false));
+        _bench.SetCaption("b.png", "typed since");
+
+        (await _bench.Writer.TakeFixesBackAsync(VersionFolder)).Should().Be(new TakenBack(2, 1, 0));
+
+        (_bench.Caption("a.png"), _bench.Caption("b.png"), _bench.Caption("c.png")).Should().Be(("old a", "typed since", "old c"));
+        _bench.Caption("d.png").Should().NotBeNullOrEmpty("another run wrote it");
+        _bench.Writer.WrittenIn(VersionFolder).Select(w => (w.Target.Media.Name, w.IsFix)).Should().Equal(("b.png", false), ("d.png", false));
+        _bench.Log.Line("2 captions taken back, 1 changed since and left as it is").Detail.Should().Be("c.png\na.png");
+    }
+
+    [Fact]
+    public async Task One_that_was_fixed_twice_is_again_what_it_was_first()
+    {
+        var picture = _bench.Picture("a.png");
+        _bench.SetCaption("a.png", "old");
+        await _bench.RunAsync(Fix(picture));
+        await _bench.RunAsync(Fix(picture));
+
+        using (new FileStream(Path.ChangeExtension(picture.Path, ".txt"), FileMode.Open, FileAccess.Read, FileShare.Read))
+            (await _bench.Writer.TakeFixesBackAsync(VersionFolder)).Should().Be(new TakenBack(0, 0, 1));
+        (await _bench.Writer.TakeFixesBackAsync(VersionFolder)).Should().Be(new TakenBack(1, 0, 0));
+
+        _bench.Caption("a.png").Should().Be("old");
+        _bench.Writer.WrittenIn(VersionFolder).Should().BeEmpty();
+        _bench.Writer.Current!.Entries.Should().OnlyContain(e => e.IsTakenBack);
+    }
+
+    [Fact]
+    public async Task What_the_run_took_back_is_not_taken_back_again()
+    {
+        var pictures = _bench.Pictures3();
+        await _bench.RunAsync(Fix(pictures[0]));
+        await _bench.RunAsync(Fix(pictures[1]));
+
+        (await _bench.Writer.TakeBackAsync()).Should().Be(new TakenBack(1, 0, 0));
+        (await _bench.Writer.TakeFixesBackAsync(VersionFolder)).Should().Be(new TakenBack(1, 0, 0));
+    }
+
+    [Fact]
+    public async Task The_list_of_what_was_written_is_another_one_only_when_something_changed()
+    {
+        await _bench.RunAsync(Fix(_bench.Picture("a.png")));
+        var list = _bench.Writer.WrittenIn(VersionFolder);
+
+        _bench.Writer.Dismiss();
+
+        list.Should().ContainSingle();
+        _bench.Writer.WrittenIn(VersionFolder.ToUpperInvariant()).Should().BeSameAs(list);
+    }
+
+    // "It's fine", or "Trash", while the run goes on.
+    [Fact]
+    public async Task What_the_user_wants_left_is_not_written()
+    {
+        var pictures = _bench.Pictures3();
+        foreach (var name in (string[])["a", "b", "c"]) _bench.SetCaption($"{name}.png", $"old {name}");
+        _bench.Answer = _ =>
+        {
+            _bench.Writer.Leave([pictures[0].Path, pictures[2].Path]);
+            return new ComfyAnswer("Text.", null);
+        };
+
+        var run = await _bench.RunAsync(Fix(pictures));
+
+        run.Entries.Select(e => e.Step).Should().Equal(CaptionStep.Skipped, CaptionStep.Written, CaptionStep.Skipped);
+        run.Entries[2].Why.Should().Be("You did not want another one.");
+        (_bench.Caption("a.png"), _bench.Caption("b.png"), _bench.Caption("c.png")).Should().Be(("old a", "Text.", "old c"));
+        _bench.Jobs.Should().HaveCount(2);
+        _bench.Log.Messages.Should().Contain(m => m.Contains("1 written, 2 left as the user wanted"));
     }
 }

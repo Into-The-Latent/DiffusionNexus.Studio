@@ -7,7 +7,7 @@ const fs = require('fs');
 const vm = require('vm');
 
 const [script, asked] = process.argv.slice(2);
-const { rows: heights, gap, top, height, scrollTop, watch, steps } = JSON.parse(asked);
+const { rows: heights, gap, top, height, scrollTop, watch, steps, head = 0 } = JSON.parse(asked);
 
 const view = { top, height };
 const observed = new Map();
@@ -33,8 +33,8 @@ const document = {
     removeEventListener: (name, handler) => { heard[name]?.delete(handler); }
 };
 const rect = (from, size) => ({ left: 0, right: 500, top: from, bottom: from + size, height: size });
-const contentTop = row => view.top - list.scrollTop + rows.slice(0, rows.indexOf(row)).reduce((sum, r) => sum + r.size + gap, 0);
-const end = () => Math.max(0, rows.reduce((sum, r) => sum + r.size + gap, -gap) - view.height);
+const contentTop = row => view.top - list.scrollTop + head + rows.slice(0, rows.indexOf(row)).reduce((sum, r) => sum + r.size + gap, 0);
+const end = () => Math.max(0, head + rows.reduce((sum, r) => sum + r.size + gap, -gap) - view.height);
 const list = {
     parentElement: body, style: {}, isConnected: true,
     get scrollHeight() { return end() + view.height; },
@@ -50,8 +50,10 @@ const list = {
     contains: e => { for (; e; e = e.parentElement) if (e === list) return true; return false; },
     addEventListener: (name, handler) => { (listeners[name] ??= []).push(handler); }
 };
+// Other things above the rows that scroll with them: then the rows have a parent of their own.
+const inner = head ? { parentElement: list, get children() { return rows; }, getBoundingClientRect: () => rect(view.top - list.scrollTop + head, 1) } : undefined;
 const rowOf = size => {
-    const row = { size, nodeType: 1, parentElement: list, tagName: 'DIV', get isConnected() { return rows.includes(this); }, getBoundingClientRect() { return rect(contentTop(this), this.size); } };
+    const row = { size, nodeType: 1, parentElement: inner || list, tagName: 'DIV', get isConnected() { return rows.includes(this); }, getBoundingClientRect() { return rect(contentTop(this), this.size); } };
     row.box = { parentElement: row, tagName: 'TEXTAREA', get isConnected() { return row.isConnected; }, getBoundingClientRect: () => rect(contentTop(row) + 20, row.size - 40) };
     return row;
 };
@@ -78,7 +80,7 @@ vm.runInNewContext(fs.readFileSync(script, 'utf8'), {
     window, document, console, Map, Array, Math, ResizeObserver, MutationObserver,
     setTimeout: run => { timers.set(++last, run); return last; }, clearTimeout: id => timers.delete(id)
 });
-window.dnShell.holdPlace(list);
+window.dnShell.holdPlace(list, inner);
 frame();
 
 const acts = {

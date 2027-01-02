@@ -393,7 +393,7 @@ public class CheckStepTests : DatasetPagesContext
         File.WriteAllText(Path.Combine(Folder, "03.txt"), "");
         var cut = Page();
 
-        Filters(cut).Should().Be("All 2, Variety 0, Belongs 0, Captions 1, Pictures 1, Twice 1, Notes 1, Ignored 0");
+        Filters(cut).Should().Be("All 2, Studio can do 1, Only you 2, Variety 0, Belongs 0, Captions 1, Pictures 1, Twice 1, Notes 1, Ignored 0");
         Rows(cut).Select(Titles).Should().Equal("There is no caption / The picture is small for this model", "The same picture twice");
         Rows(cut)[1].QuerySelectorAll(".ck-one").Select(p => p.QuerySelector(".cap-name")!.TextContent).Should().Equal("01.png", "02.png");
         Rows(cut)[1].TextContent.Should().Contain("sks, robot number 2");
@@ -540,7 +540,7 @@ public class CheckStepTests : DatasetPagesContext
         // The page is opened again.
         GoTo(cut, "datasets/Robot?v=1&step=images");
         GoTo(cut, Address);
-        cut.WaitForAssertion(() => Filters(cut).Should().Be("All 0, Variety 0, Belongs 0, Captions 0, Pictures 0, Twice 0, Notes 0, Ignored 1"), PatientWaits.Guard);
+        cut.WaitForAssertion(() => Filters(cut).Should().Be("All 0, Studio can do 0, Only you 0, Variety 0, Belongs 0, Captions 0, Pictures 0, Twice 0, Notes 0, Ignored 1"), PatientWaits.Guard);
         Pick(cut, "Ignored");
         Press(cut, "Take it back", row: 0);
 

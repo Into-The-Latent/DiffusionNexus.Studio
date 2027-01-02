@@ -141,13 +141,17 @@ internal static class BelongsWords
     public static string Why(CheckFinding finding) => (finding.Kind, finding.Facts.Trait) switch
     {
         (CheckKind.DiffersMuch, _) when finding.Weight == CheckWeight.Note => "The tagger reads the colour of eyes by the light and is often wrong, so look yourself.",
-        (CheckKind.DiffersMuch, SetTraits.Thing) => "With so many without it, it may not be what the LoRA is to learn. Then untick it above, and nothing is looked for there.",
-        (CheckKind.DiffersMuch, SetTraits.DrawnAs or SetTraits.Colours) => "With so many it may not be a part of this style at all. Then untick it above, and nothing is looked for there.",
-        (CheckKind.DiffersMuch, _) => "With so many it may not belong to this character at all. Then untick it above, and nothing is looked for there.",
-        (_, SetTraits.Thing) => "What the LoRA is to learn has to be in every picture. Take this one out, or say that it is fine when Studio has seen it wrong.",
-        (_, SetTraits.DrawnAs or SetTraits.Colours) => $"A style has one look, and the LoRA would learn two. {TakeItOut}",
-        (_, var trait) => $"You said the {trait?.ToString().ToLowerInvariant()} always {(trait is SetTraits.Eyes or SetTraits.Accessories ? "belong" : "belongs")} to this character. {TakeItOut}"
+        (CheckKind.DiffersMuch, SetTraits.Thing) => "With so many without it, it may not be what the LoRA is to learn.",
+        (CheckKind.DiffersMuch, SetTraits.DrawnAs or SetTraits.Colours) => "With so many it may not be a part of this style at all.",
+        (CheckKind.DiffersMuch, _) => "With so many it may not belong to this character at all.",
+        (_, SetTraits.Thing) => "What the LoRA is to learn has to be in every picture.",
+        (_, SetTraits.DrawnAs or SetTraits.Colours) => "A style has one look, and the LoRA would learn two.",
+        (_, var trait) => $"You said the {trait?.ToString().ToLowerInvariant()} always {(trait is SetTraits.Eyes or SetTraits.Accessories ? "belong" : "belongs")} to this character."
     };
+
+    /// <summary>What the user can do about it.</summary>
+    public static string Solution(CheckFinding finding) =>
+        finding.Kind == CheckKind.DiffersMuch ? "Untick it under “Belongs together”, and nothing is looked for there. Or take the others out." : TakeItOut;
 
     /// <summary>Which of its values a picture has.</summary>
     private static string? Of(BelongsTrait trait, string picture) => trait.Values.FirstOrDefault(v => v.Pictures.Contains(picture, StringComparer.OrdinalIgnoreCase))?.Key;

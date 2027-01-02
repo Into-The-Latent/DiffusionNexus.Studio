@@ -128,4 +128,23 @@ public class CheckWordsTests
         CheckWords.Title(finding).Should().Be(title);
         CheckWords.Why(finding).Should().Be("A close-up made that way is fine, as long as it is sharp.");
     }
+
+    // A finding without a solution is not finished (#209).
+    [Fact]
+    public void EveryFinding_SaysWhoCanDoWhat()
+    {
+        foreach (var kind in Enum.GetValues<CheckKind>())
+        {
+            var finding = new CheckFinding(kind, CheckWeight.Look, ["a.png"], false, "", new CheckFacts(Word: "x", Count: 3, Of: 9, Aspect: VarietyAspect.Outfit, Trait: SetTraits.Hair));
+
+            foreach (var solver in Enum.GetValues<Solver>())
+            {
+                var (who, what) = CheckWords.Solution(finding, solver)!.Value;
+
+                who.Should().Be(solver == Solver.Studio ? "Studio can do it:" : "You:");
+                what.Should().EndWith(".").And.MatchRegex("^([a-z]|Studio)");
+                CheckWords.Solution(finding with { Weight = CheckWeight.Note }, solver).Should().BeNull();
+            }
+        }
+    }
 }

@@ -17,6 +17,7 @@ internal sealed class CaptionWriter : ICaptionWriter, IDisposable
     internal const string TypedText = "You changed its caption meanwhile.";
     internal const string TypingText = "You were writing in its box.";
     internal const string TwinText = "It shares its caption with another picture.";
+    internal const string LeftText = "You did not want another one.";
     internal const string UnreadableText = "The picture cannot be read.";
     internal const string PictureGoneText = "The picture is not there any more.";
     internal const string CaptionUnreadableText = "Its caption cannot be read.";
@@ -61,7 +62,12 @@ internal sealed class CaptionWriter : ICaptionWriter, IDisposable
     private int _ids, _copies;
     private volatile bool _anyway;
     private volatile Task _leaving = Task.CompletedTask;
-    private Task<TakenBack>? _takingBack;
+
+    // By the version's folder, the oldest first. Of the texts no "Fix all" asked for only the last one of each file.
+    private readonly Dictionary<string, IReadOnlyList<WrittenText>> _written = new(StringComparer.OrdinalIgnoreCase);
+
+    // Of the last run (no folder), or what "Fix all" wrote in a folder.
+    private (string? Folder, Task<TakenBack> Done)? _takingBack;
 
     // The engine's process that has the model in the card's memory.
     private int? _loadedIn;
@@ -169,6 +175,14 @@ internal sealed class CaptionWriter : ICaptionWriter, IDisposable
         _ = run.Stop.CancelAsync();
     }
 
+    public void Leave(IEnumerable<string> mediaPaths)
+    {
+        ArgumentNullException.ThrowIfNull(mediaPaths);
+        Run? run;
+        lock (_gate) run = _run;
+        if (run?.Leave(mediaPaths.Select(DatasetFiles.CaptionPath).ToHashSet(StringComparer.OrdinalIgnoreCase)) == true) Publish(run);
+    }
+
     public void Dismiss()
     {
         lock (_gate)
@@ -266,6 +280,8 @@ internal sealed class CaptionWriter : ICaptionWriter, IDisposable
         while (queue.TryDequeue(out var i))
         {
             ct.ThrowIfCancellationRequested();
+            if (run.IsLeft(i)) continue;
+
             var (media, expected) = order.Targets[i];
             var file = DatasetFiles.CaptionPath(media.Path);
             if (IsTyping(file))
@@ -349,9 +365,14 @@ internal sealed class CaptionWriter : ICaptionWriter, IDisposable
         {
             try
             {
-                if (await _editor.SaveCaptionIfStillAsync(media, text, expected, CancellationToken.None).ConfigureAwait(false))
+                if (run.IsLeft(i))
+                {
+                    run.Set(i, CaptionStep.Skipped, why: LeftText);
+                }
+                else if (await _editor.SaveCaptionIfStillAsync(media, text, expected, CancellationToken.None).ConfigureAwait(false))
                 {
                     run.Wrote(i, text, took);
+                    Remember(order.Version.Folder, new WrittenText(order.Targets[i], text, order.IsFix));
                     _log.Debug(
                         $"Caption {i + 1} of {order.Targets.Count}: done in {DurationText.Of(took)} ({LogText.Count(CaptionText.Words(text), "word", "words")})",
                         $"{media.Name}\n{text}");
@@ -632,58 +653,104 @@ internal sealed class CaptionWriter : ICaptionWriter, IDisposable
 
     // ---------- after a run ----------
 
+    public IReadOnlyList<WrittenText> WrittenIn(string folder)
+    {
+        lock (_gate) return _written.GetValueOrDefault(folder) ?? [];
+    }
+
+    private void Remember(string folder, WrittenText text)
+    {
+        var file = FileOf(text);
+        lock (_gate) _written[folder] = [.. (_written.GetValueOrDefault(folder) ?? []).Where(w => w.IsFix || !IsSameFile(FileOf(w), file)), text];
+    }
+
+    private static string FileOf(WrittenText text) => DatasetFiles.CaptionPath(text.Target.Media.Path);
+
+    private static bool IsSameFile(string a, string b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+
     public Task<TakenBack> TakeBackAsync(CancellationToken ct = default)
     {
         lock (_gate)
         {
             if (_run is not null || _current is not { } run) return Task.FromResult(new TakenBack(0, 0, 0));
 
-            // Asked for twice, by two clicks or in two windows: one answer for both.
-            if (_takingBack is { IsCompleted: false } going) return going;
-            return _takingBack = Task.Run(() => TakeBackAsync(run, ct), CancellationToken.None);
+            return PutBackOnce(null, () => PutBackAsync(
+                run.Order.Version.Folder,
+                [.. run.Entries.Where(e => e is { Step: CaptionStep.Written, IsTakenBack: false, Text: not null }).Select(e => new WrittenText(e.Target, e.Text!, run.Order.IsFix))], ct));
         }
     }
 
-    private async Task<TakenBack> TakeBackAsync(CaptionRun run, CancellationToken ct)
+    public Task<TakenBack> TakeFixesBackAsync(string folder, CancellationToken ct = default)
     {
-        var entries = run.Entries.ToArray();
-        List<string> back = [], kept = [], failed = [];
-        for (var i = 0; i < entries.Length; i++)
+        lock (_gate)
         {
-            if (entries[i] is not { Step: CaptionStep.Written, IsTakenBack: false, Text: { } text, Target: var target }) continue;
+            if (_run is not null) return Task.FromResult(new TakenBack(0, 0, 0));
 
+            // The newest first: one that was written twice goes back step by step.
+            return PutBackOnce(folder, () => PutBackAsync(folder, [.. WrittenIn(folder).Where(w => w.IsFix).Reverse()], ct));
+        }
+    }
+
+    // Asked for twice, by two clicks or in two windows: one answer for both.
+    private Task<TakenBack> PutBackOnce(string? folder, Func<Task<TakenBack>> putBack)
+    {
+        var before = Task.CompletedTask;
+        if (_takingBack is { Done.IsCompleted: false } going)
+        {
+            if (string.Equals(going.Folder, folder, StringComparison.OrdinalIgnoreCase)) return going.Done;
+            before = going.Done;
+        }
+
+        var done = Task.Run(async () =>
+        {
+            await before.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            return await putBack().ConfigureAwait(false);
+        });
+        _takingBack = (folder, done);
+        return done;
+    }
+
+    private async Task<TakenBack> PutBackAsync(string folder, IReadOnlyList<WrittenText> texts, CancellationToken ct)
+    {
+        // True: it is back. False: changed since. Null: it could not be written.
+        var ended = new List<(WrittenText Text, bool? IsBack)>();
+        var why = new List<string>();
+        foreach (var text in texts)
+        {
             try
             {
-                if (await _editor.SaveCaptionIfStillAsync(target.Media, target.Text, text, ct).ConfigureAwait(false))
-                {
-                    entries[i] = entries[i] with { IsTakenBack = true };
-                    back.Add(target.Media.Name);
-                }
-                else
-                {
-                    kept.Add(target.Media.Name);
-                }
+                ended.Add((text, await _editor.SaveCaptionIfStillAsync(text.Target.Media, text.Target.Text, text.Text, ct).ConfigureAwait(false)));
             }
             catch (DatasetFileException ex)
             {
-                failed.Add($"{target.Media.Name}: {ex.Message}");
+                ended.Add((text, null));
+                why.Add($"{text.Target.Media.Name}: {ex.Message}");
             }
         }
 
-        if (failed.Count > 0) _log.Warning($"{LogText.Count(failed.Count, "caption", "captions")} could not be taken back", LogText.List(failed));
-        var changed = kept.Count;
+        var files = ended.GroupBy(e => FileOf(e.Text), StringComparer.OrdinalIgnoreCase).ToList();
+        var failed = files.Where(f => f.Any(e => e.IsBack is null)).ToList();
+        List<string> back = [.. files.Except(failed).Where(f => f.Any(e => e.IsBack == true)).Select(f => f.First().Text.Target.Media.Name)];
+        var changed = files.Count - failed.Count - back.Count;
+        if (failed.Count > 0) _log.Warning($"{LogText.Count(failed.Count, "caption", "captions")} could not be taken back", LogText.List(why));
         _log.Info(
             $"{LogText.Count(back.Count, "caption", "captions")} taken back"
             + (changed == 0 ? null : changed == 1 ? ", 1 changed since and left as it is" : $", {changed} changed since and left as they are"),
             LogText.List(back));
 
+        // Only what could not be written is tried again. What was changed since is the user's from now on, and it stays known that it followed a text of the engine's.
+        var gone = ended.Where(e => e.IsBack == true).Select(e => e.Text).ToHashSet();
+        var changedSince = ended.Where(e => e.IsBack == false && !failed.Any(f => f.Contains(e))).Select(e => e.Text).ToHashSet();
+        var isBack = gone.Select(t => (t.Target, t.Text)).ToHashSet();
         lock (_gate)
         {
-            if (_run is null && _current?.Id == run.Id) Volatile.Write(ref _current, run with { Entries = entries });
+            if (_written.TryGetValue(folder, out var all) && ended.Count > 0) _written[folder] = [.. all.Where(w => !gone.Contains(w)).Select(w => changedSince.Contains(w) ? w with { IsFix = false } : w)];
+            if (_run is null && _current is { } run && IsSameFile(run.Order.Version.Folder, folder))
+                Volatile.Write(ref _current, run with { Entries = [.. run.Entries.Select(e => e is { Step: CaptionStep.Written, Text: { } text } && isBack.Contains((e.Target, text)) ? e with { IsTakenBack = true } : e)] });
         }
 
         Changed?.Invoke();
-        return new TakenBack(back.Count, kept.Count, failed.Count);
+        return new TakenBack(back.Count, changed, failed.Count);
     }
 
     public void Dispose()
@@ -725,6 +792,7 @@ internal sealed class CaptionWriter : ICaptionWriter, IDisposable
         private readonly string?[] _details = new string?[order.Targets.Count];
         private readonly long _began = clock.GetTimestamp();
         private readonly List<TimeSpan> _times = [];
+        private readonly HashSet<int> _left = [];
         private TimeSpan? _took;
         private CaptionRunEnd _end;
         private string? _problem;
@@ -745,6 +813,30 @@ internal sealed class CaptionWriter : ICaptionWriter, IDisposable
                 _entries[i] = _entries[i] with { Step = step, Why = why };
                 _details[i] = detail;
             }
+        }
+
+        /// <summary>Those the user wants left. Of the one that is being written the text is not saved.</summary>
+        /// <returns>Whether one of them is among those that wait.</returns>
+        public bool Leave(IReadOnlySet<string> captionFiles)
+        {
+            var isNew = false;
+            lock (_gate)
+            {
+                for (var i = 0; i < _entries.Length; i++)
+                {
+                    if (_entries[i].Step is not (CaptionStep.Waiting or CaptionStep.Writing) || !captionFiles.Contains(DatasetFiles.CaptionPath(_entries[i].Target.Media.Path)) || !_left.Add(i)) continue;
+                    if (_entries[i].Step != CaptionStep.Waiting) continue;
+
+                    (_entries[i], isNew) = (_entries[i] with { Step = CaptionStep.Skipped, Why = LeftText }, true);
+                }
+            }
+
+            return isNew;
+        }
+
+        public bool IsLeft(int i)
+        {
+            lock (_gate) return _left.Contains(i);
         }
 
         public void Wrote(int i, string text, TimeSpan took)
@@ -791,12 +883,14 @@ internal sealed class CaptionWriter : ICaptionWriter, IDisposable
             {
                 lock (_gate)
                 {
-                    var typed = _entries.Count(e => e is { Step: CaptionStep.Skipped, Why: not TwinText });
+                    var typed = _entries.Count(e => e is { Step: CaptionStep.Skipped, Why: not (TwinText or LeftText) });
                     var twins = _entries.Count(e => e is { Step: CaptionStep.Skipped, Why: TwinText });
                     var failed = _entries.Count(e => e.Step == CaptionStep.Failed);
                     List<string> parts = [$"{_entries.Count(e => e.Step == CaptionStep.Written)} written"];
                     if (failed > 0) parts.Add($"{failed} without a text");
                     if (typed > 0) parts.Add($"{typed} skipped because the user typed one");
+                    var left = _entries.Count(e => e is { Step: CaptionStep.Skipped, Why: LeftText });
+                    if (left > 0) parts.Add($"{left} left as the user wanted");
                     if (twins > 0) parts.Add($"{twins} with the caption of another picture");
                     return string.Join(", ", parts);
                 }

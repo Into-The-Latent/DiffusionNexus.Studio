@@ -639,7 +639,7 @@ same format**: both apps work on them side by side. There is no database and no 
 - **Captions** are saved when their box is left, never with a button. A text that cannot be saved stays in its box. One that
   somebody else changed meanwhile is put one Undo step back. Text boxes use `\n`; the file keeps its own line ends.
   Whether a picture has a caption is decided by `DatasetCaptions.HasText` alone (a file with only blanks is none).
-  - **On the Captions step the box with the cursor stays where it is** while captions arrive above it, else the row under the mouse (`dnShell.holdPlace`, #163). The script scrolls the list, since the browser's own holding does nothing at the top of a list.
+  - **On the Captions step the box with the cursor stays where it is** while captions arrive above it, else the row under the mouse (`dnShell.holdPlace`, #163; the Check step too, #220). The script scrolls the list, since the browser's own holding does nothing at the top of a list.
     - Whatever listens there first takes back what has grown (`settle`): the mouse and the focus are told before the sizes are. **But before that it asks whether somebody has scrolled** (`isScrolled`): they are told before the `scroll` event, too, and a wheel with a moving mouse
       or Tab would be undone (review round 1). Until a scroll has come to rest nothing is held, or a gliding End would stop halfway.
       A list that has become too short for its place is scrolled by the browser, and told of in the same way: that is nobody's scrolling (round 2).
@@ -710,7 +710,18 @@ The step "Check" says whether a version is ready to train, and lists what to loo
   - A finding that is gone is "In order now" only when it could still be told (`CheckView.CanTell`); else it says "Not known any more".
 - The page has no second way for anything: captions, ratings, the menu, the viewer and the engine's caption are `VersionView`'s. "Write a better caption" shows a text and saves nothing until "Use it".
 - A caption file that cannot be read is no missing caption (`DatasetPictureItem.IsCaptionUnreadable`), and two pictures with one caption file are no "same caption".
-- Every sentence is in `CheckWords`. Outside its own page a run has no name.
+- **Every finding says who can solve it** (#220, plan `docs/superpowers/plans/2027-01-02-fix-all.md`): "Studio can do it: …" or "You: …" (`CheckWords.Solution`; a new `CheckKind` needs its sentence, and `Why` holds no advice). A Note has none.
+  `CheckFixes`, in the view, is the one place that says whose it is; the two boxes under the rating (`FixBoxes`), the filters and the rows ask there. Studio's are the findings about captions that are a Fix or a Look.
+  - **It writes only what nobody would miss** (review round 1): pictures the check has looked at, because a finding about the whole set is not about one that came later with a good caption; and right before the run begins
+    only what still has the fault, because the card is asked after the click and the user may have typed a caption meanwhile.
+  - **"Fix all" is an ordinary run of `ICaptionWriter`** for these pictures, written as the caption window was left (the box says how), and the order says that it was one (`CaptionOrder.IsFix`), so who comes back later still gets the result. A training that runs and a full card are asked about as everywhere.
+  - **"Undo all" brings back what every run of it has written** (`ICaptionWriter.TakeFixesBackAsync`, review round 2), also of runs that are forgotten: the writer keeps what it wrote in each version's folder until Studio is closed (`WrittenIn`). "Take it back" in the Captions step is about the last run alone.
+  - **The trigger word comes from the captions that stay** (`VersionView.FixTrigger`), and the box names it: taken from all of them, a refusal made every caption begin with "Sorry, ".
+  - **"It's fine" and "Trash" count while it writes** (`ICaptionWriter.Leave`).
+  - **What Studio has written and is still doubted becomes the user's,** or "Fix all" would write the same picture for ever; and a caption the user writes after that is his, whatever the check says of it. An empty one is Studio's again. Both hold for that picture alone (size and time). What a row says of its solution stays when it is settled (`CheckRowFinding.Solver`).
+  - The boxes' numbers are those of the filters (rows); how many captions are written is said in words. Their height never changes: what they say is cut to three lines and stands in the `title`.
+  - The box takes no click within 400 ms after its buttons have changed, by a click or by themselves ("Undo all" stands where "Stop" stood when the run ends).
+- Every sentence is in `CheckWords`, the boxes' in `FixWords`. Outside its own page a run has no name.
 - **Captions against pictures** (#141): the Gallery's tagger scores each picture once, and Core judges from the scores. `CaptionMatch` says whether a caption fits its picture (relative to the set, from 10 pictures and 3 known words on),
   `PictureWords` finds a wrong colour, writing in the picture and what nearly all share. The scores are never a finding: an edited caption is judged anew without the tagger.
   - A caption of which nothing is in any picture (at least 4 **things** it says, `CaptionMatch.Things`, seen under 0.005 on average) is wrong too. A thing is what stands together in the text; one tag inside another is the same thing. What "It says" names has to stand together as well.

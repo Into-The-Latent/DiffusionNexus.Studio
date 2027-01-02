@@ -19,6 +19,7 @@ public sealed record CheckView(
     int Videos, int Animated, int Trash, int NotMeasured, int UnreadCaptions, int Captions, int NotCompared, int CannotSay, VarietyReport Variety, CheckRating Rating, BelongsReport Belongs)
 {
     private WordScores? _scores;
+    private IReadOnlyDictionary<string, WrittenCaption>? _written;
 
     // How each caption fits that could be held against the pictures at all.
     private Dictionary<string, CaptionFit> _fits = [];
@@ -39,6 +40,9 @@ public sealed record CheckView(
 
     /// <summary>What is not fine and not only a note. Kept, because every sentence of the rating asks for it, and each fingerprint is worked out anew.</summary>
     public IReadOnlyList<CheckFinding> Open { get; private init; } = [];
+
+    /// <summary>Who can solve what is open (#220).</summary>
+    public CheckFixes Fixes { get; private init; } = CheckFixes.None;
 
     /// <summary>All written captions of still pictures, also of those nobody has looked at yet.</summary>
     public int Captioned => Pictures.Count(p => p.Measure?.State != MeasureState.Animated && !string.IsNullOrWhiteSpace(p.Caption));
@@ -77,7 +81,8 @@ public sealed record CheckView(
     /// <param name="proposed">What the LoRA learns, unless the user has said it.</param>
     /// <param name="scores">What the tagger saw in the pictures; null: nobody has looked for it.</param>
     /// <param name="before">The last view: it is given back when it would be the same.</param>
-    public static CheckView Of(CheckRecord record, IReadOnlyList<DatasetPictureItem> items, LoraKind proposed, WordScores? scores = null, CheckView? before = null)
+    /// <param name="written">What Studio's engine wrote last, by <see cref="CheckFixes.KeyOf"/>: a caption that still says so is not written again.</param>
+    public static CheckView Of(CheckRecord record, IReadOnlyList<DatasetPictureItem> items, LoraKind proposed, WordScores? scores = null, CheckView? before = null, IReadOnlyDictionary<string, WrittenCaption>? written = null)
     {
         ArgumentNullException.ThrowIfNull(record);
         ArgumentNullException.ThrowIfNull(items);
@@ -87,7 +92,7 @@ public sealed record CheckView(
         var trash = items.Count(i => !i.Media.IsVideo && i.Rating == ImageRating.Trash);
         List<CheckedPicture> pictures = [.. items.Where(i => !i.Media.IsVideo && i.Rating != ImageRating.Trash).Select(i => new CheckedPicture(
             i.Media.Name, i.Media.Length, i.Media.LastWriteUtc, i.IsCaptionUnreadable ? null : i.SavedCaption, MeasureOf(record, i)))];
-        if (before is not null && ReferenceEquals(before._scores, scores) && (before.Kind, before.Videos, before.Trash) == (kind, videos, trash) && before.Pictures.SequenceEqual(pictures) && before.Record.SaysTheSameAs(record))
+        if (before is not null && ReferenceEquals(before._scores, scores) && ReferenceEquals(before._written, written) && (before.Kind, before.Videos, before.Trash) == (kind, videos, trash) && before.Pictures.SequenceEqual(pictures) && before.Record.SaysTheSameAs(record))
             return before;
 
         var (findings, compared, variety, belongs) = CheckRules.JudgeAll(pictures, record.Pairs, record.Settings, kind, scores);
@@ -101,11 +106,12 @@ public sealed record CheckView(
         // Plain "Ready" is said only when nothing was left out.
         var isAll = record.IsComplete && videos + animated + notMeasured + unread + notCompared + cannotSay == 0;
         var rating = CheckRating.Of(pictures, findings, record.Pairs, record.Fine, variety, notCompared + cannotSay + unread == 0, record.IsComplete, videos, belongs);
+        CheckFinding[] open = [.. findings.Where(f => f.Weight != CheckWeight.Note && !(record.Fine.Count > 0 && record.Fine.Contains(f.Fingerprint)))];
         return new CheckView(
             record, pictures, findings, CheckSummary.Of(pictures, findings, record.Fine, isAll), kind, videos, animated, trash, notMeasured, unread, captions.Count, notCompared, cannotSay, variety, rating, belongs)
         {
-            Open = [.. findings.Where(f => f.Weight != CheckWeight.Note && !(record.Fine.Count > 0 && record.Fine.Contains(f.Fingerprint)))],
-            _scores = scores, _fits = compared.Where(j => j.Fit != CaptionFit.CannotSay).ToDictionary(j => j.Picture, j => j.Fit, StringComparer.OrdinalIgnoreCase)
+            Open = open, Fixes = CheckFixes.Of(open, pictures, written, record.Fine.Count == 0 ? null : findings.Where(f => record.Fine.Contains(f.Fingerprint))),
+            _scores = scores, _written = written, _fits = compared.Where(j => j.Fit != CaptionFit.CannotSay).ToDictionary(j => j.Picture, j => j.Fit, StringComparer.OrdinalIgnoreCase)
         };
     }
 

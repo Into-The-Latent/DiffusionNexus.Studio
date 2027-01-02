@@ -13,7 +13,11 @@ public sealed record CaptionWish(string Instruction, string Trigger, int? MostWo
 public sealed record CaptionTarget(DatasetMedia Media, string Text);
 
 /// <param name="Targets">Pictures, in the order they are written. Of two that share a caption file only one.</param>
-public sealed record CaptionOrder(string Dataset, DatasetVersion Version, IReadOnlyList<CaptionTarget> Targets, CaptionWish Wish);
+public sealed record CaptionOrder(string Dataset, DatasetVersion Version, IReadOnlyList<CaptionTarget> Targets, CaptionWish Wish)
+{
+    /// <summary>The check of the dataset asked for it ("Fix all", #220): there is where its end is told, also to somebody who was away meanwhile.</summary>
+    public bool IsFix { get; init; }
+}
 
 public enum CaptionStep
 {
@@ -47,7 +51,11 @@ public enum CaptionRunEnd
 public sealed record CaptionRun(
     int Id, CaptionOrder Order, IReadOnlyList<CaptionEntry> Entries, CaptionRunEnd End, bool IsStopping, TimeSpan Took, TimeSpan? Left, string? Problem);
 
-/// <summary>What became of taking a run's captions back.</summary>
+/// <summary>A caption a run has written and saved, and what was there before (<see cref="CaptionTarget.Text"/>).</summary>
+/// <param name="IsFix">"Fix all" of the check asked for it (#220).</param>
+public sealed record WrittenText(CaptionTarget Target, string Text, bool IsFix);
+
+/// <summary>What became of taking captions back.</summary>
 /// <param name="Kept">Changed since: they stay as they are.</param>
 /// <param name="Failed">Could not be written, because another program uses them, say. They can be taken back later.</param>
 public sealed record TakenBack(int Back, int Kept, int Failed);
