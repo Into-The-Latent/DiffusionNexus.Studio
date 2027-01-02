@@ -45,7 +45,7 @@ public static class CheckRules
         ArgumentNullException.ThrowIfNull(settings);
 
         var judged = pictures.Where(p => p.IsJudged).ToList();
-        List<CheckFinding> findings = [.. Looks(judged, settings.Model), .. Twice(judged, pairs), .. Captions(judged, settings, kind)];
+        List<CheckFinding> findings = [.. Looks(judged, settings.Model), .. Twice(judged, pairs), .. Captions(judged, settings)];
 
         IReadOnlyList<CaptionJudgement> compared = [];
         var variety = VarietyReport.None;
@@ -199,7 +199,7 @@ public static class CheckRules
 
     // ---------- captions ----------
 
-    private static IEnumerable<CheckFinding> Captions(List<CheckedPicture> pictures, CheckSettings settings, LoraKind kind)
+    private static IEnumerable<CheckFinding> Captions(List<CheckedPicture> pictures, CheckSettings settings)
     {
         var known = pictures.Where(p => p.Caption is not null).ToList();
         var written = known.Where(p => !string.IsNullOrWhiteSpace(p.Caption)).ToList();
@@ -222,7 +222,9 @@ public static class CheckRules
         else if (trigger.Length > 0)
         {
             var times = captions.Select(p => (Picture: p, Times: CaptionRules.Count(p.Caption!, trigger))).ToList();
-            findings.AddRange(times.Where(t => t.Times == 0).Select(t => Of(t.Picture, CheckKind.TriggerMissing, kind == LoraKind.Style ? CheckWeight.Look : CheckWeight.Fix, trigger)));
+
+            // No fault (#201): AI-Toolkit puts it in front of every caption that lacks it, and so does Studio for Civitai.
+            NoteAll(CheckKind.TriggerMissing, times.Where(t => t.Times == 0).Select(t => t.Picture), trigger);
             NoteAll(CheckKind.TriggerTwice, times.Where(t => t.Times > 1).Select(t => t.Picture), trigger);
         }
 

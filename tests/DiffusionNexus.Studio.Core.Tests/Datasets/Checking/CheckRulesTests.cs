@@ -182,17 +182,20 @@ public class CheckRulesTests
         Judge(set).Should().BeEmpty();
     }
 
+    // The training puts it in front of the caption (#201).
     [Theory]
-    [InlineData(LoraKind.Character, CheckWeight.Fix)]
-    [InlineData(LoraKind.Concept, CheckWeight.Fix)]
-    [InlineData(LoraKind.Style, CheckWeight.Look)]
-    public void AMissingTrigger_WeighsLessForAStyle(LoraKind kind, CheckWeight weight)
+    [InlineData(LoraKind.Character)]
+    [InlineData(LoraKind.Concept)]
+    [InlineData(LoraKind.Style)]
+    public void AMissingTrigger_IsSaid_AndNoFault(LoraKind kind)
     {
         var set = Set();
         set[0] = Picture(1, "mycharacter, a woman on a beach.");
+        set[4] = Picture(5, "a woman in the woods.");
 
-        var finding = Judge(set, kind: kind).Should().ContainSingle().Subject;
-        (finding.Kind, finding.Weight, finding.Facts.Word).Should().Be((CheckKind.TriggerMissing, weight, "mychar"));
+        var finding = Judge(set, kind: kind).Should().ContainSingle("200 captions without it are not 200 rows").Subject;
+        (finding.Kind, finding.Weight, finding.IsAboutSet, finding.Facts.Word, finding.Facts.Count).Should().Be((CheckKind.TriggerMissing, CheckWeight.Note, true, "mychar", 2));
+        finding.Pictures.Should().Equal("01.png", "05.png");
     }
 
     [Fact]
