@@ -15,7 +15,7 @@
             <span class="mark" aria-hidden="true">@(isDone ? "✓" : !isHere ? "·" : HasStopped ? "✕" : "▸")</span>
             <b>@name</b>
             <span class="took">@(isDone ? Took(i) : isHere && !HasStopped ? Now : null)</span>
-            <small>@(isHere && !HasStopped && Install.CardIsFull ? "The graphics card is nearly full, so this can take minutes" : about)</small>
+            <small>@(isHere && !HasStopped ? Special ?? about : about)</small>
             @if (isHere && IsLoading)
             {
                 <span class="eng-bar"><i style="@EngineWords.Width(Install.BytesDone, Install.BytesOfAll)"></i></span>
@@ -31,6 +31,11 @@
     [Parameter] public bool HasStopped { get; set; }
 
     private ITimer? _tick;
+
+    private string? Special =>
+        Install.WaitsFor is { } other ? $"Waits until {other} is installed"
+        : Install.CardIsFull ? "The graphics card is nearly full, so this can take minutes"
+        : null;
 
     private bool IsLoading => !HasStopped && Install.BytesOfAll > 0;
 

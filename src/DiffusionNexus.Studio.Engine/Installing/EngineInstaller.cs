@@ -18,7 +18,7 @@ namespace DiffusionNexus.Studio.Engine.Installing;
 /// so whatever ends Studio, the next start knows where it was.
 /// </summary>
 internal sealed class EngineInstaller(
-    IEngineSdk sdk, IEngineProcess process, ICaptionModel model, EngineCheck check, IGraphicsMemory memory, EngineHistory history, string inputFolder, TimeProvider clock,
+    IEngineSdk sdk, IEngineProcess process, ICaptionModel model, EngineCheck check, IGraphicsMemory memory, EngineHistory history, InstallTurn turn, string inputFolder, TimeProvider clock,
     ILogger<EngineInstaller>? logger = null)
 {
     internal const string StoppedText = "The installation was stopped.";
@@ -159,6 +159,8 @@ internal sealed class EngineInstaller(
 
     private async Task InstallPartsAsync(Run run, EngineEntry entry, RetryPlan plan, CancellationToken ct)
     {
+        // Until all its programs are in. The model and the test caption are in nobody's way.
+        using var mine = await turn.TakeAsync("Studio's engine", run.Waits, ct).ConfigureAwait(false);
         if (plan.RemoveEnvironmentAndNodes)
         {
             // It says step 2 and what is gone before anything is removed: also a removal that is interrupted is then done again.
@@ -325,6 +327,9 @@ internal sealed class EngineInstaller(
             Log = Out.Step(StepNames[step - 1], clock: clock, startLevel: LogLevel.Information);
             Report(0, 0);
         }
+
+        /// <summary>Another installation has to end first.</summary>
+        public void Waits(string other) => report(new InstallState(1, [.. _took], _since, 0, 0, IsStopping: false) { WaitsFor = other });
 
         public void End(string? result = null, string? detail = null)
         {

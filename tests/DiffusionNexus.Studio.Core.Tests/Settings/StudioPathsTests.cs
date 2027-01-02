@@ -33,5 +33,6 @@ public class StudioPathsTests
         StudioPaths.ToolModelsFolder.Should().Be(Path.Combine(Own, "models"));
         // The Unified Console's files (#99).
         StudioPaths.LogsFolder.Should().Be(Path.Combine(Own, "logs"));
+        StudioPaths.PendingInstallsFolder.Should().Be(Path.Combine(Own, "installing"));
     }
 }

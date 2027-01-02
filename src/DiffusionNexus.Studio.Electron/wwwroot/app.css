@@ -10452,6 +10452,8 @@ button.rp-title:hover {
 }
 
 .in-title {
+    /* As high with and without its menu: one that waits for its turn has none yet. */
+    min-height: 28px;
     display: flex;
     align-items: center;
     gap: 4px;
@@ -10694,6 +10696,11 @@ button.rp-title:hover {
 }
 
 /* AI-Toolkit started from the training window. */
+.in-ask {
+    /* The look ends by itself, and the window is centred: the buttons keep their place. */
+    min-height: 150px;
+}
+
 .ts {
     /* What stands in it comes and goes, and the window is centred: it keeps its place. */
     min-height: 160px;
@@ -10723,4 +10730,258 @@ button.rp-title:hover {
     flex-wrap: wrap;
     gap: 8px;
     margin: 8px 0 12px;
+}
+
+/* ---------- Installing a program (#190) ---------- */
+
+.in-head .im-lead {
+    flex: 1;
+}
+
+.in-head a.eng-btn,
+.ni-page a {
+    text-decoration: none;
+}
+
+.in-card.bad {
+    border-color: #b64a50;
+    box-shadow: inset 0 0 0 1px #b64a50;
+}
+
+.in-run .in-remove {
+    border: 1px solid #5a5a5a;
+    background: #3a3a3a;
+    font-weight: 400;
+}
+
+.in-run .in-remove:hover {
+    background: #474747;
+}
+
+.in-goon {
+    color: #a5a5a5;
+    font-size: 12px;
+}
+
+.ni-title {
+    margin: 10px 0 4px;
+    font-size: 19px;
+    font-weight: 600;
+}
+
+.ni-title + .im-lead {
+    margin-top: 0;
+}
+
+.ni-tiles {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 250px), 1fr));
+    gap: 12px;
+}
+
+.ni-tile {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+    padding: 10px;
+    border: 1px solid #3d3d3d;
+    border-radius: 9px;
+    background: #2d2d2d;
+    color: var(--text);
+}
+
+.ni-tile:hover {
+    border-color: var(--accent);
+}
+
+.ni-tile img,
+.ni-head img {
+    flex: none;
+    border-radius: 7px;
+}
+
+.ni-tile b {
+    display: block;
+    font-size: 14px;
+}
+
+/* The third line has its height also without a word, so that all tiles are of one size. */
+.ni-tile span span {
+    display: block;
+    min-height: 18px;
+    color: var(--muted);
+    font-size: 12.5px;
+    line-height: 18px;
+}
+
+.ni-tile span .ni-have {
+    color: #9fe3d9;
+}
+
+.ni-head {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    margin-top: 12px;
+}
+
+.ni-head .ni-title {
+    margin-top: 0;
+}
+
+.ni-head .im-lead {
+    margin-bottom: 0;
+}
+
+.ni-set {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 290px;
+    gap: 28px;
+    max-width: 1040px;
+    margin-top: 18px;
+}
+
+@container (max-width: 699px) {
+    .ni-set {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+
+.ni-field {
+    display: block;
+    margin-bottom: 14px;
+    font-weight: 600;
+}
+
+.ni-field input {
+    box-sizing: border-box;
+    width: 100%;
+    padding: 7px 10px;
+    border: 1px solid #4a4a4a;
+    border-radius: 6px;
+    background: #1b1b1c;
+    color: var(--text);
+    font: inherit;
+    font-weight: 400;
+}
+
+.ni-field > input,
+.ni-field .in-pick {
+    margin-top: 5px;
+}
+
+/* One that says nothing keeps its line. */
+.ni-hint {
+    display: grid;
+    min-height: 18px;
+    margin: 4px 0 0;
+    color: var(--muted);
+    font-size: 12.5px;
+    font-weight: 400;
+    overflow-wrap: anywhere;
+}
+
+.ni-hint.ok {
+    color: #9fe3d9;
+}
+
+.ni-hint > span {
+    grid-area: 1 / 1;
+    min-width: 0;
+}
+
+.ni-hint.looking > .ni-goes {
+    visibility: hidden;
+}
+
+.ni-note {
+    margin: 0 0 14px;
+    padding: 10px 13px;
+    border: 1px solid #1f6f66;
+    border-radius: 8px;
+    background: #12302c;
+    color: #cfe9e5;
+    overflow-wrap: anywhere;
+}
+
+.ni-note.warn {
+    border-color: #84691f;
+    background: #372c10;
+    color: #ffe2a3;
+}
+
+.ni-note p {
+    margin: 0;
+}
+
+.ni-check {
+    display: flex;
+    align-items: flex-start;
+    gap: 9px;
+    cursor: pointer;
+}
+
+.ni-note .ni-check {
+    margin-top: 8px;
+}
+
+.ni-check input {
+    flex: none;
+    width: 16px;
+    height: 16px;
+    margin: 1px 0 0;
+    accent-color: var(--accent);
+}
+
+.ni-check small {
+    display: block;
+    color: var(--muted);
+    font-size: 12px;
+}
+
+.ni-training {
+    padding: 9px 11px;
+    border: 1px solid #444;
+    border-radius: 7px;
+}
+
+.ni-sum {
+    position: sticky;
+    top: 12px;
+    align-self: start;
+    padding: 16px;
+    border: 1px solid #3d3d3d;
+    border-radius: 10px;
+    background: #2b2b2b;
+}
+
+.ni-sum dl {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 5px 10px;
+    margin: 0 0 12px;
+}
+
+.ni-sum dd {
+    margin: 0;
+    text-align: right;
+}
+
+.ni-sum ul {
+    margin: 0 0 14px;
+    padding-left: 18px;
+    color: #cfcfcf;
+}
+
+.ni-go {
+    padding: 10px;
+    font-size: 14px;
+}
+
+.ni-why {
+    min-height: 18px;
+    margin: 8px 0 0;
+    color: #ffc46b;
+    font-size: 12.5px;
 }

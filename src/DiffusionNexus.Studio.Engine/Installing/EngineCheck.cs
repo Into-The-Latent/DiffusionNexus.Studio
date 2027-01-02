@@ -19,11 +19,8 @@ internal sealed class EngineCheck
 
     private const string FolderName = "DiffusionNexusEngine";
 
-    // The longest path below it, in Python's packages, has 157 characters (looked at on 2026-12-27), and Python itself stops at 260.
-    private const int LongestFolder = 90;
-
-    // The engine without its model, measured on the old app's; and what pip needs on Windows' drive for the packages it loads.
-    internal const long EngineBytes = (long)(5.1 * (1L << 30)), PipBytes = 4L << 30;
+    // The engine without its model, measured on the old app's.
+    internal const long EngineBytes = (long)(5.1 * (1L << 30));
 
     private readonly IEngineSdk _sdk;
     private readonly IGraphicsCards _cards;
@@ -97,34 +94,16 @@ internal sealed class EngineCheck
         return offer with { Problem = model.Problem ?? SpaceProblem(folder, free, offer.ModelBytes) };
     }
 
-    private string? SpaceProblem(string folder, long? free, long modelBytes)
-    {
-        var (engineDrive, pipDrive) = (DriveSpace.RootOf(Path.Combine(folder, "x")), DriveSpace.RootOf(Path.Combine(_pipFolder, "x")));
-        var needed = EngineBytes + modelBytes;
-        const string ForPip = "for what Python downloads first";
-        if (engineDrive.Equals(pipDrive, StringComparison.OrdinalIgnoreCase))
-            return Compare(engineDrive, needed + PipBytes, free, $", {SizeText.Of(PipBytes)} of them {ForPip};");
-        return Compare(engineDrive, needed, free, ",") ?? Compare(pipDrive, PipBytes, _space.FreeBytes(_pipFolder), $" there {ForPip},");
+    private string? SpaceProblem(string folder, long? free, long modelBytes) => Room.NoSpace(_space, folder, free, EngineBytes + modelBytes, _pipFolder);
 
-        static string? Compare(string drive, long needed, long? free, string what) =>
-            free < needed ? $"There is not enough space on {drive.TrimEnd('\\')}. {SizeText.Of(needed)} are needed{what} {SizeText.Of(free)} are free." : null;
-    }
-
-    private static string? ProblemOf(string folder)
-    {
-        // "\\server\share" is no drive: Windows starts programs from there with other rights, and the job that ends the engine would not hold.
-        if (!Path.IsPathFullyQualified(folder) || folder.StartsWith(@"\\", StringComparison.Ordinal)) return NotAFolder;
-        return folder.Length > LongestFolder
-            ? $"The path of this folder is too long for Python's packages. Choose one with at most {LongestFolder.ToString(CultureInfo.InvariantCulture)} characters."
-            : null;
-    }
+    private static string? ProblemOf(string folder) => Room.IsOnADrive(folder) ? Room.TooLong(folder, "ComfyUI") : NotAFolder;
 
     // Never a folder that holds something: all of it would go with the engine one day.
     private string FolderFor(string? chosen)
     {
         if (chosen is null)
         {
-            if (_preset is null) return NewIn(BestDrive());
+            if (_preset is null) return NewIn(Room.BestDrive());
             return IsNoRoom(_preset) ? NewIn(Path.GetDirectoryName(_preset)!) : _preset;
         }
 
@@ -145,8 +124,4 @@ internal sealed class EngineCheck
         for (var number = 2; EngineFolder.HoldsSomething(folder); number++) folder = Path.Combine(parent, $"{FolderName}{number.ToString(CultureInfo.InvariantCulture)}");
         return folder;
     }
-
-    private static string BestDrive() =>
-        DriveInfo.GetDrives().Where(d => d is { DriveType: DriveType.Fixed, IsReady: true }).OrderByDescending(d => d.AvailableFreeSpace).Select(d => d.RootDirectory.FullName)
-            .FirstOrDefault() ?? Path.GetPathRoot(Environment.SystemDirectory)!;
 }

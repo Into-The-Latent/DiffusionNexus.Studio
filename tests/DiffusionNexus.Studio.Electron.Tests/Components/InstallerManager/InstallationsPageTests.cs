@@ -764,4 +764,30 @@ public sealed class InstallationsPageTests : InstallationsContext
         cut.WaitForAssertion(() => Button(cut, "Launch").IsDisabled().Should().BeFalse());
         cut.Find(".im-message").TextContent.Should().BeEmpty();
     }
+
+    // It comes by itself when the look for updates has ended, where "Settings" was.
+    [Fact]
+    public async Task AnUpdateThatComesUpUnderTheMouse_IsNotBegunByAClickThatWasOnItsWay()
+    {
+        await AddToolkit();
+        var until = new TaskCompletionSource();
+        (Updater.News["Trainer"], Updater.LookUntil) = (Behind, until.Task);
+        var begun = false;
+        Updater.Run = (_, _) =>
+        {
+            begun = true;
+            return Task.FromResult("");
+        };
+        var cut = Render<InstallationsPage>();
+        cut.WaitForElement(".in-main");
+        cut.FindAll(".in-update").Should().BeEmpty();
+        Clock.Advance(TimeSpan.FromSeconds(5));
+        until.SetResult();
+        await cut.WaitForElementAsync(".in-update");
+
+        await cut.InvokeAsync(() => cut.Find(".in-update").ClickAsync(new()));
+        begun.Should().BeFalse();
+        await Click(cut, "⬆ Update Available");
+        begun.Should().BeTrue();
+    }
 }

@@ -71,11 +71,13 @@ public sealed record CardVerdict(GraphicsCard? Card, string? Problem, string? Pr
                 $"the card has {card.Gigabytes} GB, {Gigabytes} GB are needed");
         }
 
-        return MajorOf(card.Driver) < Driver
+        return HasOldDriver(card)
             ? new CardVerdict(card, $"NVIDIA's driver has to be updated first: this PC has version {card.Driver}, the engine needs {Driver} or newer.",
                 $"the driver is {card.Driver}, {Driver} is needed")
             : new CardVerdict(card, null, null);
     }
+
+    internal static bool HasOldDriver(GraphicsCard card) => MajorOf(card.Driver) < Driver;
 
     // Unreadable: new enough. The test caption shows whether it is.
     private static int MajorOf(string driver) =>

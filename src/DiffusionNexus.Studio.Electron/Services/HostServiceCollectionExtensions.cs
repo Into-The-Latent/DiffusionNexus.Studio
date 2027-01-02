@@ -74,7 +74,9 @@ public static class HostServiceCollectionExtensions
         services.AddSingleton<Installs.IInstallationUpdater, Installs.InstallationUpdater>();
         services.AddSingleton<Installs.IInstallations>(sp => new Installs.Installations(
             sp.GetRequiredService<IStudioSettingsStore>(), sp.GetRequiredService<Installs.IStartedPrograms>(), sp.GetRequiredService<Installs.ILocalPages>(),
-            sp.GetRequiredService<Core.Training.IAiToolkit>(), sp.GetRequiredService<Installs.IInstallationUpdater>(), sp.GetRequiredService<GalleryFolderChanges>(), sp.GetRequiredService<TimeProvider>(),
+            sp.GetRequiredService<Core.Training.IAiToolkit>(), sp.GetRequiredService<Installs.IInstallationUpdater>(),
+            sp.GetRequiredService<DiffusionNexus.Studio.Engine.Programs.IProgramInstaller>(), new Core.Installations.PendingInstalls(StudioPaths.PendingInstallsFolder, sp.GetRequiredService<ILogger<Core.Installations.PendingInstalls>>()),
+            sp.GetRequiredService<GalleryFolderChanges>(), sp.GetRequiredService<TimeProvider>(),
             sp.GetRequiredService<LogSecrets>(), StudioPaths.ProgramOutputFolder, logger: sp.GetRequiredService<ILogger<Installs.Installations>>()));
         services.AddSingleton<Installs.IOldInstallations>(sp => new Installs.OldInstallations(
             sp.GetRequiredService<IStudioSettingsStore>(), () => sp.GetRequiredService<Data.Legacy.ILegacyImportService>().ResolveSourcePathAsync(),

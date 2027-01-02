@@ -12,7 +12,8 @@ public enum InstallationKind
     Fooocus,
     InvokeAi,
     SwarmUi,
-    FluxGym
+    FluxGym,
+    AceStep
 }
 
 /// <summary>An AI program of the user's on this PC (#166).</summary>
@@ -37,6 +38,7 @@ public static class InstallationKinds
         InstallationKind.InvokeAi => "InvokeAI",
         InstallationKind.SwarmUi => "SwarmUI",
         InstallationKind.FluxGym => "FluxGym",
+        InstallationKind.AceStep => "ACE-Step",
         _ => "Something else"
     };
 
@@ -44,6 +46,7 @@ public static class InstallationKinds
     {
         InstallationKind.AiToolkit or InstallationKind.FluxGym => "Trains LoRAs",
         InstallationKind.ComfyUi or InstallationKind.SwarmUi => "Makes pictures and videos",
+        InstallationKind.AceStep => "Makes music",
         InstallationKind.Other => "Something Studio does not know",
         _ => "Makes pictures"
     };

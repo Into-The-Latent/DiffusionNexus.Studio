@@ -437,4 +437,7 @@ public static class StudioPaths
 
     /// <summary>What the programs write that Studio has started (#166), a file for each, from its last start on.</summary>
     public static string ProgramOutputFolder { get; } = Path.Combine(LogsFolder, "programs");
+
+    /// <summary><c>…\installing</c>: a file for each program Studio is installing, until that has come to its end (#190).</summary>
+    public static string PendingInstallsFolder { get; } = Path.Combine(Folder, "installing");
 }
