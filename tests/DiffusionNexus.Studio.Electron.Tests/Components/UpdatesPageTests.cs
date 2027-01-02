@@ -21,6 +21,7 @@ public class UpdatesPageTests : BunitContext
     private readonly FakeUpdateChannelService _channels = new();
     private readonly FakeAppUpdaterShell _shell = new();
     private readonly UpdaterLog _log = new();
+    private readonly ClosingBench _closing = new();
 
     // An installed app: the checker sends nothing without electron-builder's app-update.yml. One shared
     // file in the temp folder, the same content for every test.
@@ -36,6 +37,8 @@ public class UpdatesPageTests : BunitContext
 
         Services.AddSingleton<IUpdateChannelService>(_channels);
         Services.AddSingleton(_log);
+        Services.AddSingleton<IAppUpdaterShell>(_shell);
+        Services.AddSingleton(_closing.Sut);
         Services.AddSingleton(new AppUpdateChecker(_channels, _shell, _log, feed.Object));
     }
 
@@ -185,6 +188,34 @@ public class UpdatesPageTests : BunitContext
         page.Find(Radio(UpdateChannel.Stable)).Change("Stable");
 
         page.WaitForAssertion(() => page.FindAll("button").Should().NotContain(b => b.TextContent.Trim() == RestartButton));
+    }
+
+    [Fact]
+    public void Restart_and_install_does_it_at_once_when_nothing_is_being_installed()
+    {
+        _log.MarkAvailable("0.5.0");
+        _log.MarkUpdateReady("0.5.0");
+
+        RestartButtonOf(Render<UpdatesPage>())!.Click();
+
+        _shell.Calls.Should().Equal("quitAndInstall");
+    }
+
+    // #191: the setup program starts first and waits for Studio's end, so the question has to come before it.
+    [Fact]
+    public void Restart_and_install_asks_first_while_something_is_being_installed()
+    {
+        _closing.With(ClosingBench.Row("My Comfy", DiffusionNexus.Studio.Electron.Services.Installs.ProgramState.Installing));
+        _log.MarkAvailable("0.5.0");
+        _log.MarkUpdateReady("0.5.0");
+
+        RestartButtonOf(Render<UpdatesPage>())!.Click();
+
+        _shell.Calls.Should().BeEmpty();
+        _closing.Sut.Question!.IsRestart.Should().BeTrue();
+        _closing.Later();
+        _closing.Sut.CloseAllTheSame();
+        _shell.Calls.Should().Equal("quitAndInstall");
     }
 
     private AngleSharp.Dom.IElement? RestartButtonOf(IRenderedComponent<UpdatesPage> page) =>

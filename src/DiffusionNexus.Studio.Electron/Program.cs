@@ -8,6 +8,7 @@ using DiffusionNexus.Studio.Downloads;
 using DiffusionNexus.Studio.Downloads.Civitai;
 using DiffusionNexus.Studio.Electron.Mockups;
 using DiffusionNexus.Studio.Electron.Services;
+using DiffusionNexus.Studio.Electron.Services.Closing;
 using DiffusionNexus.Studio.Electron.Services.Console;
 using DiffusionNexus.Studio.Electron.Services.Datasets;
 using DiffusionNexus.Studio.Electron.Services.Datasets.Checking;
@@ -71,6 +72,11 @@ builder.UseElectron(args, async (IServiceProvider services) =>
     // open viewer window keeps Electron (and this process) alive until Blazor drops the main window's
     // circuit, which can take minutes when the disconnect message is lost.
     window.OnClosed += () => Electron.App.Quit();
+
+    // Every way to close it comes here, also the ones that were not held. Electron's side holds only what it was told to (#191).
+    var closing = services.GetRequiredService<StudioClosing>();
+    window.OnClose += closing.Pressed;
+    closing.Watch(new ElectronWindowDoor(window.Id));
 
     // Wired once, here, rather than from a component -- see UpdaterLog for why.
     var log = services.GetRequiredService<UpdaterLog>();

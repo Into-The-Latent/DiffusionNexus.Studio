@@ -803,6 +803,15 @@ window.dnShell = (() => {
             if (element && (!focused || focused === document.body)) element.focus({ preventScroll: true });
         },
 
+        // Says by its return that there is a browser behind the page, and that the question before Studio closes can be seen (#191). A video in full screen lies
+        // above every dialog, so it has to go first.
+        async answers() {
+            if (!document.fullscreenElement) return;
+            await document.exitFullscreen();
+            const dialog = [...dialogs.keys()].pop();
+            if (dialog && !dialog.contains(document.activeElement)) (stopsOf(dialog)[0] || dialog).focus();
+        },
+
         closeDialog(dialog) {
             const before = dialogs.get(dialog);
             dialogs.delete(dialog);

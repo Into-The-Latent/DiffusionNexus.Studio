@@ -226,6 +226,7 @@ public class ChannelSwitchSequenceTests : IDisposable
         public void SetAllowPrerelease(bool allow) { }
         public void SetAutoInstallOnAppQuit(bool install) { }
         public Task SetUpdateConfigPathAsync(string path) => Task.CompletedTask;
+        public void QuitAndInstall() { }
 
         public Task CheckForUpdatesAsync()
         {

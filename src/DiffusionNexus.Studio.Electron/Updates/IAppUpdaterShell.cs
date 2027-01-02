@@ -33,6 +33,11 @@ public interface IAppUpdaterShell
     Task SetUpdateConfigPathAsync(string path);
 
     Task CheckForUpdatesAsync();
+
+    /// <summary>
+    /// Starts the downloaded update's setup program, and then ends Studio. In this order: whoever has to be asked before Studio ends is asked before this call (#191).
+    /// </summary>
+    void QuitAndInstall();
 }
 
 /// <inheritdoc />
@@ -90,4 +95,7 @@ public sealed class ElectronAppUpdaterShell : IAppUpdaterShell
     }
 
     public Task CheckForUpdatesAsync() => ElectronNET.API.Electron.AutoUpdater.CheckForUpdatesAsync();
+
+    // isSilent false: the NSIS wizard shows; isForceRunAfter true: the app starts again after it.
+    public void QuitAndInstall() => ElectronNET.API.Electron.AutoUpdater.QuitAndInstall(false, true);
 }
