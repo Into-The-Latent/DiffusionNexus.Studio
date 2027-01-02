@@ -145,6 +145,7 @@ public sealed class BelongsWordsTests : IDisposable
         CheckWords.Title(Found(view)).Should().Be("Paper lantern: not to be seen here, but in 23 of 24");
         CheckWords.Why(Found(view)).Should().Be("What the LoRA is to learn has to be in every picture. Take this one out, or say that it is fine when Studio has seen it wrong.");
         RatingWords.Why(view).What.Should().Be("Paper lantern: in 23 of 24, but not in this one.");
+        BelongsWords.Says(view.Belongs.Traits.Single(t => t.IsTicked)).Should().Be("Not in 1 picture");
         view.Belongs.Traits.Select(BelongsWords.Name).Should().BeEquivalentTo("Tree", "Paper lantern");
         BelongsWords.Origin(view).Should().Be("The thing itself has to be in every picture. All else should change.");
         BelongsWords.Origin(View(24, _ => ["1girl", "tree"], always: null, LoraKind.Concept)).Should().Be("Tick what the LoRA is to learn. Studio lists what the tagger sees in nearly all pictures.");
@@ -188,5 +189,21 @@ public sealed class BelongsWordsTests : IDisposable
         // Its eyes cannot be seen any more, as far as the tagger tells: that is not "in order".
         items[7].Rating = ImageRating.Trash;
         CheckRows.Merge([row], CheckView.Of(record, items, LoraKind.Character, scores), items, CheckFilter.Belongs).Single().State.Should().Be(CheckRowState.Trash);
+    }
+
+    // "6 of 24 are not seen", "are not none": what fits a colour does not fit the others.
+    [Fact]
+    public void WhatManyDifferIn_IsSaidOfEachKind()
+    {
+        var lamp = View(24, i => i < 6 ? ["1girl", "tree"] : ["1girl", "tree", "paper_lantern"], SetTraits.Thing, LoraKind.Concept, "paper_lantern");
+        CheckWords.Title(Found(lamp)).Should().Be("Paper lantern: not to be seen in 6 of 24");
+        RatingWords.Why(lamp).What.Should().Be("Paper lantern: not to be seen in 6 of 24.");
+
+        var hats = View(24, i => i < 6 ? [.. Mo(i), "hat"] : Mo(i), SetTraits.Accessories);
+        CheckWords.Title(Found(hats)).Should().Be("Accessories: 6 of 24 differ");
+        RatingWords.Why(hats).What.Should().Be("Accessories: 6 of 24 differ from the others.");
+
+        var two = View(24, i => i < 2 ? [.. Mo(i), "hat"] : Mo(i), SetTraits.Accessories);
+        BelongsWords.Says(Trait(two, SetTraits.Accessories)).Should().Be("2 differ");
     }
 }

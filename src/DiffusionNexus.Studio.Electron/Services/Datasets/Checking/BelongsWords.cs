@@ -35,6 +35,9 @@ internal static class BelongsWords
         _ => Upper(Plain(key))
     };
 
+    // "Are not brown" can be said, "are not none" and "are not red jacket" cannot.
+    private static bool HasOneWord(SetTraits trait) => trait is not (SetTraits.Accessories or SetTraits.Clothing or SetTraits.Thing);
+
     // In a sentence, before "here" or "in 25 of 26".
     private static string Said(SetTraits trait, string? key) => (trait, key) switch
     {
@@ -57,10 +60,12 @@ internal static class BelongsWords
             BelongsState.MayChange => "May change",
             BelongsState.CannotTell => "Too few to tell",
             BelongsState.Same => "The same in all",
+            BelongsState.DiffersMuch when trait.Trait == SetTraits.Thing => $"Not in {DatasetText.Pictures(n)}",
             BelongsState.DiffersMuch => $"{LibraryText.Number(n)} differ",
             _ when view is not null && !Open(view).Any(f => f.Facts.Trait == trait.Trait) => n == 1 ? "1 differs, and is fine" : $"{LibraryText.Number(n)} differ, and are fine",
+            _ when trait.Trait == SetTraits.Thing => $"Not in {DatasetText.Pictures(n)}",
             _ when n == 1 => $"1 differs: {Said(trait.Trait, Of(trait, trait.Differ[0]))}",
-            _ => $"{LibraryText.Number(n)} differ: not {Said(trait.Trait, trait.Top!.Key)}"
+            _ => $"{LibraryText.Number(n)} differ{(HasOneWord(trait.Trait) ? $": not {Said(trait.Trait, trait.Top!.Key)}" : "")}"
         };
     }
 
@@ -107,7 +112,12 @@ internal static class BelongsWords
         var (n, first) = (CheckRating.Faulty(open), open.OrderByDescending(f => open.Count(o => o.Facts.Trait == f.Facts.Trait)).First());
         const string Several = "Take them out, or untick what may change.";
         if (open.FirstOrDefault(f => f.Kind == CheckKind.DiffersMuch) is { } much)
-            return ("Held back by: what does not belong together.", $"{Name(much.Facts.Trait!.Value, much.Facts.Word)}: {Share(much.Facts)} are not {Said(much.Facts.Trait.Value, much.Facts.Says?[0])}.", Several);
+            return ("Held back by: what does not belong together.", much.Facts.Trait switch
+            {
+                SetTraits.Thing => $"{Title(much)}.",
+                { } own when HasOneWord(own) => $"{Name(own, null)}: {Share(much.Facts)} are not {Said(own, much.Facts.Says?[0])}.",
+                _ => $"{Title(much)} from the others."
+            }, Several);
 
         var here = open.Count(f => f.Facts.Trait == first.Facts.Trait);
         var (trait, name) = (first.Facts.Trait!.Value, Name(first.Facts.Trait!.Value, first.Facts.Word));
@@ -120,7 +130,8 @@ internal static class BelongsWords
     {
         var (trait, facts) = (finding.Facts.Trait ?? SetTraits.None, finding.Facts);
         var name = Name(trait, facts.Word);
-        return finding.Kind == CheckKind.DiffersMuch ? $"{name}: {Share(facts)} differ"
+        return finding.Kind == CheckKind.DiffersMuch && trait == SetTraits.Thing ? $"{name}: not to be seen in {Share(facts)}"
+            : finding.Kind == CheckKind.DiffersMuch ? $"{name}: {Share(facts)} differ"
             : trait == SetTraits.Thing ? $"{name}: not to be seen here, but in {Share(facts)}"
             : $"{name}: {Said(trait, facts.Sees?[0])} here, {Said(trait, facts.Says?[0])} in {Share(facts)}";
     }

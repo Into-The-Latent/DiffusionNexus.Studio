@@ -100,4 +100,13 @@ public class StartUpScreenTests
 
         return Path.Combine(root, "src", "DiffusionNexus.Studio.Electron");
     }
+
+    // The other way round the page asked for dnShell before it was there, now and then, and that ends a window.
+    [Fact]
+    public void TheShellsScript_IsLoadedBeforeBlazors()
+    {
+        var page = File.ReadAllText(Path.Combine(FindProjectFolder(), "Components", "App.razor"));
+
+        page.IndexOf("Assets[\"shell.js\"]", StringComparison.Ordinal).Should().BePositive().And.BeLessThan(page.IndexOf("blazor.web.js\"]", StringComparison.Ordinal));
+    }
 }

@@ -9851,6 +9851,10 @@ button.rp-title:hover {
     color: var(--muted);
 }
 
+.ck-ax.own {
+    grid-template-columns: 128px minmax(0, 1fr) 180px;
+}
+
 .ck-ax > label {
     display: flex;
     gap: 5px;
@@ -9994,6 +9998,10 @@ button.rp-title:hover {
         gap: 0 8px;
     }
 
+    .ck-ax.own {
+        grid-template-columns: 104px minmax(0, 1fr) 126px;
+    }
+
     .ck-bar button {
         padding: 0 5px;
     }
@@ -10088,6 +10096,10 @@ button.rp-title:hover {
         grid-template-columns: 72px minmax(0, 1fr);
         grid-template-rows: 23px 20px;
         height: 47px;
+    }
+
+    .ck-ax.own {
+        grid-template-columns: 104px minmax(0, 1fr);
     }
 
     .ck-ax > span:last-child {

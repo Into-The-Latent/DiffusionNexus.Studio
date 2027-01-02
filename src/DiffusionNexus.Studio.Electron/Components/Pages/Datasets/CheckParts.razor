@@ -49,7 +49,7 @@
             @foreach (var trait in View.Belongs.Traits)
             {
                 var name = BelongsWords.Name(trait);
-                <div class="ck-ax" @key="(trait.Trait, trait.Word)" role="group" aria-label="@name">
+                <div class="ck-ax own" @key="(trait.Trait, trait.Word)" role="group" aria-label="@name">
                     <label title="@($"{name}. {BelongsWords.Tip(trait)}")"><input type="checkbox" checked="@trait.IsTicked" @onchange="e => OnBelongs.InvokeAsync((trait, e.Value is true))" /> <span>@name</span></label>
                     @Bar(PiecesOf(trait))
                     <span class="@RatingWords.Css(BelongsWords.Level(trait, View))">@BelongsWords.Says(trait, View)</span>

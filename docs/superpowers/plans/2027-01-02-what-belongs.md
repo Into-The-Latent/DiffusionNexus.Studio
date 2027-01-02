@@ -33,6 +33,16 @@
 
 In the sets that show one person, 2 of about 200 pictures were named wrongly, both for the colour of the light. All others of the named ones are in sets that mix people.
 
+Measured once more in the finished check (`CheckRealRatings`, 20 sets, hair, eyes, skin, body and accessories ticked): of 100 traits 38 were the same in all, 17 had one to four pictures that differ, 7 differed in many, and 38 could not be told (the eyes in 17 of 20 sets). Damaging a set never raised its rating.
+
+## As built
+
+- "Nobody has said what belongs to it" is no row of the list, as the mock-up had it, but the second sentence of the rating: a row would be a Look in every set that comes from elsewhere, and that is no fault.
+- The answer is kept with its kind (`Belonging.Kind`), which the plan did not have: else the answer about a character would untick what a style is.
+- The drop dialog writes what it is ("a style") into the check as well, when the category does not say it.
+- Without "Also create captions" the drop dialog asks nothing, so there is no answer then, and the check asks.
+- `shell.js` is loaded before Blazor's script: the page could ask for `dnShell` before it was there (seen in the headless look, older than this).
+
 ## Tasks
 
 1. **Core, the answer.** `Checking/Belonging.cs`: `[Flags] enum SetTraits`, `record Belonging(SetTraits Always, string? Thing)`, `Belonging.From(CaptionAsk)`, `Belonging.Into(CaptionAsk)`. `CheckSettings.Belongs`; `CheckFile` keeps it (an older file has none; what is in `belongs` of the clothes stays readable). `ClothingAnswer.Outfit` empty: whatever most wear. Tests: `BelongingTests`, `CheckFileTests`, `VarietyRulesTests`.

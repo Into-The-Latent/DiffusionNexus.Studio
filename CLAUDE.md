@@ -746,6 +746,14 @@ The step "Check" says whether a version is ready to train, and lists what to loo
   - The answer is kept with its `WordScores`: it is asked for at every caption that is edited, and 2,000 pictures take 0.2 s.
   - The box and the parts have fixed heights (app.css: `.ck-rate`, `.ck-parts`), so nothing below them moves with a click or a check. A longer sentence needs a look at 1,000 px, also with the Downloads panel open: under 640 px the parts stand in a row above (the last `@container` step).
 
+- **What belongs to it, and the picture that differs** (#215, plan `docs/superpowers/plans/2027-01-02-what-belongs.md`, which has the measurements): "Eyes: green here, blue in 25 of 26". `BelongsRules` (Core) judges from the tagger's words, `BelongsWords` has every sentence,
+  and the part "Belongs together" of the rating has its bars and boxes. It says nothing of whose face it is (#203), so Good is its best word.
+  - **Nothing is judged that nobody has said,** but for a style: one look is what a style is. A concept has one thing, and the trigger word may name it.
+  - **One answer, three places.** What the captions of a character leave out is what it always has (`Belonging.From`, `Into`, `Answer`): the drop dialog writes it into the new version's check file, the check shows and changes it, and "Write captions…", "Recaption" and "Write a better caption" take it for their
+    choices (`CaptionChoice.For`), and the dialog gives a change back. A text of the user's own, and a preset of his, are never changed by it and say nothing of it. It is kept with what it was said of (`Belonging.Kind`): one of a character says nothing of a style.
+  - The clothes have one answer, the `ClothingAnswer` of the variety. From the drop dialog it comes without the clothes' name (`Outfit` is empty): whatever most pictures show.
+  - **A picture that cannot be told never differs**, and colours the tagger mixes up are no difference (`PictureWords.MixedUp`). More than one in ten that differ: then the trait is asked about, and no picture is named. Of the eyes that is a note only: their colour is read by the light.
+  - "It's fine" counts here, unlike for what repeats: then Studio has seen it wrong.
 - **Trigger words** (#201, plan `docs/superpowers/plans/2027-01-02-trigger-words.md`): `TriggerAdvice` (Core) says what speaks against a word, `TriggerWords` has every sentence, and one window, `TriggerHelp`, is used in the five places that ask for one (Check, "Write captions…", the drop
   dialog, both training windows), opened by `TriggerLink`. A new place that asks for one takes these, with what the LoRA learns as `Kind`. It lies after the other dialog's markup, never inside: the keys would reach both.
   - **It says only what is known:** that everyday words and long random strings are bad was tested, on older models; whether a name or an invented word is better on newer ones nobody has compared. It never refuses a word.
