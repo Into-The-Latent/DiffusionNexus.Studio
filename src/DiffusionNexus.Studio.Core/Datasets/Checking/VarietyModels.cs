@@ -49,6 +49,15 @@ public sealed record VarietyReport(IReadOnlyList<VarietyAxis> Axes)
 {
     public static VarietyReport None { get; } = new([]);
 
-    /// <summary>That of the weakest one; null: nothing can be said.</summary>
-    public DatasetLevel? Level => Axes.Min(a => a.Level);
+    /// <summary>That of the weakest one. But what is known of a few of them is no praise for all: with less than half it is Good at most, and with a single one only a fault is said. Null: nothing can be said.</summary>
+    public DatasetLevel? Level
+    {
+        get
+        {
+            var (weakest, known) = (Axes.Min(a => a.Level), Axes.Count(a => a.Level is not null));
+            if (weakest is null or <= DatasetLevel.Fair) return weakest;
+
+            return known < 2 ? null : known * 2 < Axes.Count ? DatasetLevel.Good : weakest;
+        }
+    }
 }

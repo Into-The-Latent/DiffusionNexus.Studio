@@ -20,6 +20,7 @@ internal static class RatingWords
     /// <summary>"Held back by: variety." and "18 of 22 are from the front." The first is empty when nothing holds it back.</summary>
     public static (string By, string What) Why(CheckView view) => view.Rating.HeldBackBy switch
     {
+        null when view.Rating.Level is null && view.Variety.Axes.Count > 0 && view.NotSeen == 0 => ("", "The tagger cannot tell enough about these pictures, and a word without that would say too much."),
         null when view.Rating.Level is null => ("", "Nobody has looked at what repeats in the pictures, and a word without that would say too much."),
         null => ("", "Nothing holds it back."),
         RatingPart.Captions => ("Held back by: captions.", Has(view, CheckKind.NoCaptions) ? "No picture has one." : Has(view, CheckKind.SameCaptionOnAll) ? "All pictures have the same one."
@@ -33,7 +34,7 @@ internal static class RatingWords
 
     public static string Help(CheckView view) => view.Rating.HeldBackBy switch
     {
-        null when view.Rating.Level is null => view.Variety.Axes.Count > 0 ? "The tagger cannot tell enough about these pictures." : "The picture tagger does that, on this PC. It takes about a second per picture.",
+        null when view.Rating.Level is null => view.Variety.Axes.Count > 0 && view.NotSeen == 0 ? "So look yourself: does something repeat that is not to be learned?" : "The picture tagger does that, on this PC. It takes about a second per picture.",
         null => $"“Strong” needs the pictures compared too: whether all show the same {(view.Kind == LoraKind.Character ? "character" : view.Kind == LoraKind.Style ? "style" : "thing")}. Studio cannot do that yet.",
         RatingPart.Captions => Has(view, CheckKind.NoCaptions) ? "Studio can write them, in the step Captions." : "Each is in the list below, and Studio can write a better one.",
         RatingPart.Quality => "Take them out or bring better ones. Each is in the list below.",
@@ -89,7 +90,7 @@ internal static class RatingWords
         RatingPart.Variety => view.Variety.Level switch
         {
             null when view.Summary.Judged < VarietyRules.LeastPictures => "Too few pictures to tell",
-            null => view.Variety.Axes.Count > 0 ? "The tagger cannot tell" : "Not looked at yet",
+            null => view.Variety.Axes.Count > 0 && view.NotSeen == 0 ? "The tagger cannot tell" : "Not looked at yet",
             DatasetLevel.Weak or DatasetLevel.Fair => "Too much is the same",
             _ => "Different enough"
         },

@@ -189,4 +189,16 @@ public class VarietyRulesTests
 
         VarietyRules.Judge(pictures, Set(20, _ => Portrait), LoraKind.Character, null).Axes[0].Total.Should().Be(19);
     }
+
+    // Praise for the one thing of seven that could be told would be praise for what nobody has seen.
+    [Theory]
+    [InlineData(1, DatasetLevel.Strong, null)]
+    [InlineData(1, DatasetLevel.Weak, DatasetLevel.Weak)]
+    [InlineData(2, DatasetLevel.Strong, DatasetLevel.Good)]
+    [InlineData(3, DatasetLevel.Strong, DatasetLevel.Good)]
+    [InlineData(4, DatasetLevel.Strong, DatasetLevel.Strong)]
+    [InlineData(3, DatasetLevel.Fair, DatasetLevel.Fair)]
+    [InlineData(0, DatasetLevel.Strong, null)]
+    public void WhatCannotBeTold_IsNotPraised(int known, DatasetLevel each, DatasetLevel? level) =>
+        new VarietyReport([.. Enumerable.Range(0, 7).Select(i => new VarietyAxis((VarietyAspect)i, [new VarietyValue("one", ["a.png"])], [], i < known ? each : null, [], false, false))]).Level.Should().Be(level);
 }

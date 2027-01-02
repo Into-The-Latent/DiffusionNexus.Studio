@@ -93,7 +93,11 @@ public sealed class RatingWordsTests : IDisposable
         RatingWords.Why(view).What.Should().Be("Nobody has looked at what repeats in the pictures, and a word without that would say too much.");
         RatingWords.Small(view, RatingPart.Variety).Should().Be("Not looked at yet");
         RatingWords.Small(View(8, null), RatingPart.Variety).Should().Be("Too few pictures to tell");
-        RatingWords.Small(View(24, _ => ["something"]), RatingPart.Variety).Should().Be("The tagger cannot tell");
+
+        // It has looked, and knows nothing of it.
+        var unknown = View(24, _ => ["something"]);
+        RatingWords.Small(unknown, RatingPart.Variety).Should().Be("The tagger cannot tell");
+        RatingWords.Why(unknown).What.Should().Be("The tagger cannot tell enough about these pictures, and a word without that would say too much.");
     }
 
     [Theory]

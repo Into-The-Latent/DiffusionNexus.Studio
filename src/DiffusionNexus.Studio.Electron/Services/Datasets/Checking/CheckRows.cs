@@ -207,6 +207,7 @@ public static class CheckRows
             CheckFilter.Ignored => false,
             CheckFilter.Notes => finding.Weight == CheckWeight.Note,
             _ when finding.Weight == CheckWeight.Note => false,
+            CheckFilter.Variety => finding.Group == CheckGroup.Variety,
             CheckFilter.Caption => finding.Group == CheckGroup.Caption,
             CheckFilter.Picture => finding.Group == CheckGroup.Picture,
             CheckFilter.Twice => finding.Group == CheckGroup.Twice,
