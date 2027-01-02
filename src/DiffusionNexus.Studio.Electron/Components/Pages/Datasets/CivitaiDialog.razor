@@ -52,7 +52,7 @@
                                 <optgroup label="@family.Key">
                                     @foreach (var of in family)
                                     {
-                                        <option @key="of.Id" value="@of.Id">@CivitaiWords.Option(of, RunOf(of) is { } run ? _prices.Of(run) : null, _run is not null)</option>
+                                        <option @key="of.Id" value="@of.Id">@CivitaiWords.Option(of, RunOf(of) is { } run ? _prices.Of(run) : null, RunOf(of) is not null)</option>
                                     }
                                 </optgroup>
                             }
@@ -256,7 +256,7 @@
         }
 
         // Back in the window, and nobody can say: the page stays, with what was typed into it.
-        if (_disposed || look != _looks || isReturn && key is null) return;
+        if (_disposed || look != _looks || isReturn && key is null && (_key is not null || _problem is not null)) return;
 
         (_key, _problem) = (key, problem);
         _prices.Forget();
@@ -306,7 +306,7 @@
         _run = RunOf(_base);
         if (!IsPriced) return;
 
-        _prices.Ask(_run, _run is null ? [] : [.. TrainingBases.All.Select(RunOf).OfType<TrainingRun>()], _kind, typed);
+        _prices.Ask(_run, _run is null ? [] : [.. TrainingBases.All.Select(RunOf).OfType<TrainingRun>()], _kind, typed, Version.IsNsfw ? BuzzKind.Green : null);
     }
 
     // The chosen one with what is in the boxes. The others as they would be if they were chosen, so that choosing one changes no price.
@@ -316,6 +316,7 @@
 
         var run = TrainingRun.Of(of, Number(_steps, TrainingRun.MostSteps)!.Value, _set.Pictures, Prompts);
         if (_saved is not null) run = run with { Saved = Number(_saved, TrainingRun.MostSaved)!.Value };
+        if (run.Saved > run.Steps) return null;
         return of == _base ? run with { LearningRate = Rate!.Value, Dim = Number(_dim, TrainingRun.MostDim)!.Value, Batch = Number(_batch, of.MostBatch)!.Value } : run;
     }
 

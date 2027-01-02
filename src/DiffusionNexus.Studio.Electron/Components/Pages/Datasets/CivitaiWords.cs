@@ -28,7 +28,7 @@ internal static class CivitaiWords
     };
 
     /// <summary>A base model in the list, with its price.</summary>
-    /// <param name="isAsked">False: with the numbers below nobody can train, so there is nothing to ask.</param>
+    /// <param name="isAsked">False: with the numbers below nobody can train this one, so there is nothing to ask.</param>
     public static string Option(TrainingBase of, PriceAnswer? answer, bool isAsked) => answer switch
     {
         null => isAsked ? $"{of.Name} · asking…" : of.Name,

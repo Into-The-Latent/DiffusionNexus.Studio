@@ -53,7 +53,7 @@ public sealed class CivitaiTrainingClient(
                 using var response = await http.SendAsync(request, ct).ConfigureAwait(false);
 
                 // Asking again costs nothing: nothing is bought here.
-                if (!IsForLater(response.StatusCode)) return Read(await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false), response.StatusCode, key);
+                if (!IsForLater(response.StatusCode)) return Read(await TextAsync(response, ct).ConfigureAwait(false), response.StatusCode, key);
 
                 var wait = WaitOf(response, attempt);
                 if (response.StatusCode == HttpStatusCode.TooManyRequests) PauseFor(wait);
@@ -80,7 +80,7 @@ public sealed class CivitaiTrainingClient(
             using var response = await http.SendAsync(request, ct).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode) return BuzzBalance.Unknown;
 
-            using var answer = Parse(await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false));
+            using var answer = Parse(await TextAsync(response, ct).ConfigureAwait(false));
             var account = Member(Member(Member(answer?.RootElement, "result"), "data"), "json");
             return new BuzzBalance(Whole(account, "blue"), Whole(account, "green"), Whole(account, "yellow"));
         }
@@ -105,6 +105,10 @@ public sealed class CivitaiTrainingClient(
             return (null, PriceState.KeyUnread);
         }
     }
+
+    // JSON is UTF-8. The ready-made way asks the header for the alphabet, and throws for a name it does not know.
+    private static async Task<string> TextAsync(HttpResponseMessage response, CancellationToken ct) =>
+        Encoding.UTF8.GetString(await response.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false));
 
     private static bool IsForLater(HttpStatusCode status) => status is HttpStatusCode.TooManyRequests or HttpStatusCode.RequestTimeout or >= HttpStatusCode.InternalServerError;
 

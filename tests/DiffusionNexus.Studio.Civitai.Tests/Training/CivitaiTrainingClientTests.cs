@@ -121,6 +121,20 @@ public sealed class CivitaiTrainingClientTests
     public async Task AnAnswerWithoutAPrice_IsNoPrice(string body) =>
         (await Price(body)).Should().Be(new PriceAnswer(PriceState.Unreadable, Status: 200));
 
+    [Fact]
+    public async Task AnAlphabetNobodyKnows_IsReadAllTheSame()
+    {
+        _server.Answers = [_ =>
+        {
+            var odd = Server.Json("""{"cost":{"total":5},"result":{"data":{"json":{"blue":1}}}}""");
+            odd.Content!.Headers.ContentType = MediaTypeHeaderValue.Parse("application/json; charset=made-up");
+            return odd;
+        }];
+
+        (await Client().PriceAsync(Run, BuzzKind.Blue)).Buzz.Should().Be(5);
+        (await Client().BalanceAsync()).Blue.Should().Be(1);
+    }
+
     // ---------- a refusal ----------
 
     [Fact]

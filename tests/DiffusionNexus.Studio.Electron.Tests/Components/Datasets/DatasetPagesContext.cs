@@ -80,6 +80,9 @@ public abstract class DatasetPagesContext : BunitContext
 
     internal Settings.SettingsSectionContext.FakeApiKeyCheck KeyCheck { get; } = new();
 
+    /// <summary>Set before the page is opened: what stands in for <see cref="Keys"/>.</summary>
+    internal IApiKeys? KeysInstead { get; set; }
+
     internal ApiKeys Keys { get; }
 
     /// <summary>What the pages tell the time by. A test's own one is a field with an initializer: it is asked for before the test's constructor runs.</summary>
@@ -109,7 +112,7 @@ public abstract class DatasetPagesContext : BunitContext
         Installations = new(Settings, Programs, LocalPages, Toolkit, Updater, new(), Clock, new(), Path.Combine(Fixture.Other, "programs"), _ => true);
         Services.AddSingleton<DiffusionNexus.Studio.Electron.Services.Installs.IInstallations>(Installations);
         Keys = new ApiKeys(Settings, KeyProtector, new DiffusionNexus.Studio.Core.Logging.LogSecrets());
-        Services.AddSingleton<IApiKeys>(Keys);
+        Services.AddSingleton<IApiKeys>(_ => KeysInstead ?? Keys);
         Services.AddSingleton<DiffusionNexus.Studio.Electron.Services.Accounts.IApiKeyCheck>(KeyCheck);
         Services.AddSingleton(sp => CivitaiInstead?.Invoke(sp) ?? Civitai);
         Services.AddSingleton<IContentModeService>(Mode);

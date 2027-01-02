@@ -18,7 +18,8 @@
         <legend>Pay with</legend>
         @foreach (var kind in Enum.GetValues<BuzzKind>())
         {
-            var (isOff, look) = (IsNsfw && kind == BuzzKind.Green, Run is null ? null : Prices.Look(kind));
+            var isOff = IsNsfw && kind == BuzzKind.Green;
+            var look = Run is null || isOff ? null : Prices.Look(kind);
             <label class="cv-kind @(kind == Kind ? "on" : null) @(isOff ? "off" : null)" title="@($"Pays this training with {CivitaiWords.Buzz(kind)}, and with no other.")" data-kind="@kind.ToString().ToLowerInvariant()">
                 <input type="radio" name="@_group" value="@kind.ToString().ToLowerInvariant()" checked="@(kind == Kind)" disabled="@isOff" @onchange="() => KindChanged.InvokeAsync(kind)" />
                 <span class="cv-dot" aria-hidden="true"></span>

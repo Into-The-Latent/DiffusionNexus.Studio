@@ -31,10 +31,11 @@
         <li>Look for “API Keys” and add a new one. Any name will do, for example “Studio”.</li>
         <li>Copy the key right away, because Civitai shows it only once. Then paste it here.</li>
     </ol>
+    @* Neither goes off while the key is tried: it would lose the keyboard focus, and Esc would not reach the window any more. *@
     <div class="cv-enter">
         <button type="button" class="eng-btn" title="@CivitaiWords.CreateKeyTip" @onclick="() => Desktop.OpenExternalAsync(CivitaiWords.KeyPage)">@CivitaiWords.CreateKey</button>
-        <input type="password" class="cv-box" autocomplete="off" spellcheck="false" aria-label="Civitai key" placeholder="Paste the key here" title="The key you have copied on Civitai." disabled="@_trying" @oninput="Typed" @onkeydown="KeyAsync" />
-        <button type="button" class="eng-btn cv-save" title="Asks Civitai whether the key works, and keeps it on this PC." disabled="@(_trying || ApiKeys.Clean(_typed) is null)" @onclick="SaveAsync">@(_trying ? "Trying the key…" : "Save and go on")</button>
+        <input type="password" class="cv-box" autocomplete="off" spellcheck="false" aria-label="Civitai key" placeholder="Paste the key here" title="The key you have copied on Civitai." readonly="@_trying" @oninput="Typed" @onkeydown="KeyAsync" />
+        <button type="button" class="eng-btn cv-save" title="Asks Civitai whether the key works, and keeps it on this PC." disabled="@(ApiKeys.Clean(_typed) is null)" @onclick="SaveAsync">@(_trying ? "Trying the key…" : "Save and go on")</button>
     </div>
     <p class="cv-refused"><span class="bad" role="alert">@_error</span>
         @if (_isRejected)

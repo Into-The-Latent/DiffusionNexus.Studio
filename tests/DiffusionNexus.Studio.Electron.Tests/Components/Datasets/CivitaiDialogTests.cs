@@ -10,6 +10,7 @@ using DiffusionNexus.Studio.Electron.Services;
 using DiffusionNexus.Studio.Electron.Services.Accounts;
 using DiffusionNexus.Studio.Electron.Tests.Support;
 using FluentAssertions;
+using Moq;
 using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
@@ -250,6 +251,24 @@ public class CivitaiDialogTests : DatasetPagesContext
         Until(cut, () => cut.FindAll(".cv-cols").Should().NotBeEmpty());
     }
 
+    // Review round 2: the second look ended the first one, and then itself, without a word.
+    [Fact]
+    public void BackWhileTheKeyIsLookedFor_TheWindowDoesNotStayEmpty()
+    {
+        var gate = new TaskCompletionSource<ApiKeyState>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var keys = new Mock<IApiKeys>();
+        keys.Setup(k => k.GetStateAsync(ApiKeyKind.Civitai, It.IsAny<CancellationToken>())).Returns(gate.Task);
+        KeysInstead = keys.Object;
+        var cut = Page();
+        Press(cut, "Train at Civitai…");
+        Until(cut, () => Text(cut.Find(".cv-window")).Should().Contain("Looking for your key"));
+
+        Services.GetRequiredService<WindowFocus>().RaiseReturned();
+        gate.SetResult(ApiKeyState.Unread);
+
+        Until(cut, () => Text(cut.Find(".dlg [role=alert]")).Should().StartWith("Your settings cannot be read right now"));
+    }
+
     // What the real settings answer for a file another program holds: no error, and nothing in it.
     [Theory]
     [InlineData(true)]
@@ -302,6 +321,25 @@ public class CivitaiDialogTests : DatasetPagesContext
 
         cut.Find(".cv-save").HasAttribute("disabled").Should().BeFalse();
         Civitai.Asked.Should().HaveCount(asked);
+    }
+
+    // A control that goes off with the focus in it loses it, and Esc would not reach the window any more.
+    [Fact]
+    public async Task WhileAKeyIsTried_TheFocusKeepsItsPlace()
+    {
+        var cut = await OpenAsync(key: null);
+        Do(cut, () => cut.Find(".cv-box").Input(Key));
+        KeyCheck.Gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Do(cut, () => cut.Find(".cv-box").KeyDown("Enter"));
+
+        Until(cut, () => Text(cut.Find(".cv-save")).Should().Be("Trying the key…"));
+        cut.FindAll(".cv-box:disabled, .cv-save:disabled").Should().BeEmpty();
+        cut.Find(".cv-box").HasAttribute("readonly").Should().BeTrue();
+        Do(cut, () => cut.Find(".cv-save").Click());
+        KeyCheck.Gate.SetResult();
+
+        Until(cut, () => cut.FindAll(".cv-cols").Should().NotBeEmpty());
+        KeyCheck.Checked.Should().ContainSingle();
     }
 
     // ---------- the prices ----------
@@ -532,7 +570,8 @@ public class CivitaiDialogTests : DatasetPagesContext
         var cut = await OpenAsync();
 
         Kind(cut, "green").QuerySelector("input")!.HasAttribute("disabled").Should().BeTrue();
-        Said(cut, "green").From.Should().Be("Not for this set: it is marked NSFW");
+        Until(cut, () => Said(cut, "yellow").Enough.Should().StartWith("Enough"));
+        Said(cut, "green").Should().Be(("You have 1,200", "", "Not for this set: it is marked NSFW"), "that it would be enough is of no use");
         Kind(cut, "yellow").QuerySelector("input")!.HasAttribute("disabled").Should().BeFalse();
     }
 
@@ -608,6 +647,21 @@ public class CivitaiDialogTests : DatasetPagesContext
         Text(cut.Find(".cv-set")).Should().Be("2 pictures for the training. 1 video and 1 file rated Trash stay here.");
         Until(cut, () => Civitai.Asked.Should().NotBeEmpty());
         Civitai.Asked.Should().OnlyContain(a => a.Run.Pictures == 2);
+    }
+
+    // FLUX.1 dev saves 5, the SDXL family 10.
+    [Fact]
+    public async Task MoreSavedThanSteps_IsNotAskedForInTheListEither()
+    {
+        var cut = await OpenAsync();
+        Choose(cut, "flux1-dev");
+        Civitai.Forget();
+        Type(cut, ".cv-steps", "7");
+
+        Until(cut, () => Civitai.Asked.Should().NotBeEmpty());
+        Until(cut, () => Prices(cut).Should().NotContain(p => p.Contains("asking")));
+        Civitai.Asked.Should().OnlyContain(a => a.Run.Saved <= a.Run.Steps);
+        Prices(cut).Should().Contain("SDXL 1.0", "nobody can train it with 7 steps");
     }
 
     [Fact]
@@ -718,7 +772,7 @@ public class CivitaiDialogTests : DatasetPagesContext
         foreach (var body in asked.Select(a => a.Body))
         {
             body.Should().NotContainAny("externalId", "Robot", "harbour", "beach", "street", "stands", "sks", "secret", "lighthouse", "lghths", Key, Environment.UserName);
-            body.Should().NotContain(Fixture.Root);
+            body.Should().NotContain(Path.GetFileName(Fixture.Root.TrimEnd(Path.DirectorySeparatorChar)), "JSON writes the whole path with two backslashes each");
         }
     }
 

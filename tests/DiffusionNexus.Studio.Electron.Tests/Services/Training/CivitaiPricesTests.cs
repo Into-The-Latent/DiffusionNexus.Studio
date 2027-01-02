@@ -414,6 +414,40 @@ public sealed class CivitaiPricesTests : IDisposable
         _prices.Look(BuzzKind.Blue).Should().Be(new BuzzLook(BuzzEnough.TooLittle, null));
     }
 
+    // Review round 2: the window said "Choose another kind", and not that green is enough.
+    [Fact]
+    public void WhenTheChosenKindIsRefused_TheOthersStillSayWhatTheyAre()
+    {
+        _civitai.Balance = () => BuzzBalance.Unknown;
+        _civitai.Price = (_, kind) => kind switch
+        {
+            BuzzKind.Blue => new PriceAnswer(PriceState.Refused, IsTooLittle: true, Status: 402),
+            BuzzKind.Green => FakeCivitaiTraining.Priced(500, isTooLittle: false),
+            _ => FakeCivitaiTraining.Priced(500, isTooLittle: true),
+        };
+        _prices.AskBalance();
+        Ask();
+
+        _prices.Look(BuzzKind.Blue).Should().Be(new BuzzLook(BuzzEnough.TooLittle, null));
+        _prices.Look(BuzzKind.Green).Should().Be(new BuzzLook(BuzzEnough.Enough, null));
+        _prices.Look(BuzzKind.Yellow).Should().Be(new BuzzLook(BuzzEnough.TooLittle, null));
+    }
+
+    [Fact]
+    public void AListWithoutPrices_IsAskedForWithTheOtherKind()
+    {
+        _civitai.Price = (_, kind) => kind == BuzzKind.Blue ? new PriceAnswer(PriceState.Refused, IsTooLittle: true, Status: 402) : FakeCivitaiTraining.Priced(500);
+        Ask();
+        _civitai.IsHeld = true;
+
+        Ask(kind: BuzzKind.Green);
+
+        All().Should().OnlyContain(r => _prices.Of(r) == null, "the no was to blue, and green is asked for");
+        while (_civitai.Held.Count > 0) _civitai.AnswerOne(_civitai.Held[0].Run.Base.Id);
+        All().Should().OnlyContain(r => _prices.Of(r)!.State == PriceState.Priced);
+        _civitai.Asked.Should().HaveCount(18, "nine with blue, nine with green");
+    }
+
     // Review round 1: yellow was looked at, blue chosen, yellow bought. "You have 5,000", and still "too little".
     [Fact]
     public void BuzzThatWasBoughtOfAnotherKind_IsSeenToo()
@@ -434,7 +468,7 @@ public sealed class CivitaiPricesTests : IDisposable
     [Fact]
     public void BackFromTheBrowser_BuzzThatWasBoughtIsSeen()
     {
-        _civitai.Price = (_, _) => FakeCivitaiTraining.Priced(500, isTooLittle: true);
+        _civitai.Price = (run, _) => FakeCivitaiTraining.Priced(500, isTooLittle: run.Base.Id == "illustrious");
         _civitai.Balance = () => new(0, 0, 0);
         _prices.AskBalance();
         Ask();
@@ -446,6 +480,34 @@ public sealed class CivitaiPricesTests : IDisposable
 
         _civitai.Asked.Should().Equal((Run("illustrious"), BuzzKind.Blue));
         _prices.Look(BuzzKind.Blue).Should().Be(new BuzzLook(BuzzEnough.Enough, 500));
+    }
+
+    // Review round 2: "You have 5,000", and the next model still said "too little".
+    [Fact]
+    public void BuzzThatWasBought_CountsForTheWholeList()
+    {
+        _civitai.Price = (_, _) => FakeCivitaiTraining.Priced(500, isTooLittle: true);
+        _civitai.Balance = () => new(0, 0, 0);
+        _prices.AskBalance();
+        Ask();
+        _civitai.Price = (_, _) => FakeCivitaiTraining.Priced(500, isTooLittle: false);
+        _civitai.Balance = () => new(5000, 0, 0);
+
+        _prices.Renew();
+        Ask("pony");
+
+        _prices.Look(BuzzKind.Blue).Should().Be(new BuzzLook(BuzzEnough.Enough, 4500));
+    }
+
+    [Fact]
+    public void AKindThatIsOff_IsNotAskedFor()
+    {
+        _civitai.Balance = () => BuzzBalance.Unknown;
+        _prices.AskBalance();
+
+        _prices.Ask(Run("illustrious"), All(), BuzzKind.Blue, false, notFor: BuzzKind.Green);
+
+        _civitai.Asked.Select(a => a.Kind).Distinct().Should().Equal(BuzzKind.Blue, BuzzKind.Yellow);
     }
 
     [Fact]
@@ -491,5 +553,31 @@ public sealed class CivitaiPricesTests : IDisposable
         warning.Detail.Should().Be("SD 1.5: refused (400)", "said once, and not for every number that is typed");
         string.Join('\n', _log.Log.Lines.Select(l => l.Message + l.Detail)).Should().NotContainAny("987", "876", "765");
         _log.NoMessageHolds("SD 1.5");
+    }
+
+    [Fact]
+    public void TheLog_CountsModelsAndNotAnswers()
+    {
+        _civitai.Balance = () => BuzzBalance.Unknown;
+        _civitai.Price = (run, kind) => run.Base.Id != "illustrious" ? FakeCivitaiTraining.Priced(500)
+            : kind == BuzzKind.Blue ? new PriceAnswer(PriceState.Refused, IsTooLittle: true, Status: 402) : new PriceAnswer(PriceState.Refused, Said: "No.", Status: 400);
+        _prices.AskBalance();
+
+        Ask();
+
+        _log.Log.Lines.Where(l => l.Message.StartsWith("Civitai gave no price")).Select(l => (l.Message, l.Detail)).Distinct()
+            .Should().Equal(("Civitai gave no price for 1 base model", "Illustrious: refused (402)"));
+    }
+
+    [Fact]
+    public void AKindThatIsNotTaken_IsNoMissingPrice()
+    {
+        _civitai.Balance = () => BuzzBalance.Unknown;
+        _civitai.Price = (_, kind) => kind == BuzzKind.Green ? new PriceAnswer(PriceState.Refused, Said: "No.", Status: 400) : FakeCivitaiTraining.Priced(500);
+        _prices.AskBalance();
+
+        Ask();
+
+        _log.Log.Lines.Should().NotContain(l => l.Message.StartsWith("Civitai gave no price"));
     }
 }
