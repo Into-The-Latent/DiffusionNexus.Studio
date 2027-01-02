@@ -662,7 +662,7 @@ public class WriteCaptionsDialogTests : DatasetPagesContext
 
         Press(cut, "Write 1 caption");
         _written.Single().Wish.Should().Be(new CaptionWish("Describe the face.", "", 40, "hat"));
-        Settings.SavedCaptionDialogs.Should().Equal(As(Portraits) with { PlainMostWords = 200, PlainLeaveOut = "" });
+        Settings.SavedCaptionDialogs.Should().Equal(As(Portraits) with { PlainMostWords = 200, PlainIsTyped = false, PlainLeaveOut = "" });
     }
 
     // Its number and its words belong to it.
@@ -681,7 +681,7 @@ public class WriteCaptionsDialogTests : DatasetPagesContext
     [Fact]
     public void AChangedPreset_SaysSo_AndIsKeptWhileOthersAreLookedAt()
     {
-        var left = As(Portraits) with { PlainMostWords = 200, PlainLeaveOut = "text" };
+        var left = As(Portraits) with { PlainMostWords = 200, PlainIsTyped = false, PlainLeaveOut = "text" };
         var cut = OpenWith([Portraits], left);
         Style(cut).Should().Be("Portraits");
         IsOff(cut, "Save").Should().BeTrue("nothing is changed");
@@ -1006,5 +1006,84 @@ public class WriteCaptionsDialogTests : DatasetPagesContext
         Said(cut).Should().NotBeEmpty();
         Do(cut, () => cut.Find(".cw-most").Input("50"));
         (Said(cut), IsOff(cut, "Save")).Should().Be(("", false));
+    }
+
+    [Fact]
+    public void TicksInAPreset_DoNotCostTheUsersOwnText()
+    {
+        var knight = new CaptionPreset("Knight", new CaptionAsk(CaptionSubject.Character, CaptionForm.Sentences, CaptionAsk.UsuallyNamed).Instruction, 200, "");
+        var cut = OpenWith([knight, Places], CaptionDialogSetting.Default with { Own = "My long own text." });
+        PickOne(cut, "Knight");
+        Do(cut, () => cut.FindAll(".ca-trait input")[0].Change(true));
+        Press(cut, "Write 1 caption");
+        Settings.Settings.CaptionDialog.Own.Should().Be("My long own text.");
+    }
+
+    [Theory]
+    [InlineData("200")]
+    [InlineData("50")]
+    public void ATypedNumberBesideAStyle_IsThereAgain(string typed)
+    {
+        var cut = OpenWith([]);
+        PickOne(cut, "Detailed description");
+        Do(cut, () => cut.Find(".cw-most").Input(typed));
+        Press(cut, "Write 1 caption");
+        Settings.Settings.CaptionDialog.MostWords.Should().Be(int.Parse(typed));
+        Most(OpenAgain()).Should().Be(typed);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("50")]
+    [InlineData("120")]
+    public void TheGeneralTypedNumber_OutlivesAPresetAndAnOpening(string typed)
+    {
+        var cut = OpenWith([Portraits]);
+        Do(cut, () => cut.Find(".cw-most").Input(typed));
+        PickOne(cut, "Portraits");
+        Press(cut, "Write 1 caption");
+        var again = OpenAgain();
+        PickOne(again, "Made from these choices");
+        Most(again).Should().Be(typed);
+    }
+
+    [Fact]
+    public void SavedAsAndClosed_ThenChanged_TheGeneralOnesAreStillThere()
+    {
+        LeftAt(new CaptionDialogSetting("My text.", 300, "x"));
+        var cut = OpenWith([], Settings.Settings.CaptionDialog);
+        Press(cut, "Save as…"); Name(cut, "Mine"); Press(cut, "Save");
+        var two = OpenAgain();
+        Style(two).Should().Be("Mine");
+        Do(two, () => two.Find(".cw-out").Input("y"));
+        Press(two, "Save");
+        PickOne(two, "Made from these choices");
+        (Most(two), LeaveOut(two)).Should().Be(("300", "x"));
+    }
+
+    [Fact]
+    public void ANewPresetWithADeletedOnesName_DoesNotInheritItsText()
+    {
+        var cut = DeleteFirst(Portraits, As(Portraits));
+        Do(cut, () => cut.Find(".cw-instruction").Input("Something else."));
+        Press(cut, "Save as…"); Name(cut, "Portraits"); Press(cut, "Save");
+        var again = OpenAgain();
+        (Style(again), Instruction(again)).Should().Be((CaptionStyles.Own, Portraits.Instruction));
+        IsOff(again, "Save").Should().BeTrue();
+        CaptionPresets.Find(Settings.Settings.CaptionPresets, "Portraits")!.Instruction.Should().Be("Something else.");
+    }
+
+    [Fact]
+    public void ATextThatWasChangedAfterItWasSaved_IsKeptBesideThePreset()
+    {
+        var cut = OpenWith([]);
+        Do(cut, () => cut.Find(".cw-instruction").Input("Mine, long."));
+        PickOne(cut, "Made from these choices");
+        PickOne(cut, "Own instruction");
+        Press(cut, "Save as…"); Name(cut, "P"); Press(cut, "Save");
+        Do(cut, () => cut.Find(".cw-instruction").Input("Mine, longer."));
+        PickOne(cut, "P");
+        PickOne(cut, "P, changed");
+        Instruction(cut).Should().Be("Mine, longer.");
     }
 }

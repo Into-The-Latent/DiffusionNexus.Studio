@@ -1081,7 +1081,7 @@ public class DropToDatasetTests : DatasetPagesContext
         });
 
         cut.WaitForAssertion(() => Writer.Orders.Should().ContainSingle().Which.Wish.Should().Be(new CaptionWish("Describe the face.", "", 30, "hat")), PatientWaits.Guard);
-        Settings.SavedCaptionDialogs.Should().Equal(new CaptionDialogSetting("Describe the face.", 30, "hat") { Preset = "Portraits", PlainMostWords = 200, PlainLeaveOut = "" });
+        Settings.SavedCaptionDialogs.Should().Equal(new CaptionDialogSetting("Describe the face.", 30, "hat") { Preset = "Portraits", PlainMostWords = 200, PlainIsTyped = false, PlainLeaveOut = "" });
     }
 
     [Fact]
@@ -1105,5 +1105,29 @@ public class DropToDatasetTests : DatasetPagesContext
         };
         var cut = await CreateAsync(c => Do(c, () => c.Find(".nd-source").Change("choices")));
         cut.WaitForAssertion(() => Writer.Orders.Should().ContainSingle().Which.Wish.LeaveOut.Should().Be("text, watermark"), PatientWaits.Guard);
+    }
+
+    [Fact]
+    public async Task ChooseHere_AfterAPreset_HasTheGeneralNumber()
+    {
+        Settings.Settings = Settings.Settings with
+        {
+            CaptionDialog = new("Describe the face.", 30, "hat") { Preset = "Portraits", PlainLeaveOut = "text", PlainMostWords = 120 }, CaptionPresets = [new("Portraits", "Describe the face.", 30, "hat")]
+        };
+        var cut = await CreateAsync(c => Do(c, () => c.Find(".nd-source").Change("choices")));
+        cut.WaitForAssertion(() => Writer.Orders.Should().ContainSingle(), PatientWaits.Guard);
+        Settings.Settings.CaptionDialog.MostWords.Should().Be(120);
+    }
+
+    [Fact]
+    public async Task ChooseHere_AfterADeletedMadePreset_HasTheGeneralNumber()
+    {
+        Settings.Settings = Settings.Settings with
+        {
+            CaptionDialog = new(CaptionAsk.Default.Instruction, 30, "hat") { Preset = "Knight", PlainLeaveOut = "text", PlainMostWords = 120 }, CaptionPresets = []
+        };
+        var cut = await CreateAsync(_ => { });
+        cut.WaitForAssertion(() => Writer.Orders.Should().ContainSingle(), PatientWaits.Guard);
+        Writer.Orders[0].Wish.MostWords.Should().Be(120);
     }
 }

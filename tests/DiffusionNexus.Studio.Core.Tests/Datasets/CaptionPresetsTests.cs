@@ -112,4 +112,43 @@ public class CaptionPresetsTests
         var other = Of(All[1]);
         other.Follow(All, "Portraits", nose, isRenamed: false).Should().Be(other);
     }
+
+    // Whoever ticks a box has written nothing.
+    [Fact]
+    public void ATextTheChoicesMade_NeverTakesThePlaceOfAWrittenOne()
+    {
+        var knight = new CaptionPreset("Knight", new CaptionAsk(CaptionSubject.Character, CaptionForm.Sentences, CaptionAsk.UsuallyNamed).Instruction, 200, "");
+        var ticked = new CaptionDialogSetting(new CaptionAsk(CaptionSubject.Character, CaptionForm.Sentences, CharacterTraits.Hair).Instruction, 200, "") { Preset = "Knight" };
+        CaptionPresets.TakesOwnPlace(ticked, "My long own text.", [knight]).Should().BeFalse();
+        CaptionPresets.TakesOwnPlace(ticked, null, [knight]).Should().BeTrue();
+        CaptionPresets.TakesOwnPlace(ticked, CaptionAsk.Default.Instruction, [knight]).Should().BeTrue("that one was ticked as well");
+    }
+
+    [Theory]
+    [InlineData(null, true)]
+    [InlineData(200, true)]
+    [InlineData(200, false)]
+    public void TheGeneralNumber_KnowsWhetherItWasTyped(int? words, bool isTyped)
+    {
+        var general = new CaptionDialogSetting("x", 1, "") { PlainLeaveOut = "text", PlainMostWords = words, PlainIsTyped = isTyped };
+        CaptionPresets.PlainOf(Of(Portraits).After(general, All)).Should().Be((new WordLimit(words, isTyped), "text"));
+    }
+
+    // Deleted, and another one has its name now.
+    [Fact]
+    public void ANameThatOnlyADeletedPresetHad_IsForgotten()
+    {
+        var places = new CaptionPreset("Places", "Describe the place.", null, "");
+        var left = Of(Portraits) with { PlainLeaveOut = "text", PlainMostWords = 120, Own = "Mine.", OwnPreset = "portraits" };
+        var other = Portraits with { Instruction = "Something else." };
+        var now = left.Forget([places], other);
+        (now.Preset, now.OwnPreset, now.Instruction, now.LeaveOut).Should().Be((null, null, Portraits.Instruction, Portraits.LeaveOut));
+        left.Forget(All, other).Should().Be(left, "it is there still");
+        left.Forget([places], Portraits).Preset.Should().Be("Portraits", "it is the same one again");
+
+        var made = left with { Instruction = CaptionAsk.Default.Instruction };
+        now = made.Forget([places], other);
+        (now.Preset, now.MostWords, now.LeaveOut, now.PlainLeaveOut).Should().Be((null, 120, "text", null));
+        left.Follow([places], "Places", places with { Name = "Portraits" }, isRenamed: true).OwnPreset.Should().BeNull();
+    }
 }

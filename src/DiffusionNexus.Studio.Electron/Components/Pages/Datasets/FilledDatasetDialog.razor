@@ -281,7 +281,7 @@ else
         (_setting, _presets, _isUnread) = await CaptionChoice.LoadAsync(Settings);
         _isAsLast = !IsLastMade;
         _ask = LastAsk;
-        _limit = _isAsLast ? new WordLimit(_ask.UsualWords, false) : WordLimit.Saved(_ask, _setting.MostWords);
+        _limit = _setting.PlainLeaveOut is not null ? CaptionPresets.PlainOf(_setting).Limit.For(_ask) : _isAsLast ? new WordLimit(_ask.UsualWords, false) : WordLimit.Saved(_ask, _setting.MostWords);
         Categorized(_category); // Picked while the settings were read.
         try
         {

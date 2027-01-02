@@ -112,6 +112,9 @@ public sealed record CaptionDialogSetting(string Instruction, int? MostWords, st
     /// <summary>The <see cref="MostWords"/> beside <see cref="PlainLeaveOut"/>; not used without it.</summary>
     public int? PlainMostWords { get; init; }
 
+    /// <summary>Whether the user typed <see cref="PlainMostWords"/>, no limit too: such a number stays whatever is used next. Null: not known, it follows from the number.</summary>
+    public bool? PlainIsTyped { get; init; }
+
     public static CaptionDialogSetting Default { get; } = new(CaptionAsk.Default.Instruction, CaptionAsk.Default.UsualWords, "");
 }
 

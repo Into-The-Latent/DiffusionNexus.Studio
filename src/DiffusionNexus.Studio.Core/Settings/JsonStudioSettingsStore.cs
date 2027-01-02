@@ -57,6 +57,7 @@ public sealed class JsonStudioSettingsStore(string path, ILogger<JsonStudioSetti
     private const string CaptionOwnPresetKey = "ownPreset";
     private const string CaptionPresetKey = "preset";
     private const string CaptionPlainMostWordsKey = "plainMostWords";
+    private const string CaptionPlainIsTypedKey = "plainIsTyped";
     private const string CaptionPlainLeaveOutKey = "plainLeaveOut";
     private const string CaptionPresetsKey = "captionPresets";
     private const string GalleryViewKey = "galleryView";
@@ -262,6 +263,7 @@ public sealed class JsonStudioSettingsStore(string path, ILogger<JsonStudioSetti
             [CaptionOwnPresetKey] = setting.OwnPreset,
             [CaptionPresetKey] = setting.Preset,
             [CaptionPlainMostWordsKey] = setting.PlainMostWords,
+            [CaptionPlainIsTypedKey] = setting.PlainIsTyped,
             [CaptionPlainLeaveOutKey] = setting.PlainLeaveOut,
         };
 
@@ -651,6 +653,7 @@ public sealed class JsonStudioSettingsStore(string path, ILogger<JsonStudioSetti
                 OwnPreset = ReadText(dialog, CaptionOwnPresetKey),
                 Preset = ReadText(dialog, CaptionPresetKey),
                 PlainMostWords = Words(CaptionPlainMostWordsKey),
+                PlainIsTyped = dialog[CaptionPlainIsTypedKey] is JsonValue typed && typed.TryGetValue<bool>(out var isTyped) ? isTyped : null,
                 PlainLeaveOut = ReadText(dialog, CaptionPlainLeaveOutKey),
             };
 

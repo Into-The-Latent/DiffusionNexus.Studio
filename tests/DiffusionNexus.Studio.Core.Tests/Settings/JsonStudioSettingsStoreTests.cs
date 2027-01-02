@@ -1494,10 +1494,10 @@ public class JsonStudioSettingsStoreTests : IDisposable
         (await Store().LoadAsync()).Settings.CaptionPresets.Should().Equal(Portraits, Places);
 
         (await Store().EditCaptionPresetsAsync(_ => null)).Should().Equal(Portraits, Places);
-        await Store().SaveCaptionDialogAsync(CaptionDialogSetting.Default with { Preset = "Portraits", Own = "x", OwnPreset = "Places", OwnLeaveOut = "y" });
+        await Store().SaveCaptionDialogAsync(CaptionDialogSetting.Default with { Preset = "Portraits", Own = "x", OwnPreset = "Places", OwnLeaveOut = "y", PlainLeaveOut = "z", PlainIsTyped = true });
         var settings = (await Store().LoadAsync()).Settings;
         settings.CaptionPresets.Should().HaveCount(2);
-        settings.CaptionDialog.Should().Be(CaptionDialogSetting.Default with { Preset = "Portraits", Own = "x", OwnPreset = "Places", OwnLeaveOut = "y" });
+        settings.CaptionDialog.Should().Be(CaptionDialogSetting.Default with { Preset = "Portraits", Own = "x", OwnPreset = "Places", OwnLeaveOut = "y", PlainLeaveOut = "z", PlainIsTyped = true });
     }
 
     // In one write: between two, a Studio that ends would bring the old text back.

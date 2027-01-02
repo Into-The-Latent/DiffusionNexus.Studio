@@ -54,22 +54,38 @@ public static class CaptionPresets
 
     /// <summary>
     /// A text that takes the place of the one that is kept as the user's own. Where one is kept, not one whose preset was deleted, and not a preset's of which only the number or the words to leave out are others: nobody has written a text then, and his
-    /// own would be gone (#173, review round 1).
+    /// own would be gone (#173, review round 1). Nor does a text the choices have made take the place of one he has written (round 2).
     /// </summary>
     /// <param name="kept">The text that is kept now; null: none.</param>
     public static bool TakesOwnPlace(CaptionDialogSetting setting, string? kept, IReadOnlyList<CaptionPreset> presets) =>
-        IsOwn(setting, presets) && (kept is null || setting.Preset is null || OriginOf(setting, presets) is { } origin && origin.Instruction.Trim() != setting.Instruction.Trim());
+        IsOwn(setting, presets) && (kept is null
+            || (CaptionAsk.Of(setting.Instruction) is null || CaptionAsk.Of(kept) is not null)
+                && (setting.Preset is null || OriginOf(setting, presets) is { } origin && origin.Instruction.Trim() != setting.Instruction.Trim()));
+
+    /// <summary>The number and the words to leave out that belong to no preset and to no text of the user's own: the ones that are kept beside these, else the setting's.</summary>
+    public static (WordLimit Limit, string LeaveOut) PlainOf(CaptionDialogSetting setting)
+    {
+        ArgumentNullException.ThrowIfNull(setting);
+        if (setting.PlainLeaveOut is not { } leaveOut) return (WordLimit.Saved(CaptionAsk.Of(setting.Instruction), setting.MostWords), setting.LeaveOut);
+
+        return (setting.PlainIsTyped is { } isTyped ? new WordLimit(setting.PlainMostWords, isTyped) : WordLimit.Saved(null, setting.PlainMostWords), leaveOut);
+    }
+
+    private static CaptionDialogSetting WithPlainOf(this CaptionDialogSetting setting, CaptionDialogSetting from)
+    {
+        var (limit, leaveOut) = PlainOf(from);
+        return setting with { PlainMostWords = limit.Words, PlainIsTyped = limit.IsTyped, PlainLeaveOut = leaveOut };
+    }
 
     /// <summary>The next setting, which still knows what <paramref name="last"/> did: the last text of the user's own, and the number and the words to leave out that belong to no preset.</summary>
     public static CaptionDialogSetting After(this CaptionDialogSetting next, CaptionDialogSetting last, IReadOnlyList<CaptionPreset> presets)
     {
         ArgumentNullException.ThrowIfNull(next);
         ArgumentNullException.ThrowIfNull(last);
-        var (most, leaveOut) = last.PlainLeaveOut is { } plain ? (last.PlainMostWords, plain) : (last.MostWords, last.LeaveOut);
-        if (next.Preset is not null) next = next with { PlainMostWords = most, PlainLeaveOut = leaveOut };
+        if (next.Preset is not null) next = next.WithPlainOf(last);
         return TakesOwnPlace(last, last.Own, presets)
             ? next with { Own = last.Instruction, OwnMostWords = last.MostWords, OwnLeaveOut = last.LeaveOut, OwnPreset = OriginOf(last, presets)?.Name }
-            : next with { Own = last.Own, OwnMostWords = last.OwnMostWords, OwnLeaveOut = last.OwnLeaveOut ?? (last.Own is null ? null : leaveOut), OwnPreset = last.OwnPreset };
+            : next with { Own = last.Own, OwnMostWords = last.OwnMostWords, OwnLeaveOut = last.OwnLeaveOut ?? (last.Own is null ? null : PlainOf(last).LeaveOut), OwnPreset = last.OwnPreset };
     }
 
     /// <summary>What the dialog was left at, after a preset was changed: it is that preset still, and not its old text under "changed".</summary>
@@ -79,9 +95,38 @@ public static class CaptionPresets
     {
         ArgumentNullException.ThrowIfNull(last);
         ArgumentNullException.ThrowIfNull(to);
+        last = last.Forget(before, to);
         if (OriginOf(last, before) is { } origin && IsSame(origin.Name, from))
+        {
+            if (last.Preset is null) last = last.WithPlainOf(last); // It was a text of no preset until now, and its number and words are the general ones.
             last = isRenamed ? last with { Preset = to.Name } : last with { Preset = to.Name, Instruction = to.Instruction, MostWords = to.MostWords, LeaveOut = to.LeaveOut };
+        }
+
         return last.OwnPreset is { } own && IsSame(own, from) ? last with { OwnPreset = to.Name } : last;
+    }
+
+    /// <summary>What the dialog was left at, before a preset gets a name that only a deleted one had: it is not that one's, and its old text is not the new one's under "changed".</summary>
+    /// <param name="before">The presets as they were.</param>
+    public static CaptionDialogSetting Forget(this CaptionDialogSetting last, IReadOnlyList<CaptionPreset> before, CaptionPreset to)
+    {
+        ArgumentNullException.ThrowIfNull(last);
+        ArgumentNullException.ThrowIfNull(to);
+        if (Find(before, to.Name) is not null) return last;
+
+        if (last.OwnPreset is { } own && IsSame(own, to.Name)) last = last with { OwnPreset = null };
+        if (last.Preset is not { } name || !IsSame(name, to.Name) || to.Is(last)) return last;
+        if (CaptionStyles.NameOf(last.Instruction) == CaptionStyles.Own) return last with { Preset = null };
+
+        // One of Studio's texts: the number and the words beside it were the deleted one's.
+        var (limit, leaveOut) = PlainOf(last);
+        return last with { Preset = null, MostWords = limit.For(CaptionAsk.Of(last.Instruction)).Words, LeaveOut = leaveOut, PlainMostWords = null, PlainIsTyped = null, PlainLeaveOut = null };
+    }
+
+    /// <summary>The same after a preset was deleted: the text that is kept as the user's own was made from none.</summary>
+    public static CaptionDialogSetting WithoutOwnPreset(this CaptionDialogSetting last, string deleted)
+    {
+        ArgumentNullException.ThrowIfNull(last);
+        return last.OwnPreset is { } own && IsSame(own, deleted) ? last with { OwnPreset = null } : last;
     }
 
     /// <summary>A name as it is saved: blanks that nobody can count are one.</summary>
