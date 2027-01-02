@@ -1,5 +1,6 @@
 @implements IDisposable
 @using DiffusionNexus.Studio.Core.Datasets
+@using DiffusionNexus.Studio.Core.Datasets.Checking
 @using DiffusionNexus.Studio.Core.Settings
 @using DiffusionNexus.Studio.Electron.Services
 @using DiffusionNexus.Studio.Electron.Services.Datasets
@@ -46,6 +47,10 @@
     {
         <p class="ex-png">@(pngs == 1 ? "1 BMP or GIF picture becomes a PNG file" : $"{pngs} BMP or GIF pictures become PNG files"), because trainers do not read @(pngs == 1 ? "it" : "them").@(Chosen.Any(i => Path.GetExtension(i.Media.Name).Equals(".gif", StringComparison.OrdinalIgnoreCase)) ? " Of a GIF that is its first picture." : "")</p>
     }
+    @if (WithoutTrigger is > 0 and var lacking)
+    {
+        <p class="ex-trigger">@DatasetText.Captions(lacking) @(lacking == 1 ? "does" : "do") not hold the trigger word “@Trigger.Trim()”. AI-Toolkit puts it in front by itself when it is the trigger word of the job, unless it is a part of a longer word there. Another program may not.</p>
+    }
     <p class="dlg-error" role="alert">@_error</p>
 </Dialog>
 
@@ -62,6 +67,9 @@
     [Parameter, EditorRequired] public DatasetVersion Version { get; set; } = default!;
 
     [Parameter, EditorRequired] public IReadOnlyList<DatasetPictureItem> Items { get; set; } = [];
+
+    /// <summary>What the check knows of the trigger word; empty: nothing, or that there is none.</summary>
+    [Parameter] public string Trigger { get; set; } = "";
 
     [Parameter, EditorRequired] public EventCallback<string> OnDone { get; set; }
 
@@ -87,6 +95,8 @@
         .. Items.Where(i => i.Rating switch { ImageRating.Ready => _ready, ImageRating.Trash => _trash, _ => _unrated })
             .Select(i => new DatasetItem(i.Media, i.SavedCaption, i.Rating))
     ];
+
+    private int WithoutTrigger => string.IsNullOrWhiteSpace(Trigger) ? 0 : Chosen.Count(i => !string.IsNullOrWhiteSpace(i.Caption) && CaptionRules.Count(i.Caption, Trigger) == 0);
 
     private string Summary
     {

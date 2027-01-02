@@ -746,6 +746,11 @@ The step "Check" says whether a version is ready to train, and lists what to loo
   - The answer is kept with its `WordScores`: it is asked for at every caption that is edited, and 2,000 pictures take 0.2 s.
   - The box and the parts have fixed heights (app.css: `.ck-rate`, `.ck-parts`), so nothing below them moves with a click or a check. A longer sentence needs a look at 1,000 px, also with the Downloads panel open: under 640 px the parts stand in a row above (the last `@container` step).
 
+- **Trigger words** (#201, plan `docs/superpowers/plans/2027-01-02-trigger-words.md`): `TriggerAdvice` (Core) says what speaks against a word, `TriggerWords` has every sentence, and one window, `TriggerHelp`, is used in the five places that ask for one (Check, "Write captions…", the drop
+  dialog, both training windows), opened by `TriggerLink`. **A version has one word:** every one of them begins with the one of its check, and a new one in "Write captions…" goes back there, when the check has one. A new place that asks for one takes these, with what the LoRA learns as `Kind`. It lies after the other dialog's markup, never inside: the keys would reach both.
+  - **It says only what is known:** that everyday words and long random strings are bad was tested, on older models; whether a name or an invented word is better on newer ones nobody has compared. It never refuses a word.
+  - **A caption without the trigger word is a Note,** set-wide, and holds no dataset back: AI-Toolkit puts the word in front of it. Nobody does so for Civitai as long as Studio sends nothing there (#183), and no sentence may say so. The export, which changes no caption, says how many do not hold it, for who trains elsewhere.
+
 ### A training in AI-Toolkit
 
 #147 (design `docs/superpowers/specs/2026-12-31-train-with-ai-toolkit-design.md`, plan `docs/superpowers/plans/2026-12-31-train-start.md`). "Train with AI-Toolkit…" on the Train step starts a training in the AI-Toolkit the user has.

@@ -256,6 +256,16 @@ public class CheckRatingTests
         CheckRating.Faulty([Of(CheckKind.SamePicture, "a.png", "b.png", "c.png"), Of(CheckKind.Soft, "b.png"), Of(CheckKind.Soft, "d.png")]).Should().Be(3);
     }
 
+    // The training puts the word in front of them (#201).
+    [Fact]
+    public void CaptionsWithoutTheTriggerWord_HoldNothingBack()
+    {
+        var set = Set();
+        Spoil(set, 30, p => p with { Caption = p.Caption!.Replace("mychar, ", "", StringComparison.Ordinal) });
+
+        Of(Rate(set), RatingPart.Captions).Should().Be(Strong);
+    }
+
     // ---------- what the second review found ----------
 
     // Six more were added as he was told, and nobody has looked at them: that there are only 5 is not true any more.

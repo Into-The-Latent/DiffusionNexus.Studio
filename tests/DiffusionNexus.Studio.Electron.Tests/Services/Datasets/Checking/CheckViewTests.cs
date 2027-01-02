@@ -270,13 +270,13 @@ public sealed class CheckViewTests : IDisposable
     [Fact]
     public void AnIgnoredFindingThatHoldsForTheNewText_CountsAgain()
     {
-        List<DatasetPictureItem> items = [.. "abcdefghijkl".Select(n => Item($"{n}.png", n == 'a' ? "it stands." : $"sks, {n} stands somewhere."))];
+        List<DatasetPictureItem> items = [.. "abcdefghijkl".Select(n => Item($"{n}.png", n == 'a' ? "I'm sorry, I can't help with that." : $"sks, {n} stands somewhere."))];
         var record = Record(items.Select(i => i.Key)) with { Settings = CheckSettings.Default with { Trigger = "sks" } };
         var missing = CheckView.Of(record, items, LoraKind.Character).Findings.Single();
         record = record with { Fine = new HashSet<string> { missing.Fingerprint } };
         var rows = CheckRows.Of(CheckView.Of(record, items, LoraKind.Character), CheckFilter.Ignored);
 
-        items[0] = Item("a.png", "it still stands.");
+        items[0] = Item("a.png", "I am unable to describe this.");
         var view = CheckView.Of(record, items, LoraKind.Character);
         var row = CheckRows.Merge(rows, view, items, CheckFilter.Ignored).Should().ContainSingle().Subject;
 

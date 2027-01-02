@@ -10137,6 +10137,101 @@ button.rp-title:hover {
     width: 130px;
 }
 
+/* ---------- the trigger word's help (#201) ---------- */
+
+.tw-link.doubt {
+    color: #ffcb6b;
+}
+
+/* As wide as its longest text: nothing beside it moves when the word gets a doubt. */
+.ck-word-of {
+    display: inline-flex;
+    align-items: center;
+    gap: 14px;
+}
+
+.ck-word-of .tw-link {
+    min-width: 110px;
+    text-align: left;
+    white-space: nowrap;
+}
+
+.tw-field .tw-link {
+    display: block;
+    margin-top: 3px;
+    font-size: 12px;
+}
+
+/* The second click of a double-click on the link would meet a card. */
+@keyframes tw-not-yet {
+    0%, 99% {
+        pointer-events: none;
+    }
+}
+
+.tw-three {
+    display: grid;
+    animation: tw-not-yet .4s;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px;
+    margin: 12px 0;
+}
+
+.tw-opt {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    padding: 11px 12px;
+    border: 1px solid #505050;
+    border-radius: 8px;
+    background: #232324;
+    font-size: 12.5px;
+    cursor: pointer;
+}
+
+.tw-opt:has(:checked) {
+    border-color: var(--accent);
+    background: #15312e;
+}
+
+.tw-opt b {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 14px;
+}
+
+.tw-opt .for::before {
+    content: "+ ";
+    color: #35d6a8;
+    font-weight: 700;
+}
+
+.tw-opt .against::before {
+    content: "– ";
+    color: #ff8a80;
+    font-weight: 700;
+}
+
+/* Two lines, also when one is enough: the window keeps its size while somebody types. */
+.dlg-body p.tw-advice {
+    min-height: 2.9em;
+    margin: 6px 0 0;
+    color: #8fdccf;
+}
+
+.dlg-body p.tw-advice.doubt {
+    color: #ffcb6b;
+}
+
+.dlg-body p.tw-known {
+    margin: 8px 0 0;
+    padding: 9px 11px;
+    border-radius: 7px;
+    background: #1f2a29;
+    color: #cdeae5;
+}
+
 .ck-propose {
     color: #dff7f3;
 }

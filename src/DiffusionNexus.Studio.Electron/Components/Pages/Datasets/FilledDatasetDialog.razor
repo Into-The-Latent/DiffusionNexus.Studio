@@ -73,9 +73,12 @@
                                     <CaptionAskFields Value="_ask" ValueChanged="Choose" />
                                 }
                                 <div class="dlg-cols">
-                                    <label class="dlg-field" title="@CaptionWords.TriggerTip">Trigger word, comes first
-                                        <input type="text" class="nd-trigger" placeholder="None" @bind="_trigger" @bind:event="oninput" @onkeydown="OnTriggerKeyAsync" />
-                                    </label>
+                                    <div class="tw-field">
+                                        <label class="dlg-field" title="@($"{TriggerWords.Tip} Studio puts it before every caption it writes.")">Trigger word, comes first
+                                            <input type="text" class="nd-trigger" placeholder="None" @bind="_trigger" @bind:event="oninput" @onkeydown="OnTriggerKeyAsync" />
+                                        </label>
+                                        <TriggerLink Word="@_trigger" OnClick="() => _isTriggerHelp = true" />
+                                    </div>
                                     @if (IsChosenHere)
                                     {
                                         <label class="dlg-field" title="@CaptionWords.MostTip">At most … words
@@ -99,6 +102,10 @@
         </ChildContent>
         <Beside Context="isNsfw"><DroppedPictures Files="_files" IsNsfw="isNsfw" /></Beside>
     </NewDatasetDialog>
+    @if (_isTriggerHelp)
+    {
+        <TriggerHelp Kind="TriggerWords.KindOf(_ask.Subject)" Word="@(_trigger ?? "")" IsNone="@(_hasNoTrigger && string.IsNullOrWhiteSpace(_trigger))" OnUse="UseTrigger" OnClose="() => _isTriggerHelp = false" />
+    }
 }
 else
 {
@@ -148,6 +155,7 @@ else
     private bool _isToWrite; // Off at every drop: only when the user asks for them (#172).
     private bool _isToCheck = true;
     private string _trigger = "";
+    private bool _isTriggerHelp, _hasNoTrigger;
     private Dataset? _made;
     private ImportResult? _result;
 
@@ -319,6 +327,8 @@ else
         _saidWhy = WhyNoCaptions;
         StateHasChanged();
     });
+
+    private void UseTrigger(string word) => (_trigger, _isTriggerHelp, _hasNoTrigger) = (word, false, word.Length == 0);
 
     private Task OnTriggerKeyAsync(KeyboardEventArgs e) => e.Key == "Enter" ? _dialog!.ConfirmAsync() : Task.CompletedTask;
 

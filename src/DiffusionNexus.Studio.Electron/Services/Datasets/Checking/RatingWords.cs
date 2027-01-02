@@ -186,7 +186,12 @@ internal static class RatingWords
                 return [$"Studio cannot compare yet whether all pictures show the same {(view.Kind == LoraKind.Character ? "character" : view.Kind == LoraKind.Style ? "style" : "thing")}.", "So look yourself for one that does not belong. Until then no dataset is rated better than Good."];
             case RatingPart.Captions:
                 var inUse = view.Summary.Judged - Readable(view);
-                return [.. Readable(view) == 0 ? Array.Empty<string>() : Said(CheckGroup.Caption, "Nothing was found at the captions.", "What was found at the captions you called fine."),
+
+                // Only a note, and told all the same: whoever wants the word in them looks here.
+                var lacking = view.Findings.Where(f => f.Kind == CheckKind.TriggerMissing).ToList();
+                string[] noTrigger = [.. lacking.Where(f => !view.IsFine(f)).Select(f => Fact(f.Kind, f.Pictures.Count))];
+                const string fine = "What was found at the captions you called fine.", others = "What else was found at the captions you called fine.";
+                return [.. Readable(view) == 0 ? Array.Empty<string>() : Said(CheckGroup.Caption, noTrigger.Length > 0 ? null : lacking.Count > 0 ? fine : "Nothing was found at the captions.", noTrigger.Length > 0 ? others : fine), .. noTrigger,
                     .. inUse > 0 ? [$"{DatasetText.Captions(inUse)} cannot be read right now."] : Array.Empty<string>(), .. view.NotCompared + view.CannotSay > 0 ? [$"{DatasetText.Captions(view.NotCompared + view.CannotSay)} {(view.NotCompared + view.CannotSay == 1 ? "was not compared with its picture" : "were not compared with their pictures")}."] : Array.Empty<string>(), .. notLooked];
             case RatingPart.Quality:
                 return [.. Said(CheckGroup.Picture, "No picture is blurred, badly damaged, empty or too small.", "What was found at the pictures you called fine."),
@@ -218,7 +223,7 @@ internal static class RatingWords
             CheckKind.NoCaptions => "No picture has a caption.",
             CheckKind.NoCaption => $"{pictures} {has} no caption.",
             CheckKind.Refusal => $"{DatasetText.Captions(n)} {is_} a refusal of the AI that was to write {(n == 1 ? "it" : "them")}.",
-            CheckKind.TriggerMissing => $"{DatasetText.Captions(n)} {(n == 1 ? "does" : "do")} not hold the trigger word.",
+            CheckKind.TriggerMissing => $"{DatasetText.Captions(n)} {(n == 1 ? "does" : "do")} not hold the trigger word. AI-Toolkit adds it by itself, unless it is a part of a longer word there.",
             CheckKind.SameCaption => $"{pictures} share a caption with another one.",
             CheckKind.SameCaptionOnAll => "All pictures have the same caption.",
             CheckKind.WrongCaption => $"{DatasetText.Captions(n)} {(n == 1 ? "does" : "do")} not seem to be about {(n == 1 ? "its picture" : "their pictures")}.",

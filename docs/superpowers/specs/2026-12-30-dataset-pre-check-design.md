@@ -425,6 +425,8 @@ Differences from the mock-up:
 - Several captions that are nothing but the trigger word are a note, also when others have more: some train a character like that on purpose.
 - A dataset with more videos than pictures has no word.
 
+Trigger words (#201) came with a pull request of their own: the window "Do I need one?" in five places, and a caption without the word is a note now, because the training adds it. The export says how many there are.
+
 Measured, with the numbers only:
 
 | The rules against labels made by eye | Right | Wrong | Not known |

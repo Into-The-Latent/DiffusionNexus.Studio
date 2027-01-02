@@ -1273,4 +1273,41 @@ public class TrainStepTests : DatasetPagesContext
 
         cut.WaitForAssertion(() => Text(cut.Find(".tr-problem")).Should().Contain("is damaged"), PatientWaits.Guard);
     }
+
+    // Both windows hear keys: Esc must close the upper one alone (#201).
+    [Fact]
+    public void TheHelpWithTheTriggerWord_LiesOverTheWindow()
+    {
+        var cut = OpenDialog();
+
+        Press(cut, "Do I need one?");
+        cut.FindAll(".dlg").Should().HaveCount(2);
+        cut.FindAll(".dlg .dlg").Should().BeEmpty("the keys of the inner one would reach both");
+        Do(cut, () => cut.FindAll(".dlg")[1].KeyDown("Escape"));
+        cut.FindAll(".dlg").Should().ContainSingle();
+
+        Press(cut, "Do I need one?");
+        Do(cut, () => cut.Find(".tw-word").Input("lenavaro"));
+        Do(cut, () => cut.FindAll(".dlg-go")[^1].Click());
+
+        cut.FindAll(".dlg").Should().ContainSingle();
+        cut.Find(".tr-trigger").GetAttribute("value").Should().Be("lenavaro");
+    }
+
+    // The help opens as it was left, and speaks of what this LoRA learns (#201).
+    [Fact]
+    public void TheHelp_KnowsThatThereIsNoWord_AndWhatTheLoraLearns()
+    {
+        CheckFile.Change(Folder, r => r with { Settings = r.Settings with { Kind = LoraKind.Concept, Trigger = "" } });
+        var cut = OpenDialog();
+
+        Do(cut, () => cut.Find(".tw-link").Click());
+        cut.Find(".tw-three").TextContent.Should().Contain("It may turn up in pictures that do not ask for it.", "it is a concept");
+        cut.Find(".tw-opt input[value=None]").HasAttribute("checked").Should().BeTrue("the check knows it");
+        Do(cut, () => cut.Find(".tw-opt input[value=None]").Change("None"));
+        Do(cut, () => cut.FindAll(".dlg-go")[^1].Click());
+        Do(cut, () => cut.Find(".tw-link").Click());
+
+        cut.Find(".tw-opt input[value=None]").HasAttribute("checked").Should().BeTrue();
+    }
 }

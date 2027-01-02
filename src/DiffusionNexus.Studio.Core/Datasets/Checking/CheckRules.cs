@@ -45,7 +45,7 @@ public static class CheckRules
         ArgumentNullException.ThrowIfNull(settings);
 
         var judged = pictures.Where(p => p.IsJudged).ToList();
-        List<CheckFinding> findings = [.. Looks(judged, settings.Model), .. Twice(judged, pairs), .. Captions(judged, settings, kind)];
+        List<CheckFinding> findings = [.. Looks(judged, settings.Model), .. Twice(judged, pairs), .. Captions(judged, settings)];
 
         IReadOnlyList<CaptionJudgement> compared = [];
         var variety = VarietyReport.None;
@@ -182,7 +182,7 @@ public static class CheckRules
         foreach (var group in pictures.Where(p => next.ContainsKey(p.Name)).GroupBy(p => LastOf(p.Name), StringComparer.OrdinalIgnoreCase))
         {
             var (same, how) = (group.ToList(), hows[group.Key]);
-            
+
             // A close-up that is cut out of a picture is a way to get one: that is told, and no fault.
             yield return new CheckFinding(CheckKind.SamePicture, how is [SameHow.Crop] ? CheckWeight.Note : CheckWeight.Look, [.. same.Select(p => p.Name)], IsAboutSet: false, string.Join('|', same.Select(Identity)),
                 new CheckFacts(Count: same.Count, How: how.Count == 1 ? how.Single() : SameHow.Picture,
@@ -201,7 +201,7 @@ public static class CheckRules
 
     // ---------- captions ----------
 
-    private static IEnumerable<CheckFinding> Captions(List<CheckedPicture> pictures, CheckSettings settings, LoraKind kind)
+    private static IEnumerable<CheckFinding> Captions(List<CheckedPicture> pictures, CheckSettings settings)
     {
         var known = pictures.Where(p => p.Caption is not null).ToList();
         var written = known.Where(p => !string.IsNullOrWhiteSpace(p.Caption)).ToList();
@@ -224,7 +224,9 @@ public static class CheckRules
         else if (trigger.Length > 0)
         {
             var times = captions.Select(p => (Picture: p, Times: CaptionRules.Count(p.Caption!, trigger))).ToList();
-            findings.AddRange(times.Where(t => t.Times == 0).Select(t => Of(t.Picture, CheckKind.TriggerMissing, kind == LoraKind.Style ? CheckWeight.Look : CheckWeight.Fix, trigger)));
+
+            // No fault (#201): AI-Toolkit puts it in front of every caption that lacks it.
+            NoteAll(CheckKind.TriggerMissing, times.Where(t => t.Times == 0).Select(t => t.Picture), trigger);
             NoteAll(CheckKind.TriggerTwice, times.Where(t => t.Times > 1).Select(t => t.Picture), trigger);
         }
 

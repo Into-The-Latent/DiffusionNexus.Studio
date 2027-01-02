@@ -73,13 +73,13 @@ public class CheckSummaryTests
     public void ItsFine_TakesAFindingOut_UntilThePictureOrItsCaptionChanges()
     {
         var set = Set();
-        set[0] = Picture(1, "a woman without a trigger.", Fine with { Sharpness = 0.1 });
+        set[0] = Picture(1, "I'm sorry, I can't help with that.", Fine with { Sharpness = 0.1 });
         var fine = Judge(set).Select(f => f.Fingerprint).ToHashSet();
         fine.Should().HaveCount(2);
         Sum(set, fine).Verdict.Should().Be(CheckVerdict.Ready);
 
         // Another caption: only the finding about the caption is new.
-        set[0] = set[0] with { Caption = "another text without it." };
+        set[0] = set[0] with { Caption = "I am unable to describe this." };
         Sum(set, fine).Should().BeEquivalentTo(new { Verdict = CheckVerdict.NotReady, Fixes = 1, PicturesToLookAt = 0 });
 
         // Another picture under the name.

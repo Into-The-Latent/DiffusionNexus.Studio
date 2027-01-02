@@ -2,6 +2,7 @@
 @using System.Globalization
 @using DiffusionNexus.Studio.Core
 @using DiffusionNexus.Studio.Core.Datasets
+@using DiffusionNexus.Studio.Core.Datasets.Checking
 @using DiffusionNexus.Studio.Core.Logging
 @using DiffusionNexus.Studio.Core.Settings
 @using DiffusionNexus.Studio.Electron.Components.Pages.LoraViewer
@@ -15,7 +16,7 @@
 @inject ILogger<WriteCaptionsDialog> Logger
 
 @* "Write captions…" (#117): which pictures, how the captions are to be, and a try on one picture that saves nothing. It opens as it was left, in every
-   dataset; only the trigger word comes from the captions of this version. *@
+   dataset; only the trigger word is that of this version: the one the check knows, or else the one its captions show. *@
 <Dialog Title="Write captions" ConfirmLabel="@(_chosen.Count == 0 ? "Write captions" : $"Write {LibraryText.Count(_chosen.Count, "caption", "captions")}")"
         ConfirmDisabled="@(WhyNot is not null)" Summary="@(WhyNot ?? Sum)" SummaryWarns="@(WhyNot is not null)" OnConfirm="WriteAsync" OnCancel="OnClose">
     <TrainingRunsNote />
@@ -99,9 +100,12 @@
                 <p class="cw-quiet cw-added">Studio adds: “@CaptionText.Instruction("", most)”</p>
             }
             <div class="dlg-cols">
-                <label class="dlg-field" title="@CaptionWords.TriggerTip">Trigger word, comes first
-                    <input type="text" class="cw-trigger" value="@_trigger" @onchange="@(e => _trigger = Text(e).Trim())" />
-                </label>
+                <div class="tw-field">
+                    <label class="dlg-field" title="@($"{TriggerWords.Tip} Studio puts it before every caption it writes.")">Trigger word, comes first
+                        <input type="text" class="cw-trigger" value="@_trigger" @onchange="@(e => _trigger = Text(e).Trim())" />
+                    </label>
+                    <TriggerLink Word="@_trigger" OnClick="() => _isTriggerHelp = true" />
+                </div>
                 <label class="dlg-field" title="@CaptionWords.MostTip">At most … words
                     <input type="number" class="cw-most" min="1" step="10" placeholder="no limit" @bind:get="Words" @bind:set="Limit" @bind:event="oninput" />
                 </label>
@@ -147,6 +151,10 @@
         </div>
     </div>
 </Dialog>
+@if (_isTriggerHelp)
+{
+    <TriggerHelp Kind="@((IsMadeText ? TriggerWords.KindOf(_ask.Subject) : null) ?? Kind)" Word="@(_trigger ?? "")" IsNone="@(_hasNoTrigger && string.IsNullOrWhiteSpace(_trigger))" OnUse="UseTrigger" OnClose="() => _isTriggerHelp = false" />
+}
 
 @code {
     private enum Choice
@@ -181,6 +189,12 @@
         (Choice.All, "All pictures", "Every picture of this version. Captions they have are replaced."),
     ];
 
+    /// <summary>The word the check knows; empty: the user has said that there is none. Null: nobody has said anything.</summary>
+    [Parameter] public string? Trigger { get; set; }
+
+    /// <summary>What the LoRA learns, for the help with the trigger word.</summary>
+    [Parameter] public LoraKind? Kind { get; set; }
+
     /// <summary>What the open version holds.</summary>
     [Parameter, EditorRequired] public IReadOnlyList<DatasetPictureItem> Items { get; set; } = [];
 
@@ -211,6 +225,7 @@
     // What the choices stand at, also while the instruction is a style's or the user's own.
     private CaptionAsk _ask = CaptionAsk.Default;
     private string _trigger = "";
+    private bool _isTriggerHelp, _hasNoTrigger;
     private WordLimit _limit;
     private string _leaveOut = "";
 
@@ -285,6 +300,8 @@
         : IsMadeText ? MadeValue
         : CaptionStyles.All.Select((s, i) => (s.Name, i)).FirstOrDefault(s => s.Name == Style, (Name: "", i: -1)).i.ToString(CultureInfo.InvariantCulture);
 
+    private void UseTrigger(string word) => (_trigger, _isTriggerHelp, _hasNoTrigger) = (word, false, word.Length == 0);
+
     // Also a preset's, when it was made from the choices: they still change it.
     private bool IsMadeText => CaptionAsk.Of(_instruction) is not null;
 
@@ -336,7 +353,7 @@
         else _from = StudiosName;
         HaveAnOwn();
         if (_gone is not null) BeGeneral();
-        _trigger = CaptionChoice.TriggerOf(Items);
+        (_trigger, _hasNoTrigger) = (Trigger ?? CaptionChoice.TriggerOf(Items), Trigger == "");
         if (Form is not { } form) return;
 
         _pick = Choice.All;

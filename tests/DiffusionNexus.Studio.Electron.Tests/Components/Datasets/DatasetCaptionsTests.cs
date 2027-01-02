@@ -2,6 +2,8 @@ using System.Text.RegularExpressions;
 using AngleSharp.Dom;
 using Bunit;
 using DiffusionNexus.Studio.Core.Content;
+using DiffusionNexus.Studio.Core.Datasets;
+using DiffusionNexus.Studio.Core.Datasets.Checking;
 using DiffusionNexus.Studio.Core.Settings;
 using DiffusionNexus.Studio.Core.Training;
 using DiffusionNexus.Studio.Electron.Components.Pages.Datasets;
@@ -545,5 +547,56 @@ public class DatasetCaptionsTests : DatasetPagesContext
         cut.WaitForAssertion(() => cut.Markup.Should().NotContain("a red robot"));
         cut.FindAll(".cw-run").Should().BeEmpty();
         cut.Markup.Should().NotContain("b.png");
+    }
+
+    // ---------- the trigger word the check knows (#201) ----------
+
+    private void WordIs(string? word) => CheckFile.Change(Fixture.PathOf("Robot", "V2"), r => r with { Settings = r.Settings with { Trigger = word } });
+
+    [Theory]
+    [InlineData("Lena Varo", false)]
+    [InlineData("", true)]
+    public void TheWordOfTheCheck_IsInTheDialog(string word, bool isNone)
+    {
+        WordIs(word);
+        var cut = Page();
+
+        Press(cut, "Write captions…");
+        cut.WaitForAssertion(() => cut.FindComponents<WriteCaptionsDialog>().Should().ContainSingle());
+
+        (cut.Find(".cw-trigger").GetAttribute("value") ?? "").Should().Be(word);
+        Do(cut, () => cut.Find(".dlg .tw-link").Click());
+        cut.Find(".tw-opt input[value=None]").HasAttribute("checked").Should().Be(isNone);
+    }
+
+    [Fact]
+    public void OnePicture_GetsTheWordOfTheCheck()
+    {
+        WordIs("Lena Varo");
+        var cut = Page();
+
+        Do(cut, () => Row(cut, "b.png").QuerySelectorAll("button").Single(b => b.TextContent.Trim() is "Write" or "Recaption").Click());
+
+        cut.WaitForAssertion(() => Writer.Orders.Should().ContainSingle(), PatientWaits.Guard);
+        Writer.Orders[0].Wish.Trigger.Should().Be("Lena Varo");
+    }
+
+    // One word: else the check misses the old one in every caption, and the dialog brings it back. Of a version nobody has named one for the check finds it in the captions.
+    [Theory]
+    [InlineData("lenavaro", "Lena Varo")]
+    [InlineData(null, null)]
+    public void AnotherWordInTheDialog_IsTheWordOfTheCheck(string? before, string? after)
+    {
+        WordIs(before);
+        var cut = Page();
+
+        Press(cut, "Write captions…");
+        cut.WaitForAssertion(() => cut.FindComponents<WriteCaptionsDialog>().Should().ContainSingle());
+        Do(cut, () => cut.Find(".cw-trigger").Change("Lena Varo"));
+        Press(cut, "Write 2 captions");
+
+        cut.WaitForAssertion(() => Writer.Orders.Should().ContainSingle(), PatientWaits.Guard);
+        Writer.Orders[0].Wish.Trigger.Should().Be("Lena Varo");
+        CheckFile.Read(Fixture.PathOf("Robot", "V2")).Record.Settings.Trigger.Should().Be(after);
     }
 }

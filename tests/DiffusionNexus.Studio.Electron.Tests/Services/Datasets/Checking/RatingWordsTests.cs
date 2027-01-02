@@ -454,6 +454,17 @@ public sealed class RatingWordsTests : IDisposable
         CheckWords.Why(finding).Should().Be("Some train like that on purpose: everything in the pictures then belongs to that word.");
     }
 
+    // It holds nothing back, but it is told (#201).
+    [Fact]
+    public void CaptionsWithoutTheTriggerWord_AreToldAsAFact()
+    {
+        var view = View(24, null, caption: "a robot, number ");
+
+        RatingWords.Small(view, RatingPart.Captions).Should().Be("24 of 24 in order");
+        RatingWords.Facts(view, RatingPart.Captions).Should().Contain("24 captions do not hold the trigger word. AI-Toolkit adds it by itself, unless it is a part of a longer word there.");
+        RatingWords.Facts(View(24, null), RatingPart.Captions).Should().NotContain(f => f.Contains("trigger"));
+    }
+
     // ---------- what the third review found ----------
 
     [Fact]
@@ -549,4 +560,14 @@ public sealed class RatingWordsTests : IDisposable
     [Fact]
     public void TooFewWereLookedAt_IsNotTooFewPictures() =>
         CheckWords.LeftOut(View(12, null, measured: 8))[0].Should().Be("Captions can be compared as soon as 10 pictures were looked at.");
+
+    // "Nothing was found" would not be true (#201).
+    [Fact]
+    public void ALackingTriggerWordTheUserCalledFine_IsNotNothing()
+    {
+        var view = View(24, null, caption: "a robot, number ");
+        var fine = View(24, null, caption: "a robot, number ", fine: view.Findings.Select(f => f.Fingerprint).ToHashSet());
+
+        RatingWords.Facts(fine, RatingPart.Captions).Should().Contain("What was found at the captions you called fine.").And.NotContain("Nothing was found at the captions.");
+    }
 }
