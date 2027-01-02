@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using AngleSharp.Dom;
 using Bunit;
 using DiffusionNexus.Studio.Core.Content;
@@ -488,6 +489,36 @@ public class DatasetCaptionsTests : DatasetPagesContext
     }
 
     // ---------- elsewhere ----------
+
+    // ---------- the list while captions arrive (#163) ----------
+
+    // The place is held by the script (HoldPlaceTests), once for each list that is on the page.
+    [Fact]
+    public void TheRows_AreHeldInPlace_WhenTheStepIsShown()
+    {
+        var cut = Page("datasets/Robot?step=images");
+        JSInterop.Invocations["dnShell.holdPlace"].Should().BeEmpty();
+
+        GoTo(cut, "datasets/Robot?step=captions");
+        cut.WaitForAssertion(() => JSInterop.Invocations["dnShell.holdPlace"].Should().ContainSingle().Which.Arguments.Single().Should().BeOfType<ElementReference>());
+        Wrote(Write(cut), CaptionRunEnd.None, (CaptionStep.Written, "a boat"));
+        cut.WaitForAssertion(() => Box(cut, "b.png").Should().Be("a boat"));
+
+        JSInterop.Invocations["dnShell.holdPlace"].Should().ContainSingle();
+    }
+
+    // Whatever is a guess about the height of a row that is not drawn, somebody's captions are longer: then End stops short of the last one.
+    [Fact]
+    public void TheHeightOfARow_IsNeverAGuess()
+    {
+        var root = AppContext.BaseDirectory;
+        while (!File.Exists(Path.Combine(root, "DiffusionNexus.Studio.slnx"))) root = Path.GetDirectoryName(root)!;
+        var css = Regex.Replace(File.ReadAllText(Path.Combine(root, "src", "DiffusionNexus.Studio.Electron", "wwwroot", "app.css")), @"/\*.*?\*/", "", RegexOptions.Singleline);
+
+        var rules = Regex.Matches(css, @"(?:^|\})\s*\.cap-row\s*\{([^}]*)\}");
+
+        rules.Should().ContainSingle().Which.Groups[1].Value.Should().NotContain("content-visibility").And.NotContain("contain-intrinsic");
+    }
 
     [Fact]
     public void TheBlock_BelongsToTheCaptionsStep()

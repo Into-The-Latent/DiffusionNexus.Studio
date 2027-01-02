@@ -1470,6 +1470,24 @@ public class JsonStudioSettingsStoreTests : IDisposable
         CaptionDialogSetting.Default.Should().Be(new CaptionDialogSetting(CaptionAsk.Default.Instruction, 200, ""));
     }
 
+    // Beside the user's own text, one that was changed (#163). Anything that is no text there is none.
+    [Theory]
+    [InlineData("""{"instruction":"Nose.","mostWords":40,"leaveOut":"hat","from":"Portraits"}""", "Nose.", 40, "hat", "Portraits")]
+    [InlineData("""{"instruction":"Nose.","mostWords":-1,"from":7}""", "Nose.", null, "", null)]
+    [InlineData("""{"instruction":" "}""", null, null, null, null)]
+    [InlineData("7", null, null, null, null)]
+    [InlineData("null", null, null, null, null)]
+    public async Task CaptionDialog_reads_the_other_text(string other, string? instruction, int? words, string? leaveOut, string? from)
+    {
+        WriteFile("""{"captionDialog":{"instruction":"a","own":"Mine.","other":OTHER}}""".Replace("OTHER", other));
+
+        var dialog = (await Store().LoadAsync()).Settings.CaptionDialog;
+
+        (dialog.Instruction, dialog.Own, dialog.Other).Should().Be(("a", "Mine.", instruction is null ? null : new KeptCaption(instruction, words, leaveOut!, from)));
+        await Store().SaveCaptionDialogAsync(dialog);
+        (await Store().LoadAsync()).Settings.CaptionDialog.Should().Be(dialog);
+    }
+
     // Whatever is chosen after it: a text somebody wrote himself is not lost (review round 1 of #161).
     [Fact]
     public async Task CaptionDialog_keeps_the_own_text()

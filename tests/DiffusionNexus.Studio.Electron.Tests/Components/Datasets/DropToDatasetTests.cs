@@ -270,6 +270,18 @@ public class DropToDatasetTests : DatasetPagesContext
         Settings.SavedCaptionDialogs.Should().BeEmpty("nothing has changed");
     }
 
+    // #163: a text that captions were written with is the user's own, so no slip in "Write captions…" costs it.
+    [Fact]
+    public async Task AChangedTextFromLastTime_IsTheUsersOwn_OnceItIsWrittenWith()
+    {
+        var last = Settings.Settings.CaptionDialog with { Own = "Mine.", OwnMostWords = 33, OwnLeaveOut = "o", Other = new KeptCaption("Say it.", 40, "blurry", "Detailed description") };
+        Settings.Settings = Settings.Settings with { CaptionDialog = last };
+
+        await CreateAsync();
+
+        Settings.SavedCaptionDialogs.Should().Equal(last with { Own = "Say it.", OwnMostWords = 40, OwnLeaveOut = "blurry", Other = new KeptCaption("Mine.", 33, "o", null) });
+    }
+
     // The category is still true when the user comes back from the old text to the choices.
     [Fact]
     public void TheChoices_KnowTheCategory_AlsoWhenItWasPickedBefore()
