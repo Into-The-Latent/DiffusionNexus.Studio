@@ -141,7 +141,7 @@ Always send the colours the user chose and `upgradeMode: "manual"`. Leave `allow
 
 For blue and mature sets three Civitai sources contradict each other. The API page says blue is for SFW work only, the guide says it needs a membership, and the code says blue always pays for training. Show the choice, and let the server's answer decide.
 
-The balance is not in `GET /api/v1/me`. It sits behind an internal call, `buzz.getUserAccount`, with the right `BuzzRead` ([Buzz limits](https://developer.civitai.com/site/oauth/buzz-limits.md)). Skip it: `transactions.insufficientBuzz` in the price answer says whether the user has too little ([schema](https://developer.civitai.com/openapi/v2-consumers.json)). It does not reveal an app's spending cap, and a cap and an empty account look alike.
+The balance is not in `GET /api/v1/me`. It sits behind an internal call, `buzz.getUserAccount`, with the right `BuzzRead` ([Buzz limits](https://developer.civitai.com/site/oauth/buzz-limits.md)). The website's own call is `buzz.getBuzzAccount`; tried once on 2027-01-02 with the owner's saved key, it answers 200 with one number each for blue, green and yellow. It is not documented, so it is for showing alone. When it does not answer, `transactions.insufficientBuzz` in the price answer says whether the user has too little ([schema](https://developer.civitai.com/openapi/v2-consumers.json)). It does not reveal an app's spending cap, and a cap and an empty account look alike.
 
 ### Key now, OAuth before many people use it
 
