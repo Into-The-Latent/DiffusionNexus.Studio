@@ -33,7 +33,7 @@ public sealed class InstallationsTests : IDisposable
         Directory.Delete(_root, recursive: true);
     }
 
-    private Installations New() => new(_store, _programs, _pages, _toolkit, _gallery, _clock, _log.Secrets, Path.Combine(_root, "out"), _ => true, _log.For<Installations>());
+    private Installations New(Func<string, FolderFacts>? look = null) => new(_store, _programs, _pages, _toolkit, _gallery, _clock, _log.Secrets, Path.Combine(_root, "out"), _ => true, _log.For<Installations>(), look);
 
     private string Folder(string name, params string[] files)
     {
@@ -58,6 +58,284 @@ public sealed class InstallationsTests : IDisposable
     {
         _clock.Advance(TimeSpan.FromSeconds(seconds));
         await _sut.Settled;
+    }
+
+    // ---------- its folder (#168) ----------
+
+    [Fact]
+    public async Task TheVersion_AndAFolderThatIsGone_AreKnown()
+    {
+        var id = await AddComfy();
+        Directory.CreateDirectory(Path.Combine(_root, "Comfy", ".git"));
+        File.WriteAllText(Path.Combine(_root, "Comfy", ".git", "HEAD"), new string('a', 40));
+        await _sut.LookAsync();
+        await _sut.FoldersSettled;
+        (Row(id).Version, Row(id).IsMissing, Row(id).CanStart).Should().Be(("aaaaaaa", false, true));
+
+        Directory.Delete(Path.Combine(_root, "Comfy"), recursive: true);
+        await _sut.LookAsync();
+        await _sut.FoldersSettled;
+        (Row(id).Version, Row(id).IsMissing, Row(id).CanStart, Row(id).WhyNoStart).Should().Be((null, true, false, "Its folder is not there right now."));
+    }
+
+    // A network drive that is away answers after many seconds.
+    [Fact]
+    public async Task AFolderThatDoesNotAnswer_HoldsNobodyUp_AndIsAskedOnceAtATime()
+    {
+        var answer = new TaskCompletionSource();
+        var asked = 0;
+        using var sut = New(_ =>
+        {
+            Interlocked.Increment(ref asked);
+            answer.Task.Wait();
+            return new FolderFacts(true, "v1");
+        });
+        var id = await sut.AddAsync(new Installation("", "Comfy", Folder("Comfy", "run.bat"), InstallationKind.ComfyUi, "run.bat"));
+        await sut.LookAsync();
+        await sut.StartAsync(id);
+        (sut.Current.Rows[0].State, sut.Current.Rows[0].Version, asked).Should().Be((ProgramState.Starting, null, 1));
+
+        answer.SetResult();
+        await sut.FoldersSettled;
+        (sut.Current.Rows[0].Version, asked).Should().Be(("v1", 2), "the looks that came meanwhile are one");
+    }
+
+    // ---------- restart (#168) ----------
+
+    [Fact]
+    public async Task ARestart_EndsIt_AndStartsItAgain()
+    {
+        var id = await AddToolkit();
+        _programs.Ended = _pages.Answering.Clear;
+        await _sut.StartAsync(id);
+        _pages.Answering.Add(ToolkitPage);
+        await Later(1);
+        Row(id).State.Should().Be(ProgramState.Running);
+
+        await _sut.RestartAsync(id);
+
+        (Row(id).State, _programs.Starts.Count).Should().Be((ProgramState.Starting, 2));
+    }
+
+    // Windows gives the address free a moment after the program has ended.
+    [Fact]
+    public async Task ARestart_WaitsForTheAddress()
+    {
+        var id = await AddToolkit();
+        await _sut.StartAsync(id);
+        _pages.Answering.Add(ToolkitPage);
+        await Later(1);
+
+        var restart = _sut.RestartAsync(id);
+        await Wait.Until(() => !_programs.Running.Contains(id) && Row(id).State == ProgramState.Stopping, "the restart to wait");
+        _programs.Starts.Should().ContainSingle();
+
+        // Not at the first try.
+        for (var tries = 0; tries < 3; tries++)
+        {
+            _clock.Advance(TimeSpan.FromMilliseconds(500));
+            await Task.Delay(50);
+        }
+
+        restart.IsCompleted.Should().BeFalse();
+        _pages.Answering.Clear();
+        while (!restart.IsCompleted)
+        {
+            _clock.Advance(TimeSpan.FromMilliseconds(500));
+            await Task.Delay(5);
+        }
+
+        (Row(id).State, _programs.Starts.Count).Should().Be((ProgramState.Starting, 2));
+    }
+
+    // Review round 1: it was stopped and not started, without a word.
+    [Fact]
+    public async Task ARestartWhoseAddressStaysTaken_SaysSo()
+    {
+        var id = await AddToolkit();
+        await _sut.StartAsync(id);
+        _pages.Answering.Add(ToolkitPage);
+        await Later(1);
+
+        var seen = new List<ProgramState>();
+        _sut.Changed += () => { lock (seen) seen.Add(Row(id).State); };
+        var restart = _sut.RestartAsync(id);
+        while (!restart.IsCompleted)
+        {
+            _clock.Advance(TimeSpan.FromMilliseconds(500));
+            await Task.WhenAny(restart, Task.Delay(5));
+        }
+
+        await restart;
+        _programs.Starts.Should().ContainSingle();
+        Row(id).State.Should().Be(ProgramState.Elsewhere);
+        Row(id).Said.Should().Be("It was stopped and not started again: something still uses its address. Try again in a moment.");
+        lock (seen) seen.Take(seen.Count - 1).Should().OnlyContain(s => s == ProgramState.Stopping, "nobody else had started it");
+
+        // Review round 2: nobody looked any more, and the card had no button to try again with.
+        _pages.Answering.Clear();
+        await Later(5);
+        (Row(id).State, Row(id).CanStart).Should().Be((ProgramState.Off, true));
+        Row(id).Said.Should().StartWith("It was stopped and not started again");
+        await _sut.StartAsync(id);
+        Row(id).Said.Should().BeNull();
+    }
+
+    // Of any other program it is not the address.
+    [Fact]
+    public async Task ARestartWhoseFolderIsStillInUse_SaysThat()
+    {
+        var id = await AddComfy();
+        await _sut.StartAsync(id);
+        _programs.Elsewhere.Add(Row(id).Installation.Folder);
+        var restart = _sut.RestartAsync(id);
+        while (!restart.IsCompleted)
+        {
+            _clock.Advance(TimeSpan.FromMilliseconds(500));
+            await Task.WhenAny(restart, Task.Delay(5));
+        }
+
+        Row(id).Said.Should().Be("It was stopped and not started again: something still runs from its folder. Try again in a moment.");
+    }
+
+    // It would be ended, and could not be started any more.
+    [Fact]
+    public async Task ARestartOfOneWhoseFolderIsGone_EndsNothing()
+    {
+        var id = await AddComfy();
+        await _sut.StartAsync(id);
+        Directory.Delete(Path.Combine(_root, "Comfy"), recursive: true);
+
+        await _sut.RestartAsync(id);
+
+        _programs.Running.Should().Contain(id);
+        (Row(id).State, Row(id).Said).Should().Be((ProgramState.Starting, "It was not restarted: its folder is not there right now."));
+        _log.Messages.Should().Contain("A program was not restarted: its folder is not there.");
+    }
+
+    // Review round 3: a stop while the restart still looked at the folder was undone.
+    [Fact]
+    public async Task ARestart_CountsFromTheClickOn()
+    {
+        var isSlow = false;
+        var look = new TaskCompletionSource();
+        using var sut = New(_ =>
+        {
+            if (Volatile.Read(ref isSlow)) look.Task.Wait();
+            return new FolderFacts(true, null);
+        });
+        var id = await sut.AddAsync(new Installation("", "Comfy", Folder("Comfy", "run.bat"), InstallationKind.ComfyUi, "run.bat"));
+        await sut.FoldersSettled;
+        await sut.StartAsync(id);
+        await sut.FoldersSettled;
+        Volatile.Write(ref isSlow, true);
+
+        var restart = sut.RestartAsync(id);
+        sut.Current.Rows.Single().State.Should().Be(ProgramState.Stopping);
+        await sut.StopAsync(id);
+        _programs.Running.Should().Contain(id, "the restart ends it");
+        look.SetResult();
+        await restart;
+        (sut.Current.Rows.Single().State, _programs.Starts.Count).Should().Be((ProgramState.Starting, 2));
+    }
+
+    // All AI-Toolkits use one address: the one that is restarted still has it.
+    [Fact]
+    public async Task ARestart_MakesNoOtherOneLookStarted()
+    {
+        var id = await AddToolkit();
+        var other = await AddToolkit("Other");
+        await _sut.StartAsync(id);
+        _pages.Answering.Add(ToolkitPage);
+        await Later(1);
+        List<ProgramState> seen = [];
+        _sut.Changed += () => { lock (seen) seen.Add(Row(other).State); };
+        var restart = _sut.RestartAsync(id);
+        await Wait.Until(() => !_programs.Running.Contains(id), "its end");
+        _clock.Advance(TimeSpan.FromMilliseconds(500));
+        await Task.Delay(50);
+        _pages.Answering.Clear();
+        while (!restart.IsCompleted)
+        {
+            _clock.Advance(TimeSpan.FromMilliseconds(500));
+            await Task.WhenAny(restart, Task.Delay(5));
+        }
+
+        lock (seen) seen.Should().OnlyContain(s => s == ProgramState.Off);
+    }
+
+    // What was said of Studio's own run is not about the one somebody else has started since.
+    [Fact]
+    public async Task WhatWasSaid_GoesWhenSomebodyElseStartsIt()
+    {
+        var id = await AddComfy();
+        await _sut.StartAsync(id);
+        _programs.Running.Clear();
+        await _sut.LookAsync();
+        Row(id).Said.Should().NotBeNull();
+        _programs.Elsewhere.Add(Row(id).Installation.Folder);
+        await _sut.LookAsync();
+        (Row(id).State, Row(id).Said).Should().Be((ProgramState.Elsewhere, null));
+    }
+
+    // Review round 1: a drive that came back while a slow look was on its way stayed "not found".
+    [Fact]
+    public async Task AFolderAskedForWhileItIsLookedAt_IsLookedAtOnceMore()
+    {
+        var first = new TaskCompletionSource();
+        var looks = 0;
+        using var sut = New(_ =>
+        {
+            if (Interlocked.Increment(ref looks) > 1) return new FolderFacts(true, null);
+
+            first.Task.Wait();
+            return new FolderFacts(false, null);
+        });
+        var id = await sut.AddAsync(new Installation("", "Comfy", Folder("Comfy", "run.bat"), InstallationKind.ComfyUi, "run.bat"));
+        await sut.LookAsync();
+        await sut.LookAsync();
+        var settled = sut.FoldersSettled;
+        first.SetResult();
+        await settled;
+        (sut.Current.Rows.Single(r => r.Installation.Id == id).IsMissing, looks).Should().Be((false, 2));
+    }
+
+    [Fact]
+    public async Task AFolderThatIsBack_CanBeStartedAtOnce()
+    {
+        var isThere = false;
+        using var sut = New(_ => new FolderFacts(isThere, null));
+        var id = await sut.AddAsync(new Installation("", "Comfy", Folder("Comfy", "run.bat"), InstallationKind.ComfyUi, "run.bat"));
+        await sut.FoldersSettled;
+        sut.Current.Rows.Single().CanStart.Should().BeFalse();
+
+        await sut.StartAsync(id);
+        _programs.Starts.Should().BeEmpty();
+
+        isThere = true;
+        await sut.StartAsync(id);
+        _programs.Starts.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task ARestart_StartsNothing_WhenItCouldNotBeEnded()
+    {
+        var id = await AddToolkit();
+        await _sut.StartAsync(id);
+        _programs.CannotEnd = true;
+
+        await _sut.RestartAsync(id);
+
+        _programs.Starts.Should().ContainSingle();
+        Row(id).Said.Should().Be("It could not be ended. Try again in a moment.");
+    }
+
+    [Fact]
+    public async Task ARestart_OfOneThatDoesNotRun_IsNothing()
+    {
+        var id = await AddToolkit();
+        await _sut.RestartAsync(id);
+        _programs.Starts.Should().BeEmpty();
     }
 
     // ---------- the list ----------
@@ -363,7 +641,7 @@ public sealed class InstallationsTests : IDisposable
     public async Task OneWithoutAScript_CannotBeStarted_AndSaysWhatToDo()
     {
         var id = await _sut.AddAsync(new Installation("", "Comfy", Folder("Comfy", "a.bat"), InstallationKind.ComfyUi, null));
-        (Row(id).CanStart, Row(id).WhyNoStart).Should().Be((false, "Say first what it is started with: “⋯”, then “Edit…”."));
+        (Row(id).CanStart, Row(id).WhyNoStart).Should().Be((false, "Say first what it is started with: click “⚙”."));
         await _sut.ChangeAsync(id, "Comfy", InstallationKind.ComfyUi, "a.bat");
         Row(id).CanStart.Should().BeTrue();
     }

@@ -15,7 +15,7 @@ public sealed class Installations : IInstallations, IDisposable
     // AddressIn needs the start of the output, the page its end.
     private const int MostRead = 900_000;
 
-    private static readonly TimeSpan WhileStarting = TimeSpan.FromSeconds(1), WhileRunning = TimeSpan.FromSeconds(5), SaidFor = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan WhileStarting = TimeSpan.FromSeconds(1), WhileRunning = TimeSpan.FromSeconds(5), SaidFor = TimeSpan.FromSeconds(10), Going = TimeSpan.FromMinutes(2), ForTheAddress = TimeSpan.FromMilliseconds(500);
 
     private readonly IStudioSettingsStore _store;
     private readonly IStartedPrograms _programs;
@@ -25,6 +25,7 @@ public sealed class Installations : IInstallations, IDisposable
     private readonly LogSecrets _secrets;
     private readonly string _outputs;
     private readonly Func<string, bool> _isInPath;
+    private readonly Func<string, FolderFacts> _lookAtFolder;
     private readonly ILogger _log;
     private readonly TimeProvider _clock;
     private readonly ITimer _timer;
@@ -37,8 +38,11 @@ public sealed class Installations : IInstallations, IDisposable
     private readonly Dictionary<string, ProgramState> _asked = [];
     private readonly Dictionary<string, string> _said = [];
 
-    // Since when it is said that they could not be ended.
+    // Since when it is said that they could not be ended, or not be started anew.
     private readonly Dictionary<string, long> _notEnded = [];
+
+    // When Studio has ended them.
+    private readonly Dictionary<string, long> _ended = [];
 
     // Those that run because of Studio; the value is their page once it has answered, "" when that is at an address Studio does not open. A program that is busy may not answer later on, and runs all the same.
     private readonly Dictionary<string, string?> _mine = [];
@@ -47,22 +51,34 @@ public sealed class Installations : IInstallations, IDisposable
     private readonly HashSet<string> _new = [];
     private readonly HashSet<string> _elsewhere = [];
     private readonly HashSet<string> _written = [];
+
+    // By the folder, which may be on a drive that does not answer: it is asked beside everything else, and once at a time.
+    private readonly Dictionary<string, FolderFacts> _folders = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, Task> _foldersAsked = new(StringComparer.OrdinalIgnoreCase);
+
+    // Asked for again while they were looked at: what that look finds may be over by then.
+    private readonly HashSet<string> _foldersAgain = new(StringComparer.OrdinalIgnoreCase);
+
+    // Between their end and their new start.
+    private readonly HashSet<string> _restarting = [];
     private IReadOnlyList<Installation> _list = [];
     private string? _problem;
-    private bool _isKnown, _isDisposed;
+    private bool _isKnown, _isDisposed, _isGoing;
     private InstallationsState _current = InstallationsState.Empty;
     private Task _work = Task.CompletedTask;
 
     /// <param name="outputs">The folder for what the programs write.</param>
     /// <param name="isInPath">Whether Windows finds a program of this name.</param>
+    /// <param name="lookAtFolder">For tests: what a look at a folder says.</param>
     public Installations(
         IStudioSettingsStore store, IStartedPrograms programs, ILocalPages pages, IAiToolkit toolkit, GalleryFolderChanges gallery, TimeProvider clock, LogSecrets secrets, string outputs,
-        Func<string, bool>? isInPath = null, ILogger<Installations>? logger = null)
+        Func<string, bool>? isInPath = null, ILogger<Installations>? logger = null, Func<string, FolderFacts>? lookAtFolder = null)
     {
         (_store, _programs, _pages, _toolkit, _gallery, _secrets, _outputs) = (store, programs, pages, toolkit, gallery, secrets, outputs);
         (_isInPath, _log) = (isInPath ?? IsInPath, logger ?? NullLogger<Installations>.Instance);
         _clock = clock;
-        _timer = clock.CreateTimer(_ => { lock (_gate) _work = LookAsync(isWhole: false); }, null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+        _lookAtFolder = lookAtFolder ?? (folder => Directory.Exists(folder) ? new FolderFacts(true, GitVersion.Of(folder, KindAt(folder))) : new FolderFacts(false, null));
+        _timer = clock.CreateTimer(_ => { lock (_gate) _work = LookAsync(_isGoing); }, null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
     }
 
     public InstallationsState Current => Volatile.Read(ref _current);
@@ -76,6 +92,12 @@ public sealed class Installations : IInstallations, IDisposable
     internal Task Settled
     {
         get { lock (_gate) return _work; }
+    }
+
+    /// <summary>For tests: the folders have been looked at.</summary>
+    internal Task FoldersSettled
+    {
+        get { lock (_gate) return Task.WhenAll(_foldersAsked.Values); }
     }
 
     public Task LookAsync() => LookAsync(isWhole: true);
@@ -136,6 +158,9 @@ public sealed class Installations : IInstallations, IDisposable
 
     public async Task StartAsync(string id)
     {
+        // Its drive may be back since the last look.
+        if (Current.Rows.FirstOrDefault(r => r.Installation.Id == id) is { IsMissing: true, State: ProgramState.Off } missing) await Task.Run(() => LookNow(missing.Installation.Folder)).ConfigureAwait(false);
+
         Installation? installation;
         lock (_gate)
         {
@@ -181,11 +206,13 @@ public sealed class Installations : IInstallations, IDisposable
         }).ConfigureAwait(false);
     }
 
-    public async Task StopAsync(string id)
+    public Task StopAsync(string id) => StateOf(id) is ProgramState.Starting or ProgramState.Running ? EndAsync(id) : Task.CompletedTask;
+
+    private async Task EndAsync(string id)
     {
         lock (_gate)
         {
-            if (_current.Rows.FirstOrDefault(r => r.Installation.Id == id) is not { State: ProgramState.Starting or ProgramState.Running } || !_asked.TryAdd(id, ProgramState.Stopping)) return;
+            if (!_mine.ContainsKey(id) || !_asked.TryAdd(id, ProgramState.Stopping)) return;
 
             _said.Remove(id);
         }
@@ -201,6 +228,7 @@ public sealed class Installations : IInstallations, IDisposable
                 {
                     _mine.Remove(id);
                     _new.Remove(id);
+                    _ended[id] = _clock.GetTimestamp();
                 }
                 else (_said[id], _notEnded[id]) = ("It could not be ended. Try again in a moment.", _clock.GetTimestamp());
             }
@@ -209,6 +237,71 @@ public sealed class Installations : IInstallations, IDisposable
             else _log.Warning("A program could not be stopped.");
             await AskAsync(isWhole: true).ConfigureAwait(false);
         }).ConfigureAwait(false);
+    }
+
+    public async Task RestartAsync(string id)
+    {
+        if (Current.Rows.FirstOrDefault(r => r.Installation.Id == id) is not { State: ProgramState.Starting or ProgramState.Running, Installation: var installation }) return;
+
+        lock (_gate)
+        {
+            if (!_restarting.Add(id)) return;
+        }
+
+        bool isTaken;
+        try
+        {
+            Publish();
+
+            // It would be ended, and could not be started any more.
+            await Task.Run(() => LookNow(installation.Folder)).ConfigureAwait(false);
+            bool isGone;
+            lock (_gate)
+            {
+                isGone = _folders.GetValueOrDefault(installation.Folder) is { IsThere: false };
+                if (isGone)
+                {
+                    (_said[id], _notEnded[id]) = ("It was not restarted: its folder is not there right now.", _clock.GetTimestamp());
+                    _restarting.Remove(id);
+                }
+            }
+
+            if (isGone)
+            {
+                _log.Warning("A program was not restarted: its folder is not there.", $"{installation.Name}\n{installation.Folder}");
+                Publish();
+                return;
+            }
+
+            await EndAsync(id).ConfigureAwait(false);
+
+            // Right after its end its address may still be taken, and then it looks as if another one were running.
+            for (var tries = 0; (isTaken = IsElsewhere(id)) && tries < 10; tries++)
+            {
+                await Task.Delay(ForTheAddress, _clock).ConfigureAwait(false);
+                await LookAsync().ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            lock (_gate) _restarting.Remove(id);
+        }
+
+        if (isTaken)
+        {
+            var what = installation.Kind == InstallationKind.AiToolkit ? "something still uses its address" : "something still runs from its folder";
+            lock (_gate) _said[id] = $"It was stopped and not started again: {what}. Try again in a moment.";
+            _log.Warning($"A program was stopped and not started again: {what}.");
+        }
+
+        Publish();
+        if (isTaken) LookLater();
+        await StartAsync(id).ConfigureAwait(false);
+    }
+
+    private bool IsElsewhere(string id)
+    {
+        lock (_gate) return _elsewhere.Contains(id);
     }
 
     public async Task<bool?> TrainsAsync(string id)
@@ -266,6 +359,54 @@ public sealed class Installations : IInstallations, IDisposable
     private static bool IsInPath(string program) =>
         (Environment.GetEnvironmentVariable("PATH") ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
         .Any(folder => folder.IndexOfAny(Path.GetInvalidPathChars()) < 0 && File.Exists(Path.Combine(folder.Trim('"'), program)));
+
+    private ProgramState? StateOf(string id) => Current.Rows.FirstOrDefault(r => r.Installation.Id == id)?.State;
+
+    private InstallationKind KindAt(string folder)
+    {
+        lock (_gate) return _list.FirstOrDefault(i => FolderPaths.Same(i.Folder, folder))?.Kind ?? InstallationKind.Other;
+    }
+
+    private void LookAtFolders(IReadOnlyList<Installation> list)
+    {
+        lock (_gate)
+        {
+            foreach (var folder in list.Select(i => i.Folder).Distinct(StringComparer.OrdinalIgnoreCase).ToList())
+            {
+                if (_foldersAsked.ContainsKey(folder)) _foldersAgain.Add(folder);
+                else _foldersAsked[folder] = Task.Run(() => LookAtFolder(folder));
+            }
+        }
+    }
+
+    private void LookAtFolder(string folder)
+    {
+        while (true)
+        {
+            LookNow(folder);
+            lock (_gate)
+            {
+                if (_foldersAgain.Remove(folder)) continue;
+
+                _foldersAsked.Remove(folder);
+                return;
+            }
+        }
+    }
+
+    private void LookNow(string folder)
+    {
+        try
+        {
+            var facts = _lookAtFolder(folder);
+            lock (_gate) _folders[folder] = facts;
+            Publish();
+        }
+        catch (Exception ex)
+        {
+            _log.Warning("The folder of an installation could not be looked at.", folder, ex);
+        }
+    }
 
     private string FileOf(string id) => Path.Combine(_outputs, $"{id}.txt");
 
@@ -330,7 +471,11 @@ public sealed class Installations : IInstallations, IDisposable
             IReadOnlyList<Installation> list;
             lock (_gate) list = _list;
             foreach (var installation in list) await AskAsync(installation).ConfigureAwait(false);
-            if (isWhole) LookElsewhere(list);
+            if (isWhole)
+            {
+                LookElsewhere(list);
+                LookAtFolders(list);
+            }
         }
         catch (Exception ex)
         {
@@ -420,9 +565,15 @@ public sealed class Installations : IInstallations, IDisposable
         var isToolkitThere = toolkits.Count > 0 && toolkits.Count == list.Count(i => i.Kind == InstallationKind.AiToolkit) && _pages.IsTaken(AiToolkitClient.Address);
         lock (_gate)
         {
+            HashSet<string> before = [.. _elsewhere];
             _elsewhere.Clear();
             _elsewhere.UnionWith(others.Where(i => i.Kind != InstallationKind.AiToolkit && InstallationFolder.ProgramFolders(i).Any(f => folders.Contains(f, StringComparer.OrdinalIgnoreCase))).Select(i => i.Id));
-            if (isToolkitThere) _elsewhere.UnionWith(toolkits);
+            
+            // It is still that of the one which is being restarted.
+            if (isToolkitThere) _elsewhere.UnionWith(toolkits.Any(_restarting.Contains) ? toolkits.Where(_restarting.Contains) : toolkits);
+
+            // What was said of the last run is not about the one that somebody else has started.
+            foreach (var id in _elsewhere.Except(before)) _said.Remove(id);
         }
     }
 
@@ -443,7 +594,13 @@ public sealed class Installations : IInstallations, IDisposable
         {
             if (_isDisposed) return;
 
-            var next = _current.Rows.Any(r => r.State == ProgramState.Starting) ? WhileStarting : _mine.Count > 0 ? WhileRunning : Timeout.InfiniteTimeSpan;
+            // What is left of one Studio has just ended looks as if somebody else had started it, and goes by itself.
+            _isGoing = _current.Rows.Any(r => r.State == ProgramState.Elsewhere && _ended.TryGetValue(r.Installation.Id, out var since) && _clock.GetElapsedTime(since) < Going);
+            var isStarting = _current.Rows.Any(r => r.State == ProgramState.Starting);
+
+            // All of it is too much for every second.
+            _isGoing &= !isStarting;
+            var next = isStarting ? WhileStarting : _mine.Count > 0 || _isGoing ? WhileRunning : Timeout.InfiniteTimeSpan;
             _timer.Change(next, Timeout.InfiniteTimeSpan);
         }
     }
@@ -470,12 +627,16 @@ public sealed class Installations : IInstallations, IDisposable
             : isMine ? page is null && installation.Kind != InstallationKind.Other ? ProgramState.Starting : ProgramState.Running
             : _elsewhere.Contains(id) ? ProgramState.Elsewhere
             : ProgramState.Off;
+        if (_restarting.Contains(id)) state = ProgramState.Stopping;
         var isToolkit = installation.Kind == InstallationKind.AiToolkit;
+        var facts = _folders.GetValueOrDefault(installation.Folder);
+        var isMissing = facts is { IsThere: false };
         return new InstallationRow(
             installation, state, state == ProgramState.Running ? page is "" ? null : page : state == ProgramState.Elsewhere && isToolkit ? AiToolkitClient.Address : null,
-            state != ProgramState.Elsewhere ? _said.GetValueOrDefault(id) ?? (state == ProgramState.Running && page is "" ? "Its page is not at this PC's own address. What it writes says where it is." : null)
-                : isToolkit && _list.Count(i => i.Kind == InstallationKind.AiToolkit) > 1 ? "An AI-Toolkit is running that was started outside Studio. Studio cannot tell which one it is." : null,
-            !isToolkit && installation.Script is null ? "Say first what it is started with: “⋯”, then “Edit…”."
-                : isToolkit && toolkitThatRuns is not null && toolkitThatRuns != id ? "Another AI-Toolkit is running, and both use the same address." : null, _written.Contains(id));
+            _said.GetValueOrDefault(id) ?? (state != ProgramState.Elsewhere ? state == ProgramState.Running && page is "" ? "Its page is not at this PC's own address. What it writes says where it is." : null
+                : isToolkit && _list.Count(i => i.Kind == InstallationKind.AiToolkit) > 1 ? "An AI-Toolkit is running that was started outside Studio. Studio cannot tell which one it is." : null),
+            isMissing ? "Its folder is not there right now."
+                : !isToolkit && installation.Script is null ? "Say first what it is started with: click “⚙”."
+                : isToolkit && toolkitThatRuns is not null && toolkitThatRuns != id ? "Another AI-Toolkit is running, and both use the same address." : null, _written.Contains(id), isMissing, facts?.Version);
     }
 }

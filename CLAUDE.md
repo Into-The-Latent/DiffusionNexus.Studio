@@ -1260,6 +1260,10 @@ installs, starts, stops and removes a ComfyUI of its own; its first job is capti
   - A program whose page is at another address than this PC's own counts as running, without "Open": Studio asks and opens no other address.
   - Known limit: Python's `subprocess` does not hand the job's handle on. When everything that has it is gone, a program that was left behind is not found any more.
 - **One AI-Toolkit at a time:** all use the same address. "For training" is the marked one, else the first; the training window starts that one (`ToolkitStarter`) and goes on by itself when its page answers, with the boxes as they were.
+- **The page shows the old app's cards** (#168, the owner's wish: "I want the old layout"), in its words: "Launch", "Console", "Open Web UI". Every part of a card has a fixed height (app.css), so a card never
+  changes its size with its state: what is added to one has to fit into a part. What a kind looks like is `InstallationsPage.LogoOf`; one without a picture of its own gets `other.svg`.
+  - A look at the folders (is it there, `GitVersion`: git's own files, no program is started) runs beside everything else, once per folder at a time and once more when it was asked for meanwhile: a drive that does not answer holds up no start and no stop.
+  - `RestartAsync` waits up to 5 s for AI-Toolkit's address to be free. Until then it looks as if another one were running.
 - `InstallationFolder` (Core) says what a folder is and what starts it. **A script that ends other programs, updates or installs is never offered** (`IsNoStart`: "F-This-Noise.bat" ends every Node program of the PC). An AI-Toolkit is started without a script (`LaunchPlan`).
   - Proposed is `FolderLook.Best` alone: a usual name, or the only script there is. Else the user chooses; a script nobody knows may do anything. One taken over from the old app comes without a script then, and cannot be started until the user has said it.
 - **The entries' ids are file and job names,** so one that is no GUID (or twice) is left out when the settings are read.

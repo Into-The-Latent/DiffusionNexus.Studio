@@ -5,7 +5,7 @@
 @inject IDesktopShell Desktop
 
 @* Adds an installation, or changes the name, the kind and the start of one (#166). *@
-<Dialog Title="@(Edited is null ? "Add an installation" : "Edit the installation")" ConfirmLabel="@(Edited is null ? "Add" : "Save")" ConfirmDisabled="_look is null || Why is not null"
+<Dialog Title="@(Edited is null ? "Add an existing installation" : "Settings")" ConfirmLabel="@(Edited is null ? "Add" : "Save")" ConfirmDisabled="_look is null || Why is not null"
         Summary="@(Why ?? (Edited is null ? "Nothing in the folder is changed." : null))" SummaryWarns="Why is not null" OnConfirm="SaveAsync" OnCancel="OnCancel">
     <div class="dlg-field">
         <label for="in-folder">Folder</label>
@@ -43,7 +43,7 @@
         {
             <label class="dlg-field">
                 Started with
-                <select class="in-script" @key="_scripts" value="@(_script ?? "?")" title="What Studio runs when you click Start" @onchange="@(e => _script = e.Value as string is { } chosen && chosen != "?" ? chosen : null)">
+                <select class="in-script" @key="_scripts" value="@(_script ?? "?")" title="What Studio runs when you click Launch" @onchange="@(e => _script = e.Value as string is { } chosen && chosen != "?" ? chosen : null)">
                     @if (_script is null)
                     {
                         <option value="?">Choose…</option>
