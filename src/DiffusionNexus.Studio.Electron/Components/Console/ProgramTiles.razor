@@ -53,7 +53,7 @@
     private readonly Dictionary<string, ElementReference> _picks = [];
     private long _lastClick;
     private (string Id, long At)? _lastPick;
-    private string? _inView;
+    private string? _inView, _owed;
 
     protected override void OnInitialized()
     {
@@ -64,6 +64,7 @@
     // The tile of one that was started on its card may be out of sight.
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
+        if (_owed is { } owed) await FocusAsync(owed);
         if (_inView == Shown) return;
 
         _inView = Shown;
@@ -76,7 +77,14 @@
     }
 
     // The sign that was clicked is gone, and the keyboard focus with it.
-    private Task FocusAsync(string id) => _picks.TryGetValue(id, out var pick) ? JsAsync("dnShell.focusIfNone", pick) : Task.CompletedTask;
+    private Task FocusAsync(string id)
+    {
+        // The console draws a little later than the state changes: until then the sign is still there, and would take the focus along.
+        _owed = StateIn(Rows) == StateIn(Programs.Current.Rows) ? null : id;
+        return _owed is null && _picks.TryGetValue(id, out var pick) ? JsAsync("dnShell.focusIfNone", pick) : Task.CompletedTask;
+
+        ProgramState? StateIn(IReadOnlyList<InstallationRow> rows) => rows.FirstOrDefault(r => r.Installation.Id == id)?.State;
+    }
 
     private async Task JsAsync(string function, ElementReference element)
     {

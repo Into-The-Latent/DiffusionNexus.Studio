@@ -27,7 +27,7 @@
 @if (IsClosed)
 {
     <div class="con-list con-closed">
-        <p class="con-empty">Closed in SFW mode: a program may write anything, also names and prompts. @(_text is { Bytes: > 0 } text ? $"It has written {SizeText.Of(text.Bytes)}{(IsRunning ? $" so far, the last of it {ProgramWords.For(text.QuietSeconds)} ago" : null)}." : _isRead ? "It has not written anything yet." : null)</p>
+        <p class="con-empty">Closed in SFW mode: a program may write anything, also names and prompts. @(_text is { Bytes: > 0 } text ? $"It has written {SizeText.Of(text.Bytes)}{(IsRunning ? $" so far, the last of it {ProgramWords.For(text.QuietSeconds)} ago" : null)}." : _isRead ? Nothing : null)</p>
         <button type="button" class="con-show" @onclick="() => _isOpen = _isToFocus = true">Show it</button>
     </div>
 }
@@ -36,7 +36,7 @@ else
     <div class="con-list con-output" tabindex="0" role="log" aria-live="off" aria-label="What it writes" @ref="_list">
         @if (_isRead && _lines.Count == 0)
         {
-            <p class="con-empty">It has not written anything yet.</p>
+            <p class="con-empty">@Nothing</p>
         }
         @if (_text is { End.IsWhole: false })
         {
@@ -64,12 +64,14 @@ else
     private ITimer? _timer;
     private ElementReference _list;
     private InstallationRow? _readFor;
-    private bool _isRead, _isReading, _isOwed, _isOpen, _isToFocus, _isFollowing, _isDisposed;
+    private bool _isRead, _isUnread, _isReading, _isOwed, _isOpen, _isToFocus, _isFollowing, _isDisposed;
 
     private bool IsRunning => Row.State is ProgramState.Starting or ProgramState.Running or ProgramState.Updating or ProgramState.Stopping;
 
     // What changes every second is not read out; what is, is so only where a status was before.
-    private bool IsChanging => Row.State is ProgramState.Starting or ProgramState.Updating;
+    private bool IsChanging => Row is { State: ProgramState.Starting or ProgramState.Updating, Said: null };
+
+    private string Nothing => _isUnread ? "What it wrote cannot be read right now." : "It has not written anything yet.";
 
     private bool IsClosed => Mode.Mode == ContentMode.Sfw && !_isOpen;
 
@@ -148,7 +150,8 @@ else
                 if (_isDisposed) return;
 
                 // One that cannot be read right now is no empty one; one that is gone is.
-                if (text is not null || !_isRead || Programs.OutputFileOf(Row.Installation.Id) is null) Take(text);
+                _isUnread = text is null && Programs.OutputFileOf(Row.Installation.Id) is not null;
+                if (text is not null || !_isRead || !_isUnread) Take(text);
             }
             while (_isOwed);
         }
@@ -157,7 +160,7 @@ else
             _isReading = false;
         }
 
-        if (IsRunning) _timer!.Change(Every, Timeout.InfiniteTimeSpan);
+        if (IsRunning || _isUnread) _timer!.Change(Every, Timeout.InfiniteTimeSpan);
     }
 
     private void Take(ProgramText? text)

@@ -1,6 +1,7 @@
 @implements IDisposable
 @using DiffusionNexus.Studio.Electron.Services.Installs
 @inject ProgramEnding Ending
+@inject IInstallations Programs
 
 @* The question before an AI-Toolkit is ended that may be training (#168, #170). Once per window, in the layout: the console may be closed while it is asked. *@
 @if (Ending.Question is { } question)
@@ -12,7 +13,22 @@
 }
 
 @code {
-    protected override void OnInitialized() => Ending.Changed += StateHasChanged;
+    protected override void OnInitialized()
+    {
+        Ending.Changed += StateHasChanged;
+        Programs.Changed += OnPrograms;
+    }
 
-    public void Dispose() => Ending.Changed -= StateHasChanged;
+    // From any thread.
+    private void OnPrograms()
+    {
+        try { _ = InvokeAsync(Ending.DropWhatIsGone); }
+        catch (ObjectDisposedException) { }
+    }
+
+    public void Dispose()
+    {
+        Ending.Changed -= StateHasChanged;
+        Programs.Changed -= OnPrograms;
+    }
 }

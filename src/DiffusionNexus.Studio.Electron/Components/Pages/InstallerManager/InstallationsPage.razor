@@ -113,7 +113,7 @@
                     else
                     {
                         var message = Ending.IsAsking(id) ? "Asking it whether a training is running…" : Message(row);
-                        var isChanging = row.State is ProgramState.Starting or ProgramState.Updating;
+                        var isChanging = row is { State: ProgramState.Starting or ProgramState.Updating, Said: null } && !Ending.IsAsking(id);
                         @* What changes every second is not read out; what is, is so only where a status was before. *@
                         <div class="in-said" title="@message"><span class="im-badge @ProgramWords.Look(row)" role="status">@ProgramWords.Of(row)</span> <span class="im-message"><span role="status">@(isChanging ? null : message)</span>@(isChanging ? message : null)</span></div>
                     }

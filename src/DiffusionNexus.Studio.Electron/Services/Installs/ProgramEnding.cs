@@ -50,7 +50,7 @@ public sealed class ProgramEnding(IInstallations programs, ConsolePanelState pan
             }
 
             // It may have ended while it was asked.
-            var isGone = !programs.Current.Rows.Any(r => r.Installation.Id == id && r.State is ProgramState.Starting or ProgramState.Running);
+            var isGone = IsGone(id);
             if (trains is not false && !isGone) _questions.Add(new EndingQuestion(row, trains == true, isRestart, asker));
             Changed?.Invoke();
             if (trains is not false)
@@ -62,6 +62,19 @@ public sealed class ProgramEnding(IInstallations programs, ConsolePanelState pan
 
         await EndNowAsync(id, isRestart, asker);
     }
+
+    /// <summary>A program that has ended by itself meanwhile needs no answer, and an answer would do nothing.</summary>
+    public void DropWhatIsGone()
+    {
+        var gone = _questions.Where(q => IsGone(q.Row.Installation.Id)).ToList();
+        if (gone.Count == 0) return;
+
+        _questions.RemoveAll(gone.Contains);
+        Changed?.Invoke();
+        foreach (var question in gone) Ended?.Invoke(question.Row.Installation.Id, question.Asker);
+    }
+
+    private bool IsGone(string id) => !programs.Current.Rows.Any(r => r.Installation.Id == id && r.State is ProgramState.Starting or ProgramState.Running or ProgramState.Stopping);
 
     /// <summary>The answer to <see cref="Question"/>.</summary>
     public async Task AnswerAsync(bool isYes)

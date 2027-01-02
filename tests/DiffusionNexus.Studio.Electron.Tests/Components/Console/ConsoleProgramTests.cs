@@ -359,7 +359,9 @@ public sealed class ConsoleProgramTests : InstallationsContext
         await Sut.StartAsync(id);
         var cut = Drawer(id);
         cut.WaitForAssertion(() => Text(cut).Should().Contain("naughty"), PatientWaits.Guard);
-        StudioLines.Lines.Should().NotContain(l => (l.Message + l.Detail).Contains("naughty"));
+        Programs.Running.Clear();
+        await Sut.LookAsync();
+        Log.Log.Lines.Should().NotBeEmpty().And.NotContain(l => (l.Message + l.Detail).Contains("naughty"));
     }
 
     [Fact]
@@ -443,8 +445,7 @@ public sealed class ConsoleProgramTests : InstallationsContext
         await cut.InvokeAsync(() => cut.Find("[aria-label='Stop Trainer']").ClickAsync(new()));
         JSInterop.Invocations["dnShell.focusIfNone"].Should().BeEmpty();
         await Click(Question, answer, ".dlg");
-        await Wait.Until(() => JSInterop.Invocations["dnShell.focusIfNone"].Count > 0, "the focus");
-        JSInterop.Invocations["dnShell.focusIfNone"].Should().ContainSingle("the card did not ask");
+        Drawn(() => JSInterop.Invocations["dnShell.focusIfNone"].Should().ContainSingle("the card did not ask"), cut);
         page.FindAll(".in-card").Should().ContainSingle();
     }
 
@@ -469,5 +470,57 @@ public sealed class ConsoleProgramTests : InstallationsContext
         await cut.InvokeAsync(() => Name().ClickAsync(new()));
         cut.WaitForAssertion(() => cut.FindAll(".con-output").Should().ContainSingle(), PatientWaits.Guard);
         cut.Find(".con-more-state").HasAttribute("title").Should().BeTrue();
+    }
+
+    // ---------- review round 3 ----------
+
+    // Its answer would do nothing, and the console would open for it.
+    [Fact]
+    public async Task TheQuestion_Goes_WhenTheProgramHasEndedByItself()
+    {
+        var id = await AddToolkit();
+        Programs.Running.Add(id);
+        Pages.Answering.Add(ToolkitPage);
+        Toolkit.Before = _ => throw new ToolkitException(ToolkitProblem.NotThere, "busy");
+        var cut = Drawer();
+        cut.WaitForAssertion(() => cut.FindAll("[aria-label='Restart Trainer']").Should().ContainSingle(), PatientWaits.Guard);
+        await cut.InvokeAsync(() => cut.Find("[aria-label='Restart Trainer']").ClickAsync(new()));
+        Question.FindAll(".dlg").Should().ContainSingle();
+        Programs.Running.Clear();
+        Pages.Answering.Clear();
+        await Sut.LookAsync();
+        Question.WaitForAssertion(() => Question.FindAll(".dlg").Should().BeEmpty(), PatientWaits.Guard);
+    }
+
+    [Fact]
+    public async Task AFileInUseAtTheFirstLook_IsNotCalledEmpty_AndIsReadAgain()
+    {
+        var id = await AddComfy();
+        Programs.Writes = "its last words\n";
+        await Sut.StartAsync(id);
+        await Sut.StopAsync(id);
+        IRenderedComponent<ConsoleDrawer> cut;
+        await using (new FileStream(Sut.OutputFileOf(id)!, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            cut = Drawer(id);
+            cut.WaitForAssertion(() => Text(cut).Should().Be("What it wrote cannot be read right now."), PatientWaits.Guard);
+        }
+
+        await Ticks(() => Text(cut).Contains("its last words"), "the file");
+    }
+
+    // The sign that was clicked would take the focus along with it a moment later.
+    [Fact]
+    public async Task TheFocus_WaitsForTheTilesNewSigns()
+    {
+        var id = await AddComfy();
+        await Sut.StartAsync(id);
+        var shown = Sut.Current.Rows;
+        var cut = Render<ProgramTiles>(p => p.Add(t => t.Rows, shown));
+        await cut.InvokeAsync(() => cut.Find("[aria-label='Stop Comfy']").ClickAsync(new()));
+        await Wait.Until(() => Sut.Current.Rows[0].State == ProgramState.Off, "the stop");
+        JSInterop.Invocations["dnShell.focusIfNone"].Should().BeEmpty();
+        cut.Render(p => p.Add(t => t.Rows, Sut.Current.Rows));
+        cut.WaitForAssertion(() => JSInterop.Invocations["dnShell.focusIfNone"].Should().ContainSingle(), PatientWaits.Guard);
     }
 }
