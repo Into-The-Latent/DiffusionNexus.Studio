@@ -103,11 +103,12 @@ const bases = [
 const pictures = 60;
 const s = {page:'step',base:0,steps:2000,saved:10,name:'Lighthouse style',trigger:'lghths',ok:false,buzz:'blue',refused:true};
 const n = x => x.toLocaleString('en-US');
-const price = () => { const b = bases[s.base]; return Math.round(Math.max(.8, s.steps/2000)*b[3]/10)*10; };
+const price = (i = s.base) => { const b = bases[i]; return Math.round(Math.max(.8, s.steps/2000)*b[3]/10)*10; };
 // kind: [name, colour, how one gets it, what it is not for]
 const kinds = {blue:['Blue','#4a90e2','Earned on Civitai, for example by daily tasks. It cannot be bought.'],green:['Green','#4caf6e','Bought with a card. Not for sets with mature pictures.'],yellow:['Yellow','#e8c13a','Bought with crypto.']};
 const worth = p => s.buzz === 'blue' ? 'earned on Civitai, not bought' : 'about ' + dollars(p);
 const enough = () => s.buzz === 'yellow' ? '<span class="bad">Civitai says: not enough yellow Buzz on your account.</span>' : `<span class="good">Civitai says: you have enough ${s.buzz} Buzz.</span>`;
+const named = i => `${bases[i][0]} · ${n(price(i))} Buzz`;
 const dollars = x => '$' + (x/1000).toFixed(2);
 const pics = (count, cls) => '<div class="pics">'+Array.from({length:count},(_,i)=>`<i class="${cls(i)}" style="background:linear-gradient(${i*47%180}deg,hsl(${190+i*23%70} 35% 30%),hsl(${20+i*31%50} 55% 62%))"></i>`).join('')+'</div>';
 const run = (name, at, state, look, text, buttons) => `<div class="run"><div><b>${name}</b><span class="at ${at==='Civitai'?'civ':''}">${at}</span> <span class="${look}">${state}</span></div><p>${text}</p><div class="row">${buttons.map(b=>`<button class="btn" title="${b[1]}">${b[0]}</button>`).join('')}</div></div>`;
@@ -137,7 +138,7 @@ const views = {
 <div class="row key"><button class="btn" title="Opens Civitai's account page in your browser.">Create a key on Civitai</button><input id="key" type="password" autocomplete="off" aria-label="Civitai key" placeholder="Paste the key here"><button class="btn go" data-go="set">Save and go on</button></div>
 <p class="q" style="margin-top:10px">Studio keeps the key on this PC, encrypted by Windows, and sends it to nobody but Civitai. You can remove it in Settings at any time.</p>`, 'Nothing has been sent or paid.', ''],
   set: () => { const b = bases[s.base]; return [`<div class="two"><div>
-${field('Base model','Which model the LoRA is for. It works with this one and its relatives, not with others.',`<select id="base">${['SDXL family','Newer models'].map(g=>`<optgroup label="${g}">${bases.map((x,i)=>x[1]===g?`<option value="${i}" ${i===s.base?'selected':''}>${x[0]}</option>`:'').join('')}</optgroup>`).join('')}</select>`)}
+${field('Base model, with the price of this training','Which model the LoRA is for. It works with this one and its relatives, not with others. Each price is for the steps and saved LoRAs you have set below.',`<select id="base">${['SDXL family','Newer models'].map(g=>`<optgroup label="${g}">${bases.map((x,i)=>x[1]===g?`<option value="${i}" ${i===s.base?'selected':''}>${named(i)}</option>`:'').join('')}</optgroup>`).join('')}</select>`)}
 <div class="note ${b[2]==='tags'?'':'fits'}">${b[2]==='tags'?`${b[0]} learns best from tags. Your captions are whole sentences. <button class="link" title="Opens “Write captions…” with tags chosen.">Write them as tags…</button>`:`${b[0]} learns best from whole sentences. Your captions are whole sentences, so they fit.`}</div>
 <div class="cols">${field('Name','What the training is called here and at Civitai.',`<input id="name" value="${s.name}">`)}${field('Trigger word','The word you write in a prompt to get what the LoRA learned. Studio puts it in front of every caption that lacks it.',`<input id="trigger" value="${s.trigger}">`)}</div>
 <div class="cols">${field('Steps','How long it learns. More steps cost more; too many make it copy your pictures.',`<input id="steps" inputmode="numeric" value="${s.steps}">`)}${field('Saved LoRAs','How many versions are saved on the way. So you can take an earlier one when the last has learned too much.',`<input id="saved" inputmode="numeric" value="${s.saved}">`)}</div>
@@ -186,6 +187,7 @@ document.addEventListener('input', e => {
   if (e.target.id === 'trigger') s.trigger = e.target.value;
   if (e.target.id === 'steps' && v > 0) s.steps = Math.min(v, 10000);
   if (e.target.id === 'saved' && v > 0) s.saved = Math.min(v, 20);
+  if ($('base')) [...$('base').querySelectorAll('option')].forEach(o => o.textContent = named(+o.value));
   if ($('buzz')) { const p = price(); $('buzz').textContent = n(p)+' '+s.buzz+' Buzz'; $('usd').textContent = worth(p); $('st').textContent = n(s.steps); $('sv').textContent = s.saved; $('seen').textContent = 'about '+n(Math.round(s.steps*bases[s.base][7]/pictures))+'×'; }
 });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && views[s.page]) go('step'); });
