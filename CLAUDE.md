@@ -1305,10 +1305,14 @@ installs, starts, stops and removes a ComfyUI of its own; its first job is capti
     When Studio or the PC was ended in that moment, the next update does so first. Whether the code is new is decided by where git stands, never by its exit code (a hook may fail), and it is **one** move: never to the old local branch first.
     - **Which files are right is compared with a list of its own** (`DifferentAsync`, `GIT_INDEX_FILE`): git's index is half new itself after an end in the middle. It is set right afterwards, or a file that is not there counts as deleted by the user.
     - A file the user has changed is never in the record. In a later mend only what is git's for certain is touched: the old or the new content, or the beginning of one (git opens a file and is ended before it is written).
+    - **Git does not list a file as changed that it was told not to look at** (`update-index --assume-unchanged`, `--skip-worktree`: a usual way to keep a change of one's own), and refuses to replace it all the same. `PlanAsync` compares
+      those itself before anything is touched, and names them like every other change of his (review round 3: one was overwritten).
     - Nothing of his goes: `--no-overwrite-ignore` (also what git ignores), `--no-autostash`, commits on no branch (`CheckItsHistoryAsync`), and a merge or rebase he is in the middle of stops it.
   - **A git that was ended leaves its locks, and every later fetch would fail.** What Studio ends, it tidies up after: the locks since that fetch began, once it is really gone (`UpdateTools.AskAsync` waits for that). Older ones than a minute go before an update, and when a fetch fails.
     `index.lock` goes only beside a record of Studio's own: an editor that waits for the words of a commit holds one for minutes.
   - Before the code is touched, the Python and its pip or uv have to be there: new code whose packages cannot follow may not start any more.
+  - **The mark for the packages goes only when the code is back where it was** (`GitFolder.IsMoving`): a move that ended half new is brought to its end by the next update, and without the mark nobody would know that the packages are still missing.
+  - "Close what uses its folder" is said only when git could not write a file. Any other refusal that is not known says that the console has git's words.
   - `UpdateState` reads from the files alone that an update is not finished: the card and the training window say it without a network, too.
   - What pip and uv call gets git's place and asks nobody for a password. `UpdateTools.Tell` never throws: it is called between steps that have to be finished or taken back.
   - Known limit: two Studios on one settings folder do not see each other's look.

@@ -286,4 +286,79 @@ public sealed class CodeMoveTests : MadeToolkit
         (await Problem()).Should().Be("Studio could not write into its git folder, so nothing was changed.");
         _git.ReadHere("run.py").Should().Be("one");
     }
+
+    // A usual way to keep a change of one's own: git does not list the file as changed any more, and refuses to replace it all the same.
+    [Theory]
+    [InlineData("--assume-unchanged", "mine")]
+    [InlineData("--skip-worktree", "mine")]
+    [InlineData("--assume-unchanged", "on")]
+    [InlineData("--skip-worktree", "")]
+    public async Task AFileGitIsNotToLookAt_IsTheUsersToo(string flag, string text)
+    {
+        Environment();
+        PublishSome();
+        MadeRepository.Write(_git.Here, "run.py", text);
+        _git.Git(_git.Here, "update-index", flag, "run.py");
+        for (var i = 0; i < 2; i++)
+        {
+            (await Problem()).Should().Be("You have changed files that the update changes too, so nothing was updated: run.py.");
+            (_git.ReadHere("run.py"), File.Exists(Path.Combine(_git.Here, "a.py")), GitFolder.IsMoving(_git.Here)).Should().Be((text, false, false));
+        }
+    }
+
+    [Theory]
+    [InlineData("--assume-unchanged")]
+    [InlineData("--skip-worktree")]
+    public async Task AFileGitIsNotToLookAt_ThatIsAsItWas_IsInNobodysWay(string flag)
+    {
+        Environment();
+        PublishSome();
+
+        // The copy of a repository has other times than its list says, and git does not look again at what it was told not to.
+        _git.Git(_git.Here, "update-index", "-q", "--refresh");
+        _git.Git(_git.Here, "update-index", flag, "run.py");
+        await Update();
+        (_git.ReadHere("run.py"), _git.ReadHere("a.py")).Should().Be(("two", "new"));
+    }
+
+    // Whatever git's reason is: that something uses the folder would be a wrong one.
+    [Fact]
+    public async Task WhatGitRefusesForAnotherReason_IsNotCalledInUse()
+    {
+        Environment();
+        PublishSome();
+        _git.Git(_git.Here, "config", "merge.verifySignatures", "true");
+        (await Problem()).Should().Be("Git refused to put the new code in place, so everything is as it was. The console has git's own words.");
+        _git.ReadHere("run.py").Should().Be("one");
+    }
+
+    [Fact]
+    public async Task PuttingItInPlace_IsAStepOfItsOwn_OnlyWhenThereIsSomething()
+    {
+        Environment();
+        await Update();
+        _tools.Steps.Should().NotContain("Putting the new code in place");
+        PublishSome();
+        await Update();
+        _tools.Steps.Should().ContainInConsecutiveOrder("Fetching the newest code", "Putting the new code in place", "Installing the packages it asks for");
+    }
+
+    // The code is new by then. When nothing says that its packages are not, it is called up to date and does not start.
+    [Fact]
+    public async Task AfterAHalfNewOne_ThePackagesAreNotForgotten()
+    {
+        Environment();
+        PublishSome();
+        _git.Git(_git.Here, "checkout", "-q", "--detach");
+        FileStream? held = null;
+        _tools.Answers = (_, a) => { if (a.Contains(" -B ")) held = Hold("run.py"); return null; };
+        (await Problem()).Should().Be(HalfNew);
+        held!.Dispose();
+        _tools.Answers = (_, a) => a.Contains("fetch") ? StandInTools.Bad("no internet") : null;
+        await Problem();
+        _git.ReadHere("run.py").Should().Be("two");
+        UpdateState.IsUnfinished(Installed).Should().BeTrue();
+        _tools.Answers = (_, _) => null;
+        (await Look()).Should().Be(UpdateState.Unfinished);
+    }
 }

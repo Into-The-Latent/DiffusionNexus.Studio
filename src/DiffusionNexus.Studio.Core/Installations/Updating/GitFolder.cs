@@ -165,8 +165,9 @@ internal sealed partial class GitFolder(string folder, IUpdateTools tools)
         var move = from == to ? null : await PlanAsync(from, to).ConfigureAwait(false);
         if (move is not null)
         {
+            tools.Step("Putting the new code in place");
             CheckThatNothingIsHeld(move);
-            try { await File.WriteAllTextAsync(Mark, JsonSerializer.Serialize(move)).ConfigureAwait(false); }
+            try { AtomicFile.WriteAllText(Mark, JsonSerializer.Serialize(move), durable: true); }
             catch (Exception ex) when (AtomicFile.IsIo(ex)) { throw new UpdateProblemException("Studio could not write into its git folder, so nothing was changed.", ex); }
         }
 
@@ -179,7 +180,7 @@ internal sealed partial class GitFolder(string folder, IUpdateTools tools)
         var isNew = move is null ? answer?.IsGood == true : await CommitAsync("HEAD").ConfigureAwait(false) == to;
         if (move is not null)
         {
-            if (!(isNew && await IsWholeAsync(move).ConfigureAwait(false)) && !await SettleAsync(move, isNew, isNow: true).ConfigureAwait(false)) throw HalfNew(fault);
+            if (!(isNew && await IsWholeAsync(move).ConfigureAwait(false)) && !await SettleAsync(move, isNew).ConfigureAwait(false)) throw HalfNew(fault);
 
             Forget();
         }
@@ -202,7 +203,7 @@ internal sealed partial class GitFolder(string folder, IUpdateTools tools)
             if (@lock.Exists && IsOld(@lock)) @lock.Delete();
 
             if (JsonSerializer.Deserialize<Move>(await File.ReadAllTextAsync(Mark).ConfigureAwait(false)) is { } move && await CommitAsync("HEAD").ConfigureAwait(false) is var head && (head == move.From || head == move.To)
-                && !await SettleAsync(move, isNew: head == move.To, isNow: false).ConfigureAwait(false)) throw HalfNew(null);
+                && !await SettleAsync(move, isNew: head == move.To).ConfigureAwait(false)) throw HalfNew(null);
         }
         catch (JsonException)
         {
@@ -229,6 +230,16 @@ internal sealed partial class GitFolder(string folder, IUpdateTools tools)
         var changes = all.Chunk(2).Where(c => c.Length == 2).ToList();
         var gone = mine.Except(staged).Where(f => !Path.Exists(PathOf(f))).ToHashSet();
         var others = mine.Except(gone).ToHashSet();
+
+        // What git was told not to look at is in none of its lists, and a change in it is the user's all the same.
+        if (await FilesAsync("ls-files", "-v", "-z").ConfigureAwait(false) is not { } kept) throw new UpdateProblemException("Git could not tell which files are new. Nothing was changed.");
+        var unseen = kept.Where(k => k.Length > 2 && (k[0] == 'S' || char.IsAsciiLetterLower(k[0]))).Select(k => k[2..]).Intersect(changes.Select(c => c[1])).Where(f => File.Exists(PathOf(f))).ToList();
+        if (unseen.Count > 0)
+        {
+            var different = await DifferentAsync(from).ConfigureAwait(false) ?? throw new UpdateProblemException("Git could not tell which files are new. Nothing was changed.");
+            if (unseen.Where(different.Contains).ToList() is { Count: > 0 } his) throw IsChanged(his);
+        }
+
         List<string> removed = [.. Of("D")], added = [.. changes.Where(c => c[0] == "A").Select(c => c[1])];
         return new Move(from, to, [.. changes.Where(c => c[0] is not ("A" or "D")).Select(c => c[1]).Where(f => !others.Contains(f))],
             [.. added.Where(f => !File.Exists(PathOf(f)) || removed.Contains(f, StringComparer.OrdinalIgnoreCase))], removed, [.. changes.Select(c => c[1]).Where(gone.Contains)]);
@@ -236,18 +247,18 @@ internal sealed partial class GitFolder(string folder, IUpdateTools tools)
         IEnumerable<string> Of(string what) => changes.Where(c => c[0] == what).Select(c => c[1]).Where(f => !others.Contains(f));
     }
 
-    // Git finds it only when it has changed others already. To be renamed to its own name, a file needs what git needs.
+    // Git finds it only when it has changed others already. To be renamed to its own name, a file needs what git needs. Any other error says nothing about git: a drive of another kind may not know how to do that.
     private void CheckThatNothingIsHeld(Move move)
     {
         foreach (var path in move.Replaced.Concat(move.Removed).Select(PathOf).Where(File.Exists))
         {
             try
             {
-                AtomicFile.Patiently(() => File.Move(path, path));
-            }
-            catch (FileNotFoundException)
-            {
-                // Gone meanwhile: then it is in nobody's way.
+                AtomicFile.Patiently(() =>
+                {
+                    try { File.Move(path, path); }
+                    catch (IOException ex) when ((ex.HResult & 0xFFFF) is not (SharingViolation or LockViolation)) { }
+                });
             }
             catch (Exception ex) when (AtomicFile.IsIo(ex))
             {
@@ -263,13 +274,13 @@ internal sealed partial class GitFolder(string folder, IUpdateTools tools)
 
     /// <summary>Makes its files those of the commit git stands at.</summary>
     /// <param name="isNew">That is the new one.</param>
-    /// <param name="isNow">Git has just failed. Later the user may have written in one of them: then only what is git's for certain is touched.</param>
-    /// <returns>False: not all of it is right.</returns>
-    private async Task<bool> SettleAsync(Move move, bool isNew, bool isNow)
+    /// <returns>False: not all of it is right. What is neither old nor new is the user's, and is left as it is.</returns>
+    private async Task<bool> SettleAsync(Move move, bool isNew)
     {
         var (at, other) = isNew ? (move.To, move.From) : (move.From, move.To);
         if (await DifferentAsync(at).ConfigureAwait(false) is not { } different || await DifferentAsync(other).ConfigureAwait(false) is not { } fromOther) return false;
 
+        var before = move.Present(!isNew).ToHashSet();
         List<string> back = [], away = [];
         foreach (var file in move.Present(isNew).Where(different.Contains)) if (await IsGitsAsync(file).ConfigureAwait(false)) back.Add(file);
         foreach (var file in move.Absent(isNew).Where(f => File.Exists(PathOf(f)))) if (await IsGitsAsync(file).ConfigureAwait(false)) away.Add(file);
@@ -306,7 +317,7 @@ internal sealed partial class GitFolder(string folder, IUpdateTools tools)
         return isRight;
 
         async Task<bool> IsGitsAsync(string file) =>
-            isNow || !File.Exists(PathOf(file)) || move.Present(!isNew).Contains(file) && !fromOther.Contains(file) || await IsBeginningAsync(move.To, file).ConfigureAwait(false) || await IsBeginningAsync(move.From, file).ConfigureAwait(false);
+            !File.Exists(PathOf(file)) || before.Contains(file) && !fromOther.Contains(file) || await IsBeginningAsync(move.To, file).ConfigureAwait(false) || await IsBeginningAsync(move.From, file).ConfigureAwait(false);
     }
 
     private async Task<bool> DoAsync(string[] arguments)
@@ -355,6 +366,8 @@ internal sealed partial class GitFolder(string folder, IUpdateTools tools)
     private string PathOf(string file) => Path.Combine(folder, file);
 
     // ---------- what an ended git leaves in its own folder ----------
+
+    private const int SharingViolation = 32, LockViolation = 33;
 
     private static bool IsOld(FileInfo @lock) => DateTime.UtcNow - @lock.LastWriteTimeUtc > TimeSpan.FromMinutes(1);
 
@@ -453,12 +466,18 @@ internal sealed partial class GitFolder(string folder, IUpdateTools tools)
         if (said.Contains("would be overwritten", StringComparison.Ordinal))
         {
             List<string> files = [.. said.Split('\n').Where(l => l.StartsWith('\t')).Select(l => l.Trim())];
-            return new UpdateProblemException($"You have changed files that the update changes too, so nothing was updated: {string.Join(", ", files.Take(3))}{(files.Count > 3 ? $" and {files.Count - 3} more" : null)}.");
+            return IsChanged(files);
         }
 
         if (said.Contains("fast-forward", StringComparison.Ordinal)) return HasItsOwn();
-        return new UpdateProblemException(IsLocked(answer) ? GitAtWork : NotInPlace);
+        return new UpdateProblemException(IsLocked(answer) ? GitAtWork : CouldNotWrite().IsMatch(said) ? NotInPlace : "Git refused to put the new code in place, so everything is as it was. The console has git's own words.");
     }
+
+    private static UpdateProblemException IsChanged(List<string> files) =>
+        new($"You have changed files that the update changes too, so nothing was updated: {string.Join(", ", files.Take(3))}{(files.Count > 3 ? $" and {files.Count - 3} more" : null)}.");
+
+    [GeneratedRegex("unable to (unlink|create|write)|permission denied|no space", RegexOptions.IgnoreCase)]
+    private static partial Regex CouldNotWrite();
 
     private const string GitAtWork = "Another program works with its git right now, or one was ended in the middle. Try again in a moment; the console has git's own words.";
 

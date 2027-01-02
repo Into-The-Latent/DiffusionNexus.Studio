@@ -42,8 +42,9 @@ public static class ToolkitUpdate
         {
             await git.ForwardAsync(branch).ConfigureAwait(false);
         }
-        catch when (!wasPending)
+        catch when (!wasPending && !GitFolder.IsMoving(git.Folder))
         {
+            // Else some of it is new, and its packages are still to be done when the rest is.
             packages.Mark(false);
             throw;
         }

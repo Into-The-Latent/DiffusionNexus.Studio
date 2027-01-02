@@ -131,3 +131,11 @@ The owner on 2027-01-01: "I seem to be unable to update AI Toolkit." The old app
 - A file of the user's that git ignores is not overwritten when the makers publish one of that name, and commits on no branch are not left behind.
 - A merge or rebase of the user's that is not finished is said, and nothing is changed.
 - What "Check for updates" has answered goes by itself; before, it stayed until something else happened on the page.
+
+### After review round 3
+
+- A file the user has changed and told git not to look at was overwritten, while the card said that nothing was updated. Now it is found before anything is touched, and named.
+- After an update that ended half new, the next one could bring the code to its end, fail at the network, and then say "up to date" though the packages were never installed.
+- What git refuses for a reason Studio does not know is no longer called "in use". Putting the new code in place is a step of its own on the card.
+- Looked at again on 2027-01-02: a file that is held while the update runs (refused, everything as it was), and the next try without it. In the smallest window the gear stays in the card.
+- Not tried: a power cut, a full drive, a drive that is not NTFS, symbolic links, and a real AI program.

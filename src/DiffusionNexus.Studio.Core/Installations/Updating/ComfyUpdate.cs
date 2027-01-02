@@ -75,7 +75,9 @@ public static class ComfyUpdate
             // When the older release is there but for some files, the next try goes on with it: it could not read what would come back.
             if (aside.Count > 0 && await git.IsAtAsync(tag!, CancellationToken.None).ConfigureAwait(false)) TellAside();
             else BringBack(aside, tools);
-            if (!wasPending) packages.Mark(false);
+
+            // Else some of the code is new, and its packages are still to be done when the rest is.
+            if (!wasPending && !GitFolder.IsMoving(git.Folder)) packages.Mark(false);
             throw;
         }
 

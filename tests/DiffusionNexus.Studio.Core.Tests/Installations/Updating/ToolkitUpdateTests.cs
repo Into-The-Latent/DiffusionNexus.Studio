@@ -68,7 +68,7 @@ public sealed class ToolkitUpdateTests : MadeToolkit
             "python -u -m pip uninstall -y diffusers kernels", $"python -u -m pip install --progress-bar off -r {Path.Combine(_git.Here, "requirements.txt")}", "python -u -m pip check");
         (await Look()).Should().BeNull();
         Directory.GetFileSystemEntries(venv).Select(Path.GetFileName).Should().BeEquivalentTo("Scripts");
-        _tools.Steps.Should().Equal("Fetching the newest code", "Installing the packages it asks for", "Checking that the packages fit together");
+        _tools.Steps.Should().Equal("Fetching the newest code", "Putting the new code in place", "Installing the packages it asks for", "Checking that the packages fit together");
     }
 
     [Theory]

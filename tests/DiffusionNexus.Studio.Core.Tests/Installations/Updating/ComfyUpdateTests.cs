@@ -356,4 +356,32 @@ public sealed class ComfyUpdateTests : IDisposable
         held!.Dispose();
         User.Should().ContainSingle().Which.Should().EndWith(".bak");
     }
+
+    [Fact]
+    public async Task AfterAHalfNewOne_ThePackagesAreNotForgotten()
+    {
+        Manager("stable-comfyui");
+        _git.Publish("main.py", "two", "v0.10.0");
+        FileStream? held = null;
+        _tools.Answers = (_, a) => { if (IsMove(a)) held = Hold(); return null; };
+        await FluentActions.Awaiting(() => Update()).Should().ThrowAsync<UpdateProblemException>();
+        held!.Dispose();
+        _tools.Answers = (_, a) => a.Contains("fetch") ? StandInTools.Bad("no internet") : null;
+        await FluentActions.Awaiting(() => Update()).Should().ThrowAsync<UpdateProblemException>();
+        _tools.Answers = (_, _) => null;
+        (await Look()).Should().Be(UpdateState.Unfinished);
+    }
+
+    [Theory]
+    [InlineData("--assume-unchanged")]
+    [InlineData("--skip-worktree")]
+    public async Task AFileGitIsNotToLookAt_IsTheUsersToo(string flag)
+    {
+        Manager("stable-comfyui");
+        _git.Publish("main.py", "two", "v0.10.0");
+        MadeRepository.Write(_git.Here, "main.py", "mine");
+        _git.Git(_git.Here, "update-index", flag, "main.py");
+        (await FluentActions.Awaiting(() => Update()).Should().ThrowAsync<UpdateProblemException>()).Which.Message.Should().Be("You have changed files that the update changes too, so nothing was updated: main.py.");
+        _git.ReadHere("main.py").Should().Be("mine");
+    }
 }
