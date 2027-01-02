@@ -55,6 +55,8 @@ public sealed class JsonStudioSettingsStore(string path, ILogger<JsonStudioSetti
     private const string CaptionOwnMostWordsKey = "ownMostWords";
     private const string CaptionOwnLeaveOutKey = "ownLeaveOut";
     private const string CaptionOwnPresetKey = "ownPreset";
+    private const string CaptionOtherKey = "other";
+    private const string CaptionOtherFromKey = "from";
     private const string CaptionPresetKey = "preset";
     private const string CaptionPlainMostWordsKey = "plainMostWords";
     private const string CaptionPlainIsTypedKey = "plainIsTyped";
@@ -261,6 +263,10 @@ public sealed class JsonStudioSettingsStore(string path, ILogger<JsonStudioSetti
             [CaptionOwnMostWordsKey] = setting.OwnMostWords,
             [CaptionOwnLeaveOutKey] = setting.OwnLeaveOut,
             [CaptionOwnPresetKey] = setting.OwnPreset,
+            [CaptionOtherKey] = setting.Other is not { } other ? null : new JsonObject
+            {
+                [CaptionInstructionKey] = other.Instruction, [CaptionMostWordsKey] = other.MostWords, [CaptionLeaveOutKey] = other.LeaveOut, [CaptionOtherFromKey] = other.From,
+            },
             [CaptionPresetKey] = setting.Preset,
             [CaptionPlainMostWordsKey] = setting.PlainMostWords,
             [CaptionPlainIsTypedKey] = setting.PlainIsTyped,
@@ -644,20 +650,22 @@ public sealed class JsonStudioSettingsStore(string path, ILogger<JsonStudioSetti
             var instruction = ReadText(dialog, CaptionInstructionKey);
             return new CaptionDialogSetting(
                 instruction ?? defaults.Instruction,
-                Words(CaptionMostWordsKey) ?? (instruction is null ? defaults.MostWords : null), // Saved without a limit.
+                Words(dialog, CaptionMostWordsKey) ?? (instruction is null ? defaults.MostWords : null), // Saved without a limit.
                 ReadText(dialog, CaptionLeaveOutKey) ?? defaults.LeaveOut)
             {
                 Own = ReadText(dialog, CaptionOwnKey),
-                OwnMostWords = Words(CaptionOwnMostWordsKey),
+                OwnMostWords = Words(dialog, CaptionOwnMostWordsKey),
                 OwnLeaveOut = ReadText(dialog, CaptionOwnLeaveOutKey),
                 OwnPreset = ReadText(dialog, CaptionOwnPresetKey),
+                Other = dialog[CaptionOtherKey] is JsonObject other && ReadText(other, CaptionInstructionKey) is { } text && !string.IsNullOrWhiteSpace(text)
+                    ? new KeptCaption(text, Words(other, CaptionMostWordsKey), ReadText(other, CaptionLeaveOutKey) ?? "", ReadText(other, CaptionOtherFromKey)) : null,
                 Preset = ReadText(dialog, CaptionPresetKey),
-                PlainMostWords = Words(CaptionPlainMostWordsKey),
+                PlainMostWords = Words(dialog, CaptionPlainMostWordsKey),
                 PlainIsTyped = dialog[CaptionPlainIsTypedKey] is JsonValue typed && typed.TryGetValue<bool>(out var isTyped) ? isTyped : null,
                 PlainLeaveOut = ReadText(dialog, CaptionPlainLeaveOutKey),
             };
 
-            int? Words(string key) => dialog[key] is JsonValue most && most.GetValueKind() == JsonValueKind.Number && most.TryGetValue<int>(out var words) && words > 0 ? words : null;
+            static int? Words(JsonObject from, string key) => from[key] is JsonValue most && most.GetValueKind() == JsonValueKind.Number && most.TryGetValue<int>(out var words) && words > 0 ? words : null;
         }
         catch (ArgumentException)
         {

@@ -19,6 +19,9 @@ public class CaptionPresetsTests
     [InlineData("own instruction", "One of Studio's own has that name. Choose another one.")]
     [InlineData("CINEMATIC description", "One of Studio's own has that name. Choose another one.")]
     [InlineData("Made from these choices", "One of Studio's own has that name. Choose another one.")]
+    [InlineData("another own instruction", "One of Studio's own has that name. Choose another one.")]
+    [InlineData("Made from these choices, changed", "The list says “…, changed” itself when a text was changed. Choose another name.")]
+    [InlineData("detailed description, changed", "The list says “…, changed” itself when a text was changed. Choose another name.")]
     [InlineData("Landscapes", null)]
     [InlineData("\u200B", "Give it a name.")]
     [InlineData("Port\u200Braits", "There is a preset of that name already. Choose another one.")]
@@ -26,8 +29,8 @@ public class CaptionPresetsTests
     [InlineData("Cafe\u0301", "There is a preset of that name already. Choose another one.")]
     [InlineData("\uD800", null)]
     [InlineData("👩‍🎨", null)]
-    [InlineData("Portraits, changed", "The list says “…, changed” itself when a preset was changed. Choose another name.")]
-    [InlineData("Mine", "The list says “…, changed” itself when a preset was changed. Choose another name.")]
+    [InlineData("Portraits, changed", "The list says “…, changed” itself when a text was changed. Choose another name.")]
+    [InlineData("Mine", "The list says “…, changed” itself when a text was changed. Choose another name.")]
     public void AName_IsThereOnce(string name, string? why) => CaptionPresets.WhyNotName(name, [.. All, new("My preset", "x", null, ""), new("Café", "x", null, ""), new("Mine, changed", "x", null, "")]).Should().Be(why);
 
     [Fact]
@@ -78,7 +81,75 @@ public class CaptionPresetsTests
         CaptionDialogSetting.Default.After(mine, []).Own.Should().Be("My long own text.", "the preset was deleted");
         CaptionDialogSetting.Default.After(mine with { MostWords = 50 }, All).Own.Should().Be("My long own text.");
         CaptionDialogSetting.Default.After(mine with { Own = null }, []).Own.Should().Be("Describe the face.", "there is no other to lose");
-        CaptionDialogSetting.Default.After(mine with { Instruction = "Describe the nose." }, All).Own.Should().Be("Describe the nose.");
+    }
+
+    // #163: one letter too many in another text, and the user's own one was gone. Nor may a text he has changed on purpose be lost.
+    [Fact]
+    public void AChangedText_IsKeptBesideTheUsersOwn()
+    {
+        var mine = Of(Portraits) with { Own = "My long own text.", OwnMostWords = 33, OwnLeaveOut = "o" };
+        var next = CaptionDialogSetting.Default.After(mine with { Instruction = "Describe the nose." }, All);
+        (next.Own, next.OwnMostWords, next.OwnLeaveOut).Should().Be(("My long own text.", 33, "o"));
+        next.Other.Should().Be(new KeptCaption("Describe the nose.", 40, "hat", "Portraits"));
+
+        // It goes along, and the next one takes its place, never the user's own.
+        Of(Portraits).After(next, All).Other.Should().Be(next.Other);
+        next = Of(Portraits).After(next with { Instruction = "Describe the ear." }, All);
+        (next.Own, next.Other).Should().Be(("My long own text.", new KeptCaption("Describe the ear.", 200, "", null)));
+        Of(Portraits).After(next with { Instruction = "My long own text.", MostWords = 50, Preset = null }, All).Should().Match<CaptionDialogSetting>(s => s.OwnMostWords == 50 && s.Other == next.Other, "it is his own one");
+        Of(Portraits).After(next with { Instruction = "Describe the ear.", MostWords = 50, Preset = null }, All).Other!.MostWords.Should().Be(50);
+
+        // Nobody has written these.
+        CaptionDialogSetting.Default.After(next with { Instruction = Portraits.Instruction, Preset = "Portraits" }, []).Other.Should().Be(next.Other, "the preset was deleted");
+    }
+
+    // What captions were written with is no slip: the next one costs the text before it, never this one.
+    [Fact]
+    public void WhatCaptionsWereWrittenWith_IsTheUsersOwn()
+    {
+        var setting = Of(Portraits) with { Instruction = "Describe the nose.", Own = "Mine.", OwnMostWords = 33, OwnLeaveOut = "o", Other = new KeptCaption("Describe the nose.", 40, "hat", "Portraits") };
+        setting.WrittenWith(All).Should().Be(setting with { Own = "Describe the nose.", OwnMostWords = 40, OwnLeaveOut = "hat", OwnPreset = "Portraits", Other = new KeptCaption("Mine.", 33, "o", null) });
+        (setting with { Preset = null, Other = setting.Other! with { From = "Detailed description" } }).WrittenWith(All).OwnPreset.Should().BeNull("that is none of his presets");
+
+        var others = setting with { Instruction = "Mine." };
+        others.WrittenWith(All).Should().Be(others);
+        var nobodys = Of(Portraits) with { MostWords = 50, Own = "Mine.", Other = new KeptCaption(Portraits.Instruction, 50, "hat", "Portraits") };
+        nobodys.WrittenWith(All).Should().Be(nobodys, "only the number is another one");
+    }
+
+    // Ticks and a number alone are kept as long as there is nothing else to keep: a text somebody writes takes their place, and does not stand behind them.
+    [Fact]
+    public void WhatNobodyHasWritten_GivesWay()
+    {
+        var number = Of(Portraits) with { MostWords = 50, Own = Portraits.Instruction, OwnMostWords = 50, OwnPreset = "Portraits" };
+        var written = CaptionDialogSetting.Default.After(number with { Instruction = "I have written this.", Preset = null }, All);
+        (written.Own, written.Other).Should().Be(("I have written this.", null));
+
+        var ticked = Of(All[1]) with { Own = new CaptionAsk(CaptionSubject.Character, CaptionForm.Sentences, CharacterTraits.Hair).Instruction, OwnPreset = "Knight" };
+        written = CaptionDialogSetting.Default.After(ticked with { Instruction = "I have written this.", Preset = null }, All);
+        (written.Own, written.Other).Should().Be(("I have written this.", null));
+    }
+
+    [Theory]
+    [InlineData("Portraits", "Portraits, changed")]
+    [InlineData("PORTRAITS", "Portraits, changed")]
+    [InlineData("Made from these choices", "Made from these choices, changed")]
+    [InlineData("Detailed description", "Detailed description, changed")]
+    [InlineData("Deleted", "Another own instruction")]
+    [InlineData(null, "Another own instruction")]
+    public void TheOtherText_IsCalledByWhatItWasMadeFrom(string? from, string name) => CaptionPresets.OtherNameOf(from, CaptionStyles.Own, All).Should().Be(name);
+
+    [Fact]
+    public void TheOtherText_NeverHasTheNameOfTheFirst() => CaptionPresets.OtherNameOf("Portraits", "Portraits, changed", All).Should().Be("Another own instruction");
+
+    [Fact]
+    public void TheOtherText_FollowsItsPresetToo()
+    {
+        var left = CaptionDialogSetting.Default with { Own = "Mine.", OwnLeaveOut = "", Other = new KeptCaption("Describe the nose.", 40, "hat", "portraits") };
+        left.Follow(All, "Portraits", Portraits with { Name = "Faces" }, isRenamed: true).Other!.From.Should().Be("Faces");
+        left.WithoutOwnPreset("Portraits").Other!.From.Should().BeNull();
+        left.Forget([], Portraits with { Instruction = "Something else." }).Other!.From.Should().BeNull("another preset has the name now");
+        left.Forget(All, Portraits).Should().Be(left);
     }
 
     // They belong to no preset, and come back when it is left: also at another opening.
