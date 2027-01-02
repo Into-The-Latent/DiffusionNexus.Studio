@@ -12,7 +12,8 @@ public sealed class EnginePicturesTests : IDisposable
     private readonly string _folder = Directory.CreateTempSubdirectory("dn-studio-engine-pictures ü ").FullName;
     private readonly EnginePictures _pictures = new();
 
-    public void Dispose() => Directory.Delete(_folder, recursive: true);
+    // A virus scanner looks at a picture that was just written.
+    public void Dispose() => AtomicFile.Patiently(() => Directory.Delete(_folder, recursive: true), attempts: 100);
 
     [Fact]
     public async Task A_large_picture_gets_small_and_the_right_way_up()
