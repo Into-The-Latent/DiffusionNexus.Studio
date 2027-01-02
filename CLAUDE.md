@@ -109,7 +109,7 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
 - **`wwwroot/shell.js` is the pages' only JavaScript file** (Electron's main process has `ElectronHostHook/`, #81)**:** Ctrl K (into the search box), Ctrl+Shift+N (content mode),
   Ctrl+A inside a `.sgrid` only stops the browser selecting page text (the grid selects in C#), scrolling a row or
   a tile into view, keeping a list's scroll place per window (`keepScroll`: Browse Civitai, Recipes, Gallery), measuring a windowed
-  grid (#74), dropped files, the Image Comparer's stage, rows and self-hiding bar (#113), a dialog's
+  grid (#74), dropped files, holding a caption box where it is (`holdPlace`, #163), the Image Comparer's stage, rows and self-hiding bar (#113), a dialog's
   focus, the window's focus coming back, and the last text box when the window closes. Ctrl K focuses the box in the script itself: through C#, a key typed during the round trip is lost.
   - The one allowed inline handler is the `onerror` class swap on a picture (`LoraTile`, `LoraPictureStrip`,
     `DatasetThumb`, `CivitaiCard`, and the download dialog's `ModelHead`, #63), which shows "No preview" when it fails to load. A Blazor handler would
@@ -636,6 +636,10 @@ same format**: both apps work on them side by side. There is no database and no 
 - **Captions** are saved when their box is left, never with a button. A text that cannot be saved stays in its box. One that
   somebody else changed meanwhile is put one Undo step back. Text boxes use `\n`; the file keeps its own line ends.
   Whether a picture has a caption is decided by `DatasetCaptions.HasText` alone (a file with only blanks is none).
+  - **On the Captions step the box with the cursor stays where it is** while captions arrive above it, else the row under the mouse (`dnShell.holdPlace`, #163). The script scrolls the list, since the browser's own holding does nothing at the top of a list.
+    Whatever listens there first takes back what has grown (`settle`): the mouse and the keys are told before the sizes are. While somebody scrolls nothing is held, or a gliding End would stop halfway.
+  - **A row there has no `content-visibility`:** a row that is not drawn has a guessed height, and with captions longer than the guess one press of End stops short (200 words at 1,000 px: 425 px). The cost is small: 1,000 rows of 200 words take 0.4 s, once.
+    bunit sees none of this: check a change in a real browser, headless.
 - **Pictures** (`/datasets-media/{key}`): `DatasetMediaKeys` gives out a key per file, size and time; a request never names a path.
   Tiles show a 480 px WebP from `cache\datasets` (`DatasetPreviews`, SkiaSharp), made on first use.
   - **A video's preview** (#93) is the old app's picture (`.thumbnails`) when there is one, else the one Windows makes of it

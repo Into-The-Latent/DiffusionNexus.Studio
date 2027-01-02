@@ -5,8 +5,9 @@
 //   Ctrl A inside a selectable grid only stops the browser from selecting the page's text; the grid
 //                                itself (C#) selects all its tiles;
 //   End inside a windowed grid   jumps to its last tile (windowGrid).
-// And what C# cannot do: scroll a marked row or a tile into view, keep a list's place, follow the console's end, and find out which files were
-// dropped, lay the Image Comparer's two pictures over each other under the mouse (compareStage), and let its bar hide itself (compareTray).
+// And what C# cannot do: scroll a marked row or a tile into view, keep a list's place, follow the console's end, hold the caption box with the cursor
+// where it is while captions arrive above it (holdPlace), find out which files were dropped, lay the Image Comparer's two pictures over each other under
+// the mouse (compareStage), and let its bar hide itself (compareTray).
 // MainLayout registers itself once its first interactive render is done and unregisters on dispose.
 window.dnShell = (() => {
     let handler = null;
@@ -924,6 +925,86 @@ window.dnShell = (() => {
             }).observe(list, { childList: true, subtree: true, characterData: true });
             new ResizeObserver(follow).observe(list);
             follow();
+        },
+
+        // A list whose rows get higher by themselves (#163: captions that arrive, above the one the user is at). What he is at stays where it is on
+        // the screen: the text box with the cursor, else the row under the mouse, where his next click goes. The browser's own holding does nothing
+        // at the top of a list and does not know where the cursor is; with neither of the two in view the list is left to it.
+        holdPlace(list) {
+            if (!list || list.dnHolds) return;
+            list.dnHolds = true;
+            // What is held, where its upper edge belongs on the screen, and how far that may lie above the list's own one.
+            let held = null, top = 0, above = 0;
+            let mouse = null, scrolled = list.scrollTop, moving = 0;
+
+            const rowAt = ({ x, y }) => {
+                let e = document.elementFromPoint(x, y);
+                while (e && e.parentElement !== list) e = e.parentElement;
+                return e;
+            };
+            const pick = () => {
+                // Whoever writes the place ends a scroll that still glides.
+                if (moving) return;
+                const view = list.getBoundingClientRect();
+                const box = document.activeElement;
+                const at = box && box.tagName === 'TEXTAREA' && list.contains(box) ? box.getBoundingClientRect() : null;
+                const next = at && at.bottom > view.top && at.top < view.bottom ? box : mouse && rowAt(mouse);
+                if (next === held) return;
+                held = next;
+                // Two that hold would move the list twice as far.
+                list.style.overflowAnchor = held ? 'none' : '';
+                if (!held) return;
+                top = held.getBoundingClientRect().top;
+                above = Math.min(0, top - view.top);
+            };
+            const settle = () => {
+                if (held && !held.isConnected) {
+                    held = null;
+                    pick();
+                    return;
+                }
+
+                if (!held) return;
+                // The list itself may begin lower by now (the bar of a run): nothing is pushed up behind what is above it.
+                const aim = Math.max(top, list.getBoundingClientRect().top + above);
+                const by = held.getBoundingClientRect().top - aim;
+                // Less than a point is left and not forgotten, or it would add up.
+                if (Math.abs(by) < 1) return;
+                list.scrollTop += by;
+                scrolled = list.scrollTop;
+                const now = held.getBoundingClientRect().top;
+                // The list could not follow: it is at its top or its end.
+                if (Math.abs(now - aim) >= 1) top = now;
+            };
+            // The mouse and the keys are told before the sizes are, so what has grown since comes first.
+            const look = () => { settle(); pick(); };
+
+            list.addEventListener('scroll', () => {
+                if (list.scrollTop === scrolled) return;
+                // Somebody scrolls: until it rests the list is the browser's.
+                scrolled = list.scrollTop;
+                held = null;
+                list.style.overflowAnchor = '';
+                clearTimeout(moving);
+                moving = setTimeout(() => { moving = 0; pick(); }, 150);
+            }, { passive: true });
+            list.addEventListener('focusin', look);
+            list.addEventListener('focusout', look);
+            list.addEventListener('pointermove', e => { mouse = { x: e.clientX, y: e.clientY }; look(); }, { passive: true });
+            list.addEventListener('pointerleave', () => { mouse = null; look(); });
+
+            const sizes = new ResizeObserver(settle);
+            sizes.observe(list);
+            for (const row of list.children) sizes.observe(row);
+            new MutationObserver(changes => {
+                for (const change of changes) {
+                    for (const row of change.removedNodes) if (row.nodeType === 1) sizes.unobserve(row);
+                    for (const row of change.addedNodes) if (row.nodeType === 1) sizes.observe(row);
+                }
+
+                settle();
+            }).observe(list, { childList: true });
+            pick();
         },
 
         // The Image Comparer's stage (#113): from here on its pictures lie where they belong, and the mouse and the keys move them.
