@@ -9178,6 +9178,64 @@ button.rp-title:hover {
     resize: vertical;
 }
 
+/* The user's presets: one line, whatever it asks, so nothing below it moves (#164). */
+.cw-presets {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    height: 30px;
+    margin-top: 6px;
+}
+
+.cw-presets .eng-btn {
+    flex: none;
+    padding: 4px 10px;
+    font-size: 12px;
+}
+
+.cw-presets .eng-btn.bad {
+    border-color: #a33a3a;
+    color: #ff9b9b;
+}
+
+.cw-presets .cw-name {
+    flex: 1;
+    min-width: 0;
+    margin: 0;
+    padding: 4px 8px;
+    border: 1px solid #444;
+    border-radius: 6px;
+    background: #1a1a1b;
+    color: var(--text);
+    font: inherit;
+    font-size: 13px;
+}
+
+.cw-presets .cw-ask {
+    min-width: 0;
+    overflow: hidden;
+    color: var(--text);
+    font-size: 13px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.dlg-body p.cw-preset-said {
+    min-height: 2lh;
+    margin: 4px 0 0;
+    line-height: 1.3;
+    overflow-wrap: anywhere;
+}
+
+/* The two lines are room enough between them. */
+.cw-preset-said + .dlg-field {
+    margin-top: 4px;
+}
+
+.dlg-body p.cw-preset-said.bad {
+    color: #ffb38a;
+}
+
 .dlg-body p.cw-warn {
     margin: 2px 0 0;
     padding-left: 22px;
