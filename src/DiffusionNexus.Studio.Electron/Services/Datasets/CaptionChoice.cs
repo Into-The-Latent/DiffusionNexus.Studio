@@ -21,16 +21,16 @@ public sealed record CaptionChoice(IReadOnlyList<DatasetPictureItem> Items, Capt
     public static async Task<CaptionDialogSetting> SettingAsync(IStudioSettingsStore settings) => (await LoadAsync(settings)).Setting;
 
     /// <summary>The same for whoever saves it later: what could not be read must not be written over with the defaults that stand in for it.</summary>
-    public static async Task<(CaptionDialogSetting Setting, bool IsUnread)> LoadAsync(IStudioSettingsStore settings)
+    public static async Task<(CaptionDialogSetting Setting, IReadOnlyList<CaptionPreset> Presets, bool IsUnread)> LoadAsync(IStudioSettingsStore settings)
     {
         try
         {
             var load = await settings.LoadAsync();
-            return (load.Settings.CaptionDialog, load.IsUnread);
+            return (load.Settings.CaptionDialog, load.Settings.CaptionPresets, load.IsUnread);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
         {
-            return (CaptionDialogSetting.Default, true);
+            return (CaptionDialogSetting.Default, [], true);
         }
     }
 

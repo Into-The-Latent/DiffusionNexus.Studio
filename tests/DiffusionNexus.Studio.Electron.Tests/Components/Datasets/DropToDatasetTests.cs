@@ -207,7 +207,7 @@ public class DropToDatasetTests : DatasetPagesContext
 
         var instruction = new CaptionAsk(CaptionSubject.Style, CaptionForm.Sentences, CaptionAsk.UsuallyNamed).Instruction;
         cut.WaitForAssertion(() => Writer.Orders.Should().ContainSingle().Which.Wish.Should().Be(new CaptionWish(instruction, "", 200, "blurry")), PatientWaits.Guard);
-        Settings.SavedCaptionDialogs.Should().Equal(new CaptionDialogSetting(instruction, 200, "blurry") { Own = "Say it.", OwnMostWords = 40 });
+        Settings.SavedCaptionDialogs.Should().Equal(new CaptionDialogSetting(instruction, 200, "blurry") { Own = "Say it.", OwnMostWords = 40, OwnLeaveOut = "blurry" });
     }
 
     // Review round 1: a category that was a slip left its instruction behind.
@@ -1060,5 +1060,38 @@ public class DropToDatasetTests : DatasetPagesContext
 
         cut.FindAll(".dlg").Should().BeEmpty();
         cut.Find(".ds-error").TextContent.Should().Be("Choose the folder your datasets are in first. Then drop the pictures again.");
+    }
+
+    // ---------- the user's own presets (#173) ----------
+
+    [Fact]
+    public async Task APresetOfTheUsers_WritesTheCaptions()
+    {
+        var portraits = new CaptionPreset("Portraits", "Describe the face.", 30, "hat");
+        Settings.Settings = Settings.Settings with { CaptionDialog = CaptionDialogSetting.Default, CaptionPresets = [portraits] };
+
+        var cut = await CreateAsync(c =>
+        {
+            c.FindAll(".nd-source option").Select(o => o.TextContent).Should().Equal("Choose it here", "Portraits");
+            c.Find(".nd-source").GetAttribute("value").Should().Be("choices");
+            Do(c, () => c.Find(".nd-source").Change("preset:Portraits"));
+            c.FindAll(".ca-subject, .nd-most").Should().BeEmpty();
+            c.Find(".nd-how").TextContent.Should().StartWith("Written as “Portraits”, at most 30 words, without: hat.");
+            Do(c, () => c.Find(".nd-category").Change("0"));
+        });
+
+        cut.WaitForAssertion(() => Writer.Orders.Should().ContainSingle().Which.Wish.Should().Be(new CaptionWish("Describe the face.", "", 30, "hat")), PatientWaits.Guard);
+        Settings.SavedCaptionDialogs.Should().Equal(new CaptionDialogSetting("Describe the face.", 30, "hat") { Preset = "Portraits" });
+    }
+
+    [Fact]
+    public void ThePresetFromLastTime_IsThereOnce()
+    {
+        var portraits = new CaptionPreset("Portraits", "Describe the face.", 30, "hat");
+        Settings.Settings = Settings.Settings with { CaptionDialog = new("Describe the face.", 30, "hat") { Preset = "Portraits" }, CaptionPresets = [portraits, new("Places", "Where?", null, "")] };
+        var cut = Overview();
+        Drop(cut, _pictures);
+
+        cut.FindAll(".nd-source option").Select(o => o.TextContent).Should().Equal("As last time: Portraits", "Choose it here", "Places");
     }
 }

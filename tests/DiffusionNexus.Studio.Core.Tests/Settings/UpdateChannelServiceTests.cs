@@ -1,3 +1,4 @@
+using DiffusionNexus.Studio.Core.Datasets;
 using DiffusionNexus.Studio.Core.Gallery;
 using DiffusionNexus.Studio.Core.Library;
 using DiffusionNexus.Studio.Core.Settings;
@@ -236,6 +237,9 @@ public class UpdateChannelServiceTests
 
         public Task<IReadOnlyList<InstallationSetting>> EditInstallationsAsync(Func<IReadOnlyList<InstallationSetting>, IReadOnlyList<InstallationSetting>?> edit, CancellationToken ct = default) =>
             throw new InvalidOperationException("The channel service must not save the installations.");
+
+        public Task<IReadOnlyList<CaptionPreset>> EditCaptionPresetsAsync(Func<IReadOnlyList<CaptionPreset>, IReadOnlyList<CaptionPreset>?> edit, CancellationToken ct = default) =>
+            throw new InvalidOperationException("The channel service must not save the caption presets.");
 
         public Task SaveOldInstallationsSettledAsync(CancellationToken ct = default) =>
             throw new InvalidOperationException("The channel service must not save the installations.");

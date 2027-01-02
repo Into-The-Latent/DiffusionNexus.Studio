@@ -52,16 +52,23 @@
                         @if (_isToWrite)
                         {
                             <div class="nd-more">
-                                @if (!IsLastMade)
+                                @if (!IsLastMade || _presets.Count > 0)
                                 {
-                                    <label class="dlg-field" title="The instruction you used last, or one made from the choices below.">How
-                                        <select class="nd-source" value="@(_isAsLast ? "last" : "choices")" @onchange="PickSource">
-                                            <option value="last">As last time: @(LastStyle == CaptionStyles.Own ? "your own instruction" : LastStyle)</option>
+                                    <label class="dlg-field" title="The instruction you used last, one of your presets, or one made from the choices below.">How
+                                        <select class="nd-source" value="@(_isAsLast ? "last" : _preset is { } preset ? PresetValue + preset.Name : "choices")" @onchange="PickSource">
+                                            @if (!IsLastMade)
+                                            {
+                                                <option value="last">As last time: @(LastStyle == CaptionStyles.Own ? "your own instruction" : LastStyle)</option>
+                                            }
                                             <option value="choices">Choose it here</option>
+                                            @foreach (var own in _presets.Where(p => !p.Is(_setting) || LastStyle != p.Name))
+                                            {
+                                                <option value="@(PresetValue + own.Name)">@own.Name</option>
+                                            }
                                         </select>
                                     </label>
                                 }
-                                @if (!_isAsLast)
+                                @if (IsChosenHere)
                                 {
                                     <CaptionAskFields Value="_ask" ValueChanged="Choose" />
                                 }
@@ -69,7 +76,7 @@
                                     <label class="dlg-field" title="@CaptionWords.TriggerTip">Trigger word, comes first
                                         <input type="text" class="nd-trigger" placeholder="None" @bind="_trigger" @bind:event="oninput" @onkeydown="OnTriggerKeyAsync" />
                                     </label>
-                                    @if (!_isAsLast)
+                                    @if (IsChosenHere)
                                     {
                                         <label class="dlg-field" title="@CaptionWords.MostTip">At most … words
                                             <input type="number" class="nd-most" min="1" step="10" placeholder="no limit" @bind:get="Words" @bind:set="Limit" />
@@ -126,6 +133,14 @@ else
     private bool _isUnread;
     private bool _isAsLast;
 
+    private const string PresetValue = "preset:";
+
+    // The user's own (#173), and the one picked here; null: none.
+    private IReadOnlyList<CaptionPreset> _presets = [];
+    private CaptionPreset? _preset;
+
+    private bool IsChosenHere => !_isAsLast && _preset is null;
+
     // What the category says counts only until the user has said it himself.
     private bool _hasChosenSubject;
     private bool _hasChosenSource;
@@ -177,19 +192,23 @@ else
         : Engine.Current.Stage == EngineStage.None ? "The engine is not set up, so no captions are written. The Captions step leads on from there."
         : "The engine cannot write captions right now, so none are written. The Captions step says why.";
 
-    private string LastStyle => CaptionStyles.NameOf(_setting.Instruction);
+    private string LastStyle => CaptionPresets.NameOf(_setting, _presets);
 
-    private bool IsLastMade => CaptionAsk.Of(_setting.Instruction) is not null;
+    // One of the user's presets may have been made from the choices, too: it is called by its name.
+    private bool IsLastMade => CaptionAsk.Of(_setting.Instruction) is not null && CaptionPresets.OriginOf(_setting, _presets) is null;
 
     private CaptionAsk LastAsk => CaptionAsk.Of(_setting.Instruction) ?? CaptionAsk.Default;
 
-    private CaptionDialogSetting Chosen => _isAsLast ? _setting : new CaptionDialogSetting(_ask.Instruction, _limit.Words, _setting.LeaveOut)
-    {
-        Own = LastStyle == CaptionStyles.Own ? _setting.Instruction : _setting.Own,
-        OwnMostWords = LastStyle == CaptionStyles.Own ? _setting.MostWords : _setting.OwnMostWords,
-    };
+    private CaptionDialogSetting Chosen => _isAsLast ? _setting
+        : (_preset is { } preset ? new CaptionDialogSetting(preset.Instruction, preset.MostWords, preset.LeaveOut) { Preset = preset.Name }
+            : new CaptionDialogSetting(_ask.Instruction, _limit.Words, _setting.LeaveOut)).After(_setting, _presets);
 
-    private void PickSource(ChangeEventArgs e) => (_isAsLast, _hasChosenSource) = (e.Value?.ToString() == "last", true);
+    private void PickSource(ChangeEventArgs e)
+    {
+        var value = e.Value?.ToString() ?? "";
+        (_isAsLast, _hasChosenSource) = (value == "last", true);
+        _preset = value.StartsWith(PresetValue, StringComparison.Ordinal) ? CaptionPresets.Find(_presets, value[PresetValue.Length..]) : null;
+    }
 
     private void Choose(CaptionAsk ask)
     {
@@ -220,14 +239,15 @@ else
     {
         get
         {
-            var leftOut = _setting.LeaveOut.Trim();
-            if (!_isAsLast) return leftOut.Length > 0 ? $"Written like last time without: {leftOut}." : "";
+            var chosen = Chosen;
+            var leftOut = chosen.LeaveOut.Trim();
+            if (IsChosenHere) return leftOut.Length > 0 ? $"Written like last time without: {leftOut}." : "";
 
-            var name = LastStyle;
+            var name = _preset?.Name ?? LastStyle;
             List<string> parts = [name == CaptionStyles.Own ? "with your own instruction" : $"as “{name}”"];
-            if (_setting.MostWords is { } most) parts.Add($"at most {most} words");
+            if (chosen.MostWords is { } most) parts.Add($"at most {most} words");
             if (leftOut.Length > 0) parts.Add($"without: {leftOut}");
-            return $"Written like last time, {string.Join(", ", parts)}.";
+            return $"Written {(_isAsLast ? "like last time, " : "")}{string.Join(", ", parts)}.";
         }
     }
 
@@ -258,7 +278,7 @@ else
         _saidWhy = WhyNoCaptions;
         Engine.Changed += Redraw;
         Writer.Changed += Redraw;
-        (_setting, _isUnread) = await CaptionChoice.LoadAsync(Settings);
+        (_setting, _presets, _isUnread) = await CaptionChoice.LoadAsync(Settings);
         _isAsLast = !IsLastMade;
         _ask = LastAsk;
         _limit = _isAsLast ? new WordLimit(_ask.UsualWords, false) : WordLimit.Saved(_ask, _setting.MostWords);

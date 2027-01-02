@@ -38,7 +38,7 @@ public class WriteCaptionsDialogTests : DatasetPagesContext
     private IRenderedComponent<WriteCaptionsDialog> Open(
         IReadOnlyList<DatasetPictureItem> items, IReadOnlyCollection<DatasetPictureItem>? selected = null, CaptionDialogSetting? setting = null) =>
         Render<WriteCaptionsDialog>(p => p
-            .Add(d => d.Items, items).Add(d => d.Selected, selected ?? []).Add(d => d.Setting, setting ?? CaptionDialogSetting.Default)
+            .Add(d => d.Items, items).Add(d => d.Selected, selected ?? []).Add(d => d.Setting, setting ?? CaptionDialogSetting.Default).Add(d => d.Presets, Settings.Settings.CaptionPresets)
             .Add(d => d.OnWrite, choice => _written.Add(choice)).Add(d => d.OnClose, () => _closed++));
 
     private static IReadOnlyList<string> Picks(IRenderedComponent<WriteCaptionsDialog> cut) =>
@@ -377,7 +377,7 @@ public class WriteCaptionsDialogTests : DatasetPagesContext
 
         Press(cut, "Write 1 caption");
 
-        Settings.SavedCaptionDialogs.Should().Equal(setting with { MostWords = 40 });
+        Settings.SavedCaptionDialogs.Should().Equal(setting with { MostWords = 40, OwnLeaveOut = "" });
     }
 
     // Review round 2: one key too many in the box, and the text from before was gone.
@@ -460,7 +460,7 @@ public class WriteCaptionsDialogTests : DatasetPagesContext
         Press(cut, "Write 1 caption");
 
         _written.Single().Wish.Should().Be(new CaptionWish("Say it.", "sks", 60, "text, watermark"));
-        Settings.SavedCaptionDialogs.Should().Equal(new CaptionDialogSetting("Say it.", 60, "text, watermark") { Own = "Say it.", OwnMostWords = 60 });
+        Settings.SavedCaptionDialogs.Should().Equal(new CaptionDialogSetting("Say it.", 60, "text, watermark") { Own = "Say it.", OwnMostWords = 60, OwnLeaveOut = "text, watermark" });
     }
 
     [Theory]
@@ -608,5 +608,235 @@ public class WriteCaptionsDialogTests : DatasetPagesContext
         Press(cut, "Try it anyway");
         cut.WaitForAssertion(() => cut.Find(".cw-out-text").TextContent.Should().Contain("a sample text"));
         Writer.Calls.Should().Equal("too full", "anyway", "try");
+    }
+
+    // ---------- the user's own presets (#173) ----------
+
+    private static readonly CaptionPreset Portraits = new("Portraits", "Describe the face.", 40, "hat"), Places = new("Places", "Say where it is.", null, "");
+
+    // The guard against a second click counts from here.
+    private readonly HandClock _clock = new();
+
+    protected override TimeProvider Clock => _clock;
+
+    private sealed class HandClock : TimeProvider
+    {
+        private long _now = 1;
+
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+        public override long GetTimestamp() => _now;
+        public void Advance(TimeSpan by) => _now += by.Ticks;
+    }
+
+    private IRenderedComponent<WriteCaptionsDialog> OpenWith(IReadOnlyList<CaptionPreset> presets, CaptionDialogSetting? setting = null)
+    {
+        Settings.Settings = Settings.Settings with { CaptionPresets = presets };
+        return Open(Items(("a.png", null)), setting: setting);
+    }
+
+    private static CaptionDialogSetting As(CaptionPreset preset) => new(preset.Instruction, preset.MostWords, preset.LeaveOut) { Preset = preset.Name };
+
+    private static void PickOne(IRenderedComponent<WriteCaptionsDialog> cut, string name) => Do(cut, () =>
+        cut.Find(".cw-style").Change(cut.FindAll(".cw-style option").Single(o => o.TextContent == name).GetAttribute("value")));
+
+    private static string LeaveOut(IRenderedComponent<WriteCaptionsDialog> cut) => cut.Find(".cw-out").GetAttribute("value") ?? "";
+
+    private static string Said(IRenderedComponent<WriteCaptionsDialog> cut) => cut.Find(".cw-preset-said").TextContent;
+
+    private static bool IsOff(IRenderedComponent<WriteCaptionsDialog> cut, string button) => cut.FindAll(".cw-presets button").Single(b => b.TextContent == button).HasAttribute("disabled");
+
+    private static void Name(IRenderedComponent<WriteCaptionsDialog> cut, string name) => Do(cut, () => cut.Find(".cw-name").Input(name));
+
+    [Fact]
+    public void ThePresets_StandAboveStudios_AndBringAllOfTheirs()
+    {
+        var cut = OpenWith([Portraits, Places]);
+        cut.FindAll(".cw-style option").Select(o => o.TextContent).Take(4).Should().Equal("Made from these choices", "Portraits", "Places", CaptionStyles.All[0].Name);
+
+        PickOne(cut, "Portraits");
+        (Style(cut), Instruction(cut), Most(cut), LeaveOut(cut)).Should().Be(("Portraits", "Describe the face.", "40", "hat"));
+
+        Press(cut, "Write 1 caption");
+        _written.Single().Wish.Should().Be(new CaptionWish("Describe the face.", "", 40, "hat"));
+        Settings.SavedCaptionDialogs.Should().Equal(As(Portraits));
+    }
+
+    // Its number and its words belong to it.
+    [Fact]
+    public void WhoLeavesAPreset_GetsBackWhatStoodThereBefore()
+    {
+        var cut = OpenWith([Portraits, Places], CaptionDialogSetting.Default with { LeaveOut = "blurry" });
+        PickOne(cut, "Portraits");
+        PickOne(cut, "Places");
+        (Most(cut), LeaveOut(cut)).Should().Be(("", ""));
+
+        PickOne(cut, "Made from these choices");
+        (Most(cut), LeaveOut(cut)).Should().Be(("200", "blurry"));
+    }
+
+    [Fact]
+    public void AChangedPreset_SaysSo_AndIsKeptWhileOthersAreLookedAt()
+    {
+        var cut = OpenWith([Portraits], As(Portraits));
+        Style(cut).Should().Be("Portraits");
+        IsOff(cut, "Save").Should().BeTrue("nothing is changed");
+
+        Do(cut, () => cut.Find(".cw-instruction").Input("Describe the nose."));
+        Style(cut).Should().Be("Portraits, changed");
+        PickOne(cut, "Portraits");
+        Instruction(cut).Should().Be("Describe the face.");
+        PickOne(cut, "Portraits, changed");
+        (Instruction(cut), Most(cut), LeaveOut(cut)).Should().Be(("Describe the nose.", "40", "hat"));
+
+        PickOne(cut, "Portraits");
+        Press(cut, "Write 1 caption");
+        Settings.SavedCaptionDialogs.Should().Equal(As(Portraits) with { Own = "Describe the nose.", OwnMostWords = 40, OwnLeaveOut = "hat", OwnPreset = "Portraits" });
+    }
+
+    [Fact]
+    public void Save_PutsTheChangeIntoThePreset()
+    {
+        var cut = OpenWith([Portraits, Places], As(Portraits));
+        Do(cut, () => cut.Find(".cw-instruction").Input("Describe the nose."));
+
+        Press(cut, "Save");
+
+        Settings.Settings.CaptionPresets.Should().Equal(Portraits with { Instruction = "Describe the nose." }, Places);
+        (Style(cut), Said(cut)).Should().Be(("Portraits", "“Portraits” is saved."));
+        cut.FindAll(".cw-style option").Select(o => o.TextContent).Should().NotContain("Portraits, changed");
+        IsOff(cut, "Save").Should().BeTrue();
+    }
+
+    [Fact]
+    public void SaveAs_AsksForAName_AndSaysWhyItCannotBe()
+    {
+        var cut = OpenWith([Portraits]);
+        (IsOff(cut, "Save"), IsOff(cut, "Rename…"), IsOff(cut, "Delete…")).Should().Be((true, true, true), "Studio's own stay as they are");
+        PickOne(cut, CaptionStyles.All[1].Name);
+        Do(cut, () => cut.Find(".cw-instruction").Input("Say what you see."));
+
+        Press(cut, "Save as…");
+        Press(cut, "Save");
+        Said(cut).Should().Be("Give it a name.");
+        Name(cut, "PORTRAITS");
+        Press(cut, "Save");
+        Said(cut).Should().Be("There is a preset of that name already. Choose another one.");
+        cut.Find(".cw-name").GetAttribute("aria-invalid").Should().Be("true");
+        Settings.Settings.CaptionPresets.Should().Equal(Portraits);
+
+        Name(cut, " What I see ");
+        Do(cut, () => cut.Find(".cw-name").KeyDown("Enter"));
+
+        Settings.Settings.CaptionPresets.Should().Equal(Portraits, new CaptionPreset("What I see", "Say what you see.", null, ""));
+        (Style(cut), Said(cut)).Should().Be(("What I see", "“What I see” is saved."));
+        cut.FindAll(".cw-style option").Select(o => o.TextContent).Should().NotContain("Own instruction", "it has a name now");
+        _written.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Rename_KeepsItsPlaceAndItsText()
+    {
+        var cut = OpenWith([Portraits, Places], As(Portraits));
+        Press(cut, "Rename…");
+        cut.Find(".cw-name").GetAttribute("value").Should().Be("Portraits");
+        Name(cut, "Faces");
+
+        Press(cut, "Rename");
+
+        Settings.Settings.CaptionPresets.Should().Equal(Portraits with { Name = "Faces" }, Places);
+        Style(cut).Should().Be("Faces");
+    }
+
+    [Fact]
+    public void Delete_AsksFirst_AndLeavesTheText()
+    {
+        var cut = OpenWith([Portraits, Places], As(Portraits));
+        Press(cut, "Delete…");
+        cut.Find(".cw-ask").TextContent.Should().Be("Delete “Portraits”?");
+
+        Press(cut, "Delete");
+        Settings.Settings.CaptionPresets.Should().HaveCount(2, "that was the second click of a double-click");
+
+        _clock.Advance(TimeSpan.FromSeconds(1));
+        Press(cut, "Delete");
+
+        Settings.Settings.CaptionPresets.Should().Equal(Places);
+        (Style(cut), Instruction(cut), Said(cut)).Should().Be(("Own instruction", "Describe the face.", "“Portraits” is deleted. Its text is still in the box."));
+    }
+
+    // The question was about the one that was there.
+    [Fact]
+    public void AnotherPreset_EndsTheQuestion()
+    {
+        var cut = OpenWith([Portraits, Places], As(Portraits));
+        Press(cut, "Delete…");
+        PickOne(cut, "Places");
+
+        cut.FindAll(".cw-ask").Should().BeEmpty();
+        Settings.Settings.CaptionPresets.Should().HaveCount(2);
+    }
+
+    [Fact]
+    public void Esc_EndsTheQuestionAlone()
+    {
+        var cut = OpenWith([Portraits], As(Portraits));
+        Press(cut, "Save as…");
+
+        Do(cut, () => cut.Find(".cw-name").KeyDown("Escape"));
+
+        cut.FindAll(".cw-name").Should().BeEmpty();
+        _closed.Should().Be(0);
+    }
+
+    // Another window has done it meanwhile.
+    [Fact]
+    public void APresetThatIsGone_IsSaid_AndNothingIsLost()
+    {
+        var cut = OpenWith([Portraits], As(Portraits));
+        Do(cut, () => cut.Find(".cw-instruction").Input("Describe the nose."));
+        Settings.Settings = Settings.Settings with { CaptionPresets = [Places] };
+
+        Press(cut, "Save");
+
+        Settings.Settings.CaptionPresets.Should().Equal(Places);
+        Said(cut).Should().Be("“Portraits” is not there any more. Use “Save as…” to keep this text.");
+        Instruction(cut).Should().Be("Describe the nose.");
+    }
+
+    [Fact]
+    public void WhatCannotBeSaved_IsSaid_AndStays()
+    {
+        var cut = OpenWith([Portraits], As(Portraits));
+        Press(cut, "Save as…");
+        Name(cut, "Mine");
+        Settings.SaveError = new IOException("read-only");
+
+        Press(cut, "Save");
+
+        Said(cut).Should().Be("It could not be saved: read-only");
+        cut.Find(".cw-name").GetAttribute("value").Should().Be("Mine");
+    }
+
+    // A text that was made from the choices goes on following them.
+    [Fact]
+    public void AChoice_ChangesAPresetThatWasMadeFromThem()
+    {
+        var knight = new CaptionPreset("Knight", CaptionAsk.Default.Instruction, 60, "");
+        var cut = OpenWith([knight, Portraits], As(knight));
+        Do(cut, () => cut.Find(".ca-form").Change("Tags"));
+        (Style(cut), Most(cut)).Should().Be(("Knight, changed", "60"));
+
+        PickOne(cut, "Portraits");
+        Do(cut, () => cut.Find(".ca-form").Change("Sentences"));
+        Style(cut).Should().Be("Made from these choices", "nothing of its text is left");
+    }
+
+    [Fact]
+    public void EveryPresetButton_SaysWhatItDoes()
+    {
+        var cut = OpenWith([Portraits], As(Portraits));
+        cut.FindAll(".cw-presets button").Should().HaveCount(4).And.OnlyContain(b => !string.IsNullOrWhiteSpace(b.GetAttribute("title")));
+        Press(cut, "Rename…");
+        cut.Find(".cw-name").GetAttribute("title").Should().NotBeNullOrWhiteSpace();
     }
 }

@@ -1,3 +1,4 @@
+using DiffusionNexus.Studio.Core.Datasets;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using DiffusionNexus.Studio.Core.Comparing;
@@ -52,6 +53,10 @@ public sealed class JsonStudioSettingsStore(string path, ILogger<JsonStudioSetti
     private const string CaptionLeaveOutKey = "leaveOut";
     private const string CaptionOwnKey = "own";
     private const string CaptionOwnMostWordsKey = "ownMostWords";
+    private const string CaptionOwnLeaveOutKey = "ownLeaveOut";
+    private const string CaptionOwnPresetKey = "ownPreset";
+    private const string CaptionPresetKey = "preset";
+    private const string CaptionPresetsKey = "captionPresets";
     private const string GalleryViewKey = "galleryView";
     private const string InstallationsKey = "installations";
     private const string OldInstallationsSettledKey = "oldInstallationsSettled";
@@ -167,7 +172,8 @@ public sealed class JsonStudioSettingsStore(string path, ILogger<JsonStudioSetti
             ReadText(settingsObject, EngineFolderKey),
             ReadCaptionDialog(settingsObject),
             ReadList<InstallationSetting>(settingsObject, InstallationsKey),
-            ReadFlag(settingsObject, OldInstallationsSettledKey));
+            ReadFlag(settingsObject, OldInstallationsSettledKey),
+            ReadCaptionPresets(settingsObject).Presets is { Count: > 0 } presets ? presets : null);
         return new SettingsLoad(settings, WasReset: hasChannel && channel is null);
     }
 
@@ -246,6 +252,9 @@ public sealed class JsonStudioSettingsStore(string path, ILogger<JsonStudioSetti
             [CaptionLeaveOutKey] = setting.LeaveOut,
             [CaptionOwnKey] = setting.Own,
             [CaptionOwnMostWordsKey] = setting.OwnMostWords,
+            [CaptionOwnLeaveOutKey] = setting.OwnLeaveOut,
+            [CaptionOwnPresetKey] = setting.OwnPreset,
+            [CaptionPresetKey] = setting.Preset,
         }, replaceUnusableFile: false, ct);
     }
 
@@ -290,6 +299,27 @@ public sealed class JsonStudioSettingsStore(string path, ILogger<JsonStudioSetti
     public Task<IReadOnlyList<InstallationSetting>> EditInstallationsAsync(
         Func<IReadOnlyList<InstallationSetting>, IReadOnlyList<InstallationSetting>?> edit, CancellationToken ct = default) =>
         EditListAsync(InstallationsKey, edit, installation => installation.Folder, ct);
+
+    public async Task<IReadOnlyList<CaptionPreset>> EditCaptionPresetsAsync(
+        Func<IReadOnlyList<CaptionPreset>, IReadOnlyList<CaptionPreset>?> edit, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(edit);
+        IReadOnlyList<CaptionPreset> after = [];
+        await UpdateAsync(document =>
+        {
+            var (current, unread) = ReadCaptionPresets(document);
+            if (edit(current) is not { } next)
+            {
+                after = current;
+                return false;
+            }
+
+            after = [.. next];
+            document[CaptionPresetsKey] = new JsonArray([.. after.Select(p => JsonSerializer.SerializeToNode(p, ListOptions)), .. unread]);
+            return true;
+        }, replaceUnusableFile: false, ct).ConfigureAwait(false);
+        return after;
+    }
 
     public Task SaveOldInstallationsSettledAsync(CancellationToken ct = default) =>
         SaveKeyAsync(OldInstallationsSettledKey, true, replaceUnusableFile: false, ct);
@@ -604,6 +634,9 @@ public sealed class JsonStudioSettingsStore(string path, ILogger<JsonStudioSetti
             {
                 Own = ReadText(dialog, CaptionOwnKey),
                 OwnMostWords = Words(CaptionOwnMostWordsKey),
+                OwnLeaveOut = ReadText(dialog, CaptionOwnLeaveOutKey),
+                OwnPreset = ReadText(dialog, CaptionOwnPresetKey),
+                Preset = ReadText(dialog, CaptionPresetKey),
             };
 
             int? Words(string key) => dialog[key] is JsonValue most && most.GetValueKind() == JsonValueKind.Number && most.TryGetValue<int>(out var words) && words > 0 ? words : null;
@@ -612,6 +645,32 @@ public sealed class JsonStudioSettingsStore(string path, ILogger<JsonStudioSetti
         {
             // A part that is there twice: the object throws at its first use.
             return defaults;
+        }
+    }
+
+    // Entry by entry: one nobody can read does not cost the others, and stays in the file when they are saved. A list that is no list has none.
+    private static (IReadOnlyList<CaptionPreset> Presets, IReadOnlyList<JsonNode?> Unread) ReadCaptionPresets(JsonObject document)
+    {
+        List<CaptionPreset> presets = [];
+        List<JsonNode?> unread = [];
+        foreach (var node in document[CaptionPresetsKey] as JsonArray ?? [])
+        {
+            if (Read(node) is { } preset && !presets.Any(p => string.Equals(p.Name.Trim(), preset.Name.Trim(), StringComparison.OrdinalIgnoreCase))) presets.Add(preset);
+            else unread.Add(node?.DeepClone());
+        }
+
+        return (presets, unread);
+
+        static CaptionPreset? Read(JsonNode? node)
+        {
+            try
+            {
+                return node.Deserialize<CaptionPreset>(ListOptions) is { MostWords: null or > 0 } preset && !string.IsNullOrWhiteSpace(preset.Name) && !string.IsNullOrWhiteSpace(preset.Instruction) ? preset : null;
+            }
+            catch (Exception ex) when (ex is JsonException or ArgumentException or InvalidOperationException)
+            {
+                return null;
+            }
         }
     }
 

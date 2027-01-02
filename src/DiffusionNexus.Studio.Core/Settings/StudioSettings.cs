@@ -31,6 +31,7 @@ namespace DiffusionNexus.Studio.Core.Settings;
 /// <param name="CaptionDialog">What the caption dialog was left at (#117). Null here means the first start's: the property is never null.</param>
 /// <param name="Installations">The AI programs on this PC that Studio starts (#166). Null here means none: the property is never null.</param>
 /// <param name="OldInstallationsSettled">The old app's installations were taken over, or the user does not want them (#166). Missing or unusable: not yet.</param>
+/// <param name="CaptionPresets">The user's own ways to write captions (#173). Null here means none: the property is never null.</param>
 public sealed record StudioSettings(
     UpdateChannel Channel,
     bool SidebarCollapsed = false,
@@ -54,7 +55,8 @@ public sealed record StudioSettings(
     string? EngineFolder = null,
     CaptionDialogSetting? CaptionDialog = null,
     IReadOnlyList<InstallationSetting>? Installations = null,
-    bool OldInstallationsSettled = false)
+    bool OldInstallationsSettled = false,
+    IReadOnlyList<CaptionPreset>? CaptionPresets = null)
 {
     /// <summary>Two downloads at a time unless the user picks another number (owner decision, 2026-12-18).</summary>
     public const int DefaultDownloadsAtOnce = 2;
@@ -73,6 +75,9 @@ public sealed record StudioSettings(
 
     /// <summary>Never null: a file without the key gives none.</summary>
     public IReadOnlyList<InstallationSetting> Installations { get; init; } = Installations ?? [];
+
+    /// <summary>Never null: a file without the key gives none.</summary>
+    public IReadOnlyList<CaptionPreset> CaptionPresets { get; init; } = CaptionPresets ?? [];
 }
 
 /// <summary>One installation as it is in the file (#166).</summary>
@@ -91,6 +96,15 @@ public sealed record CaptionDialogSetting(string Instruction, int? MostWords, st
 
     /// <summary>Its <see cref="MostWords"/>.</summary>
     public int? OwnMostWords { get; init; }
+
+    /// <summary>Its <see cref="LeaveOut"/>. Null: not known, an older Studio has saved it.</summary>
+    public string? OwnLeaveOut { get; init; }
+
+    /// <summary>The name of the preset <see cref="Own"/> was made from by changing it (#173); null: none.</summary>
+    public string? OwnPreset { get; init; }
+
+    /// <summary>The name of the user's preset this is, or was before it was changed (#173); null: none.</summary>
+    public string? Preset { get; init; }
 
     public static CaptionDialogSetting Default { get; } = new(CaptionAsk.Default.Instruction, CaptionAsk.Default.UsualWords, "");
 }
@@ -288,6 +302,10 @@ public interface IStudioSettingsStore
     /// <summary>The installations' <see cref="EditLoraFoldersAsync"/> (#166).</summary>
     Task<IReadOnlyList<InstallationSetting>> EditInstallationsAsync(
         Func<IReadOnlyList<InstallationSetting>, IReadOnlyList<InstallationSetting>?> edit, CancellationToken ct = default);
+
+    /// <summary>The caption presets' <see cref="EditLoraFoldersAsync"/> (#173). An entry nobody can read stays in the file.</summary>
+    Task<IReadOnlyList<CaptionPreset>> EditCaptionPresetsAsync(
+        Func<IReadOnlyList<CaptionPreset>, IReadOnlyList<CaptionPreset>?> edit, CancellationToken ct = default);
 
     /// <summary>The old app's installations are not offered any more (#166).</summary>
     Task SaveOldInstallationsSettledAsync(CancellationToken ct = default);
