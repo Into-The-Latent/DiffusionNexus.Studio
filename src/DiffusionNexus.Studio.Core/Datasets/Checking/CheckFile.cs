@@ -152,7 +152,7 @@ public static class CheckFile
         {
             ["version"] = Format,
             ["settings"] = new JsonObject { ["kind"] = record.Settings.Kind?.ToString(), ["model"] = record.Settings.Model.ToString(), ["trigger"] = record.Settings.Trigger,
-                ["belongs"] = record.Settings.Clothing is { } clothing ? new JsonObject { ["clothing"] = clothing.Belongs, ["outfit"] = clothing.Outfit } : null },
+                ["belongs"] = BelongsOf(record.Settings) },
             ["isComplete"] = record.IsComplete,
             ["fine"] = new JsonArray([.. record.Fine.Order(StringComparer.Ordinal).Select(f => (JsonNode)f)]),
             ["history"] = new JsonArray([.. record.History.TakeLast(MostHistory).Select(h => new JsonObject
@@ -162,6 +162,16 @@ public static class CheckFile
             ["pairs"] = new JsonArray([.. record.Pairs.Select(p => new JsonObject { ["a"] = p.A, ["b"] = p.B, ["how"] = p.How.ToString() })]),
             ["pictures"] = pictures
         };
+    }
+
+    private static JsonObject? BelongsOf(CheckSettings settings)
+    {
+        if (settings is { Clothing: null, Belongs: null }) return null;
+
+        var json = new JsonObject();
+        if (settings.Clothing is { } clothing) (json["clothing"], json["outfit"]) = (clothing.Belongs, clothing.Outfit);
+        if (settings.Belongs is { } belongs) (json["always"], json["thing"]) = (new JsonArray([.. Enum.GetValues<SetTraits>().Where(t => t != SetTraits.None && belongs.Always.HasFlag(t)).Select(t => (JsonNode)t.ToString())]), belongs.Thing);
+        return json;
     }
 
     // ---------- from JSON: what one entry holds wrong costs that entry alone ----------
@@ -212,9 +222,14 @@ public static class CheckFile
 
     private static CheckSettings SettingsOf(JsonObject? json) => json is null
         ? CheckSettings.Default
-        : new CheckSettings(Word<LoraKind>(json["kind"]), Word<TrainingModel>(json["model"]) ?? CheckSettings.Default.Model, Text(json["trigger"]), ClothingOf(json["belongs"] as JsonObject));
+        : new CheckSettings(Word<LoraKind>(json["kind"]), Word<TrainingModel>(json["model"]) ?? CheckSettings.Default.Model, Text(json["trigger"]), ClothingOf(json["belongs"] as JsonObject), AlwaysOf(json["belongs"] as JsonObject));
 
-    private static ClothingAnswer? ClothingOf(JsonObject? json) => Value<bool>(json?["clothing"]) is { } belongs && Text(json?["outfit"]) is { Length: > 0 } outfit ? new ClothingAnswer(belongs, outfit) : null;
+    private static ClothingAnswer? ClothingOf(JsonObject? json) => Value<bool>(json?["clothing"]) is { } belongs && Text(json?["outfit"]) is { } outfit ? new ClothingAnswer(belongs, outfit) : null;
+
+    // None of them is an answer as well.
+    private static Belonging? AlwaysOf(JsonObject? json) => json?["always"] is JsonArray always
+        ? new Belonging(always.Select(Word<SetTraits>).Aggregate(SetTraits.None, (all, t) => all | (t ?? SetTraits.None)), Text(json["thing"]))
+        : null;
 
     private static PictureMeasure? MeasureOf(JsonObject? json) =>
         json is not null && Value<long>(json["length"]) is { } length && Time(json["time"]) is { } time && Word<MeasureState>(json["state"]) is { } state

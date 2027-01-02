@@ -335,4 +335,67 @@ public class CheckRatingTests
         CheckRating.Of(set, findings, [], None, Variety(Weak), true, true, videos: 6).Should().BeEquivalentTo(new { Level = (DatasetLevel?)null, HeldBackBy = (RatingPart?)null });
         CheckRating.Of(set, findings, [], None, Variety(Weak), true, true, videos: 5).Level.Should().NotBeNull();
     }
+
+    // ---------- what belongs to it (#215) ----------
+
+    private static CheckRating Belonging(int count, int others, bool isFine = false, SetTraits always = SetTraits.Hair | SetTraits.Body, string colour = "blue_hair", int seen = 0)
+    {
+        var (set, pictures) = (Set(count), new Dictionary<string, Half[]>());
+        string[] words = ["1girl", "upper_body", "brown_hair", "blue_hair", "blue_eyes", "green_eyes"];
+        for (var i = 0; i < (seen == 0 ? count : seen); i++) pictures[set[i].Name] = [.. words.Select(w => (Half)(w is "1girl" or "upper_body" || w == (i < others ? colour : "brown_hair") || (w == "blue_eyes" && !(i < others && colour == "green_eyes")) || (w == "brown_hair" && colour == "green_eyes") ? 0.9 : 0))];
+        var judged = CheckRules.JudgeAll(set, [], CheckSettings.Default with { Trigger = "mychar", Belongs = new Belonging(always) }, LoraKind.Character, new WordScores(words, pictures));
+        var fine = isFine ? judged.Findings.Where(f => f.Group == CheckGroup.Belongs).Select(f => f.Fingerprint).ToHashSet() : None;
+        return CheckRating.Of(set, [.. judged.Findings.Where(f => f.Group == CheckGroup.Belongs)], [], fine, Variety(Strong) with { Seen = judged.Variety.Seen, NotSeen = judged.Variety.NotSeen }, true, true, belongs: judged.Belongs);
+    }
+
+    // Good at most: whether it is the same face nobody compares yet (#203).
+    [Theory]
+    [InlineData(30, 0, Good)]
+    [InlineData(30, 1, Fair)]
+    [InlineData(30, 3, Fair)]
+    [InlineData(30, 4, Fair)]
+    [InlineData(30, 15, Fair)]
+    public void OneThatDoesNotBelong_HoldsItBack(int count, int others, DatasetLevel level)
+    {
+        var rating = Belonging(count, others);
+
+        Of(rating, RatingPart.Belongs).Should().Be(level);
+        rating.HeldBackBy.Should().Be(level == Fair ? RatingPart.Belongs : null);
+    }
+
+    [Fact]
+    public void CalledFine_ItBelongs() => Of(Belonging(30, 2, isFine: true), RatingPart.Belongs).Should().Be(Good);
+
+    // That takes no other word away.
+    [Fact]
+    public void WhatNobodyHasSaid_HasNoWord()
+    {
+        var rating = Belonging(30, 0, always: SetTraits.None);
+
+        Of(rating, RatingPart.Belongs).Should().BeNull();
+        rating.Level.Should().Be(Good);
+    }
+
+    [Fact]
+    public void EyesThatDifferInMany_HoldNothingBack() => Of(Belonging(30, 8, always: SetTraits.Eyes, colour: "green_eyes"), RatingPart.Belongs).Should().BeNull();
+
+    // Of half of the pictures it was not looked at: no praise, and a fault stays one.
+    [Theory]
+    [InlineData(0, null)]
+    [InlineData(1, Fair)]
+    public void PraiseIsForAllOfThem_AFaultIsOne(int others, DatasetLevel? level) => Of(Belonging(30, others, seen: 15), RatingPart.Belongs).Should().Be(level);
+
+    // Several traits with a few each: then a good part of the set is of something else.
+    [Fact]
+    public void ManyPictures_EachInAnotherTrait_AreWeak()
+    {
+        var set = Set(20);
+        CheckFinding Differs(int i, SetTraits trait) => new(CheckKind.Differs, CheckWeight.Look, [set[i].Name], false, $"{i}|{trait}", new CheckFacts(Trait: trait));
+        var report = new BelongsReport([new BelongsTrait(SetTraits.Hair, [], [], true, [], BelongsState.Differs), new BelongsTrait(SetTraits.Skin, [], [], true, [], BelongsState.Differs)], true, LoraKind.Character);
+
+        DatasetLevel? Level(params CheckFinding[] findings) => Of(CheckRating.Of(set, findings, [], None, Variety(Strong), true, true, belongs: report), RatingPart.Belongs);
+
+        Level(Differs(0, SetTraits.Hair), Differs(1, SetTraits.Hair), Differs(2, SetTraits.Skin)).Should().Be(Weak);
+        Level(Differs(0, SetTraits.Hair), Differs(1, SetTraits.Hair), Differs(1, SetTraits.Skin)).Should().Be(Fair);
+    }
 }

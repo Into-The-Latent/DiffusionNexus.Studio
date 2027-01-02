@@ -46,7 +46,10 @@ public enum CheckGroup
     Twice,
 
     /// <summary>What repeats in the pictures (#199).</summary>
-    Variety
+    Variety,
+
+    /// <summary>What differs and should not (#215).</summary>
+    Belongs
 }
 
 public enum CheckKind
@@ -82,18 +85,25 @@ public enum CheckKind
     Shared,
 
     /// <summary>Too many pictures are alike in something (#199).</summary>
-    Repeats
+    Repeats,
+
+    /// <summary>The picture is another than most in something that always belongs to it (#215).</summary>
+    Differs,
+
+    /// <summary>So many differ in it that it may not belong to it.</summary>
+    DiffersMuch
 }
 
 /// <summary>What the user says of the clothes most pictures show. Of these alone: when most show others, it is asked again.</summary>
-/// <param name="Outfit">The key of what was asked about.</param>
+/// <param name="Outfit">The key of what was asked about. Empty: nobody had looked yet when it was said, so it is about whatever most of them show.</param>
 public sealed record ClothingAnswer(bool Belongs, string Outfit);
 
 /// <summary>What the user says about a version's training.</summary>
 /// <param name="Kind">Null: not chosen, so what the dataset's category proposes counts.</param>
 /// <param name="Trigger">Null: not decided. Empty: there is none.</param>
 /// <param name="Clothing">Whether the clothes most pictures show are a part of the character (#199). Null: not said.</param>
-public sealed record CheckSettings(LoraKind? Kind, TrainingModel Model, string? Trigger, ClothingAnswer? Clothing = null)
+/// <param name="Belongs">What else always belongs to it (#215). Null: not said.</param>
+public sealed record CheckSettings(LoraKind? Kind, TrainingModel Model, string? Trigger, ClothingAnswer? Clothing = null, Belonging? Belongs = null)
 {
     public static CheckSettings Default { get; } = new(null, TrainingModel.Newer, null);
 }
@@ -156,7 +166,7 @@ public sealed record SharedWord(string Word, int Pictures);
 public sealed record CheckFacts(
     int? Width = null, int? Height = null, int? Count = null, string? Word = null, SameHow? How = null, bool CaptionsDiffer = false,
     IReadOnlyList<string>? Says = null, IReadOnlyList<string>? Sees = null, IReadOnlyList<SharedWord>? Shared = null, int? Of = null, VarietyAspect? Aspect = null,
-    IReadOnlyList<string>? Missing = null);
+    IReadOnlyList<string>? Missing = null, SetTraits? Trait = null);
 
 /// <summary>One thing the check has found.</summary>
 /// <param name="Pictures">Their file names. Empty: the set as a whole.</param>
@@ -169,12 +179,13 @@ public sealed record CheckFinding(CheckKind Kind, CheckWeight Weight, IReadOnlyL
         CheckKind.SamePicture => CheckGroup.Twice,
         CheckKind.Writing => CheckGroup.Picture,
         CheckKind.Repeats => CheckGroup.Variety,
+        CheckKind.Differs or CheckKind.DiffersMuch => CheckGroup.Belongs,
         >= CheckKind.NoCaption => CheckGroup.Caption,
         _ => CheckGroup.Picture
     };
 
     /// <summary>Which finding it is, also after the caption was changed: its row on the page.</summary>
-    public string Id => IsAboutSet ? $"{Kind}{Facts.Aspect}" : $"{Kind}|{string.Join('|', Pictures)}";
+    public string Id => IsAboutSet ? $"{Kind}{Facts.Aspect}{Facts.Trait}" : $"{Kind}{Facts.Trait}|{string.Join('|', Pictures)}";
 
     /// <summary>What "It's fine" is remembered by.</summary>
     public string Fingerprint =>

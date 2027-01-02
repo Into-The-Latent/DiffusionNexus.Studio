@@ -86,7 +86,7 @@ public sealed record CheckView(
         if (before is not null && ReferenceEquals(before._scores, scores) && (before.Kind, before.Videos, before.Trash) == (kind, videos, trash) && before.Pictures.SequenceEqual(pictures) && before.Record.SaysTheSameAs(record))
             return before;
 
-        var (findings, compared, variety) = CheckRules.JudgeAll(pictures, record.Pairs, record.Settings, kind, scores);
+        var (findings, compared, variety, belongs) = CheckRules.JudgeAll(pictures, record.Pairs, record.Settings, kind, scores);
 
         var animated = pictures.Count(p => p.Measure?.State == MeasureState.Animated);
         var (notMeasured, unread) = (pictures.Count(p => p.Measure is null), pictures.Count(p => p.Caption is null));
