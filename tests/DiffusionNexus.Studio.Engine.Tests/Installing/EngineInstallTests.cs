@@ -48,6 +48,21 @@ public sealed class EngineInstallTests : IDisposable
         _bench.Process.Start.Should().Be(new EngineStart(Path.Combine(_bench.Comfy, "venv", "Scripts", "python.exe"), _bench.Comfy, _bench.Folder.At("input"), 0, 1));
     }
 
+    // They share pip's cache and the setup programs of Windows (#190).
+    [Fact]
+    public async Task It_waits_while_a_program_is_being_installed()
+    {
+        var program = await _bench.Turn.TakeAsync("AI-Toolkit", null, default);
+        await _bench.InstallAsync();
+        await Wait.Until(() => _bench.Host.Current.Install?.WaitsFor == "AI-Toolkit", "the engine to wait");
+        _bench.Sdk.Installs.Should().BeEmpty();
+
+        program.Dispose();
+
+        (await _bench.EndedAsync()).Stage.Should().Be(EngineStage.Ready);
+        (await _bench.Turn.TakeAsync("next", _ => throw new InvalidOperationException("the engine has given its turn back"), default)).Dispose();
+    }
+
     [Fact]
     public async Task The_log_tells_every_step_with_its_time()
     {

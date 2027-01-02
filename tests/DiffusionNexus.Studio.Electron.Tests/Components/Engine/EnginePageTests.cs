@@ -127,6 +127,15 @@ public class EnginePageTests : EngineContext
         cut.Find(".eng-steps li.now small").TextContent.Should().Contain("Downloads list");
     }
 
+    [Fact]
+    public void AnInstallationThatWaits_SaysForWhat()
+    {
+        var installing = EngineStates.Installing(1, Clock.GetUtcNow());
+        var cut = Page(installing with { Install = installing.Install! with { WaitsFor = "My Trainer" } });
+
+        cut.Find(".eng-steps li.now small").TextContent.Should().Be("Waits until My Trainer is installed");
+    }
+
     // The user can wait, close another program, or stop.
     [Fact]
     public void ATestCaptionOnAFullCard_SaysThatItCanTakeMinutes()
