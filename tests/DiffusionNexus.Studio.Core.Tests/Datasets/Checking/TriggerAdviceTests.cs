@@ -14,6 +14,10 @@ public class TriggerAdviceTests
     [InlineData("1girl")]
     [InlineData("style")]
     [InlineData("the red car")]
+    [InlineData("my_woman")]
+    [InlineData("anime-style")]
+    [InlineData("woman.")]
+    [InlineData("1 girl")]
     public void AnEverydayWord_IsKnownToTheModel(string word) => TriggerAdvice.Of(word).Should().Be(TriggerDoubt.KnownWord);
 
     [Theory]
@@ -35,5 +39,13 @@ public class TriggerAdviceTests
     [InlineData("strengths")]
     [InlineData("R2-D2")]
     [InlineData("小林")]
+    // Names are written in capitals, or with digits for letters.
+    [InlineData("Porsche911GT3RS")]
+    [InlineData("BMWM3E46GTR")]
+    [InlineData("NieR2B9S")]
+    [InlineData("R2D2C3PO")]
+    [InlineData("Borschtsch")]
+    [InlineData("j3nn1f3r")]
+    [InlineData("l3n4v4r0")]
     public void AnythingElse_IsFine(string? word) => TriggerAdvice.Of(word).Should().Be(TriggerDoubt.None);
 }

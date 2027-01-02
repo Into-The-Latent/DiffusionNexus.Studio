@@ -85,4 +85,13 @@ public class TriggerHelpTests : BunitContext
         cut.Find(".tw-word").KeyDown(new KeyboardEventArgs { Key = "Enter" });
         _used.Should().Equal("Lena Varo");
     }
+
+    [Fact]
+    public void WhoHasSaidThatThereIsNone_FindsThat()
+    {
+        var cut = Render<TriggerHelp>(p => p.Add(h => h.Kind, LoraKind.Character).Add(h => h.Word, "").Add(h => h.IsNone, true).Add(h => h.OnUse, _used.Add).Add(h => h.OnClose, () => _closed++));
+
+        cut.Find("input[value=None]").HasAttribute("checked").Should().BeTrue();
+        cut.Find(".dlg-go").HasAttribute("disabled").Should().BeFalse();
+    }
 }

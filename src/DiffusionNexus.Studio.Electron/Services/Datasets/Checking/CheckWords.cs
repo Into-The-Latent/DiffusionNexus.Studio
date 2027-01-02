@@ -182,7 +182,7 @@ internal static class CheckWords
             CheckKind.NoCaption => "Without one the LoRA cannot tell what in this picture belongs to its subject.",
             CheckKind.NoCaptions => "Without captions a LoRA cannot tell what belongs to its subject from what is only in the pictures.",
             CheckKind.Refusal => "A training would take it for the description of the picture.",
-            CheckKind.TriggerMissing => "AI-Toolkit puts the trigger word in front by itself when it trains, and Studio does so for Civitai. Another program may not.",
+            CheckKind.TriggerMissing => "AI-Toolkit puts the trigger word in front by itself when it trains, unless it is a part of a longer word there. Civitai, or another program, may not.",
             CheckKind.TriggerTwice => $"“{word}” once is enough.",
             CheckKind.TriggerQuestion => "Many captions begin with it. When you say so above, Studio finds the captions where it is missing.",
             CheckKind.SameCaption or CheckKind.SameCaptionOnAll when finding.Weight == CheckWeight.Note => "Some train like that on purpose: everything in the pictures then belongs to that word.",

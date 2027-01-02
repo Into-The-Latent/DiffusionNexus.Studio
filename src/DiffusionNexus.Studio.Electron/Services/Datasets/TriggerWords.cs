@@ -31,18 +31,26 @@ internal static class TriggerWords
         _ => ("Do I need one?", false)
     };
 
-    public static string Advice(TriggerChoice choice, string? word)
+    /// <param name="kind">What the LoRA learns, for the example. Null: a character.</param>
+    public static string Advice(TriggerChoice choice, string? word, LoraKind? kind = null)
     {
         var text = (word ?? "").Trim();
         if (choice == TriggerChoice.None) return "The LoRA works as soon as it is loaded.";
-        if (text.Length == 0) return choice == TriggerChoice.Name ? "For example “Lena Varo”." : "For example “lenavaro”.";
+        if (text.Length == 0) return $"For example “{Example(kind, choice == TriggerChoice.Name)}”.";
         return TriggerAdvice.Of(text) switch
         {
             TriggerDoubt.KnownWord => $"“{text}” is a word the model knows already. Everything it draws as that could change. Add something to it.",
-            TriggerDoubt.Random => "Random letters and digits are torn into pieces by the model and work no better than an everyday word.",
-            _ => "Nothing speaks against it."
+            TriggerDoubt.Random => "A random string is torn into pieces by the model and works no better than an everyday word.",
+            _ => "Studio knows nothing against it."
         };
     }
+
+    private static string Example(LoraKind? kind, bool isName) => kind switch
+    {
+        LoraKind.Style => isName ? "Varo ink style" : "varoink",
+        LoraKind.Concept => isName ? "Varo lantern" : "varolantern",
+        _ => isName ? "Lena Varo" : "lenavaro"
+    };
 
     /// <param name="kind">What the LoRA learns. Null: nobody has said it, and then it is what most learn, a character.</param>
     public static IReadOnlyList<TriggerOption> Options(LoraKind? kind) =>
@@ -78,6 +86,9 @@ internal static class TriggerWords
     public static TriggerChoice ChoiceOf(string? word, LoraKind? kind) => (word ?? "").Trim() switch
     {
         "" => kind == LoraKind.Style ? TriggerChoice.None : TriggerChoice.Name,
-        var text => text.Contains(' ', StringComparison.Ordinal) ? TriggerChoice.Name : TriggerChoice.Word
+
+
+        // Of a word the model knows nobody can say that it knows nothing of it.
+        var text => text.Contains(' ', StringComparison.Ordinal) || char.IsUpper(text[0]) || TriggerAdvice.Of(text) == TriggerDoubt.KnownWord ? TriggerChoice.Name : TriggerChoice.Word
     };
 }

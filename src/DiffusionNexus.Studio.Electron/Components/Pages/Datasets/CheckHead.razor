@@ -21,10 +21,13 @@
                 }
             </select>
         </label>
+        @* One piece, also when the line breaks: what the link says is about the box. *@
+        <span class="ck-word-of">
         <label>Trigger word
             <input type="text" class="ck-trigger" maxlength="100" placeholder="none" title="The word that calls up what the LoRA has learned" value="@Settings.Trigger" @onchange="@(e => OnSettings.InvokeAsync(Settings with { Trigger = (e.Value?.ToString() ?? "").Trim() }))" />
         </label>
         <TriggerLink Word="@Settings.Trigger" OnClick="() => _isTriggerHelp = true" />
+        </span>
         @if (View.ProposedTrigger is { } word)
         {
             <span class="ck-propose">Is it “@word”?
@@ -35,7 +38,7 @@
     </div>
     @if (_isTriggerHelp)
     {
-        <TriggerHelp Kind="View.Kind" Word="@(Settings.Trigger ?? View.ProposedTrigger ?? "")" OnUse="UseTriggerAsync" OnClose="() => _isTriggerHelp = false" />
+        <TriggerHelp Kind="View.Kind" Word="@(Settings.Trigger ?? View.ProposedTrigger ?? "")" IsNone="@(Settings.Trigger == "")" OnUse="UseTriggerAsync" OnClose="() => _isTriggerHelp = false" />
     }
 
     <div class="ck-top ck-rate">

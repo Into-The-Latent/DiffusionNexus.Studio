@@ -70,7 +70,7 @@
                             <input type="text" class="cv-name" @bind="_name" @bind:event="oninput" />
                         </label>
                         <div class="tw-field">
-                            <label class="dlg-field" title="@($"{TriggerWords.Tip} Studio puts it in front of every caption that lacks it.")">Trigger word
+                            <label class="dlg-field" title="@TriggerWords.Tip">Trigger word
                                 <input type="text" class="cv-trigger" @bind:get="_trigger" @bind:set="SetTrigger" @bind:event="oninput" />
                             </label>
                             <TriggerLink Word="@_trigger" OnClick="() => _isTriggerHelp = true" />

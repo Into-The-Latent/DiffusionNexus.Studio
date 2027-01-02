@@ -10168,14 +10168,35 @@ button.rp-title:hover {
     color: #ffcb6b;
 }
 
+/* As wide as its longest text: nothing beside it moves when the word gets a doubt. */
+.ck-word-of {
+    display: inline-flex;
+    align-items: center;
+    gap: 14px;
+}
+
+.ck-word-of .tw-link {
+    min-width: 110px;
+    text-align: left;
+    white-space: nowrap;
+}
+
 .tw-field .tw-link {
     display: block;
     margin-top: 3px;
     font-size: 12px;
 }
 
+/* The second click of a double-click on the link would meet a card. */
+@keyframes tw-not-yet {
+    0%, 99% {
+        pointer-events: none;
+    }
+}
+
 .tw-three {
     display: grid;
+    animation: tw-not-yet .4s;
     grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 10px;
     margin: 12px 0;

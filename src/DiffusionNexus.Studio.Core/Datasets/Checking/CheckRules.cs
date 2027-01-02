@@ -251,7 +251,7 @@ public static class CheckRules
         {
             var times = captions.Select(p => (Picture: p, Times: CaptionRules.Count(p.Caption!, trigger))).ToList();
 
-            // No fault (#201): AI-Toolkit puts it in front of every caption that lacks it, and so does Studio for Civitai.
+            // No fault (#201): AI-Toolkit puts it in front of every caption that lacks it.
             NoteAll(CheckKind.TriggerMissing, times.Where(t => t.Times == 0).Select(t => t.Picture), trigger);
             NoteAll(CheckKind.TriggerTwice, times.Where(t => t.Times > 1).Select(t => t.Picture), trigger);
         }

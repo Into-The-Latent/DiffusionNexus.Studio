@@ -14,7 +14,7 @@ Builds on the rating (#199, #200), which has to be merged first.
 - **It never refuses a word.** What speaks against one stands in amber in place of the link "Do I need one?", so nothing moves, and the whole sentence is its tooltip and stands in the window.
 - **What it may say:** that everyday words are bad, and long random strings too, was tested, on an older kind of model. That a name or an invented word is better on newer ones is not known, and the window says so.
 - The texts follow what the LoRA learns. Where that is not known, they are those of a character.
-- **"The trigger word is missing" is a Note, for every kind.** AI-Toolkit puts the word in front of each caption that lacks it (read in its code), and Studio's window for Civitai says that Studio does so. So it holds no dataset back, in the rating either.
+- **"The trigger word is missing" is a Note, for every kind.** AI-Toolkit puts the word in front of each caption that lacks it (read in its code; not where the letters stand in a longer word). Nobody does so for Civitai until Studio sends the pictures there (#183). So it holds no dataset back, in the rating either.
 - **The export says it instead**, for who trains with another program: how many captions do not hold the word. It changes no caption.
 - Captions of the word alone are a Note already (`SameCaptionOnAll`).
 

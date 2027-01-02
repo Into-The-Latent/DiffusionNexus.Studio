@@ -749,7 +749,7 @@ The step "Check" says whether a version is ready to train, and lists what to loo
 - **Trigger words** (#201, plan `docs/superpowers/plans/2027-01-02-trigger-words.md`): `TriggerAdvice` (Core) says what speaks against a word, `TriggerWords` has every sentence, and one window, `TriggerHelp`, is used in the five places that ask for one (Check, "Write captions…", the drop
   dialog, both training windows), opened by `TriggerLink`. A new place that asks for one takes these, with what the LoRA learns as `Kind`. It lies after the other dialog's markup, never inside: the keys would reach both.
   - **It says only what is known:** that everyday words and long random strings are bad was tested, on older models; whether a name or an invented word is better on newer ones nobody has compared. It never refuses a word.
-  - **A caption without the trigger word is a Note,** set-wide, and holds no dataset back: AI-Toolkit puts the word in front of it, and Studio does so for Civitai. The export, which changes no caption, says how many do not hold it, for who trains elsewhere.
+  - **A caption without the trigger word is a Note,** set-wide, and holds no dataset back: AI-Toolkit puts the word in front of it. Nobody does so for Civitai as long as Studio sends nothing there (#183), and no sentence may say so. The export, which changes no caption, says how many do not hold it, for who trains elsewhere.
 
 ### A training in AI-Toolkit
 
