@@ -81,7 +81,7 @@ public class FixAllTests : DatasetPagesContext
     {
         var cut = Page();
 
-        Studio(cut).Should().Be("2: Writes 2 captions as whole sentences. Nothing is deleted: “Undo all” brings back what was there. [Fix all]");
+        Studio(cut).Should().Be("2: Writes 2 captions as whole sentences. “Undo all” brings the old ones back. [Fix all]");
         You(cut).Should().Be("1: Studio says at each what would help. [Show]");
     }
 
@@ -224,5 +224,18 @@ public class FixAllTests : DatasetPagesContext
         filters[1].Should().Be($"Studio can do {cut.FindAll(".ck-fix-n")[0].TextContent.Trim()}").And.Be("Studio can do 3");
         filters[2].Should().Be($"Only you {cut.FindAll(".ck-fix-n")[1].TextContent.Trim()}");
         Studio(cut).Should().Contain("Writes 4 captions");
+    }
+
+    // All files are others than the check had seen, e.g. of a folder that was copied.
+    [Fact]
+    public void WithNothingLookedAt_ItDoesNotSayThatAllIsWell()
+    {
+        var cut = Page();
+        foreach (var file in Directory.GetFiles(Folder, "*.png")) File.SetLastWriteTimeUtc(file, DateTime.UtcNow.AddDays(-3));
+
+        Do(cut, () => Services.GetRequiredService<DiffusionNexus.Studio.Electron.Services.WindowFocus>().RaiseReturned());
+
+        cut.WaitForAssertion(() => Studio(cut).Should().Be("0: Nobody knows yet: check first. [Fix all]"), PatientWaits.Guard);
+        You(cut).Should().Be("0: Nobody knows yet: check first. []");
     }
 }

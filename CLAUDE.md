@@ -710,7 +710,13 @@ The step "Check" says whether a version is ready to train, and lists what to loo
   - A finding that is gone is "In order now" only when it could still be told (`CheckView.CanTell`); else it says "Not known any more".
 - The page has no second way for anything: captions, ratings, the menu, the viewer and the engine's caption are `VersionView`'s. "Write a better caption" shows a text and saves nothing until "Use it".
 - A caption file that cannot be read is no missing caption (`DatasetPictureItem.IsCaptionUnreadable`), and two pictures with one caption file are no "same caption".
-- Every sentence is in `CheckWords`. Outside its own page a run has no name.
+- **Every finding says who can solve it** (#220, plan `docs/superpowers/plans/2027-01-02-fix-all.md`): "Studio can do it: …" or "You: …" (`CheckWords.Solution`; a new `CheckKind` needs its sentence, and `Why` holds no advice). A Note has none.
+  `CheckFixes`, in the view, is the one place that says whose it is; the two boxes under the rating (`FixBoxes`), the filters and the rows ask there. Studio's are the findings about captions that are a Fix or a Look.
+  - **"Fix all" is an ordinary run of `ICaptionWriter`** for these pictures, written as the caption window was left (the box says how), and "Undo all" is its `TakeBackAsync`. A training that runs and a full card are asked about as everywhere.
+  - **What Studio has just written and is still doubted becomes the user's** (`VersionView._written`), or "Fix all" would write the same picture for ever. It is kept as long as the page is open, and only for exactly that text.
+  - The boxes' numbers are those of the filters (rows); how many captions are written is said in words. Their height never changes: what they say is cut to three lines and stands in the `title`.
+  - A box whose button has become another one takes no click within 400 ms ("Stop" stands where "Fix all" stood).
+- Every sentence is in `CheckWords`, the boxes' in `FixWords`. Outside its own page a run has no name.
 - **Captions against pictures** (#141): the Gallery's tagger scores each picture once, and Core judges from the scores. `CaptionMatch` says whether a caption fits its picture (relative to the set, from 10 pictures and 3 known words on),
   `PictureWords` finds a wrong colour, writing in the picture and what nearly all share. The scores are never a finding: an edited caption is judged anew without the tagger.
   - A caption of which nothing is in any picture (at least 4 **things** it says, `CaptionMatch.Things`, seen under 0.005 on average) is wrong too. A thing is what stands together in the text; one tag inside another is the same thing. What "It says" names has to stand together as well.

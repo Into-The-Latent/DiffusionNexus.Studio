@@ -11,6 +11,7 @@ namespace DiffusionNexus.Studio.Electron.Services.Datasets.Checking;
 internal static class FixWords
 {
     public const string Nothing = "Nothing at the moment.";
+    public const string NotLooked = "Nobody knows yet: check first.";
     public const string Elsewhere = "Studio is writing other captions right now. After that it can write these.";
     public const string NoEngine = "Studio needs its engine for that, and it is not ready.";
 
@@ -22,7 +23,7 @@ internal static class FixWords
 
     /// <summary>"Writes 7 captions as whole sentences. “Undo all” brings the old ones back."</summary>
     public static string Offer(int pictures, string how) =>
-        $"Writes {DatasetText.Captions(pictures)}{(how.Length > 0 ? $" {how}" : "")}. Nothing is deleted: “Undo all” brings back what was there.";
+        $"Writes {DatasetText.Captions(pictures)}{(how.Length > 0 ? $" {how}" : "")}. “Undo all” brings the old ones back.";
 
     /// <summary>What became of it.</summary>
     /// <param name="doubted">How many of the captions still do not fit their pictures.</param>

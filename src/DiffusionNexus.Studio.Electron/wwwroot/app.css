@@ -9753,7 +9753,7 @@ button.rp-title:hover {
     align-items: center;
     gap: 14px;
     box-sizing: border-box;
-    height: 84px;
+    height: 94px;
     padding: 8px 14px;
     border: 1px solid var(--border);
     border-radius: 10px;
@@ -9787,7 +9787,7 @@ button.rp-title:hover {
     font-size: 12.5px;
     line-height: 1.4;
     -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
+    -webkit-line-clamp: 3;
 }
 
 .ck-fix-what .eng-bar {

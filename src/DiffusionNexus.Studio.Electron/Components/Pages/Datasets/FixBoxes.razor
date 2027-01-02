@@ -47,7 +47,7 @@
         <b class="ck-fix-n">@LibraryText.Number(You)</b>
         <div class="ck-fix-what">
             <b>Only you can do</b>
-            <p>@(You > 0 ? "Studio says at each what would help." : "Nothing is left for you.")</p>
+            <p>@(You > 0 ? "Studio says at each what would help." : IsLookedAt ? "Nothing is left for you." : FixWords.NotLooked)</p>
         </div>
         <div class="ck-fix-acts">
             @if (You > 0)
@@ -95,13 +95,16 @@
 
     private int Count => View.Fixes.Pictures.Count;
 
+    // Nothing found and nothing looked at are two things.
+    private bool IsLookedAt => View.Summary.Judged > 0;
+
     private bool IsWriting => Run is { End: CaptionRunEnd.None };
 
     private bool IsDone => IsFix && Run is { End: not CaptionRunEnd.None };
 
     private string Says => IsWriting ? CaptionWords.Progress(Run!, Engine.Current.Power == EnginePower.Starting)
         : IsDone ? FixWords.Done(Run!, View.Fixes.StillDoubted)
-        : Count == 0 ? FixWords.Nothing
+        : Count == 0 ? IsLookedAt ? FixWords.Nothing : FixWords.NotLooked
         : IsBusy ? FixWords.Elsewhere
         : CanWrite ? FixWords.Offer(Count, How)
         : FixWords.NoEngine;
