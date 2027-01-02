@@ -16,10 +16,10 @@ public class CheckRatingTests
     private static VarietyReport Variety(DatasetLevel? level) => new([.. new[] { VarietyAspect.Distance, VarietyAspect.View }.Select(a => new VarietyAxis(a, [new VarietyValue("one", ["01.png"])], [], level, [], false, false))]);
 
     private static CheckRating Rate(
-        List<CheckedPicture> set, DatasetLevel? variety = Strong, SamePair[]? pairs = null, bool isFine = false, bool all = true, VarietyReport? report = null, string trigger = "mychar")
+        List<CheckedPicture> set, DatasetLevel? variety = Strong, SamePair[]? pairs = null, bool isFine = false, bool all = true, VarietyReport? report = null, string trigger = "mychar", bool isComplete = true)
     {
         var findings = CheckRules.Judge(set, pairs ?? [], CheckSettings.Default with { Trigger = trigger }, LoraKind.Character);
-        return CheckRating.Of(set, findings, pairs ?? [], isFine ? findings.Select(f => f.Fingerprint).ToHashSet() : None, report ?? Variety(variety), all);
+        return CheckRating.Of(set, findings, pairs ?? [], isFine ? findings.Select(f => f.Fingerprint).ToHashSet() : None, report ?? Variety(variety), all, isComplete);
     }
 
     private static DatasetLevel? Of(CheckRating rating, RatingPart part) => rating.Parts.Single(p => p.Part == part).Level;
@@ -108,12 +108,12 @@ public class CheckRatingTests
     [Theory]
     [InlineData("")]
     [InlineData("mychar, always the very same words.")]
-    public void WithoutCaptions_OrWithOneForAll_ItIsFair(string caption)
+    public void WithoutCaptions_OrWithOneForAll_ItIsWeak_AsWhenMostAreMissing(string caption)
     {
         var set = Set();
         Spoil(set, 30, p => p with { Caption = caption });
 
-        Rate(set).Should().BeEquivalentTo(new { Level = Fair, HeldBackBy = RatingPart.Captions });
+        Rate(set).Should().BeEquivalentTo(new { Level = Weak, HeldBackBy = RatingPart.Captions });
     }
 
     [Fact]
@@ -153,7 +153,7 @@ public class CheckRatingTests
         var set = MadeTraits.Pictures(30);
         var judged = CheckRules.JudgeAll(set, [], CheckSettings.Default with { Trigger = "mychar" }, LoraKind.Character, scores);
 
-        CheckRating.Of(set, judged.Findings, [], judged.Findings.Select(f => f.Fingerprint).ToHashSet(), judged.Variety, true).Level.Should().Be(Weak);
+        CheckRating.Of(set, judged.Findings, [], judged.Findings.Select(f => f.Fingerprint).ToHashSet(), judged.Variety, true, true).Level.Should().Be(Weak);
     }
 
     [Fact]
@@ -163,7 +163,6 @@ public class CheckRatingTests
         Spoil(set, 5, p => p with { Measure = null, Caption = "" });
 
         Rate(set).Should().BeEquivalentTo(new { Different = 15 });
-        Of(Rate(set), RatingPart.Captions).Should().Be(Strong);
     }
 
     [Fact]
@@ -173,5 +172,87 @@ public class CheckRatingTests
 
         rating.Level.Should().BeNull();
         rating.Parts.Should().HaveCount(5).And.OnlyContain(p => p.Level == null);
+    }
+
+    // ---------- what was not looked at is no praise (review round 1) ----------
+
+    [Fact]
+    public void WhenManyWereNotMeasured_ThereIsNoWord()
+    {
+        var set = Set(40);
+        Spoil(set, 32, p => p with { Measure = null });
+
+        var rating = Rate(set);
+        (rating.Level, rating.HeldBackBy).Should().Be(((DatasetLevel?)null, (RatingPart?)null), "the other 32 may make it enough");
+        new[] { RatingPart.Amount, RatingPart.Captions, RatingPart.Quality }.Select(p => Of(rating, p)).Should().OnlyContain(l => l == null);
+
+        // What is wrong already stays wrong.
+        Rate(set, Weak).Should().BeEquivalentTo(new { Level = Weak, HeldBackBy = RatingPart.Variety });
+        var few = Set(8);
+        Spoil(few, 2, p => p with { Measure = null });
+        Rate(few).Should().BeEquivalentTo(new { Level = Fair, HeldBackBy = RatingPart.Amount });
+    }
+
+    [Fact]
+    public void OneNewPicture_TakesNoWordAway()
+    {
+        var set = Set(40);
+        Spoil(set, 4, p => p with { Measure = null });
+        Rate(set).Level.Should().Be(Good);
+
+        Spoil(set, 5, p => p with { Measure = null });
+        Rate(set).Level.Should().BeNull();
+    }
+
+    [Fact]
+    public void AStoppedCheck_IsNoPraise()
+    {
+        Rate(Set(), isComplete: false).Level.Should().BeNull();
+        Rate(Set(), Weak, isComplete: false).Level.Should().Be(Weak);
+    }
+
+    [Theory]
+    [InlineData(3, Strong)]
+    [InlineData(4, null)]
+    public void PicturesTheTaggerHasNotSeen_AreNoPraiseForTheVariety(int notSeen, DatasetLevel? level)
+    {
+        var rating = Rate(Set(), report: Variety(Strong) with { Seen = 30 - notSeen, NotSeen = notSeen });
+
+        Of(rating, RatingPart.Variety).Should().Be(level);
+        rating.Level.Should().Be(level is null ? null : Good);
+    }
+
+    [Fact]
+    public void CaptionsNobodyCanRead_AreNoPraise()
+    {
+        var set = Set();
+        Spoil(set, 30, p => p with { Caption = null });
+        Rate(set).Level.Should().BeNull();
+
+        // Nor is it praise that the four others are fine.
+        for (var i = 0; i < 4; i++) set[i] = Picture(i + 1);
+        Rate(set).Level.Should().BeNull();
+
+        // One file that is in use hides nothing of the empty ones.
+        Spoil(set, 30, p => p with { Caption = "" });
+        Spoil(set, 1, p => p with { Caption = null });
+        Rate(set).Should().BeEquivalentTo(new { Level = Weak, HeldBackBy = RatingPart.Captions });
+    }
+
+    [Fact]
+    public void AFileNobodyCanRead_IsNoDifferentPicture()
+    {
+        var set = Set(13);
+        Spoil(set, 2, p => p with { Measure = Fine with { State = MeasureState.Unreadable } });
+
+        Rate(set).Different.Should().Be(11);
+    }
+
+    [Fact]
+    public void OfDoubles_OneMayStay()
+    {
+        CheckFinding Of(CheckKind kind, params string[] names) => new(kind, CheckWeight.Look, names, false, "", new CheckFacts());
+
+        CheckRating.Faulty([Of(CheckKind.SamePicture, "a.png", "b.png", "c.png"), Of(CheckKind.Soft, "b.png"), Of(CheckKind.Soft, "d.png")]).Should().Be(3);
     }
 }

@@ -1,7 +1,11 @@
 @using DiffusionNexus.Studio.Core.Datasets.Checking
+@using Microsoft.JSInterop
 @using DiffusionNexus.Studio.Electron.Components.Pages.LoraViewer
 @using DiffusionNexus.Studio.Electron.Services.Datasets
 @using DiffusionNexus.Studio.Electron.Services.Datasets.Checking
+@using DiffusionNexus.Studio.Electron.Services.Viewer
+@inject IJSRuntime JS
+@inject TimeProvider Clock
 
 @* The five parts of the rating (#200): left each with its word, right what is behind the chosen one. One size, whatever is in it. *@
 <div class="ck-parts">
@@ -19,7 +23,7 @@
             </button>
         }
     </nav>
-    <div class="ck-detail">
+    <div class="ck-detail" @ref="_detail" tabindex="-1">
         @if (!View.WasChecked)
         {
             <p class="ck-quiet">Each part gets its own word. The weakest one is the rating.</p>
@@ -34,7 +38,7 @@
                 }
             </ul>
         }
-        else if (View.Variety.Axes.Count == 0 || View.Variety.Axes.All(a => a.Total == 0))
+        else if (View.Variety.Seen == 0)
         {
             <h3>@RatingWords.Part(Part)</h3>
             <p class="ck-quiet">@RatingWords.Small(View, Part). @RatingWords.LookedAt(Part, View.Kind)</p>
@@ -43,23 +47,23 @@
         {
             @foreach (var axis in View.Variety.Axes)
             {
-                <div class="ck-ax" @key="axis.Aspect">
+                <div class="ck-ax" @key="axis.Aspect" role="group" aria-label="@RatingWords.Aspect(axis.Aspect, View.Kind)">
                     <span>@RatingWords.Aspect(axis.Aspect, View.Kind)</span>
                     <div class="ck-bar">
                         @foreach (var piece in PiecesOf(axis))
                         {
                             <button type="button" @key="piece.Key" style="flex-grow:@piece.Pictures.Count" class="@piece.Css @(piece == Shown ? "on" : null)" aria-pressed="@(piece == Shown ? "true" : "false")"
-                                    title="@($"{piece.Name}: {LibraryText.Number(piece.Pictures.Count)} of {LibraryText.Number(axis.Total)}. Click to see only those")" @onclick="() => _piece = piece == Shown ? null : (piece.Aspect, piece.Key)">@piece.Name @LibraryText.Number(piece.Pictures.Count)</button>
+                                    title="@($"{piece.Name}: {LibraryText.Number(piece.Pictures.Count)} of {LibraryText.Number(axis.Total)}. Click to see only those")" @onclick="() => Choose(piece)">@piece.Name @LibraryText.Number(piece.Pictures.Count)</button>
                         }
                     </div>
                     @if (axis.IsAsked)
                     {
                         <span class="ck-ask">@("Belongs to it? ")
-                            <button type="button" class="eng-btn" title="Then it is what the LoRA is to learn, and no fault" @onclick="() => OnClothing.InvokeAsync(true)">Yes</button>@(" ")<button type="button" class="eng-btn" title="Then pictures with other clothes are missing" @onclick="() => OnClothing.InvokeAsync(false)">No</button></span>
+                            <button type="button" class="eng-btn" title="Then it is what the LoRA is to learn, and no fault" @onclick="() => SayAsync(true)">Yes</button>@(" ")<button type="button" class="eng-btn" title="Then pictures with other clothes are missing" @onclick="() => SayAsync(false)">No</button></span>
                     }
                     else
                     {
-                        <span class="@RatingWords.Css(axis.Level)">@($"{RatingWords.Says(axis)} ")@if (axis.Aspect == VarietyAspect.Outfit && View.Record.Settings.ClothingBelongs is not null) { <button type="button" class="text-button" title="Whether the clothes belong to the character" @onclick="() => OnClothing.InvokeAsync(null)">Change</button> }</span>
+                        <span class="@RatingWords.Css(axis.Level)">@($"{RatingWords.Says(axis, View.Kind)} ")@if (axis.Aspect == VarietyAspect.Outfit && View.Record.Settings.Clothing is not null) { <button type="button" class="text-button" title="Whether the clothes belong to the character" @onclick="() => SayAsync(null)">Change</button> }</span>
                     }
                 </div>
             }
@@ -67,7 +71,7 @@
             <p class="ck-shown">
                 @if (Shown is { } shown)
                 {
-                    @($"{shown.Name}: {LibraryText.Number(shown.Pictures.Count)} of {LibraryText.Number(shown.Of)}.{First(pictures)} ")<button type="button" class="text-button" @onclick="() => _piece = null">Show all</button>
+                    @($"{shown.Name}: {LibraryText.Number(shown.Pictures.Count)} of {LibraryText.Number(shown.Of)}.{First(pictures)} ")<button type="button" class="text-button" @onclick="ShowAllAsync">Show all</button>
                 }
                 else
                 {
@@ -107,6 +111,8 @@
 
     private RatingPart? _part;
     private (VarietyAspect Aspect, string Key)? _piece;
+    private long _chosenAt;
+    private ElementReference _detail;
 
     // The part that holds it back, as it was when it was checked: an edited caption must not turn the page.
     private (DateTime? At, RatingPart Part) _first = (null, RatingPart.Variety);
@@ -120,6 +126,40 @@
     protected override void OnParametersSet()
     {
         if (View.Record.Last?.AtUtc is { } at && at != _first.At) _first = (at, View.Rating.HeldBackBy ?? RatingPart.Variety);
+    }
+
+    // The second click of a double-click does not take the first one back.
+    private void Choose(Piece piece)
+    {
+        if (piece == Shown && Clock.GetElapsedTime(_chosenAt) < ViewerSession.MeantForTheOneBefore) return;
+
+        (_piece, _chosenAt) = (piece == Shown ? null : (piece.Aspect, piece.Key), Clock.GetTimestamp());
+    }
+
+    // These buttons go with their own click, and the keyboard focus with them.
+    private async Task SayAsync(bool? belongs)
+    {
+        await OnClothing.InvokeAsync(belongs);
+        await KeepFocusAsync();
+    }
+
+    private async Task ShowAllAsync()
+    {
+        _piece = null;
+        StateHasChanged();
+        await KeepFocusAsync();
+    }
+
+    private async Task KeepFocusAsync()
+    {
+        try
+        {
+            await JS.InvokeVoidAsync("dnShell.focusIfNone", _detail);
+        }
+        catch (Exception ex) when (ex is JSDisconnectedException or OperationCanceledException)
+        {
+            // The window is gone.
+        }
     }
 
     private static string First(IReadOnlyList<string> pictures) => pictures.Count > Most ? $" These are the first {Most}." : "";

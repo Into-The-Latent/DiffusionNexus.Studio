@@ -40,7 +40,7 @@ public class RatingBoxTests : DatasetPagesContext
         var measures = pictures.ToDictionary(p => p.Name, p => new PictureMeasure(p.Length, p.LastWriteUtc, MeasureState.Measured, 1024, 1024, 1, 1, null, 0, 0, false), StringComparer.OrdinalIgnoreCase);
         CheckFile.Change(Folder, _ => CheckRecord.Empty with
         {
-            Settings = CheckSettings.Default with { Trigger = "sks", ClothingBelongs = belongs }, Pictures = measures, IsComplete = true, History = [new CheckedOnce(DateTime.UtcNow, null, 0, 0, 0)]
+            Settings = CheckSettings.Default with { Trigger = "sks", Clothing = belongs is { } said ? new ClothingAnswer(said, "red_jacket") : null }, Pictures = measures, IsComplete = true, History = [new CheckedOnce(DateTime.UtcNow, null, 0, 0, 0)]
         });
         if (seen is null) return;
 
@@ -109,6 +109,10 @@ public class RatingBoxTests : DatasetPagesContext
         Strip(cut).Should().Be(4);
         Text(cut.Find(".ck-shown")).Should().Be("Face: 4 of 21. Show all");
 
+        // The second click of a double-click does not take it back.
+        Press(cut, ".ck-bar button", "Face 4", after: 0.1);
+        Strip(cut).Should().Be(4);
+
         // The same one again, or "Show all".
         Press(cut, ".ck-bar button", "Face 4");
         Strip(cut).Should().Be(Count);
@@ -143,7 +147,7 @@ public class RatingBoxTests : DatasetPagesContext
 
         Press(cut, ".ck-ax button", "Yes");
         Text(Axis(cut, "Outfit").Children[2]).Should().Be("Belongs to the character Change");
-        cut.WaitForAssertion(() => CheckFile.Read(Folder).Record.Settings.ClothingBelongs.Should().BeTrue(), PatientWaits.Guard);
+        cut.WaitForAssertion(() => CheckFile.Read(Folder).Record.Settings.Clothing.Should().Be(new ClothingAnswer(true, "red_jacket")), PatientWaits.Guard);
 
         // The second click of a double-click is no other answer.
         Press(cut, ".ck-ax button", "Change", after: 0.1);
@@ -151,7 +155,7 @@ public class RatingBoxTests : DatasetPagesContext
         Press(cut, ".ck-ax button", "Change");
         Press(cut, ".ck-ax button", "No");
         Text(Axis(cut, "Outfit").Children[2]).Should().Be("Nearly always: red jacket Change");
-        cut.WaitForAssertion(() => CheckFile.Read(Folder).Record.Settings.ClothingBelongs.Should().BeFalse(), PatientWaits.Guard);
+        cut.WaitForAssertion(() => CheckFile.Read(Folder).Record.Settings.Clothing.Should().Be(new ClothingAnswer(false, "red_jacket")), PatientWaits.Guard);
     }
 
     [Fact]
@@ -188,14 +192,14 @@ public class RatingBoxTests : DatasetPagesContext
     }
 
     [Fact]
-    public void WithoutTheTagger_ThereIsNoWord_AndAWayToOne()
+    public void WithoutTheTagger_WhatIsWrongIsSaidAllTheSame_AndThereIsAWayToTheRest()
     {
         for (var i = 0; i < Count; i++) Fixture.Write($@"Robot\V1\{i:00}.txt", "");
         WasChecked(null);
         var cut = Page();
 
-        // Without captions it is Fair, whatever repeats.
-        Text(cut.Find(".ck-word")).Should().Be("Fair");
+        // Without captions it is Weak, whatever repeats.
+        Text(cut.Find(".ck-word")).Should().Be("Weak");
         Text(cut.Find(".ck-left li")).Should().Be("Nobody has looked at what repeats in the pictures. Look at them…");
     }
 
@@ -211,5 +215,30 @@ public class RatingBoxTests : DatasetPagesContext
         string.Join(' ', cut.FindAll(".train-check .train-why p").Select(Text)).Should().Be(text);
         Text(cut.Find(".train")).Should().Contain("The rating never stops you from training.");
         cut.Find(".train button.primary").HasAttribute("disabled").Should().BeFalse();
+    }
+
+    [Fact]
+    public void EachBar_HasAName()
+    {
+        WasChecked(_ => Alike);
+        var cut = Page();
+
+        cut.FindAll(".ck-ax[role=group]").Select(a => a.GetAttribute("aria-label")).Should().Equal("How close", "From where", "Background", "Outfit", "Pose", "Expression", "Light");
+    }
+
+    // The button that had the focus goes with its own click.
+    [Fact]
+    public void AfterAnAnswer_TheKeysStillReachTheBox()
+    {
+        WasChecked(_ => Alike);
+        var cut = Page();
+        int Given() => JSInterop.Invocations.Count(i => i.Identifier == "dnShell.focusIfNone");
+        var before = Given();
+
+        Press(cut, ".ck-ax button", "Yes");
+        cut.WaitForAssertion(() => Given().Should().Be(before + 1), PatientWaits.Guard);
+        Press(cut, ".ck-bar button", "Upper body 21");
+        Press(cut, ".ck-shown button", "Show all");
+        cut.WaitForAssertion(() => Given().Should().Be(before + 2), PatientWaits.Guard);
     }
 }

@@ -148,7 +148,9 @@
 
     private DateTime Local(DateTimeOffset at) => TimeZoneInfo.ConvertTime(at, Clock.LocalTimeZone).DateTime;
 
-    private Task ClothingAsync(bool? belongs) => IsMeant() ? OnSettings.InvokeAsync(View.Record.Settings with { ClothingBelongs = belongs }) : Task.CompletedTask;
+    private string? Outfit => View.Variety.Axes.FirstOrDefault(a => a.Aspect == VarietyAspect.Outfit)?.Top?.Key;
+
+    private Task ClothingAsync(bool? belongs) => IsMeant() ? OnSettings.InvokeAsync(View.Record.Settings with { Clothing = belongs is { } said && Outfit is { } outfit ? new ClothingAnswer(said, outfit) : null }) : Task.CompletedTask;
 
     private void Pick(CheckFilter filter)
     {

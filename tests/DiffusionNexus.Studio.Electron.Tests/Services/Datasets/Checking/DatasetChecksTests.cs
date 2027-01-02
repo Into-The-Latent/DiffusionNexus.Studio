@@ -401,6 +401,19 @@ public sealed class DatasetChecksTests : IDisposable
         (run.End, run.Scores!.Count, run.NotCompared, _files.Calls, _tagger.Loads.Count).Should().Be((CheckEnd.Done, 0, null, 0, 0));
     }
 
+    // What repeats in the pictures is seen without a caption (#199).
+    [Theory]
+    [InlineData(9, 0)]
+    [InlineData(10, 10)]
+    public async Task WithoutCaptions_TheTaggerIsAsked_FromTenPicturesOn(int count, int asked)
+    {
+        for (var i = 0; i < count; i++) Picture($"{i}.png", Small(i));
+
+        (await RunAsync()).End.Should().Be(CheckEnd.Done);
+
+        Asked.Should().HaveCount(asked);
+    }
+
     [Fact]
     public async Task WithoutACaption_ThereIsNothingToCompare()
     {

@@ -30,14 +30,14 @@ Rules found on 100 harmless pictures out of 14 real sets, labelled by eye (numbe
 
 ### What repeats (`VarietyRules`, Core, pure)
 
-- Axes: a character has distance, view, background, outfit, pose, expression, light. A style: what it shows, background, distance, light. A concept: who is with it (the same words as "what it shows"), background, distance, light.
-- An axis gives its values with their pictures, the most frequent first, and the pictures nobody can tell. **What is not known is a part of the bar of its own, never left out.**
+- Axes: a character has distance, view, background, outfit, pose, expression, light. A style: what it shows, background, distance, light. A concept: what it shows, background, distance, light. What a concept shows may be the concept itself, so that one is told and never judged.
+- An axis gives its values with their pictures, the most frequent first, and the pictures nobody can tell. **What is not known is a part of the bar of its own, never left out.** So is what the tagger has not seen.
 - **No level** when fewer than 10 pictures or fewer than half are known.
 - Share of the most frequent value: 0.9 and more Weak, 0.7 Fair, 0.5 Good, less Strong. Measured against the known ones; when it would be a better level against all pictures, one level better and no more.
 - **Never under Fair:** view (the tagger does not tell "from the front" from "half from the side"), background (it says inside or outside, not which room), pose, expression, light.
 - Gaps, for a character: no picture from the side or from behind; no face, no upper body (to the knees counts), no whole figure. Said only when at most a tenth is not known. One gap: Good at most. Two: Fair at most.
-- The variety is the weakest axis. With no axis that has a level it was not checked.
-- "Does the … belong to it?": asked for an outfit in 0.7 and more of the pictures. `CheckSettings.ClothingBelongs` (null: not answered), kept as `settings.belongs.clothing`. Yes: the axis is Strong. Not answered: it counts as Fair at the worst, because nobody knows whether it is a fault.
+- The variety is the weakest axis. With no axis that has a level it was not checked. One axis alone, or a character whose distance is not known, is no praise; fewer than half of them known: Good at most.
+- "Does the … belong to it?": asked for an outfit in 0.7 and more of the pictures. `CheckSettings.Clothing` (null: not answered), kept as `settings.belongs` with the outfit it was said of: other clothes are asked about again. Yes: the axis is Strong. Not answered: it counts as Fair at the worst, because nobody knows whether it is a fault.
 
 ### The findings
 
@@ -48,12 +48,13 @@ It changes the list of work, **not the rating**.
 
 Levels `Weak, Fair, Good, Strong`; null is "Not checked".
 
-- **Amount:** different pictures (doubles count once): 20 Strong, 12 Good, 6 Fair, fewer Weak.
+- **Amount:** different pictures that can be read (doubles count once): 20 Strong, 12 Good, 6 Fair, fewer Weak.
 - **Variety:** as above.
 - **Belongs together:** null.
-- **Captions, picture quality:** the share of judged pictures with an open Fix or Look of that kind: none Strong, up to 5 % Good, under 15 % Fair, else Weak. An unread file or a missing caption: Fair at most. A Look about the whole set (no captions at all, one for all): Fair at most. Captions are Strong only when all were compared, else Good at most.
+- **Captions, picture quality:** the share of judged pictures with an open Fix or Look of that kind: none Strong, up to 5 % Good, under 15 % Fair, else Weak. An unread file or a missing caption: Fair at most. A Look about the whole set (no captions at all, one for all): Weak, as when most are missing. Of a picture that is there several times one may stay. Captions are Strong only when all were compared, else Good at most.
 - **The rating is the weakest part, and never more than Good** as long as a part was not checked.
 - **Stricter than the issue:** while the variety was not checked there is no word, only "Not rated yet", unless a part that was checked is Fair or Weak already. "Good" for a set nobody has looked at for repetition is the very fault the owner named.
+- **Praise is for all** (review round 1): while more than a tenth was not measured, not seen or has a caption that cannot be read, or the check was stopped, no part is better than Fair: it is "Not checked". A fault counts at once. Too few pictures are only said when the ones nobody has looked at could not make it enough.
 - No "Fair to Good": the approved mock-up has one word.
 
 ### Where it shows

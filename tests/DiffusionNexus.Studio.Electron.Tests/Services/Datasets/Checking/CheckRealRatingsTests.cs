@@ -80,7 +80,7 @@ public class CheckRealRatingsTests(ITestOutputHelper output)
     private static CheckRating Rate(Set set, LoraKind kind)
     {
         var judged = CheckRules.JudgeAll(set.Pictures, set.Pairs, CheckSettings.Default with { Trigger = set.Trigger }, kind, set.Scores);
-        return CheckRating.Of(set.Pictures, judged.Findings, set.Pairs, new HashSet<string>(), judged.Variety, everyCaptionWasCompared: true);
+        return CheckRating.Of(set.Pictures, judged.Findings, set.Pairs, new HashSet<string>(), judged.Variety, everyCaptionWasCompared: true, isComplete: true);
     }
 
     private static IEnumerable<(string Name, Set Set)> Damaged(Set set)

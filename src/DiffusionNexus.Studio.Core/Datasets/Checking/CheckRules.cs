@@ -52,7 +52,7 @@ public static class CheckRules
         if (scores is { Count: > 0 })
         {
             compared = CaptionMatch.Judge(judged, scores, pairs, settings.Trigger?.Trim());
-            variety = VarietyRules.Judge(judged, scores, kind, settings.ClothingBelongs);
+            variety = VarietyRules.Judge(judged, scores, kind, settings.Clothing);
             findings.AddRange(Repeats(variety));
             findings.AddRange(Seen([.. judged.Where(p => scores.Has(p.Name))], settings.Trigger?.Trim(), compared, scores));
         }
@@ -136,7 +136,7 @@ public static class CheckRules
         from axis in variety.Axes
         let top = axis.Top
         where axis is { Level: <= DatasetLevel.Fair, IsAsked: false } && axis.Level == variety.Level && top is not null && top.Pictures.Count >= LeastRepeated * axis.Total
-        select About(CheckKind.Repeats, CheckWeight.Look, $"{axis.Aspect}|{top.Key}", [], new CheckFacts(Word: top.Key, Count: top.Pictures.Count, Of: axis.Total, Aspect: axis.Aspect));
+        select About(CheckKind.Repeats, CheckWeight.Look, $"{axis.Aspect}|{top.Key}", [], new CheckFacts(Word: top.Key, Count: top.Pictures.Count, Of: axis.Total, Aspect: axis.Aspect, Missing: axis.Missing));
 
     // ---------- what the tagger sees ----------
 
@@ -204,7 +204,7 @@ public static class CheckRules
         var known = pictures.Where(p => p.Caption is not null).ToList();
         var written = known.Where(p => !string.IsNullOrWhiteSpace(p.Caption)).ToList();
         if (known.Count == 0) return [];
-        if (written.Count == 0) return pictures.Count == known.Count ? [About(CheckKind.NoCaptions, CheckWeight.Look, "", [])] : [];
+        if (written.Count == 0 && pictures.Count == known.Count) return [About(CheckKind.NoCaptions, CheckWeight.Look, "", [])];
 
         List<CheckFinding> findings = [.. known.Except(written).Select(p => Of(p, CheckKind.NoCaption, CheckWeight.Fix))];
 

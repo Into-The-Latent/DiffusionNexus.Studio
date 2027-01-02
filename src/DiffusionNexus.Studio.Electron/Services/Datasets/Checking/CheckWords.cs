@@ -35,13 +35,13 @@ internal static class CheckWords
         return $"{LibraryText.Number(sum.InOrder)} of {DatasetText.Pictures(sum.Judged)} {(sum.Judged == 1 ? "is" : "are")} in order{left} · checked {day}{at.ToString("HH:mm", CultureInfo.InvariantCulture)}";
     }
 
-    /// <summary>What the verdict says nothing about, a sentence each. The first is always about the captions and their pictures, when there are captions: the rows below do not move when that is done.</summary>
+    /// <summary>What the verdict says nothing about, a sentence each. The first is always about what the tagger does, also when it is done: the rows below do not move then.</summary>
     /// <param name="run">The check that runs, or ran last, of this version.</param>
     public static IReadOnlyList<string> LeftOut(CheckView view, CheckRun? run = null)
     {
         List<string> all = [];
         if (view.Captions > 0) all.Add(Comparison(view, run));
-        else if (view.NotSeen > 0 && view.Stills >= VarietyRules.LeastPictures) all.Add(run is { End: CheckEnd.None, IsWithTagger: true } ? "The tagger is looking at the pictures." : "Nobody has looked at what repeats in the pictures.");
+        else if (view.Stills >= VarietyRules.LeastPictures && view.Variety.Seen + view.NotSeen > 0) all.Add(Look(view, run));
         if (view.NotMeasured > 0)
         {
             var (were, they) = view.NotMeasured == 1 ? ("was", "it is new, was") : ("were", "they are new, were");
@@ -60,6 +60,17 @@ internal static class CheckWords
         return all;
     }
 
+    // Without a caption there is only this to say.
+    private static string Look(CheckView view, CheckRun? run)
+    {
+        if (run is { End: CheckEnd.None, IsWithTagger: true }) return "The tagger is looking at the pictures.";
+        if (view.NotSeen == 0) return "The tagger has looked at what repeats in the pictures.";
+
+        var text = view.Variety.Seen == 0 ? "Nobody has looked at what repeats in the pictures."
+            : $"The tagger has looked at {LibraryText.Number(view.Variety.Seen)} of {LibraryText.Number(view.Variety.Seen + view.NotSeen)} pictures.";
+        return run is { NotCompared: { } why } ? $"{text} {why}" : text;
+    }
+
     private static string Comparison(CheckView view, CheckRun? run)
     {
         if (run is { End: CheckEnd.None, IsWithTagger: true }) return "The captions are being compared with their pictures.";
@@ -68,9 +79,7 @@ internal static class CheckWords
         {
             var text = $"{DatasetText.Captions(view.NotCompared)} {(view.NotCompared == 1 ? "was not compared with its picture" : "were not compared with their pictures")}.";
             if (run is { NotCompared: { } why }) return $"{text} {why}";
-
-            // For a few of them the tagger is not fetched, and nobody is asked for it.
-            return view.Captions < CaptionMatch.LeastPictures ? $"{text} Studio does that from {CaptionMatch.LeastPictures} captions on." : text;
+            return text;
         }
 
         return view.CannotSay > 0
@@ -169,7 +178,7 @@ internal static class CheckWords
             CheckKind.WrongColour => $"The caption says {Tags(finding.Facts.Says)}, the tagger sees {Tags(finding.Facts.Sees)}.",
             CheckKind.Writing => $"The tagger sees: {Tag(word ?? "")}. The LoRA may learn to draw it. When it belongs there, say so in the caption.",
             CheckKind.Shared => Upper($"{string.Join(", ", (finding.Facts.Shared ?? []).Select(s => $"{InWords(s.Word)} ({LibraryText.Number(s.Pictures)} of {LibraryText.Number(finding.Facts.Of ?? 0)})"))}. The LoRA learns that as part of its subject."),
-            CheckKind.Repeats => $"The LoRA takes what is always there for a part of its subject. {RatingWords.Bring(finding.Facts.Aspect ?? VarietyAspect.Outfit, [], LoraKind.Style)}",
+            CheckKind.Repeats => $"The LoRA takes what is always there for a part of its subject. {RatingWords.Bring(finding.Facts.Aspect ?? VarietyAspect.Outfit, finding.Facts.Missing ?? [])}",
             _ => throw new ArgumentOutOfRangeException(nameof(finding), finding.Kind, null)
         };
     }

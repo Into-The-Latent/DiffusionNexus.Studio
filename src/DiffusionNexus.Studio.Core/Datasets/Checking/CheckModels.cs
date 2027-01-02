@@ -7,7 +7,7 @@ namespace DiffusionNexus.Studio.Core.Datasets.Checking;
 /// <summary>How much a finding weighs. Fix is for facts, never for a guess.</summary>
 public enum CheckWeight
 {
-    /// <summary>Worth knowing. Changes neither the verdict nor the number.</summary>
+    /// <summary>Worth knowing. Changes neither the verdict nor the rating.</summary>
     Note,
 
     /// <summary>Very likely a fault.</summary>
@@ -85,11 +85,15 @@ public enum CheckKind
     Repeats
 }
 
+/// <summary>What the user says of the clothes most pictures show. Of these alone: when most show others, it is asked again.</summary>
+/// <param name="Outfit">The key of what was asked about.</param>
+public sealed record ClothingAnswer(bool Belongs, string Outfit);
+
 /// <summary>What the user says about a version's training.</summary>
 /// <param name="Kind">Null: not chosen, so what the dataset's category proposes counts.</param>
 /// <param name="Trigger">Null: not decided. Empty: there is none.</param>
-/// <param name="ClothingBelongs">Whether the clothes most pictures show are a part of the character (#199). Null: not said.</param>
-public sealed record CheckSettings(LoraKind? Kind, TrainingModel Model, string? Trigger, bool? ClothingBelongs = null)
+/// <param name="Clothing">Whether the clothes most pictures show are a part of the character (#199). Null: not said.</param>
+public sealed record CheckSettings(LoraKind? Kind, TrainingModel Model, string? Trigger, ClothingAnswer? Clothing = null)
 {
     public static CheckSettings Default { get; } = new(null, TrainingModel.Newer, null);
 }
@@ -148,13 +152,15 @@ public sealed record SharedWord(string Word, int Pictures);
 /// <param name="Sees">What the tagger sees and the caption does not say.</param>
 /// <param name="Of">Of how many pictures <paramref name="Shared"/> or <paramref name="Count"/> counts.</param>
 /// <param name="Aspect">In what the pictures are alike; <paramref name="Word"/> is the key of what repeats.</param>
+/// <param name="Missing">Keys of what there is not one picture of.</param>
 public sealed record CheckFacts(
     int? Width = null, int? Height = null, int? Count = null, string? Word = null, SameHow? How = null, bool CaptionsDiffer = false,
-    IReadOnlyList<string>? Says = null, IReadOnlyList<string>? Sees = null, IReadOnlyList<SharedWord>? Shared = null, int? Of = null, VarietyAspect? Aspect = null);
+    IReadOnlyList<string>? Says = null, IReadOnlyList<string>? Sees = null, IReadOnlyList<SharedWord>? Shared = null, int? Of = null, VarietyAspect? Aspect = null,
+    IReadOnlyList<string>? Missing = null);
 
 /// <summary>One thing the check has found.</summary>
 /// <param name="Pictures">Their file names. Empty: the set as a whole.</param>
-/// <param name="IsAboutSet">It is about the set, whether or not it names pictures: it limits the number, and counts against no picture.</param>
+/// <param name="IsAboutSet">It is about the set, whether or not it names pictures: it counts against no single picture.</param>
 /// <param name="Basis">What it was judged by. As long as that is the same, "It's fine" holds.</param>
 public sealed record CheckFinding(CheckKind Kind, CheckWeight Weight, IReadOnlyList<string> Pictures, bool IsAboutSet, string Basis, CheckFacts Facts)
 {

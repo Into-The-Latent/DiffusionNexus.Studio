@@ -288,7 +288,9 @@ public class CheckStepTests : DatasetPagesContext
 
         cut.WaitForAssertion(() => Kept.Settings.Should().Be(new CheckSettings(LoraKind.Character, TrainingModel.Sd15, "sks")), PatientWaits.Guard);
         Kept.Fine.Should().ContainSingle();
-        cut.FindAll(".ck-problem").Should().BeEmpty();
+
+        // The file is there a moment before the page knows it.
+        cut.WaitForAssertion(() => cut.FindAll(".ck-problem").Should().BeEmpty(), PatientWaits.Guard);
     }
 
     [Fact]
@@ -829,7 +831,7 @@ public class CheckStepTests : DatasetPagesContext
 
         Press(cut, "Check");
 
-        cut.WaitForAssertion(() => cut.Find("[role=dialog]").TextContent.Should().Contain("Without it there is no rating."), PatientWaits.Guard);
+        cut.WaitForAssertion(() => cut.Find("[role=dialog]").TextContent.Should().Contain("Without it no dataset is rated Good."), PatientWaits.Guard);
     }
 
     // Minutes may pass: the user works on the rows meanwhile.

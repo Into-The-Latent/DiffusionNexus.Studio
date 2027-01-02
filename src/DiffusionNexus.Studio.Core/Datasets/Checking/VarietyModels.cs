@@ -45,17 +45,22 @@ public sealed record VarietyAxis(
 }
 
 /// <summary>What repeats in the pictures of a version.</summary>
-public sealed record VarietyReport(IReadOnlyList<VarietyAxis> Axes)
+/// <param name="Seen">How many pictures the tagger has looked at.</param>
+/// <param name="NotSeen">How many it has not, and could.</param>
+public sealed record VarietyReport(IReadOnlyList<VarietyAxis> Axes, int Seen = 0, int NotSeen = 0)
 {
     public static VarietyReport None { get; } = new([]);
 
-    /// <summary>That of the weakest one. But what is known of a few of them is no praise for all: with less than half it is Good at most, and with a single one only a fault is said. Null: nothing can be said.</summary>
+    /// <summary>That of the weakest one. But what is known of a few of them is no praise for all: with less than half it is Good at most, and with a single one, or of a character whose distance nobody can tell, only a fault is said. Null: nothing can be said.</summary>
     public DatasetLevel? Level
     {
         get
         {
             var (weakest, known) = (Axes.Min(a => a.Level), Axes.Count(a => a.Level is not null));
             if (weakest is null or <= DatasetLevel.Fair) return weakest;
+
+            // Background and light are not what makes the set of a character, and only one has a view.
+            if (Axes.Any(a => a.Aspect == VarietyAspect.View) && Axes.Any(a => a is { Aspect: VarietyAspect.Distance, Level: null })) return null;
 
             return known < 2 ? null : known * 2 < Axes.Count ? DatasetLevel.Good : weakest;
         }

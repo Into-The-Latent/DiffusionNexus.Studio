@@ -106,6 +106,12 @@ public sealed class CheckViewTests : IDisposable
         // But what repeats in the pictures can be seen without a caption (#199).
         (view.NotSeen, view.Stills).Should().Be((12, 12));
         CheckWords.LeftOut(view).Should().Equal("Nobody has looked at what repeats in the pictures.");
+
+        // The line stays when it has looked, or the rows below would move after a minute of work on them.
+        CheckWords.LeftOut(view, Run(CheckPhase.Reading)).Should().Equal("The tagger is looking at the pictures.");
+        CheckWords.LeftOut(CheckView.Of(Record(items.Select(i => i.Key)), items, LoraKind.Style, ScoresOf(items))).Should().Equal("The tagger has looked at what repeats in the pictures.");
+        CheckWords.LeftOut(CheckView.Of(Record(items.Select(i => i.Key)), items, LoraKind.Style, ScoresOf(items.Take(5)))).Should().Equal("The tagger has looked at 5 of 12 pictures.");
+        CheckWords.LeftOut(view, Run(CheckPhase.Loading, CheckEnd.Done, "It could not be started.")).Should().Equal("Nobody has looked at what repeats in the pictures. It could not be started.");
         CheckWords.LeftOut(CheckView.Of(Record(items.Take(9).Select(i => i.Key)), items[..9], LoraKind.Style, WordScores.None)).Should().BeEmpty("with 9 pictures nothing repeats or varies");
     }
 
@@ -135,7 +141,7 @@ public sealed class CheckViewTests : IDisposable
 
         view.Findings.Count(f => f.Kind == CheckKind.WrongCaption).Should().Be(2);
         CheckWords.LeftOut(view).Should().Equal("The captions were compared with what the tagger sees in their pictures.");
-        CheckWords.LeftOut(CheckView.Of(record, items, LoraKind.Style, WordScores.None)).Should().Equal("5 captions were not compared with their pictures. Studio does that from 10 captions on.");
+        CheckWords.LeftOut(CheckView.Of(record, items, LoraKind.Style, WordScores.None)).Should().Equal("5 captions were not compared with their pictures.");
         CheckWords.LeftOut(CheckView.Of(record, items, LoraKind.Style, ScoresOf(items.Take(5)))).Should().Equal("With fewer than 10 pictures captions cannot be compared with them.");
     }
 

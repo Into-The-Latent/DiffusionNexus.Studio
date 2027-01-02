@@ -45,7 +45,7 @@ internal static class PictureTraits
     private static readonly (string Key, string[] Words)[] Lights =
     [
         ("day", ["day", "sunlight", "blue_sky"]), ("evening", ["sunset", "dusk", "twilight", "evening", "orange_sky"]), ("night", ["night", "night_sky", "moonlight"]),
-        ("dark", ["dark", "spotlight", "dim_lighting", "candlelight", "neon_lights"])
+        ("dark", ["dark", "spotlight", "candlelight", "neon_lights"])
     ];
 
     private static readonly (string Key, string[] Words)[] Subjects =
@@ -67,8 +67,8 @@ internal static class PictureTraits
 
     private static readonly HashSet<string> Telling =
     [
-        "armor", "dress", "kimono", "hoodie", "sweater", "suit", "bodysuit", "bikini", "cape", "cloak", "robe", "jumpsuit", "leotard", "overalls", "school_uniform", "military_uniform", "maid", "uniform", "labcoat", "swimsuit",
-        "apron", "nude", "completely_nude", "lingerie", "underwear_only", "latex", "plate_armor", "shoulder_armor", "business_suit", "denim_jacket", "leather_jacket", "tracksuit", "spacesuit", "topless"
+        "armor", "dress", "kimono", "hoodie", "sweater", "suit", "bodysuit", "bikini", "cape", "cloak", "robe", "jumpsuit", "leotard", "overalls", "school_uniform", "military_uniform", "maid", "uniform", "lab_coat", "swimsuit",
+        "apron", "nude", "completely_nude", "lingerie", "underwear_only", "latex", "plate_armor", "shoulder_armor", "business_suit", "denim_jacket", "leather_jacket", "track_suit", "spacesuit", "topless"
     ];
 
     // Of thousands of words, and the list is always the same one.

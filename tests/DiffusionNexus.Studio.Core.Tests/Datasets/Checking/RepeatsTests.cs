@@ -27,7 +27,7 @@ public class RepeatsTests
     [Fact]
     public void ClothesThatDoNotBelongToIt_AreNamedToo_EachByItself()
     {
-        var found = Judge(Alike(), CheckSettings.Default with { ClothingBelongs = false });
+        var found = Judge(Alike(), CheckSettings.Default with { Clothing = new ClothingAnswer(false, "red_jacket") });
 
         found.Select(f => f.Facts.Aspect).Should().BeEquivalentTo([VarietyAspect.Distance, VarietyAspect.Outfit]);
         found.Select(f => f.Id).Should().OnlyHaveUniqueItems();
@@ -67,5 +67,27 @@ public class RepeatsTests
 
         judged.Variety.Should().BeSameAs(VarietyReport.None);
         judged.Findings.Should().NotContain(f => f.Kind == CheckKind.Repeats);
+    }
+
+    // 12 of 21 are 0.57, under the 0.6 from which on it is a row.
+    [Theory]
+    [InlineData(12, false)]
+    [InlineData(13, true)]
+    public void WhatHalfOfThemHave_IsNoRow(int inside, bool isRow)
+    {
+        // The rest cannot be told, so the known ones are all alike.
+        var found = Judge(Of([.. Enumerable.Range(0, 21).Select(i => i < inside ? new[] { ("no_humans", 0.9), ("indoors", 0.9) } : [("no_humans", 0.9)])]), kind: LoraKind.Style);
+
+        found.Any(f => f.Facts.Aspect == VarietyAspect.Background).Should().Be(isRow);
+    }
+
+    [Fact]
+    public void WhatIsMissing_GoesWithIt()
+    {
+        // 16 from the front, 4 from the side, none from behind.
+        string[] distances = ["upper_body", "full_body", "portrait"], places = ["indoors", "outdoors", "white_background"];
+        var found = Judge(Of([.. Enumerable.Range(0, 20).Select(i => new[] { ("1girl", 0.9), (distances[i % 3], 0.8), (places[i % 3], 0.8), (i < 16 ? "looking_at_viewer" : "from_side", 0.8) })]));
+
+        found.Should().ContainSingle().Which.Facts.Missing.Should().Equal("behind");
     }
 }

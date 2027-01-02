@@ -18,7 +18,7 @@ public class VarietyRulesTests
 
     private static WordScores Set(int count, Func<int, (string, double)[]> picture) => Of([.. Enumerable.Range(0, count).Select(picture)]);
 
-    private static VarietyReport Judge(WordScores scores, LoraKind kind = LoraKind.Character, bool? belongs = null) => VarietyRules.Judge(Pictures(scores.Count), scores, kind, belongs);
+    private static VarietyReport Judge(WordScores scores, LoraKind kind = LoraKind.Character, bool? belongs = null) => VarietyRules.Judge(Pictures(scores.Count), scores, kind, belongs is { } said ? new ClothingAnswer(said, "red_jacket") : null);
 
     private static VarietyAxis Axis(VarietyReport report, VarietyAspect aspect) => report.Axes.Single(a => a.Aspect == aspect);
 
@@ -212,7 +212,60 @@ public class VarietyRulesTests
 
         VarietyRules.Judge([.. pictures.Select(p => p with { Caption = "another" })], scores, LoraKind.Character, null).Should().BeSameAs(first);
         VarietyRules.Judge([.. pictures.Skip(1)], scores, LoraKind.Character, null).Axes[0].Total.Should().Be(19);
-        VarietyRules.Judge(pictures, scores, LoraKind.Character, true).Axes.Single(a => a.Aspect == VarietyAspect.Outfit).IsSettled.Should().BeTrue();
+        VarietyRules.Judge(pictures, scores, LoraKind.Character, new ClothingAnswer(true, "red_jacket")).Axes.Single(a => a.Aspect == VarietyAspect.Outfit).IsSettled.Should().BeTrue();
         VarietyRules.Judge(pictures, scores, LoraKind.Style, null).Axes.Should().HaveCount(4);
+    }
+
+    // ---------- what was not looked at (#200, review round 1) ----------
+
+    [Fact]
+    public void PicturesTheTaggerHasNotSeen_AreNotKnown_NotLeftOut()
+    {
+        var report = VarietyRules.Judge(Pictures(40), Set(30, Varied), LoraKind.Character, null);
+
+        (report.Seen, report.NotSeen).Should().Be((30, 10));
+        report.Axes.Should().OnlyContain(a => a.Total == 40 && a.Unknown.Count == 10);
+
+        // 10 of 200 that differ say nothing of the other 190.
+        VarietyRules.Judge(Pictures(200), Set(10, Varied), LoraKind.Character, null).Should().Match<VarietyReport>(r => r.Level == null && r.NotSeen == 190);
+    }
+
+    [Fact]
+    public void APictureNobodyCanRead_IsNotWaitedFor()
+    {
+        var pictures = Pictures(21).ToList();
+        pictures[20] = pictures[20] with { Measure = CheckRulesTests.Fine with { State = MeasureState.Unreadable } };
+
+        VarietyRules.Judge(pictures, Set(20, Varied), LoraKind.Character, null).Should().Match<VarietyReport>(r => r.Seen == 20 && r.NotSeen == 0 && r.Axes[0].Total == 20);
+    }
+
+    // A car in every picture of a car is the concept itself.
+    [Fact]
+    public void WhatAConceptShows_IsToldButNeverJudged()
+    {
+        var report = Judge(Set(20, i => [("car", 0.9), ("no_humans", 0.9), (Places[i % 3], 0.8), (Lights[i % 3], 0.8)]), LoraKind.Concept);
+
+        Axis(report, Subject).Should().BeEquivalentTo(new { Level = (DatasetLevel?)null, Top = new { Key = "vehicle" } });
+        report.Level.Should().Be(Strong);
+    }
+
+    // Background and light are not what makes the set of a character.
+    [Fact]
+    public void ACharacterNobodyCanSee_IsNotPraised()
+    {
+        Judge(Set(20, i => [("something", 0.9), (Places[i % 3], 0.8), (Lights[i % 3], 0.8)])).Level.Should().BeNull();
+        Judge(Set(20, i => [("something", 0.9), (Places[i % 3], 0.8), (Lights[i % 3], 0.8)]), LoraKind.Style).Level.Should().Be(Strong);
+        Judge(Set(20, i => [("something", 0.9), ("indoors", 0.8), (Lights[i % 3], 0.8)])).Level.Should().Be(Fair, "a fault is said all the same");
+    }
+
+    [Fact]
+    public void TheAnswerAboutTheClothes_HoldsForThoseClothes()
+    {
+        var answer = new ClothingAnswer(true, "red_jacket");
+        VarietyAxis With(params string[] clothes) => Axis(VarietyRules.Judge(Pictures(20), Set(20, _ => Portrait.But(["red_jacket"], clothes)), LoraKind.Character, answer), Outfit);
+
+        With("red_jacket").IsSettled.Should().BeTrue();
+        With("armor", "red_jacket").IsSettled.Should().BeTrue("it is there, whatever else is");
+        With("armor").Should().BeEquivalentTo(new { IsSettled = false, IsAsked = true });
     }
 }
