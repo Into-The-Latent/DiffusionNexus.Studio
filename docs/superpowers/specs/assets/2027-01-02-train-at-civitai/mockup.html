@@ -61,6 +61,11 @@ p{margin:0 0 10px}
 .price .q{font-size:12.5px;margin:0}
 .note{padding:9px 12px;margin-bottom:12px;border:1px solid #84691f;border-radius:7px;background:#372c10;color:#ffe2a3}
 .fits{border-color:#1f6f66;background:#12302c;color:#cfe9e5}
+.cost{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px;margin-bottom:18px}
+.cost div{padding:13px 15px;border:1px solid #4a4a4a;border-radius:8px;background:#1f1f20}.cost div:first-child{border-color:#1f6f66;background:#12302c}
+.cost b{font-size:16px}.cost p{margin:3px 0 0}
+ol{margin:0 0 14px;padding-left:20px}
+.key input{flex:1 1 200px;padding:7px 10px;border:1px solid #4d4d4d;border-radius:6px;background:#1b1b1c}
 .pics{display:grid;grid-template-columns:repeat(auto-fill,minmax(74px,1fr));gap:6px}
 .pics i{display:block;aspect-ratio:1;border-radius:5px;position:relative}
 .pics i.no{outline:2px solid #ff8d8d}
@@ -118,7 +123,12 @@ ${local}`;
 const field = (label, tip, control) => `<label class="f" title="${tip}"><span>${label}</span>${control}</label>`;
 const side = extra => { const b = bases[s.base], p = price(); return `<aside class="price" title="Civitai's own answer, asked anew at every change. Studio never works out a price itself."><div class="n" id="buzz">${n(p)} Buzz</div><div class="q" id="usd">about ${dollars(p)}</div><dl><dt>Base model</dt><dd>${b[0]}</dd><dt>Steps</dt><dd id="st">${n(s.steps)}</dd><dt>LoRAs you get</dt><dd id="sv">${s.saved}</dd><dt>Each picture is seen</dt><dd id="seen">about ${n(Math.round(s.steps*b[7]/(s.page==='pay'?59:pictures)))}×</dd></dl><p class="q">${extra}</p></aside>`; };
 const views = {
-  nokey: () => [`<h3>Studio has no Civitai key yet</h3><p>A training at Civitai runs on your own account, so Studio needs your key. The price needs it too.</p><p class="q">The key stays on this PC, protected by Windows.</p><button class="btn go">Open Settings</button>`, 'Nothing has been sent.', ''],
+  nokey: () => [`<h3>Connect Studio to your Civitai account</h3>
+<div class="cost"><div><b>The key is free</b><p>Making one costs nothing. Having one costs nothing. Asking for a price costs nothing.</p></div><div><b>Only a training costs Buzz</b><p>Buzz are Civitai's credits. You see the price first, and nothing is paid until you click on it.</p></div></div>
+<h3>Why does Studio need it?</h3><p>A training at Civitai runs on your own account there. The key is how Civitai knows that Studio is asking for you, like a password made only for Studio. You do not give Studio your real password.</p>
+<h3>How do I get one?</h3><ol><li>Open your account page on Civitai and sign in.</li><li>Look for “API Keys” and add a new one. Any name will do, for example “Studio”.</li><li>Copy the key right away, because Civitai shows it only once. Then paste it here.</li></ol>
+<div class="row key"><button class="btn" title="Opens Civitai's account page in your browser.">Get a free key on Civitai</button><input id="key" type="password" autocomplete="off" aria-label="Civitai key" placeholder="Paste the key here"><button class="btn go" data-go="set">Save and go on</button></div>
+<p class="q" style="margin-top:10px">Studio keeps the key on this PC, encrypted by Windows, and sends it to nobody but Civitai. You can remove it in Settings at any time.</p>`, 'Nothing has been sent or paid.', ''],
   set: () => { const b = bases[s.base]; return [`<div class="two"><div>
 ${field('Base model','Which model the LoRA is for. It works with this one and its relatives, not with others.',`<select id="base">${['SDXL family','Newer models'].map(g=>`<optgroup label="${g}">${bases.map((x,i)=>x[1]===g?`<option value="${i}" ${i===s.base?'selected':''}>${x[0]}</option>`:'').join('')}</optgroup>`).join('')}</select>`)}
 <div class="note ${b[2]==='tags'?'':'fits'}">${b[2]==='tags'?`${b[0]} learns best from tags. Your captions are whole sentences. <button class="link" title="Opens “Write captions…” with tags chosen.">Write them as tags…</button>`:`${b[0]} learns best from whole sentences. Your captions are whole sentences, so they fit.`}</div>
