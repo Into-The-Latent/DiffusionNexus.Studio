@@ -52,7 +52,7 @@ public sealed class PendingInstallsTests : IDisposable
     [Fact]
     public void One_without_an_end_says_when_it_was_worked_on_last()
     {
-        var one = Some() with { End = PendingEnd.None };
+        var one = Some() with { End = PendingEnd.None, At = default };
         _sut.Write(one);
         var file = Path.Combine(Files, $"{one.Id}.json");
         var at = new DateTime(2026, 5, 6, 7, 8, 9, DateTimeKind.Utc);
@@ -128,5 +128,28 @@ public sealed class PendingInstallsTests : IDisposable
         _sut.Write(Some() with { Missing = ["Triton"], InsteadOf = "other" });
         var read = New().Read().Single();
         (read.Missing!.Single(), read.InsteadOf).Should().Be(("Triton", "other"));
+    }
+
+    // A removal that is refused changes the note. Were that its end, what the user has put in since would count as Studio's.
+    [Fact]
+    public void A_change_of_the_note_later_is_no_later_end()
+    {
+        var one = Some() with { End = PendingEnd.None, At = default };
+        _sut.Write(one);
+        var at = new DateTime(2026, 5, 6, 7, 8, 9, DateTimeKind.Utc);
+        File.SetLastWriteTimeUtc(Path.Combine(Files, $"{one.Id}.json"), at);
+
+        _sut.Write(New().Read().Single() with { IsToGo = true });
+        _sut.Write(New().Read().Single() with { IsToGo = false });
+        New().Read().Single().At.Should().Be(new DateTimeOffset(at));
+    }
+
+    [Fact]
+    public void One_of_an_older_Studio_stands_where_its_file_was_made()
+    {
+        var one = Some() with { Begun = default };
+        _sut.Write(one);
+        File.SetCreationTimeUtc(Path.Combine(Files, $"{one.Id}.json"), new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+        New().Read().Single().Begun.Should().Be(new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero));
     }
 }

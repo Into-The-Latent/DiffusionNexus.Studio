@@ -175,7 +175,7 @@ public sealed partial class Installations
                 {
                     (run.Step, run.WaitsFor) = (step, null);
                     run.Since ??= _clock.GetTimestamp();
-                    install = run.Install = run.Install with { Step = step.Words };
+                    install = run.Install = run.Install with { Step = step.Words, IsLastStep = step.Number == step.Of };
                 }
 
                 Note(install);
@@ -356,6 +356,7 @@ public sealed partial class Installations
         catch (Exception ex)
         {
             _log.Warning("Studio could not look at what an installation has left.", install.Folder, ex);
+            Print(id, ex.Message);
             return new ProgramLeftover(install.Folder, 0, 0, [], Unknown: NotDone);
         }
     }
@@ -366,11 +367,11 @@ public sealed partial class Installations
     {
         var left = await _installer.LookAsync(install.Folder, made, install.At + Margin).ConfigureAwait(false);
 
-        // Its end may have been the last thing that could not be noted.
-        return left is { Unknown: null } && install.End == PendingEnd.None && await Task.Run(() => InstallationFolder.Look(install.Folder).CanStart).ConfigureAwait(false) ? left with { IsComplete = true } : left;
+        // Its end may have been the last thing that could not be noted. What starts it is there after its first step, mostly.
+        return left is { Unknown: null } && install is { End: PendingEnd.None, IsLastStep: true } && await Task.Run(() => InstallationFolder.Look(install.Folder).CanStart).ConfigureAwait(false) ? left with { IsComplete = true } : left;
     }
 
-    public async Task<ProgramLeftover?> TryAgainAsync(string id, bool isAgreed = false)
+    public async Task<ProgramLeftover?> TryAgainAsync(string id, ProgramLeftover? agreed = null)
     {
         if (Take(id) is not var (install, held)) return null;
 
@@ -389,7 +390,7 @@ public sealed partial class Installations
                     return null;
                 }
 
-                if (left is { NewerFiles: > 0 } or { IsComplete: true } && !isAgreed) return left;
+                if (left is { NewerFiles: > 0 } or { IsComplete: true } && IsMoreThan(agreed, left)) return left;
                 if (left is not null && await DeleteAsync(install, made).ConfigureAwait(false) is { } why)
                 {
                     lock (_gate) _said[id] = why;
@@ -414,6 +415,7 @@ public sealed partial class Installations
         catch (Exception ex)
         {
             _log.Warning("An installation could not be tried again.", install.Folder, ex);
+            Print(id, ex.Message);
             lock (_gate) _said[id] = NotDone;
             return null;
         }
@@ -423,19 +425,69 @@ public sealed partial class Installations
         }
     }
 
-    public async Task RemoveLeftoverAsync(string id)
+    public async Task<ProgramLeftover?> RemoveLeftoverAsync(string id, ProgramLeftover? agreed)
+    {
+        if (Take(id) is not var (install, held)) return null;
+
+        try
+        {
+            if (install.End == PendingEnd.Done) return null;
+
+            var left = install.Made is { } made ? await LookAtAsync(install, made).ConfigureAwait(false) : null;
+            if (left is { Unknown: { } unknown })
+            {
+                lock (_gate) _said[id] = unknown;
+                return null;
+            }
+
+            if (left is not null && IsMoreThan(agreed, left)) return left;
+
+            await RemoveTakenAsync(install, left is not null).ConfigureAwait(false);
+            return null;
+        }
+        catch (Exception ex)
+        {
+            _log.Warning("Studio could not look at what an installation has left.", install.Folder, ex);
+            Print(id, ex.Message);
+            lock (_gate) _said[id] = NotDone;
+            return null;
+        }
+        finally
+        {
+            await GiveBackAsync(id, held).ConfigureAwait(false);
+        }
+    }
+
+    // The question was open for as long as the user liked.
+    private static bool IsMoreThan(ProgramLeftover? agreed, ProgramLeftover left) => agreed is null || left.NewerFiles > agreed.NewerFiles || left.IsComplete && !agreed.IsComplete;
+
+    /// <summary>A Studio was closed in the middle of a removal.</summary>
+    internal async Task GoOnRemovingAsync(string id)
     {
         if (Take(id) is not var (install, held)) return;
 
         try
         {
-            if (install.End == PendingEnd.Done) return;
+            // The user may have thought better of it since the note was read.
+            if (install is { IsToGo: true, End: not PendingEnd.Done }) await RemoveTakenAsync(install, install.Made is not null).ConfigureAwait(false);
+        }
+        finally
+        {
+            await GiveBackAsync(id, held).ConfigureAwait(false);
+        }
+    }
 
-            if (install.Made is { } made)
+    // Never throws: the row says what went wrong.
+    private async Task RemoveTakenAsync(PendingInstall install, bool isThere)
+    {
+        var id = install.Id;
+        try
+        {
+            if (isThere)
             {
                 // Should Studio be closed in the middle, the next one goes on.
                 Note(install with { IsToGo = true });
-                if (await DeleteAsync(install, made).ConfigureAwait(false) is { } why)
+                if (await DeleteAsync(install, install.Made!.Value).ConfigureAwait(false) is { } why)
                 {
                     Note(install with { IsToGo = false });
                     lock (_gate) _said[id] = why;
@@ -462,12 +514,9 @@ public sealed partial class Installations
         catch (Exception ex)
         {
             _log.Warning("What an installation has left could not be taken away.", install.Folder, ex);
+            Print(id, ex.Message);
             Note(install with { IsToGo = false });
             lock (_gate) _said[id] = "That did not work, so a part of it may still be there. The Console shows why.";
-        }
-        finally
-        {
-            await GiveBackAsync(id, held).ConfigureAwait(false);
         }
     }
 
@@ -510,7 +559,44 @@ public sealed partial class Installations
         }
 
         Publish();
-        return await _installer.RemoveAsync(install.Folder, made).ConfigureAwait(false);
+        return await WhyNotDeleteAsync(install).ConfigureAwait(false) ?? await _installer.RemoveAsync(install.Folder, made, line => Print(install.Id, line)).ConfigureAwait(false);
+    }
+
+    // Another Studio, or the user by hand, may have put it into the list since.
+    private async Task<string?> WhyNotDeleteAsync(PendingInstall install)
+    {
+        IReadOnlyList<InstallationSetting> list;
+        try
+        {
+            var load = await _store.LoadAsync().ConfigureAwait(false);
+            if (load.IsUnread) throw new IOException("the settings file is in use");
+
+            list = load.Settings.Installations;
+        }
+        catch (Exception ex)
+        {
+            _log.Warning("Nothing was deleted: the list of installations could not be read.", install.Folder, ex);
+            return "Studio could not read your list right now, so nothing was deleted. Try it again in a moment.";
+        }
+
+        var name = await Task.Run(() => list.FirstOrDefault(i => FolderPaths.Same(i.Folder, install.Folder) || FolderPaths.IsInside(i.Folder, install.Folder) || Core.Files.FileIdentity.HoldsFolder(install.Folder, i.Folder) == true)?.Name).ConfigureAwait(false);
+        return name is null ? null : $"“{name}” in your list is in its folder, so nothing was deleted. “Take it off the list, keep the files…” in its menu (⋮) leaves both as they are.";
+    }
+
+    /// <summary>Where the card's "Console" leads: after what the installation itself wrote.</summary>
+    private void Print(string id, string line)
+    {
+        try
+        {
+            Directory.CreateDirectory(_outputs);
+            using var output = new StreamWriter(new FileStream(FileOf(id), FileMode.Append, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete), new UTF8Encoding(false));
+            output.WriteLine(_secrets.Redact(line));
+            lock (_gate) _written.Add(id);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // The log has it.
+        }
     }
 
     /// <summary>Takes one that does not work for this Studio and this click. Null: somebody else has it, or there is none.</summary>
@@ -620,7 +706,7 @@ public sealed partial class Installations
             _written.UnionWith(written);
         }
 
-        foreach (var id in toGo) _ = Task.Run(() => RemoveLeftoverAsync(id));
+        foreach (var id in toGo) _ = Task.Run(() => GoOnRemovingAsync(id));
     }
 
     private void SayStillAtWork()
@@ -643,7 +729,9 @@ public sealed partial class Installations
     /// <summary>The name of the unfinished one whose folder this is, or holds, or lies in.</summary>
     private string? WhoHas(string folder)
     {
-        lock (_gate) return _pendings.FirstOrDefault(p => FolderPaths.Same(p.Folder, folder) || FolderPaths.IsInside(p.Folder, folder) || FolderPaths.IsInside(folder, p.Folder))?.Name;
+        IReadOnlyList<PendingInstall> all;
+        lock (_gate) all = [.. _pendings];
+        return all.FirstOrDefault(p => FolderPaths.Same(p.Folder, folder) || FolderPaths.IsInside(p.Folder, folder) || FolderPaths.IsInside(folder, p.Folder) || Core.Files.FileIdentity.HoldsFolder(p.Folder, folder) == true)?.Name;
     }
 
     // Under _gate.

@@ -45,7 +45,10 @@ public sealed record PendingInstall(string Id, string Name, InstallationKind Kin
     /// <summary>What it was at last, in fixed words.</summary>
     public string? Step { get; init; }
 
-    /// <summary>When it ended. As long as it has no end: when a Studio worked on it last.</summary>
+    /// <summary>That was its last one: when nobody has noted an end, it may have worked.</summary>
+    public bool IsLastStep { get; init; }
+
+    /// <summary>When it ended. As long as it has no end: when a Studio worked on it last, which is the file's own time until the note is written again.</summary>
     public DateTimeOffset At { get; init; }
 
     /// <summary>The user wants it gone. A Studio that was closed meanwhile goes on with that.</summary>
@@ -79,7 +82,7 @@ public sealed class PendingInstalls(string folder, ILogger<PendingInstalls>? log
                     throw new JsonException("it is not one of Studio's");
 
                 if (install.Begun == default) install = install with { Begun = new DateTimeOffset(file.CreationTimeUtc) };
-                all.Add(install.End == PendingEnd.None ? install with { At = new DateTimeOffset(file.LastWriteTimeUtc) } : install);
+                all.Add(install.End == PendingEnd.None && install.At == default ? install with { At = new DateTimeOffset(file.LastWriteTimeUtc) } : install);
                 lock (_unread) _unread.Remove(file.Name);
             }
             catch (FileNotFoundException)

@@ -10107,6 +10107,8 @@ button.rp-title:hover {
 }
 
 .in-title {
+    /* As high with and without its menu: one that waits for its turn has none yet. */
+    min-height: 28px;
     display: flex;
     align-items: center;
     gap: 4px;
@@ -10349,6 +10351,11 @@ button.rp-title:hover {
 }
 
 /* AI-Toolkit started from the training window. */
+.in-ask {
+    /* The look ends by itself, and the window is centred: the buttons keep their place. */
+    min-height: 150px;
+}
+
 .ts {
     /* What stands in it comes and goes, and the window is centred: it keeps its place. */
     min-height: 160px;

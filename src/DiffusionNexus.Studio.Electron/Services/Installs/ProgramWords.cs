@@ -52,10 +52,14 @@ internal static class ProgramWords
         { IsInstalled: true } => null,
         { State: ProgramState.Waiting or ProgramState.Installing } => Progress(row.Installing),
         { State: ProgramState.Stopping } => "A setup program of Windows is not cut off, so this can take a few minutes.",
+        { State: ProgramState.Checking, Installing.IsDone: true } => "It is being put into the list.",
         { State: ProgramState.Checking } => "Looking at what is there. Nothing is deleted yet.",
         { State: ProgramState.Removing } => "What its installation has left is being deleted.",
         _ => null
     };
+
+    /// <summary>What "Stop" does.</summary>
+    public static string OfStop(InstallationRow row) => row.IsInstalled ? "Ends the program" : "Ends the installation. You can try it again.";
 
     /// <summary>What changes every second and is not read out therefore.</summary>
     public static bool IsChanging(InstallationRow row) => row is { State: ProgramState.Starting or ProgramState.Updating or ProgramState.Installing, Said: null };

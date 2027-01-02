@@ -293,9 +293,10 @@ public sealed class ProgramInstallerTests : IDisposable
     {
         var mine = await Broken();
         Directory.Move(Home, Home + ".deleting-1");
-        var other = _folder.File(@"Programs\Toolkit.deleting-2\somebody.txt");
+        var other = _folder.File(@"Programs\Toolkit.deleting-0\somebody.txt");
 
-        (await _sut.LookAsync(Home, mine, default)).Should().NotBeNull();
+        // What is half deleted has new dates, and the user has agreed to it already.
+        (await _sut.LookAsync(Home, mine, default)).Should().BeEquivalentTo(new { Folder = Home + ".deleting-1", NewerFiles = 0 });
         (await _sut.RemoveAsync(Home, mine)).Should().BeNull();
 
         Directory.Exists(Home + ".deleting-1").Should().BeFalse();
@@ -351,6 +352,11 @@ public sealed class ProgramInstallerTests : IDisposable
     [InlineData(@"models\put_loras_here.txt", 0)]
     [InlineData(@"venv\Lib\site-packages\x\models\weights.bin", 0)]
     [InlineData(@"docs\picture.png", 0)]
+    [InlineData(@"output\song.mp3", 1)]
+    [InlineData(@"user\default\workflows\mine.json", 1)]
+    [InlineData(@"models\VAE-approx\model.pt", 0)]
+    [InlineData(@"input\example.png", 0)]
+    [InlineData(@"node_modules\x\models\picture.png", 0)]
     public async Task A_model_or_a_picture_where_users_put_theirs_is_told(string file, int count)
     {
         var mine = await Broken();
@@ -393,5 +399,57 @@ public sealed class ProgramInstallerTests : IDisposable
             return Task.CompletedTask;
         };
         (await Run()).Outcome.Should().Be(ProgramOutcome.Failed);
+    }
+
+    // The user has moved it elsewhere and left a link: only the link would go, and the gigabytes would stay.
+    [Fact]
+    public async Task A_link_to_where_it_is_now_is_not_it()
+    {
+        var mine = await Broken();
+        var moved = _folder.At("moved");
+        Directory.Move(Home, moved);
+        await Links.MakeAsync(Home, moved);
+
+        var look = (await _sut.LookAsync(Home, mine, default))!;
+        look.Unknown.Should().Be($"A link is at its place now, which leads to {moved}. Studio deletes nothing there.");
+        (await _sut.RemoveAsync(Home, mine)).Should().Be(look.Unknown);
+        (Directory.Exists(Home), File.Exists(Path.Combine(moved, "AI-Toolkit", "run.py"))).Should().Be((true, true));
+    }
+
+    // Windows gives the letter of a drive that was taken out to the next one.
+    [Fact]
+    public async Task Another_drive_at_its_place_does_not_mean_that_it_is_gone()
+    {
+        var mine = await Broken();
+        var elsewhere = mine with { Volume = mine.Volume + 1 };
+
+        var look = (await _sut.LookAsync(Home, elsewhere, default))!;
+        look.Unknown.Should().Be($"Another drive is at its place right now: {Path.GetPathRoot(Home)}");
+        (await _sut.RemoveAsync(Home, elsewhere)).Should().Be(look.Unknown);
+        (await _sut.LookAsync(_folder.At("nobody", "made", "this"), elsewhere, default))!.Unknown.Should().Be(look.Unknown);
+        Directory.Exists(Home).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task What_Windows_keeps_is_said_and_not_gone()
+    {
+        var mine = await Broken();
+        Directory.Move(Home, Home + ".deleting-1");
+        using (File.Open(Path.Combine(Home + ".deleting-1", "AI-Toolkit", "run.py"), FileMode.Open, FileAccess.Read, FileShare.Read))
+            (await _sut.RemoveAsync(Home, mine)).Should().Be($"Windows kept a part of it. Try it again in a moment, or delete the folder yourself: {Home}.deleting-1");
+
+        (await _sut.LookAsync(Home, mine, default))!.NewerFiles.Should().Be(0);
+        (await _sut.RemoveAsync(Home, mine)).Should().BeNull();
+    }
+
+    [Fact]
+    public async Task Something_that_was_put_right_into_its_folder_is_told()
+    {
+        var mine = await Broken();
+        foreach (var place in Directory.EnumerateDirectories(Home, "*", SearchOption.AllDirectories)) Directory.SetLastWriteTimeUtc(place, new DateTime(2024, 1, 1));
+        foreach (var file in Directory.EnumerateFiles(Home, "*", SearchOption.AllDirectories)) Old(file);
+        var end = DateTimeOffset.UtcNow.AddMinutes(1);
+        Directory.SetLastWriteTimeUtc(Home, end.UtcDateTime.AddMinutes(1));
+        (await _sut.LookAsync(Home, mine, end))!.NewerFiles.Should().Be(1);
     }
 }
