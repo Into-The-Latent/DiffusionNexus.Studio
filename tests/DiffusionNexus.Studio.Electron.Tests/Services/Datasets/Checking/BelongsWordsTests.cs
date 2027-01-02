@@ -81,7 +81,7 @@ public sealed class BelongsWordsTests : IDisposable
         var view = View(20, i => i < 6 ? But(Mo(i), "brown_hair", "blue_hair") : Mo(i));
 
         CheckWords.Title(Found(view)).Should().Be("Hair: 6 of 20 differ");
-        CheckWords.Why(Found(view)).Should().Be("With so many it may not belong to this character at all. Then say so, and nothing is looked for there.");
+        CheckWords.Why(Found(view)).Should().Be("With so many it may not belong to this character at all. Then untick it above, and nothing is looked for there.");
         RatingWords.Why(view).Should().Be(("Held back by: what does not belong together.", "Hair: 6 of 20 are not brown."));
         RatingWords.Help(view).Should().Be("Take them out, or untick what may change.");
         RatingWords.Small(view, RatingPart.Belongs).Should().Be("Hair: many differ");
@@ -111,7 +111,7 @@ public sealed class BelongsWordsTests : IDisposable
         RatingWords.Help(view).Should().Be("Nobody has said yet what always belongs to it. Tick it under “Belongs together”, and Studio looks for the picture that differs.");
         RatingWords.Help(View(26, Mo)).Should().StartWith("“Strong” needs the pictures compared too");
         RatingWords.Small(View(26, Mo, SetTraits.None), RatingPart.Belongs).Should().Be("Nothing always belongs to it");
-        BelongsWords.Origin(View(26, Mo)).Should().Be("This is what the character always has. “Write captions…” leaves it out of the captions.");
+        BelongsWords.Origin(View(26, Mo)).Should().Be("This is what the character always has. Captions written for a character leave it out.");
     }
 
     [Fact]
@@ -183,7 +183,7 @@ public sealed class BelongsWordsTests : IDisposable
 
         var fine = CheckView.Of(record with { Fine = new HashSet<string> { Found(view).Fingerprint } }, items, LoraKind.Character, scores);
         fine.Rating.Parts.Single(p => p.Part == RatingPart.Belongs).Level.Should().Be(DatasetLevel.Good);
-        RatingWords.Small(fine, RatingPart.Belongs).Should().Be("Nothing differs");
+        RatingWords.Small(fine, RatingPart.Belongs).Should().Be("What differs is fine");
         BelongsWords.Says(Trait(fine, SetTraits.Eyes), fine).Should().Be("1 differs, and is fine");
 
         // Its eyes cannot be seen any more, as far as the tagger tells: that is not "in order".
@@ -205,5 +205,14 @@ public sealed class BelongsWordsTests : IDisposable
 
         var two = View(24, i => i < 2 ? [.. Mo(i), "hat"] : Mo(i), SetTraits.Accessories);
         BelongsWords.Says(Trait(two, SetTraits.Accessories)).Should().Be("2 differ");
+    }
+
+    // "Nothing differs" beside a bar that says "7 differ".
+    [Fact]
+    public void EyesThatDifferInMany_AreNotCalledTheSame()
+    {
+        var view = View(26, i => i < 7 ? [.. Mo(i).Where(w => !w.EndsWith("_eyes", StringComparison.Ordinal)), "green_eyes"] : Mo(0), SetTraits.Hair | SetTraits.Eyes);
+
+        RatingWords.Small(view, RatingPart.Belongs).Should().Be("Look at the eyes yourself");
     }
 }

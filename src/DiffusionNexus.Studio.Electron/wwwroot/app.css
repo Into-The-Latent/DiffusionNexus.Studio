@@ -10002,6 +10002,11 @@ button.rp-title:hover {
         grid-template-columns: 104px minmax(0, 1fr) 126px;
     }
 
+    /* Two lines, also for the shorter of its sentences: the boxes below must not move with a click on one of them. */
+    .ck-from {
+        min-height: 37px;
+    }
+
     .ck-bar button {
         padding: 0 5px;
     }

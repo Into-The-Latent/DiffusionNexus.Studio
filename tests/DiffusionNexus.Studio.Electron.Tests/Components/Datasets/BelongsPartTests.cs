@@ -85,7 +85,7 @@ public class BelongsPartTests : DatasetPagesContext
 
         Tick(cut, "Eyes", isTicked: false);
         Says(cut, "Eyes").Should().Be("May change");
-        cut.WaitForAssertion(() => Kept.Belongs.Should().Be(new Belonging(LoraKind.Character, SetTraits.Hair)), PatientWaits.Guard);
+        cut.WaitForAssertion(() => Kept.Belongs.Should().Be(new Belonging(LoraKind.Character, SetTraits.Hair, MayChange: SetTraits.Eyes)), PatientWaits.Guard);
     }
 
     [Fact]
@@ -151,6 +151,9 @@ public class BelongsPartTests : DatasetPagesContext
         (IsTicked(cut, "Tree"), IsTicked(cut, "Paper lantern")).Should().Be((false, true));
         Rows(cut).Should().ContainSingle(r => r.Contains("Paper lantern: not to be seen here, but in 25 of 26"));
         cut.WaitForAssertion(() => Kept.Belongs.Should().Be(new Belonging(LoraKind.Concept, SetTraits.Thing, "paper_lantern")), PatientWaits.Guard);
+
+        Tick(cut, "Paper lantern", isTicked: false);
+        cut.WaitForAssertion(() => Kept.Belongs.Should().Be(new Belonging(LoraKind.Concept, SetTraits.None, "paper_lantern")), PatientWaits.Guard);
     }
 
     [Fact]

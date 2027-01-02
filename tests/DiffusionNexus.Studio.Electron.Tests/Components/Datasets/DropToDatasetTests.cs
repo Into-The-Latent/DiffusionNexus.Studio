@@ -1181,7 +1181,7 @@ public class DropToDatasetTests : DatasetPagesContext
         });
 
         var kept = CheckFile.Read(Folder).Record.Settings;
-        (kept.Belongs, kept.Clothing, kept.Kind).Should().Be((new Belonging(LoraKind.Character, SetTraits.Eyes | SetTraits.Skin), new ClothingAnswer(true, ""), null));
+        (kept.Belongs, kept.Clothing, kept.Kind).Should().Be((new Belonging(LoraKind.Character, SetTraits.Eyes | SetTraits.Skin, MayChange: SetTraits.Hair | SetTraits.Body | SetTraits.Accessories), new ClothingAnswer(true, ""), null));
     }
 
     [Fact]
@@ -1208,5 +1208,34 @@ public class DropToDatasetTests : DatasetPagesContext
         });
 
         File.Exists(Path.Combine(Folder, ".studio-check.json")).Should().BeFalse();
+    }
+
+    // The help opens as it was left, and speaks of what this LoRA learns (#201).
+    [Fact]
+    public void TheHelp_KnowsThatThereIsNoWord_AndWhatTheLoraLearns()
+    {
+        Settings.Settings = Settings.Settings with { CaptionDialog = CaptionDialogSetting.Default };
+        var cut = Overview();
+        Drop(cut, _pictures);
+        Do(cut, () => cut.Find(".ca-subject").Change("Concept"));
+
+        Do(cut, () => cut.Find(".tw-link").Click());
+        cut.Find(".tw-three").TextContent.Should().Contain("It may turn up in pictures that do not ask for it.", "it is a concept");
+        Do(cut, () => cut.Find(".tw-opt input[value=None]").Change("None"));
+        Do(cut, () => cut.FindAll(".dlg-go")[^1].Click());
+        Do(cut, () => cut.Find(".tw-link").Click());
+
+        cut.Find(".tw-opt input[value=None]").HasAttribute("checked").Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task APreset_SaysNothingOfTheCharacter()
+    {
+        var ask = new CaptionAsk(CaptionSubject.Character, CaptionForm.Sentences, CaptionAsk.UsuallyNamed);
+        Settings.Settings = Settings.Settings with { CaptionDialog = new CaptionDialogSetting(ask.Instruction, 200, "") { Preset = "Mine" }, CaptionPresets = [new CaptionPreset("Mine", ask.Instruction, 200, "")] };
+
+        await CreateAsync(_ => { });
+
+        CheckFile.Read(Folder).Record.Settings.Belongs.Should().BeNull();
     }
 }

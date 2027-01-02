@@ -29,8 +29,9 @@ public enum SetTraits
 /// <summary>What the user says always belongs to what the LoRA learns (#215).</summary>
 /// <param name="Kind">What it was said of: an answer about a character says nothing of the same pictures taken as a style.</param>
 /// <param name="Always">Never the clothes: see <see cref="SetTraits.Clothing"/>.</param>
-/// <param name="Thing">The tagger's word for the thing of a concept.</param>
-public sealed record Belonging(LoraKind Kind, SetTraits Always, string? Thing = null)
+/// <param name="Thing">The tagger's word for the thing of a concept. It stays when its box is emptied, or the row would go from under the mouse.</param>
+/// <param name="MayChange">Of a character: what the user has said does not always belong to it, so the captions name it. What is in neither nobody has said anything of.</param>
+public sealed record Belonging(LoraKind Kind, SetTraits Always, string? Thing = null, SetTraits MayChange = SetTraits.None)
 {
     private static readonly (SetTraits Trait, CharacterTraits Named)[] Both =
         [(SetTraits.Hair, CharacterTraits.Hair), (SetTraits.Eyes, CharacterTraits.Eyes), (SetTraits.Skin, CharacterTraits.Skin), (SetTraits.Body, CharacterTraits.Body), (SetTraits.Accessories, CharacterTraits.Accessories)];
@@ -43,8 +44,10 @@ public sealed record Belonging(LoraKind Kind, SetTraits Always, string? Thing = 
         if (ask.Subject != CaptionSubject.Character) return (null, null);
 
         // Nobody has looked at the clothes yet: whatever most pictures show.
-        return (new Belonging(LoraKind.Character, Both.Where(b => !ask.Named.HasFlag(b.Named)).Aggregate(SetTraits.None, (all, b) => all | b.Trait)),
-            ask.Named.HasFlag(CharacterTraits.Clothing) ? null : new ClothingAnswer(true, ""));
+        var isClothed = ask.Named.HasFlag(CharacterTraits.Clothing);
+        return (new Belonging(LoraKind.Character, Those(isNamed: false), MayChange: Those(isNamed: true) | (isClothed ? SetTraits.Clothing : SetTraits.None)), isClothed ? null : new ClothingAnswer(true, ""));
+
+        SetTraits Those(bool isNamed) => Both.Where(b => ask.Named.HasFlag(b.Named) == isNamed).Aggregate(SetTraits.None, (all, b) => all | b.Trait);
     }
 
     /// <summary>The version's settings with what the choices for its captions say. Of anything but a character they say nothing.</summary>
@@ -68,10 +71,26 @@ public sealed record Belonging(LoraKind Kind, SetTraits Always, string? Thing = 
         if (ask.Subject != CaptionSubject.Character) return ask;
 
         var named = ask.Named;
-        if (settings.Belongs is { Kind: LoraKind.Character } belongs) foreach (var (trait, name) in Both) named = Named(name, !belongs.Always.HasFlag(trait));
-        if (settings.Clothing is { } clothing) named = Named(CharacterTraits.Clothing, !clothing.Belongs);
-        return ask with { Named = named };
+        if (settings.Belongs is { Kind: LoraKind.Character } belongs)
+        {
+            foreach (var (trait, name) in Both) named = belongs.Always.HasFlag(trait) ? named & ~name : belongs.MayChange.HasFlag(trait) ? named | name : named;
+            if (belongs.MayChange.HasFlag(SetTraits.Clothing)) named |= CharacterTraits.Clothing;
+        }
 
-        CharacterTraits Named(CharacterTraits trait, bool isNamed) => isNamed ? named | trait : named & ~trait;
+        if (settings.Clothing is { } clothing) named = clothing.Belongs ? named & ~CharacterTraits.Clothing : named | CharacterTraits.Clothing;
+        return ask with { Named = named };
+    }
+
+    /// <summary>The choices as they are kept for the next dataset: what this version has an answer for is about its own character, and stays as it was before.</summary>
+    /// <param name="last">What was kept until now.</param>
+    public static CaptionAsk General(CheckSettings settings, CaptionAsk ask, CaptionAsk? last)
+    {
+        ArgumentNullException.ThrowIfNull(ask);
+
+        if (ask.Subject != CaptionSubject.Character) return ask;
+
+        // What comes out the same whatever went in has an answer.
+        var answered = ~(Into(settings, ask with { Named = CharacterTraits.None }).Named ^ Into(settings, ask with { Named = (CharacterTraits)~0 }).Named);
+        return ask with { Named = (ask.Named & ~answered) | ((last is { Subject: CaptionSubject.Character } ? last.Named : CaptionAsk.UsuallyNamed) & answered) };
     }
 }

@@ -87,7 +87,6 @@ internal static class TriggerWords
     {
         "" => kind == LoraKind.Style ? TriggerChoice.None : TriggerChoice.Name,
 
-
         // Of a word the model knows nobody can say that it knows nothing of it.
         var text => text.Contains(' ', StringComparison.Ordinal) || char.IsUpper(text[0]) || TriggerAdvice.Of(text) == TriggerDoubt.KnownWord ? TriggerChoice.Name : TriggerChoice.Word
     };

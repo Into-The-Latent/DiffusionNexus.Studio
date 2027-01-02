@@ -227,4 +227,36 @@ public class BelongsRulesTests
 
         Differ(judged).Should().ContainSingle().Which.Facts.Trait.Should().Be(SetTraits.DrawnAs);
     }
+
+    // ---------- what the first review found ----------
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(5)]
+    public void AThingThatIsInNoPicture_IsMissedInAll(int unclear)
+    {
+        var trait = Judge(Set(20, i => i < unclear ? [("tree", 0.9), ("paper_lantern", 0.2)] : [("tree", 0.9), ("paper_lantern", 0.01)]), SetTraits.Thing, LoraKind.Concept, thing: "paper_lantern").Belongs.Traits.Single(t => t.IsTicked);
+
+        (trait.State, trait.Differ.Count).Should().Be((BelongsState.DiffersMuch, 20 - unclear));
+    }
+
+    // Its row goes from under the mouse else, and the next click is for another thing.
+    [Fact]
+    public void AThingThatIsUnticked_StaysInTheList()
+    {
+        string[] Things(SetTraits always) => [.. Judge(Set(20, _ => [("apple", 0.9), ("bench", 0.9), ("chair", 0.9), ("desk", 0.9), ("easel", 0.9)]), always, LoraKind.Concept, thing: "easel").Belongs.Traits.Select(t => t.Word!)];
+
+        Things(SetTraits.Thing).Should().Equal("apple", "bench", "chair", "easel");
+        Things(SetTraits.None).Should().Equal("apple", "bench", "chair", "easel");
+    }
+
+    // The right clothes would be the one fault.
+    [Fact]
+    public void AnAnswerAboutOtherClothes_DoesNotCount()
+    {
+        var judged = Judge(Set(20, i => [.. Mo, i == 3 ? ("red_jacket", 0.9) : ("blue_dress", 0.9)]), clothing: new ClothingAnswer(true, "red_jacket"));
+
+        Trait(judged, SetTraits.Clothing).State.Should().Be(BelongsState.MayChange);
+        Differ(judged).Should().BeEmpty();
+    }
 }

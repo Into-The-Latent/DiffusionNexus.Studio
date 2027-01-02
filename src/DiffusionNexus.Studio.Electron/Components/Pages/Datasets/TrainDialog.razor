@@ -127,7 +127,7 @@
 </Dialog>
 @if (_isTriggerHelp)
 {
-    <TriggerHelp Kind="Kind" Word="@(_trigger ?? "")" OnUse="UseTrigger" OnClose="() => _isTriggerHelp = false" />
+    <TriggerHelp Kind="Kind" Word="@(_trigger ?? "")" IsNone="@(_hasNoTrigger && string.IsNullOrWhiteSpace(_trigger))" OnUse="UseTrigger" OnClose="() => _isTriggerHelp = false" />
 }
 
 @code {
@@ -144,6 +144,9 @@
 
     /// <summary>What the check knows of the trigger word; empty: nothing, or that there is none.</summary>
     [Parameter, EditorRequired] public string Trigger { get; set; } = "";
+
+    /// <summary>The user has said in the check that there is none.</summary>
+    [Parameter] public bool HasNoTrigger { get; set; }
 
     /// <summary>The training is in AI-Toolkit. When it could not be started there, its problem says so.</summary>
     [Parameter, EditorRequired] public EventCallback<TrainingOutcome> OnStarted { get; set; }
@@ -169,9 +172,9 @@
     private ToolkitJob? _template;
     private string? _name;
     private string _trigger = "";
-    private bool _isTriggerHelp;
+    private bool _isTriggerHelp, _hasNoTrigger;
 
-    private void UseTrigger(string word) => (_trigger, _error, _isTriggerHelp) = (word, null, false);
+    private void UseTrigger(string word) => (_trigger, _error, _isTriggerHelp, _hasNoTrigger) = (word, null, false, word.Length == 0);
 
 
     // Null: the template's.
@@ -277,7 +280,7 @@
 
     protected override async Task OnInitializedAsync()
     {
-        _trigger = Trigger;
+        (_trigger, _hasNoTrigger) = (Trigger, HasNoTrigger);
         Mode.Changed += OnMode;
         Focus.Returned += OnReturned;
         await AskAsync();

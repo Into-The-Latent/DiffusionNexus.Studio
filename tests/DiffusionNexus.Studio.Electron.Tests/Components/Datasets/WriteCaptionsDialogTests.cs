@@ -1478,4 +1478,20 @@ public class WriteCaptionsDialogTests : DatasetPagesContext
         cut.FindAll(".dlg").Should().ContainSingle();
         cut.Find(".cw-trigger").GetAttribute("value").Should().Be("lenavaro");
     }
+
+    // The help opens as it was left, and speaks of what this LoRA learns (#201).
+    [Fact]
+    public void TheHelp_KnowsThatThereIsNoWord_AndWhatTheLoraLearns()
+    {
+        var cut = Open(Items(("a.png", null)));
+        Do(cut, () => cut.Find(".ca-subject").Change("Concept"));
+
+        Do(cut, () => cut.Find(".tw-link").Click());
+        cut.Find(".tw-three").TextContent.Should().Contain("It may turn up in pictures that do not ask for it.", "it is a concept");
+        Do(cut, () => cut.Find(".tw-opt input[value=None]").Change("None"));
+        Do(cut, () => cut.FindAll(".dlg-go")[^1].Click());
+        Do(cut, () => cut.Find(".tw-link").Click());
+
+        cut.Find(".tw-opt input[value=None]").HasAttribute("checked").Should().BeTrue();
+    }
 }

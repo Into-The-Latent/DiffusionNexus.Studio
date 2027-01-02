@@ -107,7 +107,7 @@
 </Dialog>
 @if (_isTriggerHelp)
 {
-    <TriggerHelp Kind="Kind" Word="@(_trigger ?? "")" OnUse="UseTrigger" OnClose="() => _isTriggerHelp = false" />
+    <TriggerHelp Kind="Kind" Word="@(_trigger ?? "")" IsNone="@(_hasNoTrigger && string.IsNullOrWhiteSpace(_trigger))" OnUse="UseTrigger" OnClose="() => _isTriggerHelp = false" />
 }
 
 @code {
@@ -124,6 +124,9 @@
 
     /// <summary>What the check knows of the trigger word; empty: nothing, or that there is none.</summary>
     [Parameter, EditorRequired] public string Trigger { get; set; } = "";
+
+    /// <summary>The user has said in the check that there is none.</summary>
+    [Parameter] public bool HasNoTrigger { get; set; }
 
     /// <summary>The captions are to be written anew, in this form.</summary>
     [Parameter, EditorRequired] public EventCallback<CaptionForm> OnWriteCaptions { get; set; }
@@ -199,7 +202,7 @@
     {
         _prices = new CivitaiPrices(Civitai, Clock, Logger, Show);
         _name = TrainingTemplate.FreeName(Dataset.Name, Version.Number, []);
-        _trigger = Trigger;
+        (_trigger, _hasNoTrigger) = (Trigger, HasNoTrigger);
 
         // Before the key is looked for: as soon as that is known, the prices are asked for.
         LookAtSet();
@@ -301,11 +304,11 @@
         Ask(typed: false);
     }
 
-    private bool _isTriggerHelp;
+    private bool _isTriggerHelp, _hasNoTrigger;
 
     private void UseTrigger(string word)
     {
-        _isTriggerHelp = false;
+        (_isTriggerHelp, _hasNoTrigger) = (false, word.Length == 0);
         SetTrigger(word);
     }
 

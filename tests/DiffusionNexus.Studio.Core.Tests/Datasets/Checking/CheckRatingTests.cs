@@ -385,9 +385,9 @@ public class CheckRatingTests
     [InlineData(1, Fair)]
     public void PraiseIsForAllOfThem_AFaultIsOne(int others, DatasetLevel? level) => Of(Belonging(30, others, seen: 15), RatingPart.Belongs).Should().Be(level);
 
-    // Several traits with a few each: then a good part of the set is of something else.
+    // Were it Weak, a set would get better with one more that differs: in so many that the trait may not belong to it at all.
     [Fact]
-    public void ManyPictures_EachInAnotherTrait_AreWeak()
+    public void ManyPictures_EachInAnotherTrait_AreNoWorseThanMore()
     {
         var set = Set(20);
         CheckFinding Differs(int i, SetTraits trait) => new(CheckKind.Differs, CheckWeight.Look, [set[i].Name], false, $"{i}|{trait}", new CheckFacts(Trait: trait));
@@ -395,7 +395,7 @@ public class CheckRatingTests
 
         DatasetLevel? Level(params CheckFinding[] findings) => Of(CheckRating.Of(set, findings, [], None, Variety(Strong), true, true, belongs: report), RatingPart.Belongs);
 
-        Level(Differs(0, SetTraits.Hair), Differs(1, SetTraits.Hair), Differs(2, SetTraits.Skin)).Should().Be(Weak);
+        Level(Differs(0, SetTraits.Hair), Differs(1, SetTraits.Hair), Differs(2, SetTraits.Skin)).Should().Be(Fair);
         Level(Differs(0, SetTraits.Hair), Differs(1, SetTraits.Hair), Differs(1, SetTraits.Skin)).Should().Be(Fair);
     }
 }

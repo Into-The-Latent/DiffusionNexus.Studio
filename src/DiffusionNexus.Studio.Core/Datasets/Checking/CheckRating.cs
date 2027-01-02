@@ -65,7 +65,7 @@ public sealed record CheckRating(DatasetLevel? Level, IReadOnlyList<PartRating> 
         [
             new(RatingPart.Amount, If(isMeasured, amount)),
             new(RatingPart.Variety, If(isMeasured && IsNearlyAll(variety.NotSeen, variety.Seen + variety.NotSeen), variety.Level)),
-            new(RatingPart.Belongs, If(isMeasured && IsNearlyAll(variety.NotSeen, variety.Seen + variety.NotSeen), belongs is null ? null : BelongsOf(belongs, [.. open[CheckGroup.Belongs]], judged.Count))),
+            new(RatingPart.Belongs, If(isMeasured && IsNearlyAll(variety.NotSeen, variety.Seen + variety.NotSeen), belongs is null ? null : BelongsOf(belongs, open[CheckGroup.Belongs].Any()))),
             new(RatingPart.Captions, If(isMeasured && IsNearlyAll(judged.Count - readable, judged.Count), captions)),
             new(RatingPart.Quality, If(isMeasured, judged.Count == 0 ? null : LevelOf([.. open[CheckGroup.Picture]], judged.Count)))
         ];
@@ -84,9 +84,9 @@ public sealed record CheckRating(DatasetLevel? Level, IReadOnlyList<PartRating> 
 
     private static DatasetLevel? If(bool isNearlyAll, DatasetLevel? level) => isNearlyAll || level < DatasetLevel.Good ? level : null;
 
-    // Good at most: whose face it is nobody compares yet (#203).
-    private static DatasetLevel? BelongsOf(BelongsReport belongs, List<CheckFinding> open, int of) =>
-        belongs.Judged == 0 ? null : open.Count == 0 ? DatasetLevel.Good : Faulty(open) >= MuchWrong * of ? DatasetLevel.Weak : DatasetLevel.Fair;
+    // Good at most: whose face it is nobody compares yet (#203). And never Weak: with a few more that differ it is the trait that may not belong to it, and the set would get better by it.
+    private static DatasetLevel? BelongsOf(BelongsReport belongs, bool hasOpen) =>
+        belongs.Judged == 0 ? null : hasOpen ? DatasetLevel.Fair : DatasetLevel.Good;
 
     private static DatasetLevel? AmountOf(int different) =>
         different switch { 0 => null, >= Plenty => DatasetLevel.Strong, >= Enough => DatasetLevel.Good, >= Few => DatasetLevel.Fair, _ => DatasetLevel.Weak };

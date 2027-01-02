@@ -124,8 +124,8 @@ public static class BelongsRules
         List<VarietyValue> values = [.. seen.Where(s => s.Seen is not null).GroupBy(s => s.Seen!.Value.Value).Select(g => new VarietyValue(g.Key, [.. g.Select(s => s.Picture)]))
             .OrderByDescending(v => v.Pictures.Count).ThenBy(v => v.Key, StringComparer.Ordinal)];
 
-        // What the thing of a concept should be is that it is there, also when it mostly is not.
-        if (word is not null) values = [.. values.OrderByDescending(v => v.Key == "seen")];
+        // What the thing of a concept should be is that it is there, also when it mostly is not, or never.
+        if (word is not null && values.Count > 0) values = [values.FirstOrDefault(v => v.Key == "seen") ?? new VarietyValue("seen", []), .. values.Where(v => v.Key != "seen")];
         string[] unknown = [.. seen.Where(s => s.Seen is null).Select(s => s.Picture)];
         var known = pictures.Length - unknown.Length;
         string[] differ = values.Count == 0 ? [] : [.. seen.Where(s => s.Seen is { } it && it.Value != values[0].Key && !IsMixedUp(trait, it.Value, values[0].Key) && it.Score - it.Of(values[0].Key) >= LeastSurer).Select(s => s.Picture)];
@@ -190,6 +190,9 @@ public static class BelongsRules
         var isTicked = answer is { Belongs: true };
         if (variety.Axes.FirstOrDefault(a => a.Aspect == VarietyAspect.Outfit) is not { Top: { } top } axis) return new BelongsTrait(SetTraits.Clothing, [], pictures, isTicked, [], StateOf(isTicked, 0, 0));
 
+        // It was given for other clothes: the variety asks again. They may have another name there: a jacket and a skirt are seen in the same pictures.
+        if (isTicked && answer!.Outfit.Length > 0 && top.Key != answer.Outfit && top.Pictures.Count(p => scores.Of(p, answer.Outfit) >= IsSeen) * 2 < top.Pictures.Count) isTicked = false;
+
         string[] differ = [.. axis.Values.Skip(1).SelectMany(v => v.Pictures.Where(p => scores.Of(p, v.Key) >= IsSure && scores.Of(p, top.Key) < IsNotThere))];
         return new BelongsTrait(SetTraits.Clothing, axis.Values, axis.Unknown, isTicked, differ, StateOf(isTicked, axis.Values.Sum(v => v.Pictures.Count), differ.Length));
     }
@@ -205,7 +208,7 @@ public static class BelongsRules
         // Nobody has said it: then the trigger word may hold it. The longest: a "paper lantern" is a lantern too.
         var thing = said is not null ? said.Always.HasFlag(SetTraits.Thing) ? said.Thing : null : string.IsNullOrEmpty(trigger) ? null : shared.Where(w => Holds(trigger, w)).MaxBy(w => w.Length);
         List<string> offered = [.. shared.Take(MostThings)];
-        if (thing is not null && !offered.Contains(thing)) offered = [.. offered.Take(MostThings - 1), thing];
+        if ((said?.Thing ?? thing) is { } last && !offered.Contains(last)) offered = [.. offered.Take(MostThings - 1), last];
         return offered.Select(word => Trait(SetTraits.Thing, pictures, word == thing, p => scores.Of(p, word) switch
         {
             >= IsSeen and var a => new Seen("seen", a, _ => 1 - a),

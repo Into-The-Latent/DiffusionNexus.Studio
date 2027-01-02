@@ -159,10 +159,14 @@
         if (trait.Trait == SetTraits.Clothing) return OnSettings.InvokeAsync(settings with { Clothing = new ClothingAnswer(answer.IsTicked, trait.Top?.Key ?? "") });
 
         // One thing at a time is what a concept learns.
-        if (trait.Trait == SetTraits.Thing) return OnSettings.InvokeAsync(settings with { Belongs = answer.IsTicked ? new Belonging(View.Kind, SetTraits.Thing, trait.Word) : new Belonging(View.Kind, SetTraits.None) });
+        if (trait.Trait == SetTraits.Thing) return OnSettings.InvokeAsync(settings with { Belongs = answer.IsTicked ? new Belonging(View.Kind, SetTraits.Thing, trait.Word) : new Belonging(View.Kind, SetTraits.None, trait.Word) });
 
         var always = View.Belongs.Traits.Where(t => t.IsTicked && t.Trait != SetTraits.Clothing).Aggregate(SetTraits.None, (all, t) => all | t.Trait);
-        return OnSettings.InvokeAsync(settings with { Belongs = new Belonging(View.Kind, answer.IsTicked ? always | trait.Trait : always & ~trait.Trait) });
+
+        // The boxes nobody has touched are no answer.
+        var may = View.Kind == LoraKind.Character && settings.Belongs is { Kind: LoraKind.Character } before ? before.MayChange : SetTraits.None;
+        if (View.Kind == LoraKind.Character) may = answer.IsTicked ? may & ~trait.Trait : may | trait.Trait;
+        return OnSettings.InvokeAsync(settings with { Belongs = new Belonging(View.Kind, answer.IsTicked ? always | trait.Trait : always & ~trait.Trait, MayChange: may) });
     }
 
     private void Pick(CheckFilter filter)

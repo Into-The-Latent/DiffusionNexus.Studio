@@ -153,7 +153,7 @@
 </Dialog>
 @if (_isTriggerHelp)
 {
-    <TriggerHelp Kind="@((IsMadeText ? TriggerWords.KindOf(_ask.Subject) : null) ?? Kind)" Word="@(_trigger ?? "")" OnUse="UseTrigger" OnClose="() => _isTriggerHelp = false" />
+    <TriggerHelp Kind="@((IsMadeText ? TriggerWords.KindOf(_ask.Subject) : null) ?? Kind)" Word="@(_trigger ?? "")" IsNone="@(_hasNoTrigger && string.IsNullOrWhiteSpace(_trigger))" OnUse="UseTrigger" OnClose="() => _isTriggerHelp = false" />
 }
 
 @code {
@@ -213,6 +213,16 @@
     /// <summary>What the captions that are written now name, and so what they leave out (#215). Not said of a text the user has written himself.</summary>
     [Parameter] public EventCallback<CaptionAsk> OnAnswer { get; set; }
 
+    /// <summary>What the check of this version knows of its character. Null: it is none.</summary>
+    [Parameter] public CheckSettings? Known { get; set; }
+
+    // The same with what was ticked here.
+    private CheckSettings _answer = CheckSettings.Default;
+    private bool _isAnswered;
+
+    // A preset was made for some character, and says nothing of this one.
+    private bool IsOfAPreset => _origin is not null || _gone is not null;
+
     [Parameter, EditorRequired] public EventCallback<CaptionChoice> OnWrite { get; set; }
 
     [Parameter, EditorRequired] public EventCallback OnClose { get; set; }
@@ -225,7 +235,7 @@
     // What the choices stand at, also while the instruction is a style's or the user's own.
     private CaptionAsk _ask = CaptionAsk.Default;
     private string _trigger = "";
-    private bool _isTriggerHelp;
+    private bool _isTriggerHelp, _hasNoTrigger;
     private WordLimit _limit;
     private string _leaveOut = "";
 
@@ -300,7 +310,7 @@
         : IsMadeText ? MadeValue
         : CaptionStyles.All.Select((s, i) => (s.Name, i)).FirstOrDefault(s => s.Name == Style, (Name: "", i: -1)).i.ToString(CultureInfo.InvariantCulture);
 
-    private void UseTrigger(string word) => (_trigger, _isTriggerHelp) = (word, false);
+    private void UseTrigger(string word) => (_trigger, _isTriggerHelp, _hasNoTrigger) = (word, false, word.Length == 0);
 
     // Also a preset's, when it was made from the choices: they still change it.
     private bool IsMadeText => CaptionAsk.Of(_instruction) is not null;
@@ -332,8 +342,10 @@
 
     protected override void OnInitialized()
     {
-        var ask = CaptionAsk.Of(Setting.Instruction);
-        (_instruction, _limit, _leaveOut) = (Setting.Instruction, WordLimit.Saved(ask, Setting.MostWords), Setting.LeaveOut);
+        _answer = Known ?? CheckSettings.Default;
+        var instruction = CaptionChoice.For(_answer, Setting, Presets).Instruction;
+        var ask = CaptionAsk.Of(instruction);
+        (_instruction, _limit, _leaveOut) = (instruction, WordLimit.Saved(ask, Setting.MostWords), Setting.LeaveOut);
         if (ask is not null) _ask = ask;
         _presets = Presets;
         _origin = CaptionPresets.OriginOf(Setting, _presets);
@@ -405,7 +417,7 @@
         }
 
         Leave();
-        if (value == MadeValue) Make(_ask);
+        if (value == MadeValue) Make(Belonging.Into(_answer, _ask));
         else if (int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var i) && i < CaptionStyles.All.Count)
         {
             (_instruction, _limit, _from) = (CaptionStyles.All[i].Instruction, _limit.For(null), CaptionStyles.All[i].Name);
@@ -418,7 +430,14 @@
 
         // One that was made from the choices is changed by them; of any other text nothing is left.
         ForgetWhatWasSaid();
-        if (!IsMadeText) Leave();
+        var wasMade = IsMadeText;
+        if (!wasMade) Leave();
+        if (!IsOfAPreset && ask.Subject == CaptionSubject.Character)
+        {
+            if (!wasMade || _ask.Subject != CaptionSubject.Character) ask = Belonging.Into(_answer, ask);
+            else if (ask.Named != _ask.Named) (_answer, _isAnswered) = (Belonging.Answer(_answer, ask), true);
+        }
+
         Make(ask);
     }
 
@@ -473,7 +492,6 @@
         _isWritten = true;
         EndTry();
         await KeepAsync(isToWrite: true);
-        if (CaptionAsk.Of(_instruction) is { } ask) await OnAnswer.InvokeAsync(ask);
         await OnWrite.InvokeAsync(new CaptionChoice(_chosen, Wish));
     }
 
@@ -481,12 +499,20 @@
     private bool? IsTyped => _limit == WordLimit.Saved(CaptionAsk.Of(_instruction), _limit.Words) ? null : _limit.IsTyped;
 
     // For the next time the dialog opens.
-    private Task KeepAsync(bool isToWrite = false)
+    private async Task KeepAsync(bool isToWrite = false)
     {
         RememberOwn();
         var setting = Now with { Own = _own?.Instruction, OwnMostWords = _own?.MostWords, OwnLeaveOut = _own?.LeaveOut, OwnPreset = _own?.Preset,
                 Other = _other is null ? null : new KeptCaption(_other.Instruction, _other.MostWords, _other.LeaveOut, _other.Preset), PlainMostWords = _plain?.Limit.Words, PlainIsTyped = _plain?.Limit.IsTyped ?? IsTyped, PlainLeaveOut = _plain?.LeaveOut.Trim() };
-        return CaptionChoice.KeepAsync(Settings, isToWrite ? setting.WrittenWith(_presets) : setting, IsUnread, Logger);
+
+        // What was ticked is the answer, whether or not anything is written. What the version knew already is about its own character: the next dataset gets nothing of it.
+        if (!IsOfAPreset && CaptionAsk.Of(_instruction) is { } ask)
+        {
+            if (isToWrite || _isAnswered) await OnAnswer.InvokeAsync(ask);
+            if (Known is not null) setting = setting with { Instruction = Belonging.General(Known, ask, CaptionAsk.Of(Setting.Instruction)).Instruction };
+        }
+
+        await CaptionChoice.KeepAsync(Settings, isToWrite ? setting.WrittenWith(_presets) : setting, IsUnread, Logger);
     }
 
     // ---------- the user's own presets (#173) ----------

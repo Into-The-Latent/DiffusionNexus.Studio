@@ -16,6 +16,7 @@ public class BelongingTests
         var (belongs, clothing) = Belonging.From(Character(CaptionAsk.UsuallyNamed));
 
         belongs!.Always.Should().Be(SetTraits.Hair | SetTraits.Eyes | SetTraits.Skin | SetTraits.Body);
+        belongs.MayChange.Should().Be(SetTraits.Clothing | SetTraits.Accessories);
         clothing.Should().BeNull("its clothes may change, and whether they do is asked when all are the same");
     }
 
@@ -37,7 +38,7 @@ public class BelongingTests
     [Fact]
     public void TheAnswerOfTheCheck_IsThatOfTheCaptions()
     {
-        var settings = CheckSettings.Default with { Belongs = new Belonging(LoraKind.Character, SetTraits.Hair | SetTraits.Accessories), Clothing = new ClothingAnswer(true, "red_jacket") };
+        var settings = CheckSettings.Default with { Belongs = new Belonging(LoraKind.Character, SetTraits.Hair | SetTraits.Accessories, MayChange: SetTraits.Eyes | SetTraits.Skin | SetTraits.Body), Clothing = new ClothingAnswer(true, "red_jacket") };
 
         var ask = Belonging.Into(settings, Character(CaptionAsk.UsuallyNamed | CharacterTraits.Face));
 
@@ -64,7 +65,7 @@ public class BelongingTests
         var folder = Directory.CreateTempSubdirectory("belongs").FullName;
         try
         {
-            var settings = CheckSettings.Default with { Belongs = new Belonging(LoraKind.Character, SetTraits.Hair | SetTraits.Body), Clothing = new ClothingAnswer(true, "") };
+            var settings = CheckSettings.Default with { Belongs = new Belonging(LoraKind.Character, SetTraits.Hair | SetTraits.Body, MayChange: SetTraits.Eyes | SetTraits.Clothing), Clothing = new ClothingAnswer(true, "") };
             CheckFile.Change(folder, r => r with { Settings = settings });
             CheckFile.Read(folder).Record.Settings.Should().Be(settings);
 
@@ -95,7 +96,7 @@ public class BelongingTests
 
         var after = Belonging.Answer(before, ask);
 
-        after.Should().Be(before with { Belongs = new Belonging(LoraKind.Character, SetTraits.Eyes | SetTraits.Skin | SetTraits.Body | SetTraits.Accessories) });
+        after.Should().Be(before with { Belongs = new Belonging(LoraKind.Character, SetTraits.Eyes | SetTraits.Skin | SetTraits.Body | SetTraits.Accessories, MayChange: SetTraits.Hair) });
         Belonging.Answer(after, ask).Should().Be(after, "nothing new was said");
         Belonging.Answer(before, ask with { Subject = CaptionSubject.Style }).Should().BeSameAs(before);
     }
@@ -110,5 +111,37 @@ public class BelongingTests
         var settings = CheckSettings.Default with { Clothing = before is { } said ? new ClothingAnswer(said, "red_jacket") : null };
 
         (Belonging.Answer(settings, ask).Clothing?.Belongs).Should().Be(after);
+    }
+
+    // ---------- what the first review found ----------
+
+    // One tick in the check says nothing of the boxes beside it.
+    [Fact]
+    public void WhatNobodyHasSaidAnythingOf_StaysAsItUsuallyIs()
+    {
+        var settings = CheckSettings.Default with { Belongs = new Belonging(LoraKind.Character, SetTraits.Hair) };
+
+        Belonging.Into(settings, Character(CaptionAsk.UsuallyNamed)).Named.Should().Be(CaptionAsk.UsuallyNamed);
+    }
+
+    [Fact]
+    public void ClothesThatAreNamed_StayNamed_WhateverWasLeftLast()
+    {
+        var settings = Belonging.Answer(CheckSettings.Default, Character(CaptionAsk.UsuallyNamed));
+
+        Belonging.Into(settings, Character(CharacterTraits.Pose)).Named.Should().HaveFlag(CharacterTraits.Clothing);
+    }
+
+    // The next dataset's character is another one.
+    [Fact]
+    public void WhatAVersionHasAnAnswerFor_IsNotKeptForTheNextOne()
+    {
+        var settings = CheckSettings.Default with { Belongs = new Belonging(LoraKind.Character, SetTraits.Accessories, MayChange: SetTraits.Eyes), Clothing = new ClothingAnswer(true, "") };
+        var here = Belonging.Into(settings, Character(CaptionAsk.UsuallyNamed)) with { Form = CaptionForm.Tags };
+        here = here with { Named = here.Named | CharacterTraits.Face };
+
+        Belonging.General(settings, here, Character(CaptionAsk.UsuallyNamed)).Should().Be(new CaptionAsk(CaptionSubject.Character, CaptionForm.Tags, CaptionAsk.UsuallyNamed | CharacterTraits.Face));
+        Belonging.General(settings, here, new CaptionAsk(CaptionSubject.Style, CaptionForm.Tags, CharacterTraits.None)).Named.Should().Be(CaptionAsk.UsuallyNamed | CharacterTraits.Face, "of a style nothing was ticked");
+        Belonging.General(CheckSettings.Default, here, Character(CaptionAsk.UsuallyNamed)).Should().Be(here, "nobody has said anything of this version");
     }
 }

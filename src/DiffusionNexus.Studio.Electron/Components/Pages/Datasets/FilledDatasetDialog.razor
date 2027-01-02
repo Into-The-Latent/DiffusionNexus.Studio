@@ -107,7 +107,7 @@
     </NewDatasetDialog>
     @if (_isTriggerHelp)
     {
-        <TriggerHelp Kind="TriggerWords.KindOf(_ask.Subject)" Word="@(_trigger ?? "")" OnUse="UseTrigger" OnClose="() => _isTriggerHelp = false" />
+        <TriggerHelp Kind="TriggerWords.KindOf(_ask.Subject)" Word="@(_trigger ?? "")" IsNone="@(_hasNoTrigger && string.IsNullOrWhiteSpace(_trigger))" OnUse="UseTrigger" OnClose="() => _isTriggerHelp = false" />
     }
 }
 else
@@ -158,7 +158,7 @@ else
     private bool _isToWrite; // Off at every drop: only when the user asks for them (#172).
     private bool _isToCheck = true;
     private string _trigger = "";
-    private bool _isTriggerHelp;
+    private bool _isTriggerHelp, _hasNoTrigger;
     private Dataset? _made;
     private ImportResult? _result;
 
@@ -331,7 +331,7 @@ else
         StateHasChanged();
     });
 
-    private void UseTrigger(string word) => (_trigger, _isTriggerHelp) = (word, false);
+    private void UseTrigger(string word) => (_trigger, _isTriggerHelp, _hasNoTrigger) = (word, false, word.Length == 0);
 
     private Task OnTriggerKeyAsync(KeyboardEventArgs e) => e.Key == "Enter" ? _dialog!.ConfirmAsync() : Task.CompletedTask;
 
@@ -374,7 +374,7 @@ else
         // Also for "Recaption" on one picture of it.
         if (isToWrite && Chosen.WrittenWith(_presets) is var kept && kept != _setting) await CaptionChoice.KeepAsync(Settings, kept, _isUnread, Logger);
 
-        if (isToWrite && CaptionAsk.Of(Chosen.Instruction) is { } ask) await KeepAnswerAsync(folder, ask);
+        if (isToWrite && CaptionPresets.OriginOf(Chosen, _presets) is null && CaptionAsk.Of(Chosen.Instruction) is { } ask) await KeepAnswerAsync(folder, ask);
 
         // The page was left while the files were on their way. Nobody asked to be taken there, but when not all of them came, that has to be said.
         var problem = _isGone && _result is not { Cancelled: false } ? $"The page was left while the files were being added, so not all of them are here. {done.Message}. {done.Problem}".TrimEnd() : done.Problem;

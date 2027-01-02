@@ -170,7 +170,7 @@ public static class CheckFile
 
         var json = new JsonObject();
         if (settings.Clothing is { } clothing) (json["clothing"], json["outfit"]) = (clothing.Belongs, clothing.Outfit);
-        if (settings.Belongs is { } belongs) (json["of"], json["always"], json["thing"]) = (belongs.Kind.ToString(), new JsonArray([.. Enum.GetValues<SetTraits>().Where(t => t != SetTraits.None && belongs.Always.HasFlag(t)).Select(t => (JsonNode)t.ToString())]), belongs.Thing);
+        if (settings.Belongs is { } belongs) (json["of"], json["always"], json["mayChange"], json["thing"]) = (belongs.Kind.ToString(), Names(belongs.Always), Names(belongs.MayChange), belongs.Thing);
         return json;
     }
 
@@ -228,7 +228,7 @@ public static class CheckFile
 
     // None of them is an answer as well.
     private static Belonging? AlwaysOf(JsonObject? json) => json?["always"] is JsonArray always && Word<LoraKind>(json["of"]) is { } kind
-        ? new Belonging(kind, always.Select(Word<SetTraits>).Aggregate(SetTraits.None, (all, t) => all | (t ?? SetTraits.None)), Text(json["thing"]))
+        ? new Belonging(kind, Traits(always), Text(json["thing"]), Traits(json["mayChange"] as JsonArray))
         : null;
 
     private static PictureMeasure? MeasureOf(JsonObject? json) =>
@@ -258,4 +258,8 @@ public static class CheckFile
 
     private static DateTime? Time(JsonNode? node) =>
         DateTime.TryParse(Text(node), CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var time) ? time : null;
+
+    private static JsonArray Names(SetTraits traits) => new([.. Enum.GetValues<SetTraits>().Where(t => t != SetTraits.None && traits.HasFlag(t)).Select(t => (JsonNode)t.ToString())]);
+
+    private static SetTraits Traits(JsonArray? names) => (names ?? []).Select(Word<SetTraits>).Aggregate(SetTraits.None, (all, t) => all | (t ?? SetTraits.None));
 }

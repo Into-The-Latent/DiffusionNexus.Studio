@@ -565,7 +565,7 @@ public class DatasetCaptionsTests : DatasetPagesContext
     public void WhatAlwaysBelongsToIt_IsLeftOut_AndAChangeGoesBackToTheCheck()
     {
         Settings.Settings = Settings.Settings with { CaptionDialog = new CaptionDialogSetting(Usual.Instruction, 200, "") };
-        Knows(new Belonging(LoraKind.Character, SetTraits.Accessories | SetTraits.Hair), new ClothingAnswer(true, "red_jacket"));
+        Knows(new Belonging(LoraKind.Character, SetTraits.Accessories | SetTraits.Hair, MayChange: SetTraits.Eyes), new ClothingAnswer(true, "red_jacket"));
         var cut = Page();
 
         Press(cut, "Write captions…");
@@ -574,7 +574,7 @@ public class DatasetCaptionsTests : DatasetPagesContext
         Do(cut, () => cut.FindAll(".ca-trait").Single(l => l.TextContent.Trim() == "Hair").QuerySelector("input")!.Change(true));
         Press(cut, "Write 2 captions");
 
-        cut.WaitForAssertion(() => Checked.Should().Be(CheckSettings.Default with { Belongs = new Belonging(LoraKind.Character, SetTraits.Accessories), Clothing = new ClothingAnswer(true, "red_jacket") }), PatientWaits.Guard);
+        cut.WaitForAssertion(() => Checked.Should().Be(CheckSettings.Default with { Belongs = new Belonging(LoraKind.Character, SetTraits.Accessories | SetTraits.Skin | SetTraits.Body, MayChange: SetTraits.Hair | SetTraits.Eyes), Clothing = new ClothingAnswer(true, "red_jacket") }), PatientWaits.Guard);
         cut.WaitForAssertion(() => Writer.Orders.Should().ContainSingle(), PatientWaits.Guard);
         CaptionAsk.Of(Writer.Orders[^1].Wish.Instruction)!.Named.Should().NotHaveFlag(CharacterTraits.Accessories).And.HaveFlag(CharacterTraits.Hair);
     }
@@ -618,5 +618,90 @@ public class DatasetCaptionsTests : DatasetPagesContext
 
         CaptionChoice.For(version, setting, [preset]).Should().BeSameAs(setting);
         CaptionChoice.For(version, setting with { Preset = null }, []).Instruction.Should().NotBe(Usual.Instruction);
+    }
+
+    // ---------- what the first review found ----------
+
+    private void OpenDialog(IRenderedComponent<IComponent> cut)
+    {
+        Press(cut, "Write captions…");
+        cut.WaitForAssertion(() => cut.FindComponents<WriteCaptionsDialog>().Should().ContainSingle());
+    }
+
+    private void WriteThem(IRenderedComponent<IComponent> cut)
+    {
+        Press(cut, "Write 2 captions");
+        cut.WaitForAssertion(() => Writer.Orders.Should().ContainSingle(), PatientWaits.Guard);
+    }
+
+    private static readonly Belonging HatAndHair = new(LoraKind.Character, SetTraits.Accessories | SetTraits.Hair, MayChange: SetTraits.Eyes);
+
+    // It was made for another character, perhaps.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void APreset_SaysNothingOfTheAnswer(bool isThere)
+    {
+        Settings.Settings = Settings.Settings with { CaptionDialog = new CaptionDialogSetting(Usual.Instruction, 200, "") { Preset = "Mine" }, CaptionPresets = isThere ? [new CaptionPreset("Mine", Usual.Instruction, 200, "")] : [] };
+        Knows(HatAndHair, new ClothingAnswer(true, "red_jacket"));
+        var before = Checked;
+        var cut = Page();
+
+        OpenDialog(cut);
+        WriteThem(cut);
+
+        if (isThere) Checked.Should().Be(before);
+
+        // Nobody can choose a deleted one again: its text is as good as "chosen here", and then the check's answer counts.
+        else (Checked.Belongs!.Always & before.Belongs!.Always, Checked.Belongs.MayChange.HasFlag(SetTraits.Eyes), Checked.Clothing).Should().Be((before.Belongs.Always, true, before.Clothing));
+    }
+
+    [Theory]
+    [InlineData("everything")]
+    [InlineData("style")]
+    [InlineData("own")]
+    public void ACharacterThatIsChosenInTheDialog_IsTheOneTheCheckKnows(string last)
+    {
+        var instruction = last switch { "everything" => CaptionAsk.Default.Instruction, "style" => (Usual with { Subject = CaptionSubject.Style }).Instruction, _ => "My own words." };
+        Settings.Settings = Settings.Settings with { CaptionDialog = new CaptionDialogSetting(instruction, 200, "") };
+        Knows(HatAndHair, new ClothingAnswer(true, "red_jacket"));
+        var cut = Page();
+
+        OpenDialog(cut);
+        Do(cut, () => cut.Find(".ca-subject").Change("Character"));
+
+        (IsNamed(cut, "Accessories"), IsNamed(cut, "Hair"), IsNamed(cut, "Clothing"), IsNamed(cut, "Eyes"), IsNamed(cut, "Skin")).Should().Be((false, false, false, true, false));
+        WriteThem(cut);
+        (Checked.Belongs!.Always, Checked.Clothing).Should().Be((SetTraits.Accessories | SetTraits.Hair | SetTraits.Skin | SetTraits.Body, new ClothingAnswer(true, "red_jacket")));
+    }
+
+    // A look at a style, and back.
+    [Fact]
+    public void WhatWasTickedInTheDialog_ComesBackWithTheCharacter()
+    {
+        Settings.Settings = Settings.Settings with { CaptionDialog = new CaptionDialogSetting(Usual.Instruction, 200, "") };
+        Knows(HatAndHair, null);
+        var cut = Page();
+
+        OpenDialog(cut);
+        Do(cut, () => cut.FindAll(".ca-trait").Single(l => l.TextContent.Trim() == "Hair").QuerySelector("input")!.Change(true));
+        Do(cut, () => cut.Find(".ca-subject").Change("Style"));
+        Do(cut, () => cut.Find(".ca-subject").Change("Character"));
+
+        (IsNamed(cut, "Hair"), IsNamed(cut, "Accessories")).Should().Be((true, false));
+    }
+
+    [Fact]
+    public void WhatThisCharacterHas_IsNotKeptForTheNextDataset()
+    {
+        Settings.Settings = Settings.Settings with { CaptionDialog = new CaptionDialogSetting(Usual.Instruction, 200, "") };
+        Knows(HatAndHair, new ClothingAnswer(true, "red_jacket"));
+        var cut = Page();
+
+        OpenDialog(cut);
+        WriteThem(cut);
+
+        CaptionAsk.Of(Writer.Orders[0].Wish.Instruction)!.Named.Should().HaveFlag(CharacterTraits.Eyes).And.NotHaveFlag(CharacterTraits.Clothing);
+        Settings.Settings.CaptionDialog.Instruction.Should().Be(Usual.Instruction);
     }
 }

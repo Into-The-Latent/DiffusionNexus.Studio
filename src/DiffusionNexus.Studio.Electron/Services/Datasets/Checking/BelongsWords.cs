@@ -23,9 +23,9 @@ internal static class BelongsWords
     {
         SetTraits.Thing => "Tick it when this is what the LoRA is to learn. Then it has to be in every picture",
         SetTraits.DrawnAs or SetTraits.Colours => "Ticked: it has to be the same in every picture. Untick it when it may change",
-        SetTraits.Body => "Whether it is a woman or a man. Tick it when that always belongs to the character",
-        SetTraits.Accessories => "Glasses, and what is on the head. Tick it when that always belongs to the character",
-        _ => "Tick it when this always belongs to the character. Then Studio names the picture that differs"
+        SetTraits.Body => "Whether it is a woman or a man. Tick it when that always belongs to the character. Captions written for a character leave out what is ticked",
+        SetTraits.Accessories => "Glasses, and what is on the head. Tick it when that always belongs to the character. Captions written for a character leave out what is ticked",
+        _ => "Tick it when this always belongs to the character. Then Studio names the picture that differs, and captions written for a character leave it out. Take the tick away, and they name it"
     };
 
     /// <summary>A part of a bar.</summary>
@@ -85,7 +85,7 @@ internal static class BelongsWords
         LoraKind.Concept when view.Belongs.Traits.Count == 0 => "The tagger knows no word for a thing that is in nearly all pictures, so look yourself whether it is in each of them.",
         LoraKind.Concept when view.Belongs.Traits.Any(t => t.IsTicked) => "The thing itself has to be in every picture. All else should change.",
         LoraKind.Concept => "Tick what the LoRA is to learn. Studio lists what the tagger sees in nearly all pictures.",
-        _ => view.Belongs.Traits.Any(t => t.IsTicked) ? "This is what the character always has. “Write captions…” leaves it out of the captions." : "Tick what always belongs to the character, and Studio looks for the picture that differs."
+        _ => view.Belongs.Traits.Any(t => t.IsTicked) ? "This is what the character always has. Captions written for a character leave it out." : "Tick what always belongs to the character, and Studio looks for the picture that differs."
     };
 
     /// <summary>The line under the part's name.</summary>
@@ -99,7 +99,8 @@ internal static class BelongsWords
         if (CheckRating.Faulty(open) is > 0 and var n) return $"{DatasetText.Pictures(n)} {(n == 1 ? "differs" : "differ")}";
         if (!belongs.Traits.Any(t => t.IsTicked)) return belongs.IsAnswered ? "Nothing always belongs to it" : view.Kind == LoraKind.Concept && belongs.Traits.Count == 0 ? "The tagger cannot tell" : "Say what belongs to it";
         if (view.MayBeSeen < BelongsRules.LeastKnown) return "Too few pictures to tell";
-        return belongs.Judged == 0 ? "The tagger cannot tell" : "Nothing differs";
+        if (belongs.Judged == 0) return "The tagger cannot tell";
+        return !belongs.Traits.Any(t => t.IsTicked && t.Differ.Count > 0) ? "Nothing differs" : belongs.Traits.Any(t => t.State == BelongsState.DiffersMuch && !t.IsJudged) ? "Look at the eyes yourself" : "What differs is fine";
     }
 
     /// <summary>Nobody has said anything, and there is something to tick.</summary>
@@ -139,9 +140,9 @@ internal static class BelongsWords
     public static string Why(CheckFinding finding) => (finding.Kind, finding.Facts.Trait) switch
     {
         (CheckKind.DiffersMuch, _) when finding.Weight == CheckWeight.Note => "The tagger reads the colour of eyes by the light and is often wrong, so look yourself.",
-        (CheckKind.DiffersMuch, SetTraits.Thing) => "With so many without it, it may not be what the LoRA is to learn. Then say so, and nothing is looked for there.",
-        (CheckKind.DiffersMuch, SetTraits.DrawnAs or SetTraits.Colours) => "With so many it may not be a part of this style at all. Then say so, and nothing is looked for there.",
-        (CheckKind.DiffersMuch, _) => "With so many it may not belong to this character at all. Then say so, and nothing is looked for there.",
+        (CheckKind.DiffersMuch, SetTraits.Thing) => "With so many without it, it may not be what the LoRA is to learn. Then untick it above, and nothing is looked for there.",
+        (CheckKind.DiffersMuch, SetTraits.DrawnAs or SetTraits.Colours) => "With so many it may not be a part of this style at all. Then untick it above, and nothing is looked for there.",
+        (CheckKind.DiffersMuch, _) => "With so many it may not belong to this character at all. Then untick it above, and nothing is looked for there.",
         (_, SetTraits.Thing) => "What the LoRA is to learn has to be in every picture. Take this one out, or say that it is fine when Studio has seen it wrong.",
         (_, SetTraits.DrawnAs or SetTraits.Colours) => $"A style has one look, and the LoRA would learn two. {TakeItOut}",
         (_, var trait) => $"You said the {trait?.ToString().ToLowerInvariant()} always {(trait is SetTraits.Eyes or SetTraits.Accessories ? "belong" : "belongs")} to this character. {TakeItOut}"

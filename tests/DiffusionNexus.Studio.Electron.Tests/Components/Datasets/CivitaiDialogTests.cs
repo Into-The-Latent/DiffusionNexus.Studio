@@ -831,4 +831,21 @@ public class CivitaiDialogTests : DatasetPagesContext
         cut.FindAll(".dlg").Should().ContainSingle();
         cut.Find(".cv-trigger").GetAttribute("value").Should().Be("lenavaro");
     }
+
+    // The help opens as it was left, and speaks of what this LoRA learns (#201).
+    [Fact]
+    public async Task TheHelp_KnowsThatThereIsNoWord_AndWhatTheLoraLearns()
+    {
+        CheckFile.Change(Folder, r => r with { Settings = r.Settings with { Kind = LoraKind.Concept, Trigger = "" } });
+        var cut = await OpenAsync();
+
+        Do(cut, () => cut.Find(".tw-link").Click());
+        cut.Find(".tw-three").TextContent.Should().Contain("It may turn up in pictures that do not ask for it.", "it is a concept");
+        cut.Find(".tw-opt input[value=None]").HasAttribute("checked").Should().BeTrue("the check knows it");
+        Do(cut, () => cut.Find(".tw-opt input[value=None]").Change("None"));
+        Do(cut, () => cut.FindAll(".dlg-go")[^1].Click());
+        Do(cut, () => cut.Find(".tw-link").Click());
+
+        cut.Find(".tw-opt input[value=None]").HasAttribute("checked").Should().BeTrue();
+    }
 }
