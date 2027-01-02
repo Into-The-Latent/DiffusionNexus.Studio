@@ -142,7 +142,7 @@ public class CaptionPresetsTests
         var left = Of(Portraits) with { PlainLeaveOut = "text", PlainMostWords = 120, Own = "Mine.", OwnPreset = "portraits" };
         var other = Portraits with { Instruction = "Something else." };
         var now = left.Forget([places], other);
-        (now.Preset, now.OwnPreset, now.Instruction, now.LeaveOut).Should().Be((null, null, Portraits.Instruction, Portraits.LeaveOut));
+        (now.Preset, now.OwnPreset, now.Instruction, now.LeaveOut).Should().Be(("", null, Portraits.Instruction, Portraits.LeaveOut));
         left.Forget(All, other).Should().Be(left, "it is there still");
         left.Forget([places], Portraits).Preset.Should().Be("Portraits", "it is the same one again");
 
@@ -150,5 +150,15 @@ public class CaptionPresetsTests
         now = made.Forget([places], other);
         (now.Preset, now.MostWords, now.LeaveOut, now.PlainLeaveOut).Should().Be((null, 120, "text", null));
         left.Follow([places], "Places", places with { Name = "Portraits" }, isRenamed: true).OwnPreset.Should().BeNull();
+    }
+
+    // A deleted preset's text is nobody's own, also when another preset has its name by now.
+    [Fact]
+    public void ANewPresetWithADeletedOnesName_DoesNotCostTheOwnText()
+    {
+        var left = Of(Portraits) with { PlainLeaveOut = "", PlainMostWords = 200, Own = "Mine." };
+        var other = Portraits with { Instruction = "Something else." };
+        Of(other).After(left, []).Own.Should().Be("Mine.", "a deleted one takes nobody's place");
+        Of(other).After(left.Forget([], other), [other]).Own.Should().Be("Mine.");
     }
 }

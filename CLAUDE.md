@@ -1248,7 +1248,8 @@ installs, starts, stops and removes a ComfyUI of its own; its first job is capti
     - **Nothing but a text somebody has written takes the place of the kept own text** (`TakesOwnPlace`): not a deleted preset's (its name stays in `Preset`, which finds nothing any more), and not a preset's with another number, nor a text the
       choices made in place of one he wrote (review round 2: a tick in a preset deleted it).
     - No name is there twice, whatever the case or what one cannot see of it, nor one that the lists use themselves, "…, changed" too (`WhyNotName`).
-      A new preset with the name of a deleted one has nothing to do with that one (`Forget`, in the same write).
+      A new preset with the name of a deleted one has nothing to do with that one (`Forget`, in the same write). Its text stays "of a deleted one" all the same
+      (`Preset` is empty then, never null), and only another **text** makes one the user's own, never another number alone (review round 3: both cost him the kept text).
     - The buttons, the box for a name and the question before a deletion share one line of the dialog, and the line for what came of it is always there, so nothing moves. Esc there ends the question alone.
   - What the engine is told to call a character (`CaptionAsk.PlainWords`: "woman", "man", …) is never proposed as a trigger word, in the captions and in the check.
   - **A `select` that code moves is set by its `value`,** never by `selected` on an option: a browser takes no notice of that once the user has picked one, and bunit does not see it.

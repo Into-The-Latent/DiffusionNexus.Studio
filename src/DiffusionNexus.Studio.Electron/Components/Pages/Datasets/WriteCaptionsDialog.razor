@@ -238,6 +238,9 @@
 
     private bool IsChanged => _origin is { } origin && !origin.Is(Now);
 
+    // Not with another number alone: nobody has written a text then.
+    private bool IsOtherText => _origin?.Instruction.Trim() != _instruction.Trim();
+
     private bool IsOwn => _origin is null ? Style == CaptionStyles.Own : IsChanged;
 
     // Of the text in the box, or of the one that is kept.
@@ -283,7 +286,9 @@
         _presets = Presets;
         _origin = CaptionPresets.OriginOf(Setting, _presets);
         if (_origin is null) _gone = Setting.Preset;
-        if (Setting.PlainLeaveOut is not null || _origin is not null) _plain = CaptionPresets.PlainOf(Setting);
+        var plain = CaptionPresets.PlainOf(Setting);
+        if (Setting.PlainLeaveOut is not null || _origin is not null) _plain = plain;
+        else _limit = plain.Limit;
         if (Setting.Own is { } own) _own = new CaptionDialogSetting(own, Setting.OwnMostWords, Setting.OwnLeaveOut ?? Setting.PlainLeaveOut ?? Setting.LeaveOut) { Preset = Setting.OwnPreset };
 
         // It has got a name meanwhile.
@@ -392,12 +397,15 @@
         await OnWrite.InvokeAsync(new CaptionChoice(_chosen, Wish));
     }
 
+    // Only where the number does not say it itself.
+    private bool? IsTyped => _limit == WordLimit.Saved(CaptionAsk.Of(_instruction), _limit.Words) ? null : _limit.IsTyped;
+
     // For the next time the dialog opens.
     private Task KeepAsync()
     {
         RememberOwn();
         return CaptionChoice.KeepAsync(Settings,
-            Now with { Own = _own?.Instruction, OwnMostWords = _own?.MostWords, OwnLeaveOut = _own?.LeaveOut, OwnPreset = _own?.Preset, PlainMostWords = _plain?.Limit.Words, PlainIsTyped = _plain?.Limit.IsTyped, PlainLeaveOut = _plain?.LeaveOut.Trim() }, IsUnread, Logger);
+            Now with { Own = _own?.Instruction, OwnMostWords = _own?.MostWords, OwnLeaveOut = _own?.LeaveOut, OwnPreset = _own?.Preset, PlainMostWords = _plain?.Limit.Words, PlainIsTyped = _plain?.Limit.IsTyped ?? IsTyped, PlainLeaveOut = _plain?.LeaveOut.Trim() }, IsUnread, Logger);
     }
 
     // ---------- the user's own presets (#173) ----------
@@ -511,10 +519,10 @@
             if (why is not null)
             {
                 // Another window may have changed it, or taken it away: then there is nothing to rename. A text that was changed here is the user's own from now on.
-                var wasChanged = IsChanged;
+                var isOther = IsOtherText;
                 if (_origin is { } old && (_origin = CaptionPresets.Find(presets, old.Name)) is null)
                 {
-                    _gone = wasChanged ? null : old.Name;
+                    _gone = isOther ? null : old.Name;
                     if (_asking != Asking.NewName) _asking = null;
                     BeGeneral();
                 }
@@ -533,7 +541,7 @@
             else
             {
                 if (_own is { Preset: { } from } && CaptionPresets.Find(presets, from) is null) _own = _own with { Preset = null };
-                (_gone, _origin) = (IsChanged ? null : gone, null);
+                (_gone, _origin) = (IsOtherText ? null : gone, null);
                 BeGeneral();
             }
 

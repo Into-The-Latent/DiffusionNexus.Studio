@@ -20,6 +20,9 @@ public static class CaptionPresets
 {
     public const int MostName = 60;
 
+    // In place of the name of a deleted preset that another one has now: its text is nobody's own, as with the name.
+    private const string Deleted = "";
+
     /// <summary>What the lists of the dialogs call the instruction the choices make.</summary>
     public const string Made = "Made from these choices";
 
@@ -34,8 +37,11 @@ public static class CaptionPresets
     {
         ArgumentNullException.ThrowIfNull(setting);
 
-        // It may have got another name since. One nobody has picked may say the same as the choices make, and is not meant then.
-        return Find(presets, setting.Preset) ?? (setting.Preset is not null || CaptionStyles.NameOf(setting.Instruction) == CaptionStyles.Own ? presets.FirstOrDefault(p => p.Is(setting)) : null);
+        // It may have got another name since, or what was changed in it was saved under one. One nobody has picked may say the same as the choices make, and is not meant then.
+        var named = Find(presets, setting.Preset);
+        if (named?.Is(setting) == true) return named;
+
+        return (setting.Preset is not null || CaptionStyles.NameOf(setting.Instruction) == CaptionStyles.Own ? presets.FirstOrDefault(p => p.Is(setting)) : null) ?? named;
     }
 
     /// <summary>"Portraits", "Portraits, changed", or what <see cref="CaptionStyles.NameOf"/> says.</summary>
@@ -58,7 +64,7 @@ public static class CaptionPresets
     /// </summary>
     /// <param name="kept">The text that is kept now; null: none.</param>
     public static bool TakesOwnPlace(CaptionDialogSetting setting, string? kept, IReadOnlyList<CaptionPreset> presets) =>
-        IsOwn(setting, presets) && (kept is null
+        IsOwn(setting, presets) && (kept is null || kept.Trim() == setting.Instruction.Trim()
             || (CaptionAsk.Of(setting.Instruction) is null || CaptionAsk.Of(kept) is not null)
                 && (setting.Preset is null || OriginOf(setting, presets) is { } origin && origin.Instruction.Trim() != setting.Instruction.Trim()));
 
@@ -66,9 +72,8 @@ public static class CaptionPresets
     public static (WordLimit Limit, string LeaveOut) PlainOf(CaptionDialogSetting setting)
     {
         ArgumentNullException.ThrowIfNull(setting);
-        if (setting.PlainLeaveOut is not { } leaveOut) return (WordLimit.Saved(CaptionAsk.Of(setting.Instruction), setting.MostWords), setting.LeaveOut);
-
-        return (setting.PlainIsTyped is { } isTyped ? new WordLimit(setting.PlainMostWords, isTyped) : WordLimit.Saved(null, setting.PlainMostWords), leaveOut);
+        var (ask, words, leaveOut) = setting.PlainLeaveOut is { } plain ? (null, setting.PlainMostWords, plain) : (CaptionAsk.Of(setting.Instruction), setting.MostWords, setting.LeaveOut);
+        return (setting.PlainIsTyped is { } isTyped ? new WordLimit(words, isTyped) : WordLimit.Saved(ask, words), leaveOut);
     }
 
     private static CaptionDialogSetting WithPlainOf(this CaptionDialogSetting setting, CaptionDialogSetting from)
@@ -115,7 +120,7 @@ public static class CaptionPresets
 
         if (last.OwnPreset is { } own && IsSame(own, to.Name)) last = last with { OwnPreset = null };
         if (last.Preset is not { } name || !IsSame(name, to.Name) || to.Is(last)) return last;
-        if (CaptionStyles.NameOf(last.Instruction) == CaptionStyles.Own) return last with { Preset = null };
+        if (CaptionStyles.NameOf(last.Instruction) == CaptionStyles.Own) return last with { Preset = Deleted };
 
         // One of Studio's texts: the number and the words beside it were the deleted one's.
         var (limit, leaveOut) = PlainOf(last);

@@ -1086,4 +1086,148 @@ public class WriteCaptionsDialogTests : DatasetPagesContext
         PickOne(cut, "P, changed");
         Instruction(cut).Should().Be("Mine, longer.");
     }
+
+    // ---------- the own text and number outlive what happens to presets ----------
+
+    private static readonly CaptionDialogSetting WithMine = CaptionDialogSetting.Default with { Own = "My long own text.", OwnMostWords = 33, OwnLeaveOut = "o" };
+
+    // number changed in a preset, preset deleted, something else picked
+    [Fact]
+    public void DeletingAPresetWithAnotherNumber_KeepsTheOwnText()
+    {
+        var cut = DeleteFirstAfter(Portraits, WithMine, c => Do(c, () => c.Find(".cw-most").Input("41")));
+        PickOne(cut, "Made from these choices");
+        PickOne(cut, "Own instruction");
+        Instruction(cut).Should().Be("My long own text.");
+    }
+
+    private IRenderedComponent<WriteCaptionsDialog> DeleteFirstAfter(CaptionPreset preset, CaptionDialogSetting setting, Action<IRenderedComponent<WriteCaptionsDialog>> change)
+    {
+        LeftAt(setting);
+        var cut = OpenWith([preset, Places], setting);
+        PickOne(cut, preset.Name);
+        change(cut);
+        Press(cut, "Delete…");
+        _clock.Advance(TimeSpan.FromSeconds(1));
+        Press(cut, "Delete");
+        return cut;
+    }
+
+    // written with P, P deleted, a new P made, closed; opened again, the new P picked and written
+    [Fact]
+    public void ANewPresetWithADeletedOnesName_DoesNotCostTheOwnText()
+    {
+        var left = As(Portraits) with { Own = "My long own text.", OwnMostWords = 33, OwnLeaveOut = "o", PlainLeaveOut = "", PlainMostWords = 200, PlainIsTyped = false };
+        var cut = DeleteFirst(Portraits, left);
+        Do(cut, () => cut.Find(".cw-instruction").Input("Something else."));
+        Press(cut, "Save as…"); Name(cut, "Portraits"); Press(cut, "Save");
+        Settings.Settings.CaptionDialog.Own.Should().Be("My long own text.");
+        var again = OpenAgain();
+        PickOne(again, "Portraits");
+        Press(again, "Write 1 caption");
+        Settings.Settings.CaptionDialog.Own.Should().Be("My long own text.");
+    }
+
+    // the same with another name for the new one
+    [Fact]
+    public void ANewPresetWithAnotherName_DoesNotCostTheOwnText()
+    {
+        var left = As(Portraits) with { Own = "My long own text.", OwnMostWords = 33, OwnLeaveOut = "o", PlainLeaveOut = "", PlainMostWords = 200, PlainIsTyped = false };
+        var cut = DeleteFirst(Portraits, left);
+        Do(cut, () => cut.Find(".cw-instruction").Input("Something else."));
+        Press(cut, "Save as…"); Name(cut, "Faces"); Press(cut, "Save");
+        var again = OpenAgain();
+        PickOne(again, "Faces");
+        Press(again, "Write 1 caption");
+        Settings.Settings.CaptionDialog.Own.Should().Be("My long own text.");
+    }
+
+    // the kept one is a preset with another number; that number is changed once more
+    [Fact]
+    public void TheNumberOfTheKeptOne_CanBeChangedAgain()
+    {
+        var cut = OpenWith([Portraits, Places]);
+        PickOne(cut, "Portraits");
+        Do(cut, () => cut.Find(".cw-most").Input("30"));
+        PickOne(cut, "Places");
+        PickOne(cut, "Portraits, changed");
+        Most(cut).Should().Be("30");
+        Do(cut, () => cut.Find(".cw-most").Input("25"));
+        PickOne(cut, "Places");
+        PickOne(cut, "Portraits, changed");
+        Most(cut).Should().Be("25");
+    }
+
+    // tried or written with a changed preset, then Save as, closed, opened again
+    [Fact]
+    public void SavedAsFromAChangedPreset_ComesBackUnderItsName()
+    {
+        var left = As(Portraits) with { Instruction = "Describe the nose.", PlainLeaveOut = "", PlainMostWords = 200, PlainIsTyped = false, Own = "Describe the nose.", OwnMostWords = 40, OwnLeaveOut = "hat", OwnPreset = "Portraits" };
+        LeftAt(left);
+        var cut = OpenWith([Portraits], left);
+        Press(cut, "Save as…"); Name(cut, "Noses"); Press(cut, "Save");
+        Style(cut).Should().Be("Noses");
+        Style(OpenAgain()).Should().Be("Noses");
+    }
+
+    // 200 typed beside a style, an opening, a run with a preset, an opening, the style again
+    [Fact]
+    public void ATypedNumberBesideAStyle_OutlivesAPreset()
+    {
+        var cut = OpenWith([Portraits]);
+        PickOne(cut, "Detailed description");
+        Do(cut, () => cut.Find(".cw-most").Input("200"));
+        Press(cut, "Write 1 caption");
+        var two = OpenAgain();
+        PickOne(two, "Portraits");
+        Press(two, "Write 1 caption");
+        var three = OpenAgain();
+        PickOne(three, "Detailed description");
+        Most(three).Should().Be("200");
+    }
+
+    // the same in one opening
+    [Fact]
+    public void ATypedNumberBesideAStyle_OutlivesAPreset_InOneOpening()
+    {
+        var cut = OpenWith([Portraits]);
+        PickOne(cut, "Detailed description");
+        Do(cut, () => cut.Find(".cw-most").Input("200"));
+        PickOne(cut, "Portraits");
+        Press(cut, "Write 1 caption");
+        var three = OpenAgain();
+        PickOne(three, "Detailed description");
+        Most(three).Should().Be("200");
+    }
+
+    // another window deleted it, only the number was changed here
+    [Fact]
+    public void AnotherWindowDeletedThePreset_KeepsTheOwnText()
+    {
+        LeftAt(WithMine);
+        var cut = OpenWith([Portraits, Places], WithMine);
+        PickOne(cut, "Portraits");
+        Do(cut, () => cut.Find(".cw-most").Input("41"));
+        Settings.Settings = Settings.Settings with { CaptionPresets = [Places] };
+        Press(cut, "Save");
+        PickOne(cut, "Places");
+        PickOne(cut, "Own instruction");
+        Instruction(cut).Should().Be("My long own text.");
+    }
+
+    // another case of the name
+    [Fact]
+    public void OnlyTheCase_IsRenamed()
+    {
+        var left = As(Portraits) with { Instruction = "Describe the nose.", PlainLeaveOut = "", PlainMostWords = 200, PlainIsTyped = false, Own = "Describe the nose.", OwnMostWords = 40, OwnLeaveOut = "hat", OwnPreset = "Portraits" };
+        LeftAt(left);
+        var cut = OpenWith([Portraits, Places], left);
+        Press(cut, "Rename…"); Name(cut, "PORTRAITS"); Press(cut, "Rename");
+        Settings.Settings.CaptionPresets[0].Should().Be(Portraits with { Name = "PORTRAITS" });
+        var again = OpenAgain();
+        Style(again).Should().Be("PORTRAITS, changed");
+        PickOne(again, "Places");
+        PickOne(again, "PORTRAITS, changed");
+        Instruction(again).Should().Be("Describe the nose.");
+    }
 }
