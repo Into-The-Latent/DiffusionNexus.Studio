@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Train at Civitai: mock-up</title>
+<meta name="claude:search" content="Clickable mock-up of a desktop app's window for training a LoRA at Civitai: settings with a price, what is sent and the rules, the upload, the payment in Buzz, and the list of trainings with their states.">
+<style>
+:root{--bg:#232324;--panel:#181818;--border:#3a3a3a;--text:#e6e6e6;--muted:#a8a8a8;--accent:#1fb8a6;--accent2:#26d4bf}
+*{box-sizing:border-box;min-width:0}
+html{color-scheme:dark}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 "Segoe UI",system-ui,sans-serif;height:100vh;height:100dvh;display:flex;flex-direction:column}
+button,select,input,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+button:disabled{opacity:.45;cursor:default}
+:focus-visible{outline:2px solid var(--accent2);outline-offset:1px}
+[hidden]{display:none!important}
+.mock{position:relative;z-index:2;display:flex;gap:6px;align-items:center;flex-wrap:wrap;padding:6px 12px;background:#4a3a10;color:#ffe2a3;font-size:13px}
+.mock button{color:#ffe2a3;padding:3px 9px;border:1px solid #84691f;border-radius:12px;background:none}
+.mock button.on{background:#ffe2a3;color:#3a2c08}
+header{display:flex;align-items:center;gap:14px;height:40px;padding:0 14px;background:var(--panel);border-bottom:1px solid var(--border)}
+header span{margin-left:auto;padding:2px 10px;border-radius:10px;background:#12302c;color:#9fe3d9;font-size:12px}
+main{flex:1;overflow:auto;padding:18px 24px 30px}
+h1{margin:0 0 2px;font-size:20px;font-weight:600}
+h2{margin:24px 0 8px;font-size:15px;font-weight:600}
+h3{margin:0 0 6px;font-size:14px;font-weight:600}
+p{margin:0 0 10px}
+.q{color:var(--muted)}
+.steps{display:flex;gap:18px;flex-wrap:wrap;margin:12px 0 18px;border-bottom:1px solid var(--border);color:var(--muted)}
+.steps span{padding:6px 2px}.steps .on{color:var(--text);border-bottom:2px solid var(--accent)}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.btn{padding:7px 14px;border:1px solid #4d4d4d;border-radius:6px;background:#333}
+.btn:hover:not(:disabled){background:#3e3e3e}
+.go{background:var(--accent);border-color:var(--accent);color:#05221f;font-weight:600}
+.go:hover:not(:disabled){background:var(--accent2)}
+.link{border:0;background:none;color:var(--accent2);padding:0;text-decoration:underline;text-align:left}
+.run{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 16px;align-items:center;padding:12px 14px;margin-bottom:8px;max-width:920px;border:1px solid var(--border);border-radius:8px;background:#2c2c2d}
+.run b{overflow-wrap:anywhere}.run p{margin:0;color:var(--muted);font-size:13px;grid-column:1}
+.run .row{grid-column:2;grid-row:1/3}
+.at{padding:1px 8px;margin-left:6px;border-radius:9px;background:#424242;font-size:12px}
+.at.civ{background:#24476b}
+.bad{color:#ff9c9c}.good{color:#9fe3d9}.wait{color:#ffd37a}
+/* The window has one size on every page: nothing jumps. */
+.back{position:fixed;inset:0;display:grid;place-items:center;padding:52px 12px 12px;background:#000a}
+.dlg{display:flex;flex-direction:column;width:min(960px,100%);height:min(640px,100%);border:1px solid #4a4a4a;border-radius:10px;background:#292929;overflow:hidden}
+.dlg>.top{padding:14px 20px 0;border-bottom:1px solid var(--border)}
+.dlg>.top h1{font-size:17px}
+.dlg .steps{margin:6px 0 0;border:0}
+.in{flex:1;overflow:auto;padding:16px 20px;scrollbar-gutter:stable}
+.end{display:flex;gap:10px;align-items:center;padding:12px 20px;border-top:1px solid var(--border)}
+.end .q{flex:1}
+.two{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:24px}
+.f{display:block;margin-bottom:12px}
+.f>span{display:block;margin-bottom:4px;font-weight:600;font-size:13px}
+.f input,.f select,.f textarea{width:100%;padding:7px 10px;border:1px solid #4d4d4d;border-radius:6px;background:#1b1b1c}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:0 14px}
+.price{align-self:start;position:sticky;top:0;padding:16px;border:1px solid #4a4a4a;border-radius:10px;background:#1f1f20}
+.kind{flex:1;display:grid;grid-template-columns:1fr auto;gap:0 10px}.kind small{grid-column:1/3}.have{font-variant-numeric:tabular-nums}
+.price .n{font-size:25px;font-weight:600;line-height:1.1}
+.price dl{display:grid;grid-template-columns:1fr auto;gap:4px 10px;margin:12px 0;padding-top:12px;border-top:1px solid var(--border)}
+.price dt{color:var(--muted)}.price dd{margin:0;text-align:right}
+.price .q{font-size:12.5px;margin:0}
+fieldset{margin:10px 0 0;padding:0;border:0}legend{margin-bottom:5px;font-weight:600;font-size:13px}.price .opt{padding:5px 10px;margin-bottom:6px}.opt small.good{color:#9fe3d9}.opt small.bad{color:#ff9c9c}
+.note{padding:9px 12px;margin-bottom:12px;border:1px solid #84691f;border-radius:7px;background:#372c10;color:#ffe2a3}
+.fits{border-color:#1f6f66;background:#12302c;color:#cfe9e5}
+.cost{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px;margin-bottom:18px}
+.cost div{padding:13px 15px;border:1px solid #4a4a4a;border-radius:8px;background:#1f1f20}.cost div:first-child{border-color:#1f6f66;background:#12302c}
+.cost b{font-size:16px}.cost p{margin:3px 0 0}
+ol{margin:0 0 14px;padding-left:20px}
+.key input{flex:1 1 200px;padding:7px 10px;border:1px solid #4d4d4d;border-radius:6px;background:#1b1b1c}
+.pics{display:grid;grid-template-columns:repeat(auto-fill,minmax(74px,1fr));gap:6px}
+.pics i{display:block;aspect-ratio:1;border-radius:5px;position:relative}
+.pics i.no{outline:2px solid #ff8d8d}
+.pics i.done::after{content:"✓";position:absolute;right:4px;bottom:2px;color:#fff;font-style:normal;text-shadow:0 0 4px #000}
+ul{margin:0 0 12px;padding-left:20px}li{margin-bottom:6px}
+.tick{display:flex;gap:10px;padding:11px 13px;border:1px solid #4d4d4d;border-radius:7px;cursor:pointer}
+input[type=checkbox],input[type=radio]{accent-color:var(--accent);width:17px;height:17px;margin:2px 0 0;flex:none}
+.opt{display:flex;gap:10px;padding:10px 12px;border:1px solid #4a4a4a;border-radius:7px;margin-bottom:8px;cursor:pointer}
+.opt:has(:checked){border-color:var(--accent);background:#14292699}
+.opt.off{opacity:.5;cursor:default}
+.opt small{display:block;color:var(--muted)}
+.dot{flex:none;width:12px;height:12px;margin-top:4px;border-radius:50%}
+.bar{height:7px;margin:8px 0 14px;border-radius:4px;background:#444;overflow:hidden}.bar i{display:block;height:100%;background:var(--accent)}
+summary{cursor:pointer;padding:4px 0 10px;font-weight:600}
+@media(max-width:760px){.two{grid-template-columns:minmax(0,1fr)}.price{position:static;grid-row:1}.run{grid-template-columns:minmax(0,1fr)}.run .row{grid-column:1;grid-row:auto}.end{flex-wrap:wrap}.end .q{flex-basis:100%}main{padding:14px}}
+</style>
+</head>
+<body>
+<nav class="mock" id="mock" aria-label="Pages of the mock-up"><b>Mock-up, prices and trainings are examples:</b></nav>
+<header><b>DiffusionNexus Studio</b><span>SFW</span></header>
+<main id="page"></main>
+<div class="back" id="back" hidden><section class="dlg" role="dialog" aria-modal="true" aria-labelledby="title" id="dlg"></section></div>
+<script>
+{
+const $ = id => document.getElementById(id);
+const pages = [['step','Train step'],['nokey','No key yet'],['set','1. Settings and price'],['send','2. What is sent'],['up','3. Upload'],['pay','4. Pay and start'],['list','What the list can say']];
+// base: [name, family, labels, Buzz for 2,000 steps, saved LoRAs, learning rate, size, batch]
+const bases = [
+  ['Illustrious','SDXL family','tags',500,10,'0.0005',32,4],['Pony','SDXL family','tags',500,10,'0.0005',32,4],['SDXL 1.0','SDXL family','tags',500,10,'0.0005',32,4],
+  ['NoobAI','SDXL family','tags',500,10,'0.0005',32,4],['SD 1.5','SDXL family','tags',500,10,'0.0005',32,4],
+  ['Z-Image Turbo','Newer models','sentences',1000,10,'0.0001',32,2],['FLUX.2 Klein 4b','Newer models','sentences',500,10,'0.0001',32,2],
+  ['FLUX.2 Klein 9b','Newer models','sentences',1000,10,'0.0001',32,1],['FLUX.1 dev','Newer models','sentences',1900,5,'0.0005',32,1]];
+const pictures = 60;
+const s = {page:'step',base:0,steps:2000,saved:10,name:'Lighthouse style',trigger:'lghths',ok:false,buzz:'blue',refused:true};
+const n = x => x.toLocaleString('en-US');
+const price = (i = s.base) => { const b = bases[i]; return Math.round(Math.max(.8, s.steps/2000)*b[3]/10)*10; };
+// kind: [name, colour, how one gets it, what it is not for]
+const kinds = {blue:['Blue','#4a90e2','Earned on Civitai, cannot be bought'],green:['Green','#4caf6e','Bought by card, not for mature pictures'],yellow:['Yellow','#e8c13a','Bought with crypto']};
+// What the user has of each kind. An example, as all numbers here.
+const have = {blue:600,green:1200,yellow:3500};
+const short = kind => Math.max(0, price() - have[kind]);
+const left = kind => short(kind) ? `${n(short(kind))} too little for this training` : `Enough. ${n(have[kind] - price())} left afterwards`;
+const named = i => `${bases[i][0]} · ${n(price(i))} Buzz`;
+const dollars = x => '$' + (x/1000).toFixed(2);
+const pics = (count, cls) => '<div class="pics">'+Array.from({length:count},(_,i)=>`<i class="${cls(i)}" style="background:linear-gradient(${i*47%180}deg,hsl(${190+i*23%70} 35% 30%),hsl(${20+i*31%50} 55% 62%))"></i>`).join('')+'</div>';
+const run = (name, at, state, look, text, buttons) => `<div class="run"><div><b>${name}</b><span class="at ${at==='Civitai'?'civ':''}">${at}</span> <span class="${look}">${state}</span></div><p>${text}</p><div class="row">${buttons.map(b=>`<button class="btn" title="${b[1]}">${b[0]}</button>`).join('')}</div></div>`;
+const open = ['Open on Civitai','Shows this training on Civitai\'s own page, in your browser.'];
+const add = ['Add to my LoRAs…','Puts the saved LoRAs into your LoRA folder and the library, as with AI-Toolkit.'];
+const local = run('lighthouse_v1','AI-Toolkit','Finished','good','2,500 steps, 31 December · 5 LoRAs saved',[['Test pictures','Every test picture, by steps and prompts.'],add]);
+const head = `<h1>Lighthouse, V2</h1><p class="q">${pictures} pictures, ${pictures} captions</p><div class="steps"><span>Images</span><span>Captions</span><span>Check</span><span class="on">Train</span></div>`;
+const money = () => s.buzz === 'blue' ? 'none, it is earned' : 'about '+dollars(price());
+const said1 = () => short(s.buzz) ? `You have too little ${s.buzz} Buzz. Choose another kind, or fewer steps.` : 'Nothing has been sent or paid yet.';
+const buttons = `<div class="row"><button class="btn go" title="On this PC, with the AI-Toolkit you have.">Train with AI-Toolkit…</button><button class="btn" data-go="set" title="On Civitai's computers, paid with your Buzz. You see the price before anything is sent.">Train at Civitai…</button><button class="btn">Export for training…</button></div>`;
+const step = () => `${head}${buttons}<h2>Trainings</h2>${s.started?run(s.name,'Civitai','Waiting','wait',`3 trainings are before yours. ${bases[s.base][0]}, ${n(s.steps)} steps, ${n(price())} ${s.buzz} Buzz paid`,[open]):''}${local}`;
+const list = () => `${head}${buttons}<h2>Trainings</h2>
+${run('Lighthouse a','Civitai','Waiting','wait','3 trainings are before yours. 500 blue Buzz paid',[open])}
+${run('Lighthouse b','Civitai','Training','good','6 of 10 LoRAs are saved and already on this PC',[open,add])}
+${run('Lighthouse c','Civitai','Waiting for review by Civitai','wait','A person at Civitai looks at it. Usually done within a day, 48 hours at most. It has not failed, and you can close Studio.',[open])}
+${run('Lighthouse d','Civitai','Finished','good','10 LoRAs saved and on this PC. Civitai deletes its copies on 1 February.',[open,add])}
+${run('Lighthouse e','Civitai','Not approved','bad','Civitai did not accept this set. Do not send the same pictures again: that stays on your account.',[open])}
+${run('Lighthouse f','Civitai','Failed','bad','Civitai says: “Training ran out of memory.” Given back: 500 blue Buzz.',[open])}
+${run('Lighthouse g','Civitai','Not reachable right now','q','Last known: Training. It goes on there, whether Studio sees it or not.',[open])}
+${local}`;
+const field = (label, tip, control) => `<label class="f" title="${tip}"><span>${label}</span>${control}</label>`;
+const pick = () => `<fieldset title="Civitai has three kinds of Buzz. Only the kind you choose is used, never another one.">${s.page==='set'?'<legend>Pay with</legend>':''}${Object.entries(kinds).map(([id,k])=>`<label class="opt"><input type="radio" name="b" value="${id}" ${s.buzz===id?'checked':''}><span class="dot" style="background:${k[1]}"></span><span class="kind"><b>${k[0]}</b><b class="have" title="What you have of it right now. Civitai says so.">You have ${n(have[id])}</b><small data-left="${id}" class="${short(id)?'bad':'good'}">${left(id)}</small><small>${k[2]}</small></span></label>`).join('')}</fieldset>`;
+const side = extra => { const b = bases[s.base], p = price(); return `<aside class="price" title="Civitai's own answer, asked anew at every change. Studio never works out a price itself."><div class="n" id="buzz">${n(p)} ${s.buzz} Buzz</div>${s.page==='set'?pick():''}<dl>${s.page==='pay'?`<dt>Base model</dt><dd>${b[0]}</dd><dt>Steps</dt><dd>${n(s.steps)}</dd>`:''}<dt title="1,000 bought Buzz cost one dollar. Blue Buzz is earned and costs nothing.">In dollars</dt><dd id="usd">${money()}</dd><dt>LoRAs you get</dt><dd id="sv">${s.saved}</dd><dt>Each picture is seen</dt><dd id="seen">about ${n(Math.round(s.steps*b[7]/(s.page==='pay'?59:pictures)))}×</dd></dl><p class="q">${extra}</p></aside>`; };
+const views = {
+  nokey: () => [`<h3>Connect Studio to your Civitai account</h3>
+<div class="cost"><div><b>The key is free</b><p>Making one costs nothing. Having one costs nothing. Asking for a price costs nothing.</p></div><div><b>A training started with it costs Buzz</b><p>Buzz is Civitai's virtual currency, and the key lets Studio pay with yours. Studio always shows you the price first and pays nothing until you click on it.</p></div></div>
+<h3>Why does Studio need it?</h3><p>A training at Civitai runs on your own account there. The key is how Civitai knows that Studio is asking for you, like a password made only for Studio. You do not give Studio your real password. <b>Keep the key to yourself:</b> whoever has it can spend your Buzz too.</p>
+<h3>How do I create one?</h3><ol><li>Open your account page on Civitai and sign in.</li><li>Look for “API Keys” and add a new one. Any name will do, for example “Studio”.</li><li>Copy the key right away, because Civitai shows it only once. Then paste it here.</li></ol>
+<div class="row key"><button class="btn" title="Opens Civitai's account page in your browser.">Create a key on Civitai</button><input id="key" type="password" autocomplete="off" aria-label="Civitai key" placeholder="Paste the key here"><button class="btn go" data-go="set">Save and go on</button></div>
+<p class="q" style="margin-top:10px">Studio keeps the key on this PC, encrypted by Windows, and sends it to nobody but Civitai. You can remove it in Settings at any time.</p>`, 'Nothing has been sent or paid.', ''],
+  set: () => { const b = bases[s.base]; return [`<div class="two"><div>
+${field('Base model, with the price of this training','Which model the LoRA is for. It works with this one and its relatives, not with others. Each price is for the steps and saved LoRAs you have set below.',`<select id="base">${['SDXL family','Newer models'].map(g=>`<optgroup label="${g}">${bases.map((x,i)=>x[1]===g?`<option value="${i}" ${i===s.base?'selected':''}>${named(i)}</option>`:'').join('')}</optgroup>`).join('')}</select>`)}
+<div class="note ${b[2]==='tags'?'':'fits'}">${b[2]==='tags'?`${b[0]} learns best from tags. Your captions are whole sentences. <button class="link" title="Opens “Write captions…” with tags chosen.">Write them as tags…</button>`:`${b[0]} learns best from whole sentences. Your captions are whole sentences, so they fit.`}</div>
+<div class="cols">${field('Name','What the training is called here and at Civitai.',`<input id="name" value="${s.name}">`)}${field('Trigger word','The word you write in a prompt to get what the LoRA learned. Studio puts it in front of every caption that lacks it.',`<input id="trigger" value="${s.trigger}">`)}</div>
+<div class="cols">${field('Steps','How long it learns. More steps cost more; too many make it copy your pictures.',`<input id="steps" inputmode="numeric" value="${s.steps}">`)}${field('Saved LoRAs','How many versions are saved on the way. So you can take an earlier one when the last has learned too much.',`<input id="saved" inputmode="numeric" value="${s.saved}">`)}</div>
+${field('Test prompts, one per line','Civitai makes a picture of each at every saved LoRA, so you see how it learns.',`<textarea rows="2">${s.trigger}, a harbour at night
+${s.trigger}, a red car in the rain</textarea>`)}
+<details><summary title="Civitai's own website uses these. Leave them unless you know why.">More settings</summary><div class="cols">${field('Learning rate','How big each learning step is.',`<input value="${b[5]}">`)}${field('Size (dim)','How much the LoRA can hold. Bigger files, not always better.',`<input value="${b[6]}">`)}${field('Pictures at once','How many pictures go into one step.',`<input value="${b[7]}">`)}</div></details>
+</div>${side('The price comes from Civitai. Asking for it is free, and no picture is sent for it.')}</div>`, `<span id="said1">${said1()}</span>`, `<button class="btn go" data-go="send" id="next1" ${short(s.buzz)?'disabled':''}>Next: what is sent</button>`]; },
+  send: () => [`<div class="two"><div><h3>These leave your PC</h3><p>${pictures} pictures with their captions. Civitai checks every one of them.</p>${pics(14,()=>'')}<p class="q" style="margin-top:8px">and 46 more</p></div>
+<div><h3>Before you send them</h3><ul><li><b>No real people.</b> Not famous ones, not private ones, and not yourself either.</li><li><b>No minors</b> in anything sexual, and no photo-like minors at all.</li><li>You have the rights to these pictures.</li><li><b>Studio cannot take them back.</b> Civitai keeps them for about 30 days.</li><li>Your captions can be read in the finished LoRA.</li></ul><button class="link">Civitai's rules</button></div></div>
+<label class="tick" style="margin-top:14px"><input type="checkbox" id="ok" ${s.ok?'checked':''}><span>My pictures keep to these rules, and Studio may send them to Civitai.</span></label>`, 'Nothing has been sent or paid yet.', `<button class="btn" data-go="set">Back</button><button class="btn go" data-go="up" id="next" ${s.ok?'':'disabled'}>Send ${pictures} pictures</button>`],
+  up: () => [`<h3>59 of ${pictures} pictures are at Civitai</h3><div class="bar"><i style="width:98%"></i></div>${s.refused?`<div class="note"><b>Civitai refused one picture.</b> lighthouse_031.png: “This file could not be read as an image.”<br><button class="link" id="without">Go on without it</button></div>`:`<div class="note fits">Going on with 59 pictures. The price stays the same.</div>`}${pics(30,i=>i===13&&s.refused?'no':'done')}`, 'Nothing has been paid yet. You can close this window: the pictures are not sent twice.', `<button class="btn go" data-go="pay" ${s.refused?'disabled':''}>Next: pay</button>`],
+  pay: () => [`<div class="two"><div><h3>Which Buzz do you want to use?</h3><p class="q">Only the kind you choose is used, never another one.</p>
+${pick()}
+<p class="q">If the training fails, Studio shows what Civitai gives back. It cannot promise anything.</p></div>${side('The final price, asked again with your real pictures. If it had gone up, Studio would say so here.')}</div>`, 'This click spends your Buzz. If Studio or your PC stops in this moment, Studio first looks whether it was paid.', `<button class="btn" data-go="set">Change settings</button><button class="btn go" id="start" ${short(s.buzz)?'disabled':''}>Pay ${n(price())} ${s.buzz} Buzz and start</button>`]
+};
+const order = ['set','send','up','pay'], names = ['Settings and price','What is sent','Upload','Pay and start'];
+function draw(focus) {
+  $('mock').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.go === s.page));
+  $('page').innerHTML = s.page === 'list' ? list() : step();
+  const view = views[s.page];
+  $('back').hidden = !view;
+  $('page').inert = !!view;
+  if (!view) return;
+  const [body, said, ends] = view();
+  const at = order.indexOf(s.page);
+  $('dlg').innerHTML = `<div class="top"><h1 id="title">Train Lighthouse, V2 at Civitai</h1><div class="steps">${names.map((t,i)=>`<span class="${i===at?'on':''}">${i+1}. ${t}</span>`).join('')}</div></div><div class="in" tabindex="-1">${body}</div><div class="end"><span class="q">${said}</span><button class="btn" data-go="step">Cancel</button>${ends}</div>`;
+  if (focus) $(focus)?.focus(); else $('dlg').querySelector('.in').focus();
+}
+const go = page => { s.page = page; draw(); };
+pages.forEach(p => { const b = document.createElement('button'); b.textContent = p[1]; b.dataset.go = p[0]; $('mock').append(b); });
+document.addEventListener('click', e => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  if (b.dataset.go) { if (b.dataset.go === 'up') s.refused = true; go(b.dataset.go); }
+  else if (b.id === 'without') { s.refused = false; draw(); }
+  else if (b.id === 'start') { s.started = true; go('step'); }
+});
+document.addEventListener('change', e => {
+  if (e.target.id === 'base') { s.base = +e.target.value; s.saved = bases[s.base][4]; draw('base'); }
+  if (e.target.id === 'ok') { s.ok = e.target.checked; draw('ok'); }
+  if (e.target.name === 'b') { s.buzz = e.target.value; draw(); $('dlg').querySelector(':checked').focus(); }
+});
+document.addEventListener('input', e => {
+  const v = parseInt(e.target.value, 10);
+  if (e.target.id === 'name') s.name = e.target.value;
+  if (e.target.id === 'trigger') s.trigger = e.target.value;
+  if (e.target.id === 'steps' && v > 0) s.steps = Math.min(v, 10000);
+  if (e.target.id === 'saved' && v > 0) s.saved = Math.min(v, 20);
+  if ($('base')) [...$('base').querySelectorAll('option')].forEach(o => o.textContent = named(+o.value));
+  if ($('buzz')) { const p = price(); $('buzz').textContent = n(p)+' '+s.buzz+' Buzz'; document.querySelectorAll('[data-left]').forEach(e => { e.textContent = left(e.dataset.left); e.className = short(e.dataset.left) ? 'bad' : 'good'; }); if ($('next1')) { $('next1').disabled = !!short(s.buzz); $('said1').textContent = said1(); } $('usd').textContent = money(); $('sv').textContent = s.saved; $('seen').textContent = 'about '+n(Math.round(s.steps*bases[s.base][7]/pictures))+'×'; }
+});
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && views[s.page]) go('step'); });
+const hot = window.claude?.hot, begin = d => { Object.assign(s, d ?? {}); draw(); };
+hot?.snapshot(() => ({...s}));
+if (hot?.ready) hot.ready(begin); else begin(hot?.data);
+}
+</script>
+</body>
+</html>

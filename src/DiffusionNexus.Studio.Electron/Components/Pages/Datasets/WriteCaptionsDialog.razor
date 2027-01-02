@@ -196,6 +196,9 @@
     /// <summary>It could not be read: <see cref="Setting"/> is a default, and nothing is saved over what the file holds.</summary>
     [Parameter] public bool IsUnread { get; set; }
 
+    /// <summary>Somebody asked for captions in this form (#182), for all pictures: those that are there are to become others. Null: as the dialog was left.</summary>
+    [Parameter] public CaptionForm? Form { get; set; }
+
     [Parameter, EditorRequired] public EventCallback<CaptionChoice> OnWrite { get; set; }
 
     [Parameter, EditorRequired] public EventCallback OnClose { get; set; }
@@ -334,6 +337,10 @@
         HaveAnOwn();
         if (_gone is not null) BeGeneral();
         _trigger = CaptionChoice.TriggerOf(Items);
+        if (Form is not { } form) return;
+
+        _pick = Choice.All;
+        Choose(_ask with { Form = form });
     }
 
     protected override void OnParametersSet() => Look();

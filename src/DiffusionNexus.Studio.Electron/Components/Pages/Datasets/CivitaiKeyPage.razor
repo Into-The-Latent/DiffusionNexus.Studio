@@ -1,0 +1,89 @@
+@using DiffusionNexus.Studio.Core.Settings
+@using DiffusionNexus.Studio.Electron.Services
+@using DiffusionNexus.Studio.Electron.Services.Accounts
+@inject IApiKeys Keys
+@inject IApiKeyCheck Check
+@inject IDesktopShell Desktop
+
+@* "Train at Civitai" without a key (#182): what the key is, what it costs, and how to get one. It is checked and kept as in Settings (AccountsSection). The box has no
+   value attribute: what is typed is in no rendered HTML. Once the key is saved, the window hears of it (IApiKeys.Changed) and shows the prices. *@
+<div class="cv-key">
+    @if (Why is not null)
+    {
+        <p class="cv-note cv-why" role="status">@Why</p>
+    }
+    <h4>Connect Studio to your Civitai account</h4>
+    <div class="cv-cost">
+        <div class="free">
+            <b>The key is free</b>
+            <p>Making one costs nothing. Having one costs nothing. Asking for a price costs nothing.</p>
+        </div>
+        <div>
+            <b>A training started with it costs Buzz</b>
+            <p>Buzz is Civitai's virtual currency, and the key lets Studio pay with yours. Studio always shows you the price first and pays nothing until you click on it.</p>
+        </div>
+    </div>
+    <h4>Why does Studio need it?</h4>
+    <p>A training at Civitai runs on your own account there. The key is how Civitai knows that Studio is asking for you, like a password made only for Studio. You do not give Studio your real password. <b>Keep the key to yourself:</b> whoever has it can spend your Buzz too.</p>
+    <h4>How do I create one?</h4>
+    <ol>
+        <li>Open your account page on Civitai and sign in.</li>
+        <li>Look for “API Keys” and add a new one. Any name will do, for example “Studio”.</li>
+        <li>Copy the key right away, because Civitai shows it only once. Then paste it here.</li>
+    </ol>
+    @* Neither goes off while the key is tried: it would lose the keyboard focus, and Esc would not reach the window any more. *@
+    <div class="cv-enter">
+        <button type="button" class="eng-btn" title="@CivitaiWords.CreateKeyTip" @onclick="() => Desktop.OpenExternalAsync(CivitaiWords.KeyPage)">@CivitaiWords.CreateKey</button>
+        <input type="password" class="cv-box" autocomplete="off" spellcheck="false" aria-label="Civitai key" placeholder="Paste the key here" title="The key you have copied on Civitai." readonly="@_trying" @oninput="Typed" @onkeydown="KeyAsync" />
+        <button type="button" class="eng-btn cv-save" title="Asks Civitai whether the key works, and keeps it on this PC." disabled="@(ApiKeys.Clean(_typed) is null)" @onclick="SaveAsync">@(_trying ? "Trying the key…" : "Save and go on")</button>
+    </div>
+    <p class="cv-refused"><span class="bad" role="alert">@_error</span>
+        @if (_isRejected)
+        {
+            @(" ")<button type="button" class="text-button cv-anyway" title="Keeps the key although Civitai did not accept it just now." @onclick="SaveAnywayAsync">Save it anyway</button>
+        }
+    </p>
+    <p class="cv-quiet">Studio keeps the key on this PC, encrypted by Windows, and sends it to nobody but Civitai. You can remove it in Settings at any time.</p>
+</div>
+
+@code {
+    /// <summary>Why a key is asked for although there is one; null: there is none.</summary>
+    [Parameter] public string? Why { get; set; }
+
+    private string _typed = "";
+    private string? _error;
+
+    // Civitai did not take the text in the box. It may be saved all the same: the check must never be why a good key cannot be stored.
+    private bool _isRejected;
+    private bool _trying;
+
+    private void Typed(ChangeEventArgs e) => (_typed, _error, _isRejected) = (e.Value as string ?? "", null, false);
+
+    private Task KeyAsync(KeyboardEventArgs e) => e.Key == "Enter" ? SaveAsync() : Task.CompletedTask;
+
+    private async Task SaveAsync()
+    {
+        if (ApiKeys.Clean(_typed) is not { } key || _trying) return;
+
+        (_trying, _error, _isRejected) = (true, null, false);
+        try
+        {
+            // Saved also when the window is closed meanwhile: the user has pressed Save. The check ends by itself.
+            var check = await Check.CheckAsync(ApiKeyKind.Civitai, key, CancellationToken.None);
+            if (check.Verdict is KeyVerdict.NotAKey or KeyVerdict.Rejected) (_error, _isRejected) = (check.Text, check.Verdict == KeyVerdict.Rejected);
+            else await StoreAsync(key);
+        }
+        finally
+        {
+            _trying = false;
+        }
+    }
+
+    private Task SaveAnywayAsync() => ApiKeys.Clean(_typed) is { } key ? StoreAsync(key) : Task.CompletedTask;
+
+    private async Task StoreAsync(string key)
+    {
+        _error = await ApiKeySaving.TryAsync(() => Keys.SaveAsync(ApiKeyKind.Civitai, key));
+        _isRejected = false;
+    }
+}

@@ -26,6 +26,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Include="..\DiffusionNexus.Studio.Electron.Tests\Support\ManualClock.cs" Link="Support\ManualClock.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="../../src/DiffusionNexus.Studio.Civitai/DiffusionNexus.Studio.Civitai.csproj" />
   </ItemGroup>
 </Project>

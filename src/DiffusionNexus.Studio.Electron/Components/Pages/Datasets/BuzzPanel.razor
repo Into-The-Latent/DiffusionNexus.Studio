@@ -1,0 +1,67 @@
+@using DiffusionNexus.Studio.Civitai.Training
+@using DiffusionNexus.Studio.Electron.Services
+@using DiffusionNexus.Studio.Electron.Services.Training
+@inject IDesktopShell Desktop
+
+@* What a training costs, and whether the user has it (#182). All three kinds stand here at once with their numbers: nothing about money is behind a click. *@
+<aside class="cv-price" title="Civitai's own answer, asked anew at every change. Studio never works out a price itself.">
+    <div class="cv-head">
+        <div class="cv-buzz" role="status">@(Price is { } price ? $"{CivitaiWords.Number(price.Buzz)} {CivitaiWords.Buzz(Kind)}" : Run is null || Answer is not null ? "No price" : "Asking Civitai…")</div>
+        @if (WhyNone is not null)
+        {
+            <button type="button" class="text-button" title="Asks Civitai once more." @onclick="Prices.AskAgain">Try again</button>
+        }
+    </div>
+    @* Two lines high, whatever Civitai says: what one pays with must not move under the mouse. *@
+    <p class="cv-source @(WhyNone is null ? null : "bad")" title="@WhyNone">@(WhyNone ?? "The price comes from Civitai. Asking for it is free, and no picture is sent for it.")</p>
+    <fieldset title="Civitai has three kinds of Buzz. Only the kind you choose is used, never another one.">
+        <legend>Pay with</legend>
+        @foreach (var kind in Enum.GetValues<BuzzKind>())
+        {
+            var isOff = IsNsfw && kind == BuzzKind.Green;
+            var look = Run is null || isOff ? null : Prices.Look(kind);
+            <label class="cv-kind @(kind == Kind ? "on" : null) @(isOff ? "off" : null)" title="@($"Pays this training with {CivitaiWords.Buzz(kind)}, and with no other.")" data-kind="@kind.ToString().ToLowerInvariant()">
+                <input type="radio" name="@_group" value="@kind.ToString().ToLowerInvariant()" checked="@(kind == Kind)" disabled="@isOff" @onchange="() => KindChanged.InvokeAsync(kind)" />
+                <span class="cv-dot" aria-hidden="true"></span>
+                <b>@kind</b>
+                <b class="cv-have" title="What you have of it right now. Civitai says so.">@CivitaiWords.Have(Prices.Balance, kind)</b>
+                <span class="cv-enough @(look?.Enough switch { BuzzEnough.Enough => "good", BuzzEnough.TooLittle => "bad", _ => null })">@(look is null ? "" : CivitaiWords.Enough(look, Prices.Balance, kind))</span>
+                <span class="cv-from">@(isOff ? "Not for this set: it is marked NSFW" : CivitaiWords.From(kind))</span>
+            </label>
+        }
+    </fieldset>
+    @if (Prices.Balance is { } balance && Enum.GetValues<BuzzKind>().Any(k => balance.Of(k) is null))
+    {
+        <p class="cv-not-told">Civitai does not tell Studio how much you have. <button type="button" class="text-button" title="Opens your Buzz on Civitai in your browser." @onclick="() => Desktop.OpenExternalAsync(CivitaiWords.BuzzPage)">See it on Civitai</button></p>
+    }
+    <dl class="cv-facts">
+        <dt title="1,000 bought Buzz cost one dollar. Blue Buzz is earned and costs nothing.">In dollars</dt>
+        <dd>@(Price is { } paid ? CivitaiWords.Dollars(Kind, paid.Buzz) : "–")</dd>
+        <dt title="One for each time it is saved on the way, and the last one is the finished LoRA.">LoRAs you get</dt>
+        <dd>@(Run is null ? "–" : CivitaiWords.Number(Run.Saved))</dd>
+        <dt title="How often the training looks at one picture: steps × pictures at once, shared among your pictures.">Each picture is seen</dt>
+        <dd>@(Run is null ? "–" : CivitaiWords.Seen(Run))</dd>
+    </dl>
+</aside>
+
+@code {
+    /// <summary>Null: with the numbers in the boxes nobody can train.</summary>
+    [Parameter, EditorRequired] public TrainingRun? Run { get; set; }
+
+    [Parameter, EditorRequired] public CivitaiPrices Prices { get; set; } = default!;
+
+    [Parameter, EditorRequired] public BuzzKind Kind { get; set; }
+
+    [Parameter, EditorRequired] public EventCallback<BuzzKind> KindChanged { get; set; }
+
+    /// <summary>The set is marked NSFW: Civitai takes no green Buzz for it.</summary>
+    [Parameter] public bool IsNsfw { get; set; }
+
+    private readonly string _group = $"cv-{Guid.NewGuid():N}";
+
+    private PriceAnswer? Answer => Run is null ? null : Prices.Of(Run);
+
+    private string? WhyNone => Answer is { State: not PriceState.Priced } none ? CivitaiWords.WhyNoPrice(none) : null;
+
+    private PriceAnswer? Price => Answer is { State: PriceState.Priced } priced ? priced : null;
+}

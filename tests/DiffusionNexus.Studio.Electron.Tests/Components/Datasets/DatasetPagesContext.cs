@@ -70,6 +70,21 @@ public abstract class DatasetPagesContext : BunitContext
 
     internal Mock<DiffusionNexus.Studio.Civitai.ICivitaiBaseModelCatalog> BaseModels { get; } = new();
 
+    /// <summary>Civitai's trainer (#182), made up. No key is saved, unless a test does it.</summary>
+    internal FakeCivitaiTraining Civitai { get; } = new();
+
+    /// <summary>Set before the first page: what the window asks in its place.</summary>
+    internal Func<IServiceProvider, DiffusionNexus.Studio.Civitai.Training.ICivitaiTraining>? CivitaiInstead { get; set; }
+
+    internal Settings.SettingsSectionContext.ReversingProtector KeyProtector { get; } = new();
+
+    internal Settings.SettingsSectionContext.FakeApiKeyCheck KeyCheck { get; } = new();
+
+    /// <summary>Set before the page is opened: what stands in for <see cref="Keys"/>.</summary>
+    internal IApiKeys? KeysInstead { get; set; }
+
+    internal ApiKeys Keys { get; }
+
     /// <summary>What the pages tell the time by. A test's own one is a field with an initializer: it is asked for before the test's constructor runs.</summary>
     protected virtual TimeProvider Clock => TimeProvider.System;
 
@@ -96,6 +111,10 @@ public abstract class DatasetPagesContext : BunitContext
         Services.AddSingleton<IStudioSettingsStore>(Settings);
         Installations = new(Settings, Programs, LocalPages, Toolkit, Updater, new FakeInstaller(), new(Path.Combine(Fixture.Other, "installing")), new(), Clock, new(), Path.Combine(Fixture.Other, "programs"), _ => true);
         Services.AddSingleton<DiffusionNexus.Studio.Electron.Services.Installs.IInstallations>(Installations);
+        Keys = new ApiKeys(Settings, KeyProtector, new DiffusionNexus.Studio.Core.Logging.LogSecrets());
+        Services.AddSingleton<IApiKeys>(_ => KeysInstead ?? Keys);
+        Services.AddSingleton<DiffusionNexus.Studio.Electron.Services.Accounts.IApiKeyCheck>(KeyCheck);
+        Services.AddSingleton(sp => CivitaiInstead?.Invoke(sp) ?? Civitai);
         Services.AddSingleton<IContentModeService>(Mode);
         Services.AddScoped<DiffusionNexus.Studio.Electron.Services.Console.ConsolePanelState>();
         Services.AddSingleton<IDesktopShell>(Shell);

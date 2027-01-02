@@ -45,9 +45,20 @@ public class AccountsSectionTests : SettingsSectionContext
 
         cut.Find(".li-heading").TextContent.Should().Be("Accounts");
         cut.Markup.Should().Contain("Kept encrypted on this PC. Civitai needs a key for many downloads, Hugging Face only for some models.");
+        Block(cut, ApiKeyKind.Civitai).QuerySelector(".ak-what")!.TextContent.Should().Be(
+            "The key is free. Studio needs it for many downloads, and to ask what a training at Civitai costs. Studio pays nothing with it until you have seen the price and clicked on it.");
+        Block(cut, ApiKeyKind.HuggingFace).QuerySelector(".ak-what").Should().BeNull();
         State(cut, ApiKeyKind.Civitai).Should().Be("No key");
         State(cut, ApiKeyKind.HuggingFace).Should().Be("No key");
         Block(cut, ApiKeyKind.Civitai).QuerySelector(".ak-remove").Should().BeNull();
+    }
+
+    [Fact]
+    public void SettingsThatCannotBeRead_AreNotNoKey()
+    {
+        Settings.IsUnread = true;
+
+        State(RenderSection(), ApiKeyKind.Civitai).Should().Be("The settings cannot be read right now.");
     }
 
     [Fact]
@@ -282,8 +293,8 @@ public class AccountsSectionTests : SettingsSectionContext
     }
 
     [Theory]
-    [InlineData(ApiKeyKind.Civitai, "https://civitai.com/user/account", "Get a key on Civitai")]
-    [InlineData(ApiKeyKind.HuggingFace, "https://huggingface.co/settings/tokens", "Get a key on Hugging Face")]
+    [InlineData(ApiKeyKind.Civitai, "https://civitai.com/user/account", "Create a key on Civitai")]
+    [InlineData(ApiKeyKind.HuggingFace, "https://huggingface.co/settings/tokens", "Create a key on Hugging Face")]
     public void GetAKey_OpensTheSite(ApiKeyKind kind, string url, string label)
     {
         var cut = RenderSection();
