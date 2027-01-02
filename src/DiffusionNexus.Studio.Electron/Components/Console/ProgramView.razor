@@ -1,0 +1,217 @@
+@implements IAsyncDisposable
+@using DiffusionNexus.Studio.Core
+@using DiffusionNexus.Studio.Core.Content
+@using DiffusionNexus.Studio.Electron.Components.Viewer
+@using DiffusionNexus.Studio.Electron.Services
+@using DiffusionNexus.Studio.Electron.Services.Installs
+@inject IInstallations Programs
+@inject IContentModeService Mode
+@inject IDesktopShell Desktop
+@inject TimeProvider Clock
+@inject IJSRuntime JS
+
+@* What one of the user's programs has written since its last start, live (#170). It may name anything, so SFW mode keeps it closed until the user
+   asks for it, and says that and how much the program writes: nobody is left in the dark there. It never gets into Studio's own log. *@
+<div class="con-bar">
+    <b class="con-name" title="@Row.Installation.Name">@Row.Installation.Name</b>
+    <span class="im-badge con-state @ProgramWords.Look(Row)" role="status">@ProgramWords.Of(Row)</span>
+    <span class="con-more-state" title="@More"><span role="status">@(IsChanging ? null : More)</span>@(IsChanging ? More : null)</span>
+    @if (_isRead && !IsClosed && _text is not null)
+    {
+        <div class="con-tools">
+            <CopyButton Class="con-copy" Text="@_toCopy" IsGrowing Title="Copies what is shown here" />
+            <button type="button" class="con-file" title="Opens it in Windows' own editor" @onclick="OpenFileAsync">Open the whole file</button>
+        </div>
+    }
+</div>
+@if (IsClosed)
+{
+    <div class="con-list con-closed">
+        <p class="con-empty">Closed in SFW mode: a program may write anything, also names and prompts. @(_text is { Bytes: > 0 } text ? $"It has written {SizeText.Of(text.Bytes)}{(IsRunning ? $" so far, the last of it {ProgramWords.For(text.QuietSeconds)} ago" : null)}." : _isRead ? Nothing : null)</p>
+        <button type="button" class="con-show" @onclick="() => _isOpen = _isToFocus = true">Show it</button>
+    </div>
+}
+else
+{
+    <div class="con-list con-output" tabindex="0" role="log" aria-live="off" aria-label="What it writes" @ref="_list">
+        @if (_isRead && _lines.Count == 0)
+        {
+            <p class="con-empty">@Nothing</p>
+        }
+        @if (_text is { End.IsWhole: false })
+        {
+            <p class="con-older">Only the end is shown. The whole file has the rest.</p>
+        }
+        @for (var i = 0; i < _lines.Count; i++)
+        {
+            <div class="con-out" @key="_first + i">@_lines[i]</div>
+        }
+    </div>
+}
+
+@code {
+    /// <summary>How often it is read while the program runs.</summary>
+    internal static readonly TimeSpan Every = TimeSpan.FromSeconds(1);
+
+    [Parameter, EditorRequired] public InstallationRow Row { get; set; } = null!;
+
+    private ProgramText? _text;
+    private IReadOnlyList<string> _lines = [];
+
+    // The number of the first line that is shown: a line keeps its number, and so its element and what is marked in it, when older ones go.
+    private long _first;
+    private string _toCopy = "";
+    private ITimer? _timer;
+    private ElementReference _list;
+    private InstallationRow? _readFor;
+    private bool _isRead, _isUnread, _isReading, _isOwed, _isOpen, _isToFocus, _isFollowing, _isDisposed;
+
+    private bool IsRunning => Row.State is ProgramState.Starting or ProgramState.Running or ProgramState.Stopping;
+
+    // What changes every second is not read out; what is, is so only where a status was before.
+    private bool IsChanging => Row is { State: ProgramState.Starting, Said: null };
+
+    private string Nothing => _isUnread ? "What it wrote cannot be read right now." : "It has not written anything yet.";
+
+    private bool IsClosed => Mode.Mode == ContentMode.Sfw && !_isOpen;
+
+    private string? More => Row switch
+    {
+        { State: ProgramState.Off } => string.Join(" ", new[] { Row.Said, Row.WhyNoStart }.OfType<string>()),
+        { Said: { } said } => said,
+        { State: ProgramState.Starting, Start: { } start } => string.Join(" · ", new[]
+        {
+            start.Seconds is { } seconds ? $"for {ProgramWords.For(seconds)}" : null,
+            start.QuietSeconds >= 10 ? $"nothing new for {ProgramWords.For(start.QuietSeconds)}" : null
+        }.OfType<string>()),
+        { State: ProgramState.Running } => Row.Address,
+        { State: ProgramState.Elsewhere } => $"It was started outside Studio, so what it writes is there too.{(_text is { Bytes: > 0 } ? " This is from the last time Studio started it." : null)}",
+        _ => null
+    };
+
+    protected override void OnInitialized()
+    {
+        _timer = Clock.CreateTimer(_ => Post(ReadAsync), null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+        Mode.Changed += OnMode;
+    }
+
+    // Its last words come with its end.
+    protected override Task OnParametersSetAsync()
+    {
+        // One that has ended as fast as it was started looks the same as before. While it runs the timer reads.
+        if (ReferenceEquals(_readFor, Row) || IsRunning && _readFor?.State == Row.State) return Task.CompletedTask;
+
+        _readFor = Row;
+        return ReadAsync();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (IsClosed)
+        {
+            _isFollowing = false;
+            return;
+        }
+
+        if (_isFollowing) return;
+
+        _isFollowing = true;
+        await JS.InvokeVoidAsync("dnShell.followEnd", _list);
+
+        // "Show it" is gone with its own click, and the keyboard focus with it.
+        if (!_isToFocus) return;
+
+        _isToFocus = false;
+        await JS.InvokeVoidAsync("dnShell.focusIfNone", _list);
+    }
+
+    private void OnMode() => Post(() =>
+    {
+        _isOpen = false;
+        return Task.CompletedTask;
+    });
+
+    private async Task ReadAsync()
+    {
+        if (_isReading)
+        {
+            _isOwed = true;
+            return;
+        }
+
+        _isReading = true;
+        try
+        {
+            do
+            {
+                _isOwed = false;
+                var text = await Programs.ReadOutputAsync(Row.Installation.Id);
+                if (_isDisposed) return;
+
+                // One that cannot be read right now is no empty one; one that is gone is.
+                _isUnread = text is null && Programs.OutputFileOf(Row.Installation.Id) is not null;
+                if (text is not null || !_isRead || !_isUnread) Take(text);
+            }
+            while (_isOwed);
+        }
+        finally
+        {
+            _isReading = false;
+        }
+
+        if (IsRunning || _isUnread) _timer!.Change(Every, Timeout.InfiniteTimeSpan);
+    }
+
+    private void Take(ProgramText? text)
+    {
+        var isSame = _isRead && _text?.End == text?.End;
+        (_text, _isRead) = (text, true);
+        if (isSame) return;
+
+        IReadOnlyList<string> lines = text is null or { End.Text.Length: 0 } ? [] : text.End.Text.Split(Environment.NewLine);
+        _first += Gone(_lines, lines);
+        _lines = lines;
+        _toCopy = text is null ? "" : RunLogEnd.ToCopy(text.End.Text).Text;
+    }
+
+    /// <summary>How many of the old lines are not among the new ones any more. The last old one may have been written on.</summary>
+    internal static int Gone(IReadOnlyList<string> old, IReadOnlyList<string> now)
+    {
+        for (var gone = 0; gone < old.Count; gone++)
+        {
+            var both = Math.Min(old.Count - gone - 1, now.Count);
+            var i = 0;
+            while (i < both && old[gone + i] == now[i]) i++;
+            if (i == both) return gone;
+        }
+
+        return old.Count;
+    }
+
+    private async Task OpenFileAsync()
+    {
+        if (Programs.OutputFileOf(Row.Installation.Id) is { } file) await Desktop.OpenTextFileAsync(file);
+    }
+
+    private void Post(Func<Task> work)
+    {
+        try
+        {
+            _ = InvokeAsync(async () =>
+            {
+                if (_isDisposed) return;
+
+                await work();
+                StateHasChanged();
+            });
+        }
+        catch (ObjectDisposedException) { }
+    }
+
+    public ValueTask DisposeAsync()
+    {
+        _isDisposed = true;
+        Mode.Changed -= OnMode;
+        return _timer?.DisposeAsync() ?? ValueTask.CompletedTask;
+    }
+}

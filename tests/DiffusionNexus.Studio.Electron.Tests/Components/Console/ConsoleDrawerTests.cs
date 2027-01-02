@@ -35,6 +35,8 @@ public sealed class ConsoleDrawerTests : BunitContext
         Services.AddSingleton<IClipboard>(_clipboard);
         Services.AddSingleton<IDesktopShell>(_desktop);
         Services.AddSingleton<TimeProvider>(_clock);
+        Services.AddSingleton(NoInstallations.It);
+        Services.AddSingleton(new WindowFocus());
     }
 
     protected override void Dispose(bool disposing)

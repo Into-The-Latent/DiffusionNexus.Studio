@@ -17,14 +17,28 @@ public enum ProgramState
     Elsewhere
 }
 
+/// <summary>How a start goes.</summary>
+/// <param name="Seconds">Since it was started; null: an earlier Studio did that.</param>
+/// <param name="Bytes">How much it has written.</param>
+/// <param name="QuietSeconds">How long it has written nothing new.</param>
+/// <param name="LastLine">The last one it wrote, without the keys Studio knows. It may name anything: not for SFW mode.</param>
+public sealed record StartProgress(int? Seconds, long Bytes, int QuietSeconds, string? LastLine);
+
+/// <summary>What a program has written since it was started.</summary>
+/// <param name="QuietSeconds">How long there has been nothing new.</param>
+public sealed record ProgramText(RunLogEnd End, long Bytes, int QuietSeconds);
+
 /// <summary>One installation and how it stands. Never changed, only replaced.</summary>
 /// <param name="Address">Its page, once that has answered.</param>
 /// <param name="Said">Why it did not start, or that it has ended by itself.</param>
 /// <param name="WhyNoStart">What is in the way of a start.</param>
 /// <param name="HasOutput">It was started before, and what it wrote is there.</param>
 /// <param name="IsMissing">Its folder is not there right now.</param>
+/// <param name="Start">Only while it starts.</param>
+/// <param name="HasFailed">The last start came to nothing.</param>
 /// <param name="Version">What its git says; null: nobody can tell, or nobody has looked yet.</param>
-public sealed record InstallationRow(Installation Installation, ProgramState State, string? Address = null, string? Said = null, string? WhyNoStart = null, bool HasOutput = false, bool IsMissing = false, string? Version = null)
+public sealed record InstallationRow(Installation Installation, ProgramState State, string? Address = null, string? Said = null, string? WhyNoStart = null, bool HasOutput = false, bool IsMissing = false, string? Version = null,
+    StartProgress? Start = null, bool HasFailed = false)
 {
     public bool CanStart => State == ProgramState.Off && WhyNoStart is null;
 }
@@ -80,7 +94,7 @@ public interface IInstallations
     Task<bool?> TrainsAsync(string id);
 
     /// <summary>The last lines it wrote since it was started, without the keys Studio knows. Null: there is nothing.</summary>
-    Task<RunLogEnd?> ReadOutputAsync(string id);
+    Task<ProgramText?> ReadOutputAsync(string id);
 
     /// <summary>The file with all of it; null: there is none.</summary>
     string? OutputFileOf(string id);

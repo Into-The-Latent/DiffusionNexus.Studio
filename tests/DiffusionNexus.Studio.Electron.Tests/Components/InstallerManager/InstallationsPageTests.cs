@@ -119,6 +119,80 @@ public sealed class InstallationsPageTests : InstallationsContext
         Badge(cut, id).Should().Be("Not running");
     }
 
+    [Fact]
+    public async Task AStart_OpensTheConsole_Once()
+    {
+        var id = await AddComfy();
+        var cut = Page();
+        await Click(cut, "Launch");
+        (Panel.IsOpen, Panel.Program).Should().Be((true, id));
+
+        Panel.Toggle();
+        for (var i = 0; i < 5; i++) await Later(1);
+        Panel.IsOpen.Should().BeFalse("the user has closed it");
+
+        await Click(cut, "Restart");
+        cut.WaitForAssertion(() => Panel.IsOpen.Should().BeTrue("that is another start"), PatientWaits.Guard);
+    }
+
+    [Fact]
+    public async Task ACard_SaysHowItsStartGoes()
+    {
+        var id = await AddComfy();
+        var cut = Page();
+        await Click(cut, "Launch");
+        string Said() => Row(cut, id).QuerySelector(".in-said")!.TextContent;
+        cut.WaitForAssertion(() => Said().Should().Contain("It can be opened when its page answers."), PatientWaits.Guard);
+
+        File.AppendAllText(Sut.OutputFileOf(id)!, "Loading a naughty model\n");
+        for (var i = 0; i < 3; i++) await Later(1);
+        cut.WaitForAssertion(() => Said().Should().Contain("3 s").And.Contain("Loading a naughty model"), PatientWaits.Guard);
+
+        await cut.InvokeAsync(() => Mode.SetModeAsync(DiffusionNexus.Studio.Core.Content.ContentMode.Sfw));
+        Said().Should().NotContain("naughty").And.Contain("It is writing: 24 B so far.");
+
+        for (var i = 0; i < 62; i++) await Later(1);
+        cut.WaitForAssertion(() => Said().Should().MatchRegex(@"Nothing new for 1 min \d+ s\."), PatientWaits.Guard);
+
+        Programs.Running.Clear();
+        await Later(1);
+        cut.WaitForAssertion(() => Badge(cut, id).Should().Be("Failed"), PatientWaits.Guard);
+        Row(cut, id).QuerySelector(".im-badge")!.ClassList.Should().Contain("bad");
+    }
+
+    // The last line may name anything, and a tooltip is as good a place to read it.
+    [Fact]
+    public async Task InSfwMode_NoPartOfACard_HasTheLastLine()
+    {
+        var id = await AddComfy();
+        var cut = Page();
+        await Click(cut, "Launch");
+        File.AppendAllText(Sut.OutputFileOf(id)!, "Loading a naughty model\n");
+        for (var i = 0; i < 3; i++) await Later(1);
+        cut.WaitForAssertion(() => cut.Markup.Should().Contain("naughty"), PatientWaits.Guard);
+        await cut.InvokeAsync(() => Mode.SetModeAsync(DiffusionNexus.Studio.Core.Content.ContentMode.Sfw));
+        cut.Markup.Should().NotContain("naughty");
+    }
+
+    // A screen reader would read the seconds out, one after the other.
+    [Fact]
+    public async Task WhatChangesEverySecond_IsNotReadOut()
+    {
+        var id = await AddComfy();
+        var cut = Page();
+        await Click(cut, "Launch");
+        cut.WaitForAssertion(() => Badge(cut, id).Should().Be("Starting"), PatientWaits.Guard);
+        string Read() => Row(cut, id).QuerySelector(".im-message [role=status]")!.TextContent;
+        Read().Should().BeEmpty();
+        Row(cut, id).QuerySelector(".im-message")!.TextContent.Should().NotBeEmpty();
+        Row(cut, id).QuerySelector(".im-badge")!.GetAttribute("role").Should().Be("status");
+
+        // Read out is what changes in a status that was there before.
+        Programs.Running.Clear();
+        await Later(1);
+        cut.WaitForAssertion(() => Read().Should().Be("It ended before its page was there."), PatientWaits.Guard);
+    }
+
     // A name without a picture would be a hole in the card.
     [Fact]
     public void EveryLogo_IsThere()
@@ -161,7 +235,7 @@ public sealed class InstallationsPageTests : InstallationsContext
         await Click(cut, "Restart");
         cut.WaitForAssertion(() => Programs.Starts.Should().HaveCount(2), PatientWaits.Guard);
         cut.WaitForAssertion(() => Badge(cut, id).Should().Be("Starting"), PatientWaits.Guard);
-        cut.FindAll(".dlg").Should().BeEmpty();
+        Question.FindAll(".dlg").Should().BeEmpty();
     }
 
     [Fact]
@@ -174,10 +248,10 @@ public sealed class InstallationsPageTests : InstallationsContext
         var cut = Page();
 
         await Click(cut, "Restart");
-        cut.WaitForAssertion(() => cut.Find(".dlg h3").TextContent.Should().Be("Restart Trainer?"), PatientWaits.Guard);
-        cut.Find(".dlg").TextContent.Should().Contain("A training is running in it, and ends with it.");
+        Question.WaitForAssertion(() => Question.Find(".dlg h3").TextContent.Should().Be("Restart Trainer?"), PatientWaits.Guard);
+        Question.Find(".dlg").TextContent.Should().Contain("A training is running in it, and ends with it.");
         Programs.Starts.Should().BeEmpty();
-        await Click(cut, "Restart it", ".dlg");
+        await Click(Question, "Restart it", ".dlg");
         cut.WaitForAssertion(() => Programs.Starts.Should().ContainSingle(), PatientWaits.Guard);
     }
 
@@ -200,7 +274,7 @@ public sealed class InstallationsPageTests : InstallationsContext
         Pages.Until = answer.Task;
         var cut = Render<InstallationsPage>();
         cut.FindAll(".im-loading").Should().BeEmpty();
-        Badge(cut, id).Should().Be("Not running");
+        Badge(cut, id).Should().BeOneOf(["Not running", "Starting"], "the look goes on, and may have come this far");
 
         Pages.Answering.Add(ToolkitPage);
         answer.SetResult();
@@ -233,7 +307,7 @@ public sealed class InstallationsPageTests : InstallationsContext
         cut.WaitForAssertion(() => Row(cut, id).TextContent.Should().Contain("It ended before its page was there."), PatientWaits.Guard);
         Buttons(cut, id).Should().Equal("Launch", "Console");
         await Click(cut, "Console");
-        Services.GetRequiredService<NavigationManager>().Uri.Should().EndWith($"installer-manager/programs/{id}");
+        (Panel.IsOpen, Panel.Program).Should().Be((true, id));
     }
 
     [Theory]
@@ -249,17 +323,17 @@ public sealed class InstallationsPageTests : InstallationsContext
         var cut = Page();
 
         await Click(cut, "Stop");
-        cut.WaitForAssertion(() => cut.Find(".dlg").TextContent.Should().Contain(sentence), PatientWaits.Guard);
-        cut.Find(".dlg").TextContent.Should().NotContain("secret_name");
-        await Click(cut, "Cancel", ".dlg");
+        Question.WaitForAssertion(() => Question.Find(".dlg").TextContent.Should().Contain(sentence), PatientWaits.Guard);
+        Question.Find(".dlg").TextContent.Should().NotContain("secret_name");
+        await Click(Question, "Cancel", ".dlg");
         Programs.Running.Should().Contain(id);
 
         await Click(cut, "Stop");
-        cut.WaitForElement(".dlg", PatientWaits.Guard);
-        await Click(cut, "Stop it", ".dlg");
+        Question.WaitForElement(".dlg", PatientWaits.Guard);
+        await Click(Question, "Stop it", ".dlg");
         cut.WaitForAssertion(() => Badge(cut, id).Should().Be("Not running"), PatientWaits.Guard);
         Programs.Running.Should().BeEmpty();
-        cut.FindAll(".dlg").Should().BeEmpty();
+        Question.FindAll(".dlg").Should().BeEmpty();
     }
 
     // Studio was started anew while it trains, and it is too busy to answer: it looks as if it were still starting.
@@ -272,7 +346,7 @@ public sealed class InstallationsPageTests : InstallationsContext
         var cut = Page();
         Badge(cut, id).Should().Be("Starting");
         await Click(cut, "Stop");
-        cut.Find(".dlg").TextContent.Should().Contain("It does not say whether a training is running in it.");
+        Question.Find(".dlg").TextContent.Should().Contain("It does not say whether a training is running in it.");
         Programs.Running.Should().ContainSingle();
     }
 
@@ -301,7 +375,7 @@ public sealed class InstallationsPageTests : InstallationsContext
 
         answer.SetResult();
         await stop;
-        cut.FindAll(".dlg").Should().HaveCount(stillRuns ? 1 : 0);
+        Question.FindAll(".dlg").Should().HaveCount(stillRuns ? 1 : 0);
         Row(cut, id).QuerySelector(".im-message")!.TextContent.Should().NotContain("Asking");
     }
 
@@ -382,7 +456,7 @@ public sealed class InstallationsPageTests : InstallationsContext
         var cut = Page();
         await Click(cut, "Stop");
         cut.WaitForAssertion(() => Badge(cut, id).Should().Be("Not running"), PatientWaits.Guard);
-        cut.FindAll(".dlg").Should().BeEmpty();
+        Question.FindAll(".dlg").Should().BeEmpty();
     }
 
     [Fact]

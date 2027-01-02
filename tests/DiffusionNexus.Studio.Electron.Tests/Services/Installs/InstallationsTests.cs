@@ -60,6 +60,111 @@ public sealed class InstallationsTests : IDisposable
         await _sut.Settled;
     }
 
+    // ---------- what happens while it starts (#170) ----------
+
+    private void Write(string id, string text) => File.AppendAllText(_sut.OutputFileOf(id)!, text);
+
+    [Fact]
+    public async Task AStart_SaysHowLongItTakes_AndWhatWasWrittenLast()
+    {
+        var id = await AddToolkit();
+        await _sut.StartAsync(id);
+        Row(id).Start.Should().Be(new StartProgress(0, 0, 0, null));
+
+        Write(id, "Building\r\n\u001b[32mCompiled 12 pages\u001b[0m\r\n\r\n");
+        await Later(1);
+        Row(id).Start.Should().Be(new StartProgress(1, 40, 0, "Compiled 12 pages"));
+
+        for (var i = 0; i < 65; i++) await Later(1);
+        Row(id).Start.Should().Be(new StartProgress(66, 40, 65, "Compiled 12 pages"));
+
+        _pages.Answering.Add(ToolkitPage);
+        await Later(1);
+        (Row(id).State, Row(id).Start).Should().Be((ProgramState.Running, null));
+    }
+
+    // Nobody knows when it was begun.
+    [Fact]
+    public async Task OneThatAnEarlierStudioStarted_HasNoTime_ButItsLastLine()
+    {
+        var id = await AddToolkit();
+        await _sut.StartAsync(id);
+        Write(id, "one\ntwo");
+        using var next = New();
+        await next.LookAsync();
+        next.Current.Rows[0].Start.Should().BeEquivalentTo(new { Seconds = (int?)null, LastLine = "two" });
+    }
+
+    [Fact]
+    public async Task ItsLastLine_HasNoKey_AndIsNeverAWholeBook()
+    {
+        var id = await AddComfy();
+        await _sut.StartAsync(id);
+        _log.Secrets.Register("sk-very-secret-value");
+        Write(id, "key sk-very-secret-value " + new string('x', 5000) + "\n");
+        await Later(1);
+        Row(id).Start!.LastLine.Should().StartWith("key ").And.NotContain("secret").And.HaveLength(300);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task OneThatEndedBeforeItsPageWasThere_HasFailed_OneThatRanHasNot(bool isEarly)
+    {
+        var id = await AddToolkit();
+        await _sut.StartAsync(id);
+        if (!isEarly)
+        {
+            _pages.Answering.Add(ToolkitPage);
+            await Later(1);
+        }
+
+        _programs.Running.Clear();
+        _pages.Answering.Clear();
+        await _sut.LookAsync();
+
+        (Row(id).State, Row(id).HasFailed).Should().Be((ProgramState.Off, isEarly));
+        if (!isEarly) return;
+
+        await _sut.StartAsync(id);
+        Row(id).HasFailed.Should().BeFalse("it is tried again");
+    }
+
+    // Nobody had looked at it since: another Studio, or a console that was closed.
+    [Fact]
+    public async Task SinceWhenNothingIsNew_IsWhatTheFileSays()
+    {
+        var id = await AddComfy();
+        await _sut.StartAsync(id);
+        Write(id, "one\n");
+        File.SetLastWriteTimeUtc(_sut.OutputFileOf(id)!, _clock.GetUtcNow().UtcDateTime.AddHours(-2));
+        (await _sut.ReadOutputAsync(id))!.QuietSeconds.Should().Be(7200);
+        _clock.Advance(TimeSpan.FromSeconds(5));
+        (await _sut.ReadOutputAsync(id))!.QuietSeconds.Should().Be(7205);
+    }
+
+    [Fact]
+    public async Task OneThatCouldNotBeStarted_HasFailed()
+    {
+        var id = await AddToolkit();
+        _programs.StartError = new InstallationException("no");
+        await _sut.StartAsync(id);
+        Row(id).HasFailed.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task WhatItWrote_IsReadWithHowMuch_AndSinceWhenNothingIsNew()
+    {
+        var id = await AddComfy();
+        await _sut.StartAsync(id);
+        Write(id, "one\n");
+        (await _sut.ReadOutputAsync(id))!.Should().BeEquivalentTo(new { Bytes = 4L, QuietSeconds = 0 });
+        _clock.Advance(TimeSpan.FromSeconds(90));
+        (await _sut.ReadOutputAsync(id))!.QuietSeconds.Should().Be(90);
+        Write(id, "two\n");
+        (await _sut.ReadOutputAsync(id))!.Should().BeEquivalentTo(new { Bytes = 8L, QuietSeconds = 0 });
+    }
+
     // ---------- its folder (#168) ----------
 
     [Fact]
@@ -751,14 +856,134 @@ public sealed class InstallationsTests : IDisposable
 
         _programs.Writes = "\u001b[32mfirst\u001b[0m\nkey geheimnis-1234\n";
         await _sut.StartAsync(id);
-        (await _sut.ReadOutputAsync(id))!.Should().BeEquivalentTo(new RunLogEnd("first" + Environment.NewLine + "key ***", 2, 2));
+        (await _sut.ReadOutputAsync(id))!.End.Should().BeEquivalentTo(new RunLogEnd("first" + Environment.NewLine + "key ***", 2, 2));
 
         File.WriteAllText(_sut.OutputFileOf(id)!, string.Concat(Enumerable.Range(0, 400_000).Select(i => $"line {i}\n")));
-        var end = (await _sut.ReadOutputAsync(id))!;
+        var end = (await _sut.ReadOutputAsync(id))!.End;
         end.Text.Should().EndWith("line 399999");
         (end.Lines, end.IsWhole).Should().Be((1000, false));
 
+        // Cut in the middle of a key, and not yet written to its end.
+        File.WriteAllText(_sut.OutputFileOf(id)!, "x geheimnis-1234" + string.Concat(Enumerable.Repeat("\r\n0123456789", 24_999)) + "\r\n01\r\n" + "key geheimnis-12");
+        end = (await _sut.ReadOutputAsync(id))!.End;
+        end.Text.Should().EndWith("key ***").And.NotContain("eimnis");
+        end.Text.Split(Environment.NewLine)[0].Should().Be("0123456789");
+
+        // All of it one line.
+        File.WriteAllText(_sut.OutputFileOf(id)!, new string('.', 400_000));
+        (await _sut.ReadOutputAsync(id))!.End.Text.Length.Should().BeGreaterThan(200_000);
+
         (await _sut.ReadOutputAsync(@"..\x")).Should().BeNull();
         _sut.OutputFileOf(@"..\x").Should().BeNull();
+    }
+
+    // ---------- when a start has failed (#170, review round 2) ----------
+
+    [Fact]
+    public async Task WhatSomebodyElseStarted_LeavesNoFailureBehind()
+    {
+        var id = await AddComfy();
+        await _sut.StartAsync(id);
+        _programs.Running.Clear();
+        await _sut.LookAsync();
+        Row(id).HasFailed.Should().BeTrue();
+
+        _programs.Elsewhere.Add(Path.Combine(_root, "Comfy"));
+        await _sut.LookAsync();
+        _programs.Elsewhere.Clear();
+        await _sut.LookAsync();
+        (Row(id).State, Row(id).HasFailed, Row(id).Said).Should().Be((ProgramState.Off, false, null));
+    }
+
+    // It trained for hours and was too busy to answer.
+    [Fact]
+    public async Task OneOfAnEarlierStudio_HasNotFailed_WhenItEnds()
+    {
+        var id = await AddToolkit();
+        await _sut.StartAsync(id);
+        using var next = New();
+        await next.LookAsync();
+        _programs.Running.Clear();
+        await next.LookAsync();
+        next.Current.Rows.Single().Should().BeEquivalentTo(new { State = ProgramState.Off, HasFailed = false, Said = "It has ended." });
+    }
+
+    // Nobody knows its page, so it never says "Starting".
+    [Theory]
+    [InlineData(3, true, "It ended right after its start.")]
+    [InlineData(30, false, "It has ended.")]
+    public async Task AnOwnScript_ThatEndsAtOnce_HasFailed(int seconds, bool hasFailed, string said)
+    {
+        var id = await _sut.AddAsync(new Installation("", "Own", Folder("Own", "go.bat"), InstallationKind.Other, "go.bat"));
+        await _sut.StartAsync(id);
+        _clock.Advance(TimeSpan.FromSeconds(seconds));
+        await _sut.Settled;
+        _programs.Running.Clear();
+        await _sut.LookAsync();
+        (Row(id).HasFailed, Row(id).Said).Should().Be((hasFailed, said));
+    }
+
+    // Another Studio has started it meanwhile: what it writes is its own.
+    [Fact]
+    public async Task AFileThatIsWritten_IsNotTakenAway()
+    {
+        var id = await AddComfy();
+        await _sut.StartAsync(id);
+        await _sut.StopAsync(id);
+        Write(id, "of the other one\n");
+        _programs.Running.Add(id);
+        await _sut.StartAsync(id);
+        (await _sut.ReadOutputAsync(id))!.End.Text.Should().Contain("of the other one");
+    }
+
+    // ---------- review round 3 of #170 ----------
+
+    // By its own looks: every five seconds would be too seldom to tell.
+    [Theory]
+    [InlineData(4, true)]
+    [InlineData(7, true)]
+    [InlineData(9, true)]
+    [InlineData(14, false)]
+    public async Task WhetherAnOwnScriptEndedAtOnce_IsToldByStudiosOwnLooks(int seconds, bool hasFailed)
+    {
+        var id = await _sut.AddAsync(new Installation("", "Own", Folder("Own", "go.bat"), InstallationKind.Other, "go.bat"));
+        await _sut.StartAsync(id);
+        for (var i = 0; i < 20; i++)
+        {
+            if (i == seconds) _programs.Running.Clear();
+            _clock.Advance(TimeSpan.FromSeconds(1));
+            await _sut.Settled;
+        }
+
+        (Row(id).State, Row(id).HasFailed).Should().Be((ProgramState.Off, hasFailed));
+    }
+
+    [Fact]
+    public async Task OneThatAnotherStudioStarts_HasNothingOfTheLastRun()
+    {
+        var id = await AddComfy();
+        await _sut.StartAsync(id);
+        _programs.Running.Clear();
+        await _sut.LookAsync();
+        Row(id).HasFailed.Should().BeTrue();
+
+        _clock.Advance(TimeSpan.FromHours(3));
+        _programs.Running.Add(id);
+        await _sut.LookAsync();
+        (Row(id).State, Row(id).Said, Row(id).HasFailed, Row(id).Start?.Seconds).Should().Be((ProgramState.Starting, null, false, null));
+        _programs.Running.Clear();
+        await _sut.LookAsync();
+        (Row(id).Said, Row(id).HasFailed).Should().Be(("It has ended.", false));
+    }
+
+    // It does not change every second, so it is read out.
+    [Fact]
+    public async Task ASentenceDuringAStart_Stays()
+    {
+        var id = await AddComfy();
+        await _sut.StartAsync(id);
+        _programs.CannotEnd = true;
+        await _sut.StopAsync(id);
+        Row(id).Should().Match<InstallationRow>(r => r.State == ProgramState.Starting && r.Said != null);
     }
 }

@@ -1,0 +1,34 @@
+@implements IDisposable
+@using DiffusionNexus.Studio.Electron.Services.Installs
+@inject ProgramEnding Ending
+@inject IInstallations Programs
+
+@* The question before an AI-Toolkit is ended that may be training (#168, #170). Once per window, in the layout: the console may be closed while it is asked. *@
+@if (Ending.Question is { } question)
+{
+    <Dialog @key="question" Title="@($"{(question.IsRestart ? "Restart" : "Stop")} {question.Row.Installation.Name}?")" ConfirmLabel="@(question.IsRestart ? "Restart it" : "Stop it")" Danger
+            OnConfirm="() => Ending.AnswerAsync(isYes: true)" OnCancel="() => Ending.AnswerAsync(isYes: false)">
+        <p>@(question.IsTraining ? "A training is running in it, and ends with it." : "It does not say whether a training is running in it. One that does ends with it.") What the training has saved so far stays.</p>
+    </Dialog>
+}
+
+@code {
+    protected override void OnInitialized()
+    {
+        Ending.Changed += StateHasChanged;
+        Programs.Changed += OnPrograms;
+    }
+
+    // From any thread.
+    private void OnPrograms()
+    {
+        try { _ = InvokeAsync(Ending.DropWhatIsGone); }
+        catch (ObjectDisposedException) { }
+    }
+
+    public void Dispose()
+    {
+        Ending.Changed -= StateHasChanged;
+        Programs.Changed -= OnPrograms;
+    }
+}

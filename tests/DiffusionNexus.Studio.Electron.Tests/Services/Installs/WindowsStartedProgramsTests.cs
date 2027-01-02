@@ -18,6 +18,7 @@ public sealed class WindowsStartedProgramsTests : IDisposable
     public void Dispose()
     {
         _programs.End(_id);
+        // A virus scanner may hold a program that has just ended, on a busy PC for longer than a few seconds.
         for (var i = 0; ; i++)
         {
             try
@@ -25,7 +26,7 @@ public sealed class WindowsStartedProgramsTests : IDisposable
                 Directory.Delete(_root, recursive: true);
                 return;
             }
-            catch (Exception ex) when (i < 50 && ex is IOException or UnauthorizedAccessException)
+            catch (Exception ex) when (i < 600 && ex is IOException or UnauthorizedAccessException)
             {
                 Thread.Sleep(100);
             }

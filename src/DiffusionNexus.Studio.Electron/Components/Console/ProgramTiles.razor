@@ -1,0 +1,129 @@
+@using DiffusionNexus.Studio.Electron.Services
+@using DiffusionNexus.Studio.Electron.Services.Console
+@using DiffusionNexus.Studio.Electron.Services.Installs
+@using DiffusionNexus.Studio.Electron.Services.Viewer
+@implements IDisposable
+@inject IInstallations Programs
+@inject ProgramEnding Ending
+@inject ConsolePanelState Panel
+@inject IDesktopShell Desktop
+@inject TimeProvider Clock
+@inject IJSRuntime JS
+
+@* Studio's own log and each of the user's programs (#170), as the old app's console had them: a click shows only that one, a second click Studio's again. *@
+<div class="con-tiles" role="group" aria-label="What the console shows">
+    <div class="con-tile">
+        <button type="button" class="con-pick" aria-pressed="@(Shown is null ? "true" : "false")" title="Studio's own log" @onclick="() => Panel.Show(null)">Studio</button>
+    </div>
+    @foreach (var row in Rows)
+    {
+        var (id, name) = (row.Installation.Id, row.Installation.Name);
+        var isBusy = row.State == ProgramState.Stopping || Ending.IsAsking(id);
+        <div class="con-tile" @key="id" data-id="@id">
+            <button type="button" class="con-pick" aria-pressed="@(Shown == id ? "true" : "false")" title="@name: @ProgramWords.Of(row).ToLowerInvariant()" @ref="_picks[id]" @onclick="() => Pick(id)"><span class="con-dot @ProgramWords.Look(row)"></span>@name</button>
+            @* As wide whatever is in it: a tile that grew would push the next one under the mouse. *@
+            <span class="con-signs">
+                @if (row.State == ProgramState.Off)
+                {
+                    <button type="button" class="con-sign" aria-label="Launch @name" title="@(row.WhyNoStart ?? "Launch")" disabled="@(!row.CanStart)" @onclick="() => MeantAsync(() => StartAsync(id))">▶</button>
+                }
+                else if (row.State != ProgramState.Elsewhere)
+                {
+                    <button type="button" class="con-sign" aria-label="Stop @name" title="Stop" disabled="@isBusy" @onclick="() => MeantAsync(() => Ending.EndAsync(row, isRestart: false, this))">■</button>
+                    <button type="button" class="con-sign" aria-label="Restart @name" title="Restart" disabled="@isBusy" @onclick="() => MeantAsync(() => Ending.EndAsync(row, isRestart: true, this))">↻</button>
+                }
+                @if (row is { State: ProgramState.Running or ProgramState.Elsewhere, Address: { } address })
+                {
+                    <button type="button" class="con-sign" aria-label="Open Web UI of @name" title="Open Web UI" @onclick="() => MeantAsync(() => Desktop.OpenLocalPageAsync(address))">↗</button>
+                }
+            </span>
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<InstallationRow> Rows { get; set; } = [];
+
+    /// <summary>The program that is shown; null: Studio's own log.</summary>
+    [Parameter] public string? Shown { get; set; }
+
+    private readonly Dictionary<string, ElementReference> _picks = [];
+    private long _lastClick;
+    private (string Id, long At)? _lastPick;
+    private string? _inView, _owed;
+
+    protected override void OnInitialized()
+    {
+        Ending.Changed += StateHasChanged;
+        Ending.Ended += OnEnded;
+    }
+
+    // The tile of one that was started on its card may be out of sight.
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (_owed is { } owed) await FocusAsync(owed);
+        if (_inView == Shown) return;
+
+        _inView = Shown;
+        if (Shown is not null && _picks.TryGetValue(Shown, out var pick)) await JsAsync("dnShell.scrollIntoView", pick);
+    }
+
+    private void OnEnded(string id, object asker)
+    {
+        if (ReferenceEquals(asker, this)) _ = InvokeAsync(() => FocusAsync(id));
+    }
+
+    // The sign that was clicked is gone, and the keyboard focus with it.
+    private Task FocusAsync(string id)
+    {
+        // The console draws a little later than the state changes: until then the sign is still there, and would take the focus along.
+        _owed = StateIn(Rows) == StateIn(Programs.Current.Rows) ? null : id;
+        return _owed is null && _picks.TryGetValue(id, out var pick) ? JsAsync("dnShell.focusIfNone", pick) : Task.CompletedTask;
+
+        ProgramState? StateIn(IReadOnlyList<InstallationRow> rows) => rows.FirstOrDefault(r => r.Installation.Id == id)?.State;
+    }
+
+    private async Task JsAsync(string function, ElementReference element)
+    {
+        try
+        {
+            await JS.InvokeVoidAsync(function, element);
+        }
+        catch (Exception ex) when (ex is JSException or JSDisconnectedException)
+        {
+            // The tile has gone meanwhile, or the window is closing.
+        }
+    }
+
+    // The signs take each other's place under the mouse, as on the cards.
+    private Task MeantAsync(Func<Task> action)
+    {
+        if (_lastClick != 0 && Clock.GetElapsedTime(_lastClick) < ViewerSession.MeantForTheOneBefore) return Task.CompletedTask;
+
+        _lastClick = Clock.GetTimestamp();
+        return action();
+    }
+
+    // A second click leads back to Studio's log, but not that of a double-click.
+    private void Pick(string id)
+    {
+        if (_lastPick is var (last, at) && last == id && Clock.GetElapsedTime(at) < ViewerSession.MeantForTheOneBefore) return;
+
+        _lastPick = (id, Clock.GetTimestamp());
+        Panel.Show(Shown == id ? null : id);
+    }
+
+    private async Task StartAsync(string id)
+    {
+        Panel.Show(id);
+        await Programs.StartAsync(id);
+        StateHasChanged();
+        await FocusAsync(id);
+    }
+
+    public void Dispose()
+    {
+        Ending.Changed -= StateHasChanged;
+        Ending.Ended -= OnEnded;
+    }
+}

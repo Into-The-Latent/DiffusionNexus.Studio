@@ -46,7 +46,7 @@
 - Read-only through `ReadOnlyDatabase`; the table is optional; `IsAppManaged` and the core type are left out. A run with a data folder of its own never reads the usual place.
 
 ### 7. Pages
-- `/installer-manager` = Installations, `/installer-manager/history` = History, `/installer-manager/programs/{id}` = what it writes. `InstallationDialog` for adding and editing. The shell opens `http` addresses of this PC only (`OpenLocalPageAsync`).
+- `/installer-manager` = Installations, `/installer-manager/history` = History, `/installer-manager/programs/{id}` = what it writes (the console since issue 170). `InstallationDialog` for adding and editing. The shell opens `http` addresses of this PC only (`OpenLocalPageAsync`).
 
 ### 8. The training window
 - In place of "Start it, then come back here": Start / Starting / why it did not start, and it asks AI-Toolkit again by itself when it runs. The boxes keep their text.
