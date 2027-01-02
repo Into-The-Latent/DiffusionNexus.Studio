@@ -194,8 +194,8 @@ internal static class RatingWords
                 // Only a note, and told all the same: whoever wants the word in them looks here.
                 var lacking = view.Findings.Where(f => f.Kind == CheckKind.TriggerMissing).ToList();
                 string[] noTrigger = [.. lacking.Where(f => !view.IsFine(f)).Select(f => Fact(f.Kind, f.Pictures.Count))];
-                const string fine = "What was found at the captions you called fine.";
-                return [.. Readable(view) == 0 ? Array.Empty<string>() : Said(CheckGroup.Caption, noTrigger.Length > 0 ? null : lacking.Count > 0 ? fine : "Nothing was found at the captions.", fine), .. noTrigger,
+                const string fine = "What was found at the captions you called fine.", others = "What else was found at the captions you called fine.";
+                return [.. Readable(view) == 0 ? Array.Empty<string>() : Said(CheckGroup.Caption, noTrigger.Length > 0 ? null : lacking.Count > 0 ? fine : "Nothing was found at the captions.", noTrigger.Length > 0 ? others : fine), .. noTrigger,
                     .. inUse > 0 ? [$"{DatasetText.Captions(inUse)} cannot be read right now."] : Array.Empty<string>(), .. view.NotCompared + view.CannotSay > 0 ? [$"{DatasetText.Captions(view.NotCompared + view.CannotSay)} {(view.NotCompared + view.CannotSay == 1 ? "was not compared with its picture" : "were not compared with their pictures")}."] : Array.Empty<string>(), .. notLooked];
             case RatingPart.Quality:
                 return [.. Said(CheckGroup.Picture, "No picture is blurred, badly damaged, empty or too small.", "What was found at the pictures you called fine."),

@@ -16,7 +16,7 @@
 - **What cannot be seen says nothing.** Eyes, accessories: only the face and the upper body. Everything: only where somebody is. The words have to be clear: a colour from 0.5 on, "dark" or "coloured" skin from 0.5 on, "light" when both are under 0.2.
 - **When a picture differs** (measured on 20 real sets, 797 pictures): at least 10 pictures are known, its value is another one than that of most, the two are not among the colours that are mixed up (`PictureWords.MixedUp`; for the skin, dark and coloured), and its own word is at least 0.3 surer than the one of most.
 - **More than one in ten differ: then it is not the pictures.** One row says so and offers to untick the trait; no picture is named. Of the eyes that is a note only: the tagger reads their colour by the light, and called those of one and the same person blue, green and brown.
-- **The level:** nothing differs: Good, as in the mock-up, and never Strong, because nobody compares the faces yet (#203). Something does, or many differ in a trait: Fair. From 15 % of the pictures on: Weak. No trait could be judged: no word, and the rating says Good at most, as before.
+- **The level:** nothing differs: Good, as in the mock-up, and never Strong, because nobody compares the faces yet (#203). Something does, or many differ in a trait: Fair. No trait could be judged: no word, and the rating says Good at most, as before.
 - "It's fine" takes the picture out of it here, unlike for what repeats: then Studio has seen it wrong.
 - A finding is a Look. It names one picture, so its row has all the tools there are: open, Trash, captions.
 
@@ -40,6 +40,9 @@ Measured once more in the finished check (`CheckRealRatings`, 20 sets, hair, eye
 - "Nobody has said what belongs to it" is no row of the list, as the mock-up had it, but the second sentence of the rating: a row would be a Look in every set that comes from elsewhere, and that is no fault.
 - The answer is kept with its kind (`Belonging.Kind`), which the plan did not have: else the answer about a character would untick what a style is.
 - The drop dialog writes what it is ("a style") into the check as well, when the category does not say it.
+- Never Weak (review round 1): from 15 % of the pictures on it was, and one more picture that differed made it Fair again.
+- What the user has said may change is kept as well (`mayChange`): the captions name it, and what nobody has said anything of stays as it usually is.
+- Known limits: there is one answer for a version, so ticking boxes as a style takes the place of what was said of it as a character. And three pictures whose eyes differ hold less back than two, because then the tagger is doubted.
 - Without "Also create captions" the drop dialog asks nothing, so there is no answer then, and the check asks.
 - `shell.js` is loaded before Blazor's script: the page could ask for `dnShell` before it was there (seen in the headless look, older than this).
 

@@ -482,7 +482,7 @@ public class DatasetDialogsTests : DatasetPagesContext
         CheckFile.Change(Fixture.PathOf("Robot", "V3"), r => r with { Settings = r.Settings with { Trigger = "zzz" } });
         var cut = OpenExport();
 
-        cut.Find(".ex-trigger").TextContent.Should().Be("1 caption does not hold the trigger word “zzz”. AI-Toolkit puts it in front by itself, unless it is a part of a longer word there. Another program may not.");
+        cut.Find(".ex-trigger").TextContent.Should().Be("1 caption does not hold the trigger word “zzz”. AI-Toolkit puts it in front by itself when it is the trigger word of the job, unless it is a part of a longer word there. Another program may not.");
     }
 
     [Fact]
