@@ -4,6 +4,7 @@ using AngleSharp.Dom;
 using Bunit;
 using DiffusionNexus.Studio.Core.Content;
 using DiffusionNexus.Studio.Core.Datasets;
+using DiffusionNexus.Studio.Core.Datasets.Checking;
 using DiffusionNexus.Studio.Core.Selection;
 using DiffusionNexus.Studio.Electron.Components.Layout;
 using DiffusionNexus.Studio.Electron.Components.Pages.Datasets;
@@ -472,4 +473,18 @@ public class DatasetDialogsTests : DatasetPagesContext
         cut.WaitForAssertion(() => cut.Find(".dlg-error").TextContent.Should().Contain("The export failed"), Patience);
         Directory.Exists(Path.Combine(Fixture.Other, "Robot_V3")).Should().BeFalse();
     }
+
+    // Who trains with another program has nobody who adds it (#201).
+    [Fact]
+    public void Export_SaysHowManyCaptionsLackTheTriggerWord()
+    {
+        Directory.CreateDirectory(Fixture.PathOf("Robot", "V3"));
+        CheckFile.Change(Fixture.PathOf("Robot", "V3"), r => r with { Settings = r.Settings with { Trigger = "zzz" } });
+        var cut = OpenExport();
+
+        cut.Find(".ex-trigger").TextContent.Should().Be("1 caption does not hold the trigger word “zzz”. AI-Toolkit puts it in front by itself. Another program may not.");
+    }
+
+    [Fact]
+    public void Export_IsSilentAboutAWordNobodyNamed() => OpenExport().FindAll(".ex-trigger").Should().BeEmpty();
 }

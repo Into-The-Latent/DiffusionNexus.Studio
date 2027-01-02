@@ -1,6 +1,7 @@
 @implements IDisposable
 @using DiffusionNexus.Studio.Core.Content
 @using DiffusionNexus.Studio.Core.Datasets
+@using DiffusionNexus.Studio.Core.Datasets.Checking
 @using DiffusionNexus.Studio.Core.Logging
 @using DiffusionNexus.Studio.Core.Settings
 @using DiffusionNexus.Studio.Core.Training
@@ -70,9 +71,12 @@
             <label class="dlg-field">Name in AI-Toolkit
                 <input type="text" class="tr-name" value="@_name" @oninput="e => (_name, _error) = (Of(e), null)" />
             </label>
-            <label class="dlg-field">Trigger word
-                <input type="text" class="tr-trigger" value="@_trigger" @oninput="e => (_trigger, _error) = (Of(e), null)" />
-            </label>
+            <div class="tw-field">
+                <label class="dlg-field" title="@TriggerWords.Tip">Trigger word
+                    <input type="text" class="tr-trigger" value="@_trigger" @oninput="e => (_trigger, _error) = (Of(e), null)" />
+                </label>
+                <TriggerLink Word="@_trigger" OnClick="() => _isTriggerHelp = true" />
+            </div>
             <label class="dlg-field">Steps
                 <input type="text" inputmode="numeric" class="tr-steps" @ref="_stepsBox" value="@StepsText" @oninput="e => (_steps, _taken, _error) = (Of(e), null, null)" />
             </label>
@@ -121,6 +125,10 @@
         <p class="dv-hidden tr-hidden">@LibraryText.Count(hidden, "job", "jobs") hidden by SFW mode@(_isUnsure ? ". What was trained from an NSFW version cannot be read right now, so every job Studio is not sure of is among them." : null)</p>
     }
 </Dialog>
+@if (_isTriggerHelp)
+{
+    <TriggerHelp Kind="Kind" Word="@(_trigger ?? "")" OnUse="UseTrigger" OnClose="() => _isTriggerHelp = false" />
+}
 
 @code {
     private const int MostSteps = 1_000_000;
@@ -130,6 +138,9 @@
     [Parameter, EditorRequired] public DatasetVersion Version { get; set; } = default!;
 
     [Parameter, EditorRequired] public IReadOnlyList<DatasetPictureItem> Items { get; set; } = [];
+
+    /// <summary>What the LoRA learns, for the help with the trigger word.</summary>
+    [Parameter] public LoraKind? Kind { get; set; }
 
     /// <summary>What the check knows of the trigger word; empty: nothing, or that there is none.</summary>
     [Parameter, EditorRequired] public string Trigger { get; set; } = "";
@@ -158,6 +169,10 @@
     private ToolkitJob? _template;
     private string? _name;
     private string _trigger = "";
+    private bool _isTriggerHelp;
+
+    private void UseTrigger(string word) => (_trigger, _error, _isTriggerHelp) = (word, null, false);
+
 
     // Null: the template's.
     private string? _steps;

@@ -17,6 +17,9 @@ namespace DiffusionNexus.Studio.Electron.Tests.Components.Datasets;
 /// <summary>"Write a better caption" beside a finding (#139): nothing is saved before the user has read it.</summary>
 public class BetterCaptionTests : DatasetPagesContext
 {
+    // A caption that is surely a fault, so its row is there.
+    private const string Refusal = "I'm sorry, I can't help with that.";
+
     private readonly List<(string Picture, CaptionWish Wish)> _tries = [];
 
     public BetterCaptionTests()
@@ -25,7 +28,7 @@ public class BetterCaptionTests : DatasetPagesContext
         for (var i = 0; i < 3; i++)
         {
             Fixture.Picture($@"Robot\V1\{i}.png");
-            Fixture.Write($@"Robot\V1\{i}.txt", i < 2 ? "a robot" : "sks, a robot");
+            Fixture.Write($@"Robot\V1\{i}.txt", i < 2 ? Refusal : "sks, a robot");
         }
 
         var pictures = Fixture.Content("Robot", 1).Items.ToDictionary(
@@ -64,9 +67,9 @@ public class BetterCaptionTests : DatasetPagesContext
         Press(cut, "Write a better caption");
 
         cut.WaitForAssertion(() => cut.Find(".ck-new").TextContent.Should().Contain("sks, a better text"), PatientWaits.Guard);
-        cut.Find(".ck-old").TextContent.Should().Contain("a robot");
+        cut.Find(".ck-old").TextContent.Should().Contain("I'm sorry");
         _tries.Should().Equal(("0.png", new CaptionWish(CaptionDialogSetting.Default.Instruction, "sks", CaptionDialogSetting.Default.MostWords, CaptionDialogSetting.Default.LeaveOut)));
-        Text(0).Should().Be("a robot");
+        Text(0).Should().Be(Refusal);
 
         Press(cut, "Use it");
 
@@ -75,7 +78,7 @@ public class BetterCaptionTests : DatasetPagesContext
         cut.FindAll(".ck-better").Should().BeEmpty();
 
         Do(cut, () => cut.FindAll(".ck-row")[0].QuerySelector(".cap-undo")!.Click());
-        cut.WaitForAssertion(() => Text(0).Should().Be("a robot"), PatientWaits.Guard);
+        cut.WaitForAssertion(() => Text(0).Should().Be(Refusal), PatientWaits.Guard);
     }
 
     [Fact]
@@ -87,7 +90,7 @@ public class BetterCaptionTests : DatasetPagesContext
 
         Press(cut, "Leave it");
         cut.FindAll(".ck-better").Should().BeEmpty();
-        Text(0).Should().Be("a robot");
+        Text(0).Should().Be(Refusal);
         Writer.Calls.Should().NotContain("done trying", "the next one may follow at once");
 
         Do(cut, () => Services.GetRequiredService<NavigationManager>().NavigateTo("datasets/Robot?v=1&step=images"));

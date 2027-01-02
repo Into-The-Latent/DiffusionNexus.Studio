@@ -811,4 +811,24 @@ public class CivitaiDialogTests : DatasetPagesContext
             };
         }
     }
+
+    // Both windows hear keys: Esc must close the upper one alone (#201).
+    [Fact]
+    public async Task TheHelpWithTheTriggerWord_LiesOverTheWindow()
+    {
+        var cut = await OpenAsync();
+
+        Press(cut, "Do I need one?");
+        cut.FindAll(".dlg").Should().HaveCount(2);
+        cut.FindAll(".dlg .dlg").Should().BeEmpty("the keys of the inner one would reach both");
+        Do(cut, () => cut.FindAll(".dlg")[1].KeyDown("Escape"));
+        cut.FindAll(".dlg").Should().ContainSingle();
+
+        Press(cut, "Do I need one?");
+        Do(cut, () => cut.Find(".tw-word").Input("lenavaro"));
+        Do(cut, () => cut.FindAll(".dlg-go")[^1].Click());
+
+        cut.FindAll(".dlg").Should().ContainSingle();
+        cut.Find(".cv-trigger").GetAttribute("value").Should().Be("lenavaro");
+    }
 }

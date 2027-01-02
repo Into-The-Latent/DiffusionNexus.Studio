@@ -1,0 +1,12 @@
+@using DiffusionNexus.Studio.Electron.Services.Datasets
+
+@* Beside every box for a trigger word (#201): the way to the help, or what speaks against the word that is in the box. One line in either case, so nothing moves while somebody types. *@
+<button type="button" class="text-button tw-link @(Link.IsDoubt ? "doubt" : null)" title="@(Link.IsDoubt ? TriggerWords.Advice(TriggerChoice.Word, Word) : TriggerWords.Tip)" @onclick="OnClick">@Link.Text</button>
+
+@code {
+    [Parameter, EditorRequired] public string? Word { get; set; }
+
+    [Parameter, EditorRequired] public EventCallback OnClick { get; set; }
+
+    private (string Text, bool IsDoubt) Link => TriggerWords.Link(Word);
+}

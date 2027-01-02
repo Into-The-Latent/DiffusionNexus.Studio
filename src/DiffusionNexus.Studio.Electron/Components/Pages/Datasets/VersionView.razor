@@ -96,17 +96,17 @@ else
 {
     <AddPicturesDialog Dataset="Dataset" Version="Version" Paths="adding.Paths" OnDone="AddedAsync" OnCancel="() => _adding = null" />
 }
-@if (_exporting && _items is not null)
+@if (_exporting && _items is not null && CheckNow() is { } exported)
 {
-    <ExportDialog Dataset="Dataset" Version="Version" Items="_items" OnDone="Exported" OnCancel="() => _exporting = false" />
+    <ExportDialog Dataset="Dataset" Version="Version" Items="_items" Trigger="@(exported.Record.Settings.Trigger ?? "")" OnDone="Exported" OnCancel="() => _exporting = false" />
 }
 @if (_isTraining && _items is not null && CheckNow() is { } known)
 {
-    <TrainDialog Dataset="Dataset" Version="Version" Items="_items" Trigger="@(known.Record.Settings.Trigger ?? known.ProposedTrigger ?? "")" OnStarted="TrainingStarted" OnCancel="() => _isTraining = false" />
+    <TrainDialog Dataset="Dataset" Version="Version" Items="_items" Kind="known.Kind" Trigger="@(known.Record.Settings.Trigger ?? known.ProposedTrigger ?? "")" OnStarted="TrainingStarted" OnCancel="() => _isTraining = false" />
 }
 @if (_isAtCivitai && _items is not null && CheckNow() is { } checkedFor)
 {
-    <CivitaiDialog Dataset="Dataset" Version="Version" Items="_items" Trigger="@(checkedFor.Record.Settings.Trigger ?? checkedFor.ProposedTrigger ?? "")" OnWriteCaptions="WriteAsAsync" OnCancel="() => _isAtCivitai = false" />
+    <CivitaiDialog Dataset="Dataset" Version="Version" Items="_items" Kind="checkedFor.Kind" Trigger="@(checkedFor.Record.Settings.Trigger ?? checkedFor.ProposedTrigger ?? "")" OnWriteCaptions="WriteAsAsync" OnCancel="() => _isAtCivitai = false" />
 }
 @if (_deleting is not null)
 {
@@ -114,7 +114,7 @@ else
 }
 @if (_captionSetting is { } setting && _items is not null)
 {
-    <WriteCaptionsDialog Items="_items" Selected="_selection.Selected" Setting="setting.Setting" Presets="setting.Presets" IsUnread="setting.IsUnread" Form="_captionForm" OnWrite="WriteCaptionsAsync" OnClose="() => _captionSetting = null" />
+    <WriteCaptionsDialog Items="_items" Kind="CheckNow().Kind" Selected="_selection.Selected" Setting="setting.Setting" Presets="setting.Presets" IsUnread="setting.IsUnread" Form="_captionForm" OnWrite="WriteCaptionsAsync" OnClose="() => _captionSetting = null" />
 }
 @if (_question is { } question)
 {

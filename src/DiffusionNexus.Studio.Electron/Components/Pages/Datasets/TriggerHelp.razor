@@ -1,0 +1,46 @@
+@using DiffusionNexus.Studio.Core.Datasets.Checking
+@using DiffusionNexus.Studio.Electron.Services.Datasets
+
+@* Help with a trigger word (#201). It lies over the window it was opened from, never inside its markup: the keys would reach both. *@
+<Dialog @ref="_dialog" Title="Trigger word" Wide="true" ConfirmLabel="Use it" ConfirmDisabled="@(_choice != TriggerChoice.None && _word.Trim().Length == 0)" OnConfirm="UseAsync" OnCancel="OnClose">
+    <p>The word you write in a prompt to call up what the LoRA has learned.</p>
+    <div class="tw-three" role="radiogroup" aria-label="What kind of word">
+        @foreach (var option in TriggerWords.Options(Kind))
+        {
+            <label class="tw-opt">
+                <b><input type="radio" name="tw-choice" value="@option.Choice" checked="@(option.Choice == _choice)" @onchange="() => _choice = option.Choice" />@option.Name</b>
+                <span class="for">@option.For</span>
+                <span class="against">@option.Against</span>
+            </label>
+        }
+    </div>
+    <label class="dlg-field">Trigger word
+        <input type="text" class="tw-word" maxlength="100" placeholder="@(_choice == TriggerChoice.None ? "none" : null)" disabled="@(_choice == TriggerChoice.None)"
+               value="@(_choice == TriggerChoice.None ? "" : _word)" @oninput="@(e => _word = e.Value?.ToString() ?? "")" @onkeydown="OnKeyAsync" />
+    </label>
+    <p class="tw-advice @(_choice != TriggerChoice.None && TriggerAdvice.Of(_word) != TriggerDoubt.None ? "doubt" : null)" role="status">@TriggerWords.Advice(_choice, _word)</p>
+    <p class="tw-known">@TriggerWords.WhatIsKnown</p>
+</Dialog>
+
+@code {
+    /// <summary>What the LoRA learns. Null: nobody has said it.</summary>
+    [Parameter] public LoraKind? Kind { get; set; }
+
+    [Parameter, EditorRequired] public string Word { get; set; } = "";
+
+    /// <summary>The word that was chosen; empty: none.</summary>
+    [Parameter, EditorRequired] public EventCallback<string> OnUse { get; set; }
+
+    [Parameter, EditorRequired] public EventCallback OnClose { get; set; }
+
+    private Dialog? _dialog;
+    private TriggerChoice _choice;
+    private string _word = "";
+
+    // Once: what is typed here is not to be taken back by a page that draws itself.
+    protected override void OnInitialized() => (_word, _choice) = (Word, TriggerWords.ChoiceOf(Word, Kind));
+
+    private Task UseAsync() => OnUse.InvokeAsync(_choice == TriggerChoice.None ? "" : _word.Trim());
+
+    private Task OnKeyAsync(KeyboardEventArgs e) => e.Key == "Enter" ? _dialog!.ConfirmAsync() : Task.CompletedTask;
+}

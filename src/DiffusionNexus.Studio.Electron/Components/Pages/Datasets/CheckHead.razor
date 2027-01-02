@@ -24,6 +24,7 @@
         <label>Trigger word
             <input type="text" class="ck-trigger" maxlength="100" placeholder="none" title="The word that calls up what the LoRA has learned" value="@Settings.Trigger" @onchange="@(e => OnSettings.InvokeAsync(Settings with { Trigger = (e.Value?.ToString() ?? "").Trim() }))" />
         </label>
+        <TriggerLink Word="@Settings.Trigger" OnClick="() => _isTriggerHelp = true" />
         @if (View.ProposedTrigger is { } word)
         {
             <span class="ck-propose">Is it “@word”?
@@ -32,6 +33,10 @@
             </span>
         }
     </div>
+    @if (_isTriggerHelp)
+    {
+        <TriggerHelp Kind="View.Kind" Word="@(Settings.Trigger ?? View.ProposedTrigger ?? "")" OnUse="UseTriggerAsync" OnClose="() => _isTriggerHelp = false" />
+    }
 
     <div class="ck-top ck-rate">
         <RatingWord View="View" />
@@ -116,6 +121,14 @@
 
     /// <summary>How the rating comes about is asked for.</summary>
     [Parameter] public EventCallback OnHow { get; set; }
+
+    private bool _isTriggerHelp;
+
+    private Task UseTriggerAsync(string word)
+    {
+        _isTriggerHelp = false;
+        return OnSettings.InvokeAsync(Settings with { Trigger = word });
+    }
 
     // The run whose tagger was at work while this page was open.
     private int? _seen;

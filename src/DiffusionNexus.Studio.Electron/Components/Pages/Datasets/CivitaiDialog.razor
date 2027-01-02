@@ -2,6 +2,7 @@
 @using System.Globalization
 @using DiffusionNexus.Studio.Civitai.Training
 @using DiffusionNexus.Studio.Core.Datasets
+@using DiffusionNexus.Studio.Core.Datasets.Checking
 @using DiffusionNexus.Studio.Core.Settings
 @using DiffusionNexus.Studio.Core.Training
 @using DiffusionNexus.Studio.Electron.Components.Pages.LoraViewer
@@ -68,9 +69,12 @@
                         <label class="dlg-field" title="What the training is called here and at Civitai.">Name
                             <input type="text" class="cv-name" @bind="_name" @bind:event="oninput" />
                         </label>
-                        <label class="dlg-field" title="The word you write in a prompt to get what the LoRA learned. Studio puts it in front of every caption that lacks it.">Trigger word
-                            <input type="text" class="cv-trigger" @bind:get="_trigger" @bind:set="SetTrigger" @bind:event="oninput" />
-                        </label>
+                        <div class="tw-field">
+                            <label class="dlg-field" title="@($"{TriggerWords.Tip} Studio puts it in front of every caption that lacks it.")">Trigger word
+                                <input type="text" class="cv-trigger" @bind:get="_trigger" @bind:set="SetTrigger" @bind:event="oninput" />
+                            </label>
+                            <TriggerLink Word="@_trigger" OnClick="() => _isTriggerHelp = true" />
+                        </div>
                         <label class="dlg-field" title="How long it learns. More steps cost more; too many make it copy your pictures.">Steps
                             <input type="text" inputmode="numeric" class="cv-steps" @bind:get="_steps" @bind:set="t => Typed(() => _steps = t)" @bind:event="oninput" />
                         </label>
@@ -101,6 +105,10 @@
         }
     </div>
 </Dialog>
+@if (_isTriggerHelp)
+{
+    <TriggerHelp Kind="Kind" Word="@(_trigger ?? "")" OnUse="UseTrigger" OnClose="() => _isTriggerHelp = false" />
+}
 
 @code {
     private static readonly string[] Steps = ["Settings and price", "What is sent", "Upload", "Pay and start"];
@@ -110,6 +118,9 @@
     [Parameter, EditorRequired] public DatasetVersion Version { get; set; } = default!;
 
     [Parameter, EditorRequired] public IReadOnlyList<DatasetPictureItem> Items { get; set; } = [];
+
+    /// <summary>What the LoRA learns, for the help with the trigger word.</summary>
+    [Parameter] public LoraKind? Kind { get; set; }
 
     /// <summary>What the check knows of the trigger word; empty: nothing, or that there is none.</summary>
     [Parameter, EditorRequired] public string Trigger { get; set; } = "";
@@ -288,6 +299,14 @@
     {
         _kind = kind;
         Ask(typed: false);
+    }
+
+    private bool _isTriggerHelp;
+
+    private void UseTrigger(string word)
+    {
+        _isTriggerHelp = false;
+        SetTrigger(word);
     }
 
     private void SetTrigger(string? text)

@@ -190,17 +190,21 @@ public class CheckStepTests : DatasetPagesContext
     }
 
     // Leaving the box and "Check" are one click: a check before the save would be one of the old text.
+    // A caption that is surely a fault.
+    private const string Refusal = "I'm sorry, I can't help with that.";
+
     [Fact]
     public void ACheck_WaitsForTheCaptionThatIsBeingSaved()
     {
-        WasChecked(settings: CheckSettings.Default with { Trigger = "zzz" });
+        File.WriteAllText(Path.Combine(Folder, "00.txt"), Refusal);
+        WasChecked();
         var cut = Page();
 
-        Do(cut, () => Rows(cut)[0].QuerySelector("textarea")!.Change("zzz, a robot"));
+        Do(cut, () => Rows(cut)[0].QuerySelector("textarea")!.Change("sks, a robot"));
         Press(cut, "Check again");
 
         cut.WaitForAssertion(() => Checks.Started.Should().ContainSingle(), PatientWaits.Guard);
-        File.ReadAllText(Path.Combine(Folder, "00.txt")).Should().Be("zzz, a robot");
+        File.ReadAllText(Path.Combine(Folder, "00.txt")).Should().Be("sks, a robot");
     }
 
     // ---------- the settings ----------
@@ -214,15 +218,15 @@ public class CheckStepTests : DatasetPagesContext
         File.WriteAllText(Path.Combine(Folder, "05.txt"), "a robot");
         var cut = Page();
         Chosen(cut, ".ck-kind").Should().Be("a style", "the category says so");
-        Verdict(cut).Should().Be("Look at this picture first");
+        Filters(cut).Should().Contain("Notes 1", "1 caption does not hold “sks”");
 
         Do(cut, () => cut.Find(".ck-kind").Change("Character"));
-        Verdict(cut).Should().Be("Not ready: 1 thing to fix");
+        Chosen(cut, ".ck-kind").Should().Be("a character");
         Do(cut, () => cut.Find(".ck-model").Change("Sd15"));
         Do(cut, () => cut.Find(".ck-trigger").Change("  robot "));
 
         cut.WaitForAssertion(() => Kept.Settings.Should().Be(new CheckSettings(LoraKind.Character, TrainingModel.Sd15, "robot")), PatientWaits.Guard);
-        Verdict(cut).Should().Be("Ready, as far as it was checked");
+        Filters(cut).Should().Contain("Notes 0");
         Checks.Started.Should().BeEmpty();
     }
 
@@ -233,9 +237,9 @@ public class CheckStepTests : DatasetPagesContext
     }
 
     [Theory]
-    [InlineData("Use it", "sks", "Not ready: 1 thing to fix")]
-    [InlineData("There is none", "", "Ready, as far as it was checked")]
-    public void AProposedTriggerWord_CountsOnlyWhenTheUserSaysSo(string answer, string trigger, string verdict)
+    [InlineData("Use it", "sks", "1 caption does not hold “sks”")]
+    [InlineData("There is none", "", null)]
+    public void AProposedTriggerWord_CountsOnlyWhenTheUserSaysSo(string answer, string trigger, string? said)
     {
         WasChecked(settings: CheckSettings.Default);
         File.WriteAllText(Path.Combine(Folder, "05.txt"), "a robot");
@@ -245,7 +249,11 @@ public class CheckStepTests : DatasetPagesContext
 
         Press(cut, answer);
 
-        Verdict(cut).Should().Be(verdict);
+        // The training adds it by itself (#201).
+        Verdict(cut).Should().Be("Ready, as far as it was checked");
+        Pick(cut, "Notes");
+        if (said is null) Rows(cut).Should().BeEmpty();
+        else Rows(cut).Should().ContainSingle().Which.TextContent.Should().Contain(said).And.Contain("AI-Toolkit puts the trigger word in front by itself");
         cut.FindAll(".ck-propose").Should().BeEmpty();
         cut.WaitForAssertion(() => Kept.Settings.Trigger.Should().Be(trigger), PatientWaits.Guard);
     }
@@ -263,7 +271,9 @@ public class CheckStepTests : DatasetPagesContext
         Wait(cut, () => Verdict(cut).Should().Be("Ready, as far as it was checked"));
         Do(cut, () => cut.Find(".ck-trigger").Change("zzz"));
 
-        Verdict(cut).Should().Be("Not ready: 12 things to fix");
+        Filters(cut).Should().Contain("Notes 1");
+        Pick(cut, "Notes");
+        Rows(cut).Should().ContainSingle().Which.TextContent.Should().Contain("12 captions do not hold “zzz”");
         cut.WaitForAssertion(() => cut.Find(".ck-problem").TextContent.Should().Contain("a newer Studio"), PatientWaits.Guard);
         File.ReadAllText(Path.Combine(Folder, CheckFile.FileName)).Should().Be(newer);
     }
@@ -399,8 +409,8 @@ public class CheckStepTests : DatasetPagesContext
     [Fact]
     public void AFixInTheBox_CountsAtOnce_AndTheRowStaysWithUndo()
     {
-        File.WriteAllText(Path.Combine(Folder, "03.txt"), "a robot");
-        File.WriteAllText(Path.Combine(Folder, "05.txt"), "a robot too");
+        File.WriteAllText(Path.Combine(Folder, "03.txt"), Refusal);
+        File.WriteAllText(Path.Combine(Folder, "05.txt"), Refusal);
         WasChecked();
         var cut = Page();
         (Verdict(cut), Rating(cut), Rows(cut).Count).Should().Be(("Not ready: 2 things to fix", "Weak", 2));
@@ -463,7 +473,7 @@ public class CheckStepTests : DatasetPagesContext
     [Fact]
     public void ACheckThatEnds_LeavesTheBoxOfSomebodyWhoIsTyping()
     {
-        File.WriteAllText(Path.Combine(Folder, "03.txt"), "a robot");
+        File.WriteAllText(Path.Combine(Folder, "03.txt"), Refusal);
         WasChecked();
         var cut = Page();
         Press(cut, "Check again");
@@ -965,5 +975,34 @@ public class CheckStepTests : DatasetPagesContext
         var cut = Page("datasets/Robot?v=1&step=captions");
 
         cut.FindAll(".cw-run a").Single(a => a.TextContent.Trim() == "Check them").GetAttribute("href").Should().Be(Address);
+    }
+
+    // ---------- the help with the trigger word (#201) ----------
+
+    [Fact]
+    public void TheHelp_BringsItsWordIntoTheCheck()
+    {
+        WasChecked(settings: new CheckSettings(LoraKind.Style, TrainingModel.Sdxl, ""));
+        var cut = Page();
+
+        Press(cut, "Do I need one?");
+        cut.Find(".dlg .tw-opt input[value=None]").HasAttribute("checked").Should().BeTrue("a style can do without");
+        Do(cut, () => cut.Find(".dlg .tw-opt input[value=Word]").Change("Word"));
+        Do(cut, () => cut.Find(".dlg .tw-word").Input("inkharbour"));
+        Do(cut, () => cut.Find(".dlg .dlg-go").Click());
+
+        cut.FindAll(".dlg").Should().BeEmpty();
+        cut.Find(".ck-trigger").GetAttribute("value").Should().Be("inkharbour");
+        cut.WaitForAssertion(() => Kept.Settings.Trigger.Should().Be("inkharbour"), PatientWaits.Guard);
+    }
+
+    [Fact]
+    public void AnEverydayWord_IsDoubtedBesideTheBox()
+    {
+        WasChecked(settings: new CheckSettings(LoraKind.Character, TrainingModel.Sdxl, "woman"));
+        var cut = Page();
+
+        cut.Find(".ck-set .tw-link.doubt").TextContent.Should().Be("An everyday word");
+        cut.Find(".ck-set .tw-link").GetAttribute("title").Should().StartWith("“woman” is a word the model knows already.");
     }
 }
