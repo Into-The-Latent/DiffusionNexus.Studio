@@ -53,9 +53,13 @@
                     {
                         <option value="@i">@CaptionStyles.All[i].Name</option>
                     }
-                    @if (_own is not null || IsOwn)
+                    @if (_own is not null || IsOwn && !IsBeside)
                     {
                         <option value="@OwnValue">@OwnName</option>
+                    }
+                    @if (_other is not null || IsOwn && IsBeside)
+                    {
+                        <option value="@OtherValue">@OtherName</option>
                     }
                 </select>
             </label>
@@ -153,8 +157,15 @@
     }
 
     private const string OwnValue = "own";
+    private const string OtherValue = "other";
     private const string MadeValue = "made";
     private const string PresetValue = "preset:";
+
+    private enum Kept
+    {
+        Own,
+        Other
+    }
 
     private enum Asking
     {
@@ -209,6 +220,16 @@
     // The user's own text with its limit, kept while they look at the others, and for the next time. The one in the box takes its place only when it is left or kept: until then it may be a slip.
     private CaptionDialogSetting? _own;
 
+    // The last text that came of changing another one than his own (#163). It may be a slip, and then his own must still be there; it may be meant, and must not be lost either.
+    // Its Preset is what it was made from, also one of Studio's texts.
+    private CaptionDialogSetting? _other;
+
+    // Which of the two the text in the box is, however much of it is changed; null: another one was put there, and the next letter makes a new text of it.
+    private Kept? _kept;
+
+    // The name of what was put there.
+    private string? _from;
+
     private IReadOnlyList<CaptionPreset> _presets = [];
 
     // The preset what is in the boxes came from, changed or not; null: none.
@@ -243,18 +264,29 @@
 
     private bool IsOwn => _origin is null ? Style == CaptionStyles.Own : IsChanged;
 
+    // Whether the text in the box belongs beside the user's own one, and not in its place.
+    private bool IsBeside => IsText(_other) || !IsText(_own) && (_kept is { } kept ? kept == Kept.Other : _own is not null);
+
+    private bool IsText(CaptionDialogSetting? kept) => kept?.Instruction.Trim() == _instruction.Trim();
+
     // Of the text in the box, or of the one that is kept.
-    private string OwnName => (IsOwn ? _origin : CaptionPresets.Find(_presets, _own?.Preset)) is { } from ? CaptionPresets.Changed(from.Name) : CaptionStyles.Own;
+    private string OwnName => (IsOwn && !IsBeside ? _origin : CaptionPresets.Find(_presets, _own?.Preset)) is { } from ? CaptionPresets.Changed(from.Name) : CaptionStyles.Own;
+
+    private string OtherName => CaptionPresets.OtherNameOf(IsOwn && IsBeside ? _origin?.Name ?? _from : _other?.Preset, OwnName, _presets);
 
     // A browser may go on showing another option when the list changes under the same value, so it is another element then.
     private string PresetNames => string.Join('\n', _presets.Select(p => p.Name));
 
-    private string StyleValue => _origin is { } origin ? IsChanged ? OwnValue : PresetValue + origin.Name
+    private string StyleValue => IsOwn ? IsBeside ? OtherValue : OwnValue
+        : _origin is { } origin ? PresetValue + origin.Name
         : IsMadeText ? MadeValue
-        : CaptionStyles.All.Select((s, i) => (s.Name, i)).FirstOrDefault(s => s.Name == Style, (Name: "", i: -1)) is { i: >= 0 } style ? style.i.ToString(CultureInfo.InvariantCulture) : OwnValue;
+        : CaptionStyles.All.Select((s, i) => (s.Name, i)).FirstOrDefault(s => s.Name == Style, (Name: "", i: -1)).i.ToString(CultureInfo.InvariantCulture);
 
     // Also a preset's, when it was made from the choices: they still change it.
     private bool IsMadeText => CaptionAsk.Of(_instruction) is not null;
+
+    // Of the text in the box; null: none of Studio's.
+    private string? StudiosName => IsMadeText ? CaptionPresets.Made : Style == CaptionStyles.Own ? null : Style;
 
     private bool HasInstruction => !string.IsNullOrWhiteSpace(_instruction);
 
@@ -291,8 +323,14 @@
         else _limit = plain.Limit;
         if (Setting.Own is { } own) _own = new CaptionDialogSetting(own, Setting.OwnMostWords, Setting.OwnLeaveOut ?? Setting.PlainLeaveOut ?? Setting.LeaveOut) { Preset = Setting.OwnPreset };
 
+        if (Setting.Other is { } other) _other = new CaptionDialogSetting(other.Instruction, other.MostWords, other.LeaveOut) { Preset = CaptionPresets.Find(_presets, other.From)?.Name ?? other.From };
+
         // It has got a name meanwhile.
         if (_own is not null && _presets.Any(p => p.Is(_own))) _own = null;
+        if (_other is not null && _presets.Any(p => p.Is(_other))) _other = null;
+        if (IsText(_other)) (_kept, _from) = (Kept.Other, _other!.Preset);
+        else if (IsText(_own)) _kept = Kept.Own;
+        else _from = StudiosName;
         if (_gone is not null) BeGeneral();
         _trigger = CaptionChoice.TriggerOf(Items);
     }
@@ -331,10 +369,11 @@
             return;
         }
 
-        if (value == OwnValue && _own is { } own)
+        if ((value == OwnValue ? _own : value == OtherValue ? _other : null) is { } kept)
         {
-            BeOf(CaptionPresets.Find(_presets, own.Preset));
-            (_instruction, _limit, _leaveOut) = (own.Instruction, WordLimit.Saved(CaptionAsk.Of(own.Instruction), own.MostWords), own.LeaveOut);
+            BeOf(CaptionPresets.Find(_presets, kept.Preset));
+            (_instruction, _limit, _leaveOut) = (kept.Instruction, WordLimit.Saved(CaptionAsk.Of(kept.Instruction), kept.MostWords), kept.LeaveOut);
+            (_kept, _from) = (value == OwnValue ? Kept.Own : Kept.Other, kept.Preset);
             return;
         }
 
@@ -342,7 +381,7 @@
         if (value == MadeValue) Make(_ask);
         else if (int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var i) && i < CaptionStyles.All.Count)
         {
-            (_instruction, _limit) = (CaptionStyles.All[i].Instruction, _limit.For(null));
+            (_instruction, _limit, _from) = (CaptionStyles.All[i].Instruction, _limit.For(null), CaptionStyles.All[i].Name);
         }
     }
 
@@ -356,11 +395,25 @@
         Make(ask);
     }
 
-    private void Make(CaptionAsk ask) => (_ask, _instruction, _limit) = (ask, ask.Instruction, _limit.For(ask));
+    private void Make(CaptionAsk ask) => (_ask, _instruction, _limit, _kept, _from) = (ask, ask.Instruction, _limit.For(ask), null, CaptionPresets.Made);
 
     private void RememberOwn()
     {
-        if (CaptionPresets.TakesOwnPlace(Now, _own?.Instruction, _presets)) _own = Now with { Preset = _origin?.Name };
+        var isBeside = IsBeside;
+        if (!CaptionPresets.TakesOwnPlace(Now, (isBeside ? _other : _own)?.Instruction, _presets)) return;
+
+        if (isBeside) (_other, _kept) = (Now with { Preset = _origin?.Name ?? _from }, Kept.Other);
+        else (_own, _kept) = (Now with { Preset = _origin?.Name }, Kept.Own);
+    }
+
+    // The captions are written with it, so it is the user's own from now on, and no slip that comes later costs it. What was his own until now stands beside it.
+    // Not a text nobody has written: a preset with another number or other ticks.
+    private void BeOwn()
+    {
+        RememberOwn();
+        if (_own is null || !IsText(_other) || !CaptionPresets.TakesOwnPlace(Now, _own.Instruction, _presets)) return;
+
+        (_own, _other, _kept) = (_other! with { Preset = CaptionPresets.Find(_presets, _other.Preset)?.Name }, _own, Kept.Own);
     }
 
     private void TellIt(string? text)
@@ -393,6 +446,7 @@
     {
         _isWritten = true;
         EndTry();
+        BeOwn();
         await KeepAsync();
         await OnWrite.InvokeAsync(new CaptionChoice(_chosen, Wish));
     }
@@ -405,7 +459,8 @@
     {
         RememberOwn();
         return CaptionChoice.KeepAsync(Settings,
-            Now with { Own = _own?.Instruction, OwnMostWords = _own?.MostWords, OwnLeaveOut = _own?.LeaveOut, OwnPreset = _own?.Preset, PlainMostWords = _plain?.Limit.Words, PlainIsTyped = _plain?.Limit.IsTyped ?? IsTyped, PlainLeaveOut = _plain?.LeaveOut.Trim() }, IsUnread, Logger);
+            Now with { Own = _own?.Instruction, OwnMostWords = _own?.MostWords, OwnLeaveOut = _own?.LeaveOut, OwnPreset = _own?.Preset,
+                Other = _other is null ? null : new KeptCaption(_other.Instruction, _other.MostWords, _other.LeaveOut, _other.Preset), PlainMostWords = _plain?.Limit.Words, PlainIsTyped = _plain?.Limit.IsTyped ?? IsTyped, PlainLeaveOut = _plain?.LeaveOut.Trim() }, IsUnread, Logger);
     }
 
     // ---------- the user's own presets (#173) ----------
@@ -422,13 +477,13 @@
     private void BeOf(CaptionPreset? preset)
     {
         _plain ??= (_limit, _leaveOut);
-        (_origin, _gone) = (preset, null);
+        (_origin, _gone, _kept, _from) = (preset, null, null, null);
     }
 
     private void Leave()
     {
         if (_plain is { } plain) (_limit, _leaveOut) = plain;
-        (_plain, _origin, _gone) = (null, null, null);
+        (_plain, _origin, _gone, _kept, _from) = (null, null, null, null, null);
     }
 
     // Of a deleted preset whose text is one of Studio's nothing is left: the list names that one already, and nobody could pick it to get the general ones back.
@@ -437,7 +492,7 @@
         if (_origin is not null || Style == CaptionStyles.Own) return;
 
         Leave();
-        _limit = _limit.For(CaptionAsk.Of(_instruction));
+        (_limit, _from) = (_limit.For(CaptionAsk.Of(_instruction)), StudiosName);
     }
 
     // A question is about the preset it was asked for; a name for a new one is good for any text.
@@ -533,6 +588,7 @@
 
             // What is kept beside it goes along with a new name.
             if (_asking == Asking.OtherName && _own is { } kept && kept.Preset == _origin?.Name) _own = kept with { Preset = name };
+            if (_asking == Asking.OtherName && _other is { } beside && beside.Preset == _origin?.Name) _other = beside with { Preset = name };
             if (name is not null)
             {
                 _plain ??= (_limit, _leaveOut);
@@ -541,12 +597,15 @@
             else
             {
                 if (_own is { Preset: { } from } && CaptionPresets.Find(presets, from) is null) _own = _own with { Preset = null };
+                if (_other is { Preset: { } made } && made == gone) _other = _other with { Preset = null };
                 (_gone, _origin) = (IsOtherText ? null : gone, null);
                 BeGeneral();
             }
 
             // And what is in the list now need not be kept.
             if (_own is { } own && CaptionPresets.Find(presets, name) is { } saved && saved.Is(own)) _own = null;
+            if (_other is { } second && CaptionPresets.Find(presets, name) is { } same && same.Is(second)) _other = null;
+            if (!IsOwn) (_kept, _from) = (null, null);
             (_asking, _isRefused, _isToFocus) = (null, false, true);
             _said = name is null ? what : $"“{name}” is {what}.";
             Logger.Info(log, name ?? gone);
