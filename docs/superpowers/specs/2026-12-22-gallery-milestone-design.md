@@ -892,8 +892,9 @@ No seam where two walls meet (#97, 2027-01-02, plan `docs/superpowers/plans/2027
 
 - Calculated, 300 walls for each of 15 cases: before, up to 2,118 px; now 0 to 20 px in the middle one and the quarter column at most. The pictures of the middle give 1.6 to 3.9 % in the middle case of a mixed
   gallery, 2 to 9 % in one of 2:3 and 3:2 (the more, the more columns), and never more than an eighth.
-- The price: none of the pictures that take part in the fit is two columns wide. A fitted block has 70 to 80 % of the wide pictures it would have elsewhere in seven columns, 60 to 75 % in ten, 46 to 62 % in 16 and 24 to 45 % in 24,
+- The price: none of the pictures that take part in the fit is two columns wide. In a gallery with a third of landscape pictures or more, a fitted block has 70 to 80 % of the wide ones it would have elsewhere in seven columns, 60 to 75 % in ten, 46 to 62 % in 16 and 24 to 45 % in 24,
   where it is only five rows high. The reviews found that it lost all of them where the fit was sought to the last percent; each picture that loses its second column has to spare the others 0.3 % now.
+- Known limit: of few landscape pictures among portraits more lose their second column, because each has the same small price (one in ten: 55 % stay wide in seven columns, 39 % in ten, 15 % in 16).
 - Known limits, in very wide windows. In a gallery of 16:9 alone such a block has few wide ones from 17 columns on (23 %), and none in 22. Above some 12 columns very flat pictures (4:1) with a few
   very high ones can leave more than a quarter column free (1.75 columns at most in the reviews' made-up walls), and above some 25 ordinary ones can too (0.7 columns at 40).
 - Frame by frame over more than 1,000 steps, plain and grouped, up and down, at 120, 180 and 300 px: no tile that stayed drawn moved, none overlapped, and the view was never blank.

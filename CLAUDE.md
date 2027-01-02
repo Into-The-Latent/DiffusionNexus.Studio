@@ -243,7 +243,7 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
     - **A block between two edges that stay fits both** (`LayOutBetween`, #97): laid out downward, or as a group's first, while the block after it belongs to a wall that is
       on the page. Its middle pictures get one column each, so that the columns end where the wall below begins, and take up the rest: **they are up to an eighth higher or lower than
       their picture's shape** (2 to 6 % as a rule, more in very wide windows; cropped by `object-fit`). No picture of the middle is wide, so each landscape one in it has its price (`WorthAWideOne`): fitting to the last percent made
-      whole blocks narrow. Above some 14 columns, where a block is only a few rows, such a block still has about half of its wide ones. Only such a block has both a rise and a sink, or a flat top and a sink. Before it, a whole way back up after End left a hole of up to 850 px.
+      whole blocks narrow. In a gallery with many landscape pictures such a block keeps 70 % of its wide ones in seven columns and half in 17; where they are few, fewer. Only such a block has both a rise and a sink, or a flat top and a sink. Before it, a whole way back up after End left a hole of up to 850 px.
     - **A kept wall that is not on the page gives way to the wall coming down** (review round 1): when a block is laid out downward and reaches an older wall that does
       not go on from it, that whole wall is forgotten and laid out anew from there. **A wall of which one block was drawn and stays drawn never gives way;** the block above it fits it.
     - So **there is no seam, from the top down or from below up:** the most that is free above a picture is the quarter column beside a wide one.
