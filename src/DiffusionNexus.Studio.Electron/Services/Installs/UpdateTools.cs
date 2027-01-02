@@ -22,7 +22,7 @@ internal sealed class UpdateTools(IStartedPrograms programs, string id, string? 
         };
         foreach (var argument in call.Arguments) start.ArgumentList.Add(argument);
         foreach (var name in start.Environment.Keys.Where(WindowsStartedPrograms.IsStudiosOwn).ToList()) start.Environment.Remove(name);
-        foreach (var (name, value) in call.Variables)
+        foreach (var (name, value) in Variables(call))
         {
             if (value is null) start.Environment.Remove(name);
             else start.Environment[name] = value;
@@ -60,11 +60,11 @@ internal sealed class UpdateTools(IStartedPrograms programs, string id, string? 
         if (Find(call.Program) is not { } program) return ToolAnswer.Missing;
 
         Tell($"> {Path.GetFileNameWithoutExtension(program)} {string.Join(' ', call.Arguments)}");
-        var before = new FileInfo(output).Length;
+        var before = Written();
         try
         {
-            var code = await programs.RunAsync(id, program, call, output, cancellationToken).ConfigureAwait(false);
-            return new ToolAnswer(code, Written(before), "");
+            var code = await programs.RunAsync(id, program, call with { Variables = Variables(call) }, output, cancellationToken).ConfigureAwait(false);
+            return new ToolAnswer(code, Read(before), "");
         }
         catch (InstallationException ex)
         {
@@ -79,31 +79,64 @@ internal sealed class UpdateTools(IStartedPrograms programs, string id, string? 
         onStep?.Invoke(words);
     }
 
+    // Never throws: it is called between steps that have to be finished or taken back, and a full drive must not keep them from that.
     public void Tell(string text)
     {
         if (output is null) return;
 
-        Directory.CreateDirectory(Path.GetDirectoryName(output)!);
-        using var file = new StreamWriter(new FileStream(output, FileMode.Append, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete));
-        file.WriteLine(text);
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(output)!);
+            using var file = new StreamWriter(new FileStream(output, FileMode.Append, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete));
+            file.WriteLine(text);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // What came of it is on the card.
+        }
     }
 
-    private string Written(long from)
+    private long Written() => new FileInfo(output!) is { Exists: true } file ? file.Length : 0;
+
+    // "" when it cannot be read: how the tool ended is known all the same.
+    private string Read(long from)
     {
-        using var file = new FileStream(output!, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-        file.Position = Math.Min(from, file.Length);
-        using var text = new StreamReader(file, Encoding.UTF8);
-        return text.ReadToEnd();
+        try
+        {
+            using var file = new FileStream(output!, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            file.Position = Math.Min(from, file.Length);
+            using var text = new StreamReader(file, Encoding.UTF8);
+            return text.ReadToEnd();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return "";
+        }
     }
+
+    // pip and uv call git themselves. One that was installed while Studio is open is not in Studio's PATH yet.
+    private static IReadOnlyDictionary<string, string?> Variables(ToolCall call)
+    {
+        if (call.Variables.GetValueOrDefault("PATH") is not { } path || Find("git") is not { } git) return call.Variables;
+
+        return new Dictionary<string, string?>(call.Variables, StringComparer.OrdinalIgnoreCase) { ["PATH"] = $"{path.TrimEnd(';')};{Path.GetDirectoryName(git)}" };
+    }
+
+    // Where its setup puts it, for everybody or for one user.
+    private static readonly string[] UsualPlaces =
+    [
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Git", "cmd"), Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "Git", "cmd")
+    ];
 
     /// <summary>Where it is; null: nowhere. Never in the folder of an installation: Windows itself would look there first.</summary>
-    internal static string? Find(string program)
+    /// <param name="path">Null: Studio's own.</param>
+    internal static string? Find(string program, string? path = null, IReadOnlyList<string>? usual = null)
     {
         if (Path.IsPathFullyQualified(program)) return File.Exists(program) ? program : null;
 
         var file = $"{program}.exe";
-        return (Environment.GetEnvironmentVariable("PATH") ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(f => f.Trim('"'))
-            .Append(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Git", "cmd"))
+        return (path ?? Environment.GetEnvironmentVariable("PATH") ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(f => f.Trim('"'))
+            .Concat(usual ?? UsualPlaces)
             .Where(f => f.IndexOfAny(Path.GetInvalidPathChars()) < 0 && Path.IsPathFullyQualified(f)).Select(f => Path.Combine(f, file)).FirstOrDefault(File.Exists);
     }
 }

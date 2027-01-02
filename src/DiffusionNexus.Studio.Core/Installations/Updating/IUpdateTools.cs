@@ -42,4 +42,8 @@ public interface IUpdateTools
 public sealed record UpdateFinding(string Summary, string? Question = null, string? BackTo = null);
 
 /// <summary>Why there is no answer, or why an update did not come to its end, as a sentence for the page. It names no path; the console has the rest.</summary>
-public sealed class UpdateProblemException(string message, Exception? inner = null) : Exception(message, inner);
+public sealed class UpdateProblemException(string message, Exception? inner = null) : Exception(message, inner)
+{
+    /// <summary>What the tool said itself, for the log's detail.</summary>
+    public string? Words { get; init; }
+}

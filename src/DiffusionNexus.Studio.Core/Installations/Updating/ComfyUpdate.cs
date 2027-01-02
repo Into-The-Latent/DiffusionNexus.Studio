@@ -21,9 +21,12 @@ public static class ComfyUpdate
         if (await ReleaseAsync(git, cancellationToken).ConfigureAwait(false) is { } tag)
         {
             if (!await git.IsAtAsync(tag, cancellationToken).ConfigureAwait(false))
-                return await git.IsForwardAsync(tag, cancellationToken).ConfigureAwait(false)
-                    ? new UpdateFinding($"Release {tag} is there.")
-                    : new UpdateFinding($"It is newer than the newest release, {tag}.", await QuestionAsync(git, tag, cancellationToken).ConfigureAwait(false), tag);
+            {
+                if (await git.IsForwardAsync(tag, cancellationToken).ConfigureAwait(false)) return new UpdateFinding($"Release {tag} is there.");
+
+                await git.CheckItsHistoryAsync(cancellationToken).ConfigureAwait(false);
+                return new UpdateFinding($"It is newer than the newest release, {tag}.", await QuestionAsync(git, tag, cancellationToken).ConfigureAwait(false), tag);
+            }
         }
         else
         {
@@ -39,6 +42,12 @@ public static class ComfyUpdate
     public static async Task<string> UpdateAsync(string folder, string? agreed, IUpdateTools tools, CancellationToken cancellationToken)
     {
         var git = Of(folder, tools);
+
+        // Before the code: new code whose packages cannot follow may not start any more.
+        var packages = await PackagesAsync(folder, git, tools, cancellationToken).ConfigureAwait(false)
+            ?? throw new UpdateProblemException("Studio did not find the Python it runs with, so its packages could not be updated with the code. Nothing was changed.");
+        await packages.FindToolAsync(cancellationToken).ConfigureAwait(false);
+        await git.MendAsync().ConfigureAwait(false);
         tools.Step("Fetching the newest code");
         await git.FetchAsync(isShown: true, cancellationToken).ConfigureAwait(false);
 
@@ -47,33 +56,33 @@ public static class ComfyUpdate
         var isThere = tag is not null && await git.IsAtAsync(tag, cancellationToken).ConfigureAwait(false);
         var isBack = tag is not null && !isThere && !await git.IsForwardAsync(tag, cancellationToken).ConfigureAwait(false);
 
+        if (isBack) await git.CheckItsHistoryAsync(cancellationToken).ConfigureAwait(false);
+
         // Asked for what was known then. Something else may be the newest by now.
         if (isBack && agreed != await QuestionAsync(git, tag!, cancellationToken).ConfigureAwait(false)) throw new UpdateProblemException($"This would go back to the older release {tag}. Nothing was changed.");
 
-        var packages = await PackagesAsync(folder, git, tools, cancellationToken).ConfigureAwait(false);
-        var wasPending = packages?.IsPending == true;
-        packages?.Mark(true);
+        var wasPending = packages.IsPending;
+        packages.Mark(true);
         List<(string From, string To)> aside = [];
         try
         {
-            if (isBack) aside = await SetDatabaseAsideAsync(git, tag!, tools, cancellationToken).ConfigureAwait(false);
+            if (isBack) await SetDatabaseAsideAsync(git, tag!, aside, cancellationToken).ConfigureAwait(false);
             if (tag is null) await git.ForwardAsync(branch!).ConfigureAwait(false);
             else if (!isThere) await git.CheckoutAsync(tag).ConfigureAwait(false);
         }
         catch
         {
             BringBack(aside, tools);
-            if (!wasPending) packages?.Mark(false);
+            if (!wasPending) packages.Mark(false);
             throw;
         }
 
-        if (packages is null) throw new UpdateProblemException("The code is new, but its Python packages were not updated: Studio did not find the Python it runs with.");
+        foreach (var (_, to) in aside.Take(1)) tools.Tell($"The database was set aside: {to}");
 
         if (!packages.HasRequirements) packages.Mark(false);
         else
         {
             tools.Step("Installing the packages it asks for");
-            await packages.FindToolAsync(cancellationToken).ConfigureAwait(false);
             await packages.InstallAsync(cancellationToken).ConfigureAwait(false);
             packages.Mark(false);
         }
@@ -82,7 +91,9 @@ public static class ComfyUpdate
     }
 
     // In ComfyUI's own package it lies in a folder below.
-    private static GitFolder Of(string folder, IUpdateTools tools) => GitFolder.Of([folder, InstallationFolder.ProgramRoot(folder), Path.Combine(folder, "ComfyUI")], tools);
+    internal static IEnumerable<string?> Places(string folder) => [folder, InstallationFolder.ProgramRoot(folder), Path.Combine(folder, "ComfyUI")];
+
+    private static GitFolder Of(string folder, IUpdateTools tools) => GitFolder.Of(Places(folder), tools);
 
     // The mark lies in git's own folder: the Python of a package is not always in a folder of its own.
     private static async Task<PythonPackages?> PackagesAsync(string folder, GitFolder git, IUpdateTools tools, CancellationToken cancellationToken) =>
@@ -121,11 +132,12 @@ public static class ComfyUpdate
 
     private static string DatabaseOf(GitFolder git) => Path.Combine(git.Folder, "user", "comfyui.db");
 
-    private static async Task<List<(string From, string To)>> SetDatabaseAsideAsync(GitFolder git, string tag, IUpdateTools tools, CancellationToken cancellationToken)
+    // Each part is in the list as soon as it is moved: whatever happens then, it can be brought back.
+    private static async Task SetDatabaseAsideAsync(GitFolder git, string tag, List<(string From, string To)> moved, CancellationToken cancellationToken)
     {
         switch (await DatabaseAsync(git, tag, cancellationToken).ConfigureAwait(false))
         {
-            case Database.Fits: return [];
+            case Database.Fits: return;
             case Database.Unknown: throw new UpdateProblemException("Studio could not tell whether the older release can read ComfyUI's database, so nothing was changed.");
         }
 
@@ -134,7 +146,6 @@ public static class ComfyUpdate
         var to = $"{stamp}.bak";
         for (var n = 2; File.Exists(to); n++) to = $"{stamp}-{n}.bak";
 
-        List<(string From, string To)> moved = [];
         try
         {
             // What SQLite has not written into the file yet belongs to it.
@@ -146,12 +157,8 @@ public static class ComfyUpdate
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            BringBack(moved, tools);
             throw new UpdateProblemException("ComfyUI's database is in use, so nothing was changed. Close ComfyUI, then update it again.", ex);
         }
-
-        tools.Tell($"The database was set aside: {to}");
-        return moved;
     }
 
     private static void BringBack(List<(string From, string To)> moved, IUpdateTools tools)

@@ -112,3 +112,12 @@ The owner on 2027-01-01: "I seem to be unable to update AI Toolkit." The old app
 - An update can be stopped and repeated. One that goes on after Studio was closed is seen by the next Studio.
 - Left out: Forge, Automatic1111, Fooocus, custom nodes, and going back to an earlier version by choice.
 - Looked at on 2027-01-02 in a browser at 1,280 and 1,000 px, with made-up repositories and a made-up pip. The first update of a real AI-Toolkit is the owner's own test.
+
+### After review round 1
+
+- An update that fails in the middle puts all files back. Before, a file that was held left half of them new, and every further try said "You have changed files that the update changes too".
+- A ComfyUI on no branch went back to its old local branch first. Now it is one step, and a branch with commits of its own is left alone.
+- Without a Python, or without pip and uv, nothing is changed. Before, the code came and the packages did not.
+- A Python outside the program's folder counts when Studio asks whether anything runs.
+- An update that is not finished is said on the card and in the training window, also without a network.
+- What "Check for updates" has answered goes again after a minute, and why the last update failed is there again then.

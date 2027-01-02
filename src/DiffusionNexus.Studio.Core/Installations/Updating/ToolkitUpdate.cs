@@ -26,31 +26,32 @@ public static class ToolkitUpdate
     public static async Task<string> UpdateAsync(string folder, IUpdateTools tools, CancellationToken cancellationToken)
     {
         var git = Of(folder, tools);
+
+        // Before the code: new code whose packages cannot follow may not start any more.
+        var packages = Packages(git, tools) ?? throw new UpdateProblemException("There is no Python environment (.venv or venv) in its folder, so its packages could not be updated with the code. Nothing was changed.");
+        await packages.FindToolAsync(cancellationToken).ConfigureAwait(false);
+        await git.MendAsync().ConfigureAwait(false);
         tools.Step("Fetching the newest code");
         await git.FetchAsync(isShown: true, cancellationToken).ConfigureAwait(false);
         var branch = await git.BranchAsync(cancellationToken).ConfigureAwait(false);
 
         // Before the code: when everything ends in between, the packages are still to be done.
-        var packages = Packages(git, tools);
-        var wasPending = packages?.IsPending == true;
-        packages?.Mark(true);
+        var wasPending = packages.IsPending;
+        packages.Mark(true);
         try
         {
             await git.ForwardAsync(branch).ConfigureAwait(false);
         }
         catch when (!wasPending)
         {
-            packages?.Mark(false);
+            packages.Mark(false);
             throw;
         }
-
-        if (packages is null) throw new UpdateProblemException("The code is new, but its Python packages were not updated: there is no Python environment (.venv or venv) in its folder.");
 
         if (!packages.HasRequirements) packages.Mark(false);
         else
         {
             tools.Step("Installing the packages it asks for");
-            await packages.FindToolAsync(cancellationToken).ConfigureAwait(false);
 
             // Before the packages: one that has to be built needs them.
             await packages.AddHeadersAsync(cancellationToken).ConfigureAwait(false);
@@ -64,7 +65,9 @@ public static class ToolkitUpdate
         return PythonPackages.Done(git.Folder, InstallationKind.AiToolkit);
     }
 
-    private static GitFolder Of(string folder, IUpdateTools tools) => GitFolder.Of([InstallationFolder.ToolkitRoot(folder), folder], tools);
+    internal static IEnumerable<string?> Places(string folder) => [InstallationFolder.ToolkitRoot(folder), folder];
+
+    private static GitFolder Of(string folder, IUpdateTools tools) => GitFolder.Of(Places(folder), tools);
 
     // ".venv" is the one its own script makes, and looks for first.
     private static PythonPackages? Packages(GitFolder git, IUpdateTools tools) =>

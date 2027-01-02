@@ -219,4 +219,75 @@ public sealed class ComfyUpdateTests : IDisposable
         await Update();
         (await Look()).Should().BeNull();
     }
+
+    // ---------- what review round 1 found ----------
+
+    // The step to the old local branch first would be a step back.
+    [Fact]
+    public async Task FromAReleaseToTheNewestState_IsOneStep_OrNone()
+    {
+        Manager("stable-comfyui");
+        _git.Publish("main.py", "two", "v0.10.0");
+        await Update();
+        MadeRepository.Write(_git.There, "settings.py", "theirs");
+        _git.Publish("main.py", "three");
+        Manager("nightly-comfyui");
+        MadeRepository.Write(_git.Here, "settings.py", "mine");
+
+        (await FluentActions.Awaiting(() => Update()).Should().ThrowAsync<UpdateProblemException>()).Which.Message.Should().Contain("settings.py");
+        (_git.ReadHere("main.py"), _git.ReadHere("settings.py")).Should().Be(("two", "mine"));
+
+        File.Delete(Path.Combine(_git.Here, "settings.py"));
+        await Update();
+        _git.ReadHere("main.py").Should().Be("three");
+        _git.Git(_git.Here, "symbolic-ref", "--short", "HEAD").Should().Be("main");
+    }
+
+    private void CommitOwn()
+    {
+        MadeRepository.Write(_git.Here, "own.py", "");
+        _git.Git(_git.Here, "add", "own.py");
+        _git.Git(_git.Here, "commit", "-q", "-m", "mine");
+    }
+
+    [Fact]
+    public async Task ABranchWithCommitsOfItsOwn_IsNotLost()
+    {
+        CommitOwn();
+        var own = _git.HeadOf(_git.Here);
+        _git.Git(_git.Here, "checkout", "-q", "--detach", "v0.9.0");
+        _git.Publish("main.py", "two");
+        (await FluentActions.Awaiting(() => Update()).Should().ThrowAsync<UpdateProblemException>()).Which.Message.Should().StartWith("This copy has changes of its own in its history");
+        (_git.ReadHere("main.py"), _git.Git(_git.Here, "rev-parse", "main")).Should().Be(("one", own));
+    }
+
+    // "It is newer than the newest release" would not be true.
+    [Fact]
+    public async Task OneWithCommitsOfItsOwn_IsNotCalledNewer()
+    {
+        CommitOwn();
+        Manager("stable-comfyui");
+        _git.Publish("main.py", "two", "v0.10.0");
+        (await FluentActions.Awaiting(() => Look()).Should().ThrowAsync<UpdateProblemException>()).Which.Message.Should().StartWith("This copy has changes of its own in its history");
+    }
+
+    // Git says that something failed, but the older code is there: the newer database must not come back under it.
+    [Fact]
+    public async Task AHookThatFails_DoesNotBringTheDatabaseBack()
+    {
+        var finding = await NewerDatabase();
+        MadeRepository.Write(_git.Here, @".git\hooks\post-checkout", "#!/bin/sh\nexit 2\n");
+        await Update(finding.Question);
+        File.Exists(Path.Combine(_git.Here, "alembic_db", "versions", "0002.py")).Should().BeFalse();
+        User.Should().ContainSingle().Which.Should().EndWith(".bak");
+    }
+
+    [Fact]
+    public async Task WithoutItsPython_NothingIsChanged()
+    {
+        Directory.Delete(Path.Combine(_git.Here, "venv"), recursive: true);
+        _git.Publish("main.py", "two");
+        (await FluentActions.Awaiting(() => Update()).Should().ThrowAsync<UpdateProblemException>()).Which.Message.Should().Be("Studio did not find the Python it runs with, so its packages could not be updated with the code. Nothing was changed.");
+        _git.ReadHere("main.py").Should().Be("one");
+    }
 }

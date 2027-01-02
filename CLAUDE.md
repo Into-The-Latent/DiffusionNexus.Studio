@@ -1286,7 +1286,14 @@ installs, starts, stops and removes a ComfyUI of its own; its first job is capti
   works through `IUpdateTools` alone, so it starts nothing itself. Its rules about half deleted packages and the order of its steps come from faults that happened: read the comments before changing one.
   - **Nothing is updated without a click, and never while anything runs from the folder** (`Installations.WhyNoUpdate`, asked of Windows right before the first step). An AI-Toolkit at the address that Studio has not started may be this one, and may be training.
     While one is updated neither it nor another entry of the same place can be started; the state is `ProgramState.Updating`.
-  - The look (`LookForUpdatesAsync`) is begun when the page is opened, at most every ten minutes, and ends after two. It fetches and changes no file of the program. That nobody answers is no warning and nothing on the card; only "Check for updates" says it.
+  - The look (`LookForUpdatesAsync`) is begun when the page is opened, at most every ten minutes, and ends after two ("Check for updates" gets half an hour). Two entries of one place are looked at one after the other, and never while it is updated. It fetches and changes no file of the program. That nobody answers is no warning and nothing on the card; only "Check for updates" says it.
+  - **New code is all there or not at all** (`GitFolder.MoveAsync`, review round 1). When git fails in the middle (a file that is held) it leaves the files it has written, and every later update would take them for the user's own changes. So
+    Studio notes before which files are going to be new (`MoveMark`, in git's own folder), puts them back, or, when it was ended in that moment, does so before the next update. Files the user has changed are never among them. Whether the code is new is decided by where git stands, never by its exit code
+    (a hook may fail), and it is **one** move: never to the old local branch first.
+  - Before the code is touched, the Python and its pip or uv have to be there: new code whose packages cannot follow may not start any more.
+  - `UpdateState` reads from the files alone that an update is not finished: the card and the training window say it without a network, too.
+  - What pip and uv call gets git's place and asks nobody for a password. `UpdateTools.Tell` never throws: it is called between steps that have to be finished or taken back.
+  - Known limit: two Studios on one settings folder do not see each other's look.
   - **Until the packages are in, a mark in the folder says so** (the old app's own file name, because both may work on one folder), so an update that ended anywhere is offered again.
   - git and pip run in the job `{id}.update` (`IStartedPrograms.RunAsync`) and go on to their end when Studio is closed; the next Studio sees that. "Stop" ends what fetches or installs, never the moment in which new code is put in place.
   - Programs are looked for in PATH by Studio itself (`UpdateTools.Find`): Windows would take a git.exe out of the user's folder first. What comes from outside Studio (an argument with blanks) goes through `ToolCommand`.

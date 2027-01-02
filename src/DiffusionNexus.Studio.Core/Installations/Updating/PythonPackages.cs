@@ -71,7 +71,7 @@ internal sealed partial class PythonPackages(string code, PythonPlace python, st
         {
             // An environment that was made by uv may have no pip.
             if (python.Environment is null || !(await tools.AskAsync(Call("uv", "--version"), cancellationToken).ConfigureAwait(false)).IsGood)
-                throw new UpdateProblemException("The code is new, but its Python packages were not updated: neither pip nor uv was found for it.");
+                throw new UpdateProblemException("Neither pip nor uv was found for its Python, so its packages could not be updated with the code. Nothing was changed.");
 
             (_tool, _isUv) = ("uv", true);
         }
@@ -180,6 +180,15 @@ internal sealed partial class PythonPackages(string code, PythonPlace python, st
         // What lies in the user's own Python folder is not in this one, whatever pip thinks. And not only taken out: "user = true" in the PC's pip.ini would count then.
         variables["PYTHONNOUSERSITE"] = "1";
         variables["PIP_USER"] = "0";
+
+        // Some of them come from git, which pip and uv call themselves: it asks nobody, and leaves big files alone.
+        variables["GIT_TERMINAL_PROMPT"] = "0";
+        variables["GCM_INTERACTIVE"] = "Never";
+        variables["GIT_LFS_SKIP_SMUDGE"] = "1";
+
+        // What has to be built calls programs that came as packages, "ninja" or "cmake".
+        var beside = Path.GetDirectoryName(python.Python)!;
+        variables["PATH"] = string.Join(';', python.Environment is null ? [beside, Path.Combine(beside, "Scripts")] : new[] { beside }) + $";{System.Environment.GetEnvironmentVariable("PATH")}";
         if (python.Environment is not { } environment) return variables;
 
         variables["VIRTUAL_ENV"] = environment;
@@ -250,17 +259,20 @@ internal sealed partial class PythonPackages(string code, PythonPlace python, st
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            tools.Tell($"{string.Join(", ", folders)}: {ex.Message}");
+            var isBack = true;
             foreach (var folder in moved)
             {
                 try { Directory.Move(Path.Combine(away, Path.GetFileName(folder)), folder); }
                 catch (Exception back) when (back is IOException or UnauthorizedAccessException)
                 {
                     // It stays where it is now, and is not deleted.
+                    isBack = false;
                     tools.Tell($"{folder} lies in {away} now: {back.Message}");
-                    return;
                 }
             }
+
+            tools.Tell($"{string.Join(", ", folders)}: {ex.Message}");
+            if (!isBack) return;
         }
 
         try { Directory.Delete(away, recursive: true); }

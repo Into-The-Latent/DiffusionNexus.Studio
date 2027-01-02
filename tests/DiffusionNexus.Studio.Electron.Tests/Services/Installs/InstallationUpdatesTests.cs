@@ -117,9 +117,14 @@ public sealed class InstallationUpdatesTests : IDisposable
         var id = await Add("Trainer", InstallationKind.AiToolkit);
         _updater.LookUntil = new TaskCompletionSource().Task;
         var check = _sut.CheckForUpdatesAsync(id);
-        _clock.Advance(TimeSpan.FromMinutes(2));
+        await Wait.Until(() => _updater.Looks.Count == 1, "the look");
+
+        // A slow line is no reason to give up on what the user has asked for.
+        _clock.Advance(TimeSpan.FromMinutes(20));
+        (check.IsCompleted, Row(id).Said).Should().Be((false, "Looking for updates…"));
+        _clock.Advance(TimeSpan.FromMinutes(11));
         await check.WaitAsync(PatientWaits.Guard);
-        Row(id).Said.Should().StartWith("It could not be told in two minutes");
+        Row(id).Said.Should().StartWith("It took too long");
     }
 
     // ---------- an update ----------
@@ -348,5 +353,90 @@ public sealed class InstallationUpdatesTests : IDisposable
 
         _updater.Updates.Should().ContainSingle();
         Row(id).HasFailed.Should().BeFalse();
+    }
+
+    // ---------- what review round 1 found ----------
+
+    // The answer is no news about the program: why its last update failed is still true after it.
+    [Fact]
+    public async Task WhatACheckHasSaid_GoesAgain_AndWhatWasThereBeforeIsBack()
+    {
+        var id = await Add("Trainer", InstallationKind.AiToolkit);
+        _updater.Run = (_, _) => throw new UpdateProblemException("Its packages could not be installed.");
+        await _sut.UpdateAsync(id);
+        await _sut.CheckForUpdatesAsync(id);
+        Row(id).Said.Should().Be("It is up to date.");
+        _clock.Advance(TimeSpan.FromMinutes(2));
+        await _sut.LookAsync();
+        (Row(id).Said, Row(id).HasFailed).Should().Be(("Its packages could not be installed.", true));
+    }
+
+    // Two gits in one folder are in each other's way.
+    [Fact]
+    public async Task TwoEntriesOfOnePlace_AreLookedAtOneAfterTheOther_AndNotWhileItIsUpdated()
+    {
+        var whole = await Add("Comfy", InstallationKind.ComfyUi);
+        var part = await Add(@"Comfy\ComfyUI", InstallationKind.ComfyUi);
+        var until = new TaskCompletionSource();
+        _updater.LookUntil = until.Task;
+        var looks = _sut.LookForUpdatesAsync();
+        await Wait.Until(() => _updater.Looks.Count == 1, "the first look");
+        await Task.Yield();
+        _updater.Looks.Should().ContainSingle();
+        until.SetResult();
+        await looks.WaitAsync(PatientWaits.Guard);
+        _updater.Looks.Should().HaveCount(2);
+
+        var (begun, end) = (new TaskCompletionSource(), new TaskCompletionSource<string>());
+        _updater.Run = (_, _) =>
+        {
+            begun.SetResult();
+            return end.Task;
+        };
+        var update = _sut.UpdateAsync(whole);
+        await begun.Task.WaitAsync(PatientWaits.Guard);
+        await _sut.CheckForUpdatesAsync(part);
+        (_updater.Looks.Count, Row(part).Said).Should().Be((2, "It is being updated right now."));
+        end.SetResult("Done.");
+        await update.WaitAsync(PatientWaits.Guard);
+        _updater.Looks.Skip(2).Should().BeEquivalentTo([("Comfy", true), (@"Comfy\ComfyUI", true)], "the other one has new code, too");
+    }
+
+    private void MakeUnfinished(string name)
+    {
+        var folder = Path.Combine(_root, name);
+        Directory.CreateDirectory(Path.Combine(folder, ".git"));
+        Directory.CreateDirectory(Path.Combine(folder, "venv", "Scripts"));
+        File.WriteAllText(Path.Combine(folder, "venv", "Scripts", "python.exe"), "");
+        File.WriteAllText(Path.Combine(folder, "venv", PythonPackages.PendingMark), "");
+    }
+
+    // Without a network nothing else would say why it does not start.
+    [Fact]
+    public async Task OneThatIsHalfUpdated_SaysSo_WithoutAskingAnybody()
+    {
+        var id = await Add("Trainer", InstallationKind.AiToolkit);
+        MakeUnfinished("Trainer");
+        using var next = New();
+        await next.LookAsync();
+        await next.FoldersSettled;
+        var row = next.Current.Rows.Single();
+        (row.Said, row.Update, row.CanStart).Should().Be(("Its last update did not come to its end, so it may not start. Update it first.", UpdateState.Unfinished, true));
+        row.Installation.Id.Should().Be(id);
+        _updater.Looks.Should().BeEmpty();
+    }
+
+    // Git is at work in it: ended now, half of the files would be new.
+    [Fact]
+    public async Task WhatAnEarlierStudioBegan_IsNotStopped_WhileItsCodeIsPutInPlace()
+    {
+        var id = await Add("Trainer", InstallationKind.AiToolkit);
+        var git = Directory.CreateDirectory(Path.Combine(_root, "Trainer", ".git")).FullName;
+        File.WriteAllText(Path.Combine(git, GitFolder.MoveMark), "{}");
+        _programs.Running.Add(InstallationUpdater.JobOf(id));
+        await _sut.LookAsync();
+        await _sut.StopAsync(id);
+        _programs.Running.Should().ContainSingle();
+        Row(id).State.Should().Be(ProgramState.Updating);
     }
 }

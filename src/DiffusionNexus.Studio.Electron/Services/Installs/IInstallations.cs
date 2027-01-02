@@ -57,7 +57,8 @@ public sealed record InstallationRow(Installation Installation, ProgramState Sta
 }
 
 /// <summary>What a look at an installation's folder says.</summary>
-public sealed record FolderFacts(bool IsThere, string? Version);
+/// <param name="IsUnfinished">Its last update has not come to its end.</param>
+public sealed record FolderFacts(bool IsThere, string? Version, bool IsUnfinished = false);
 
 /// <param name="IsKnown">False: nobody has looked yet.</param>
 /// <param name="Problem">Why the list could not be read; the rows are as they were known before.</param>

@@ -42,14 +42,18 @@ public sealed class InstallationUpdaterTests : IDisposable
 
         var mine = new Installation(Guid.NewGuid().ToString("N"), "Mine", Path.Combine(_root, "mine"), InstallationKind.AiToolkit, null);
         var output = Path.Combine(_root, "out", "mine.txt");
+
+        // Whatever it is asked, it has nothing to read and ends: packages that come without a fault.
+        var scripts = Directory.CreateDirectory(Path.Combine(mine.Folder, "venv", "Scripts")).FullName;
+        File.Copy(Path.Combine(Environment.SystemDirectory, "cmd.exe"), Path.Combine(scripts, "python.exe"));
         var sut = new InstallationUpdater(_programs);
         (await sut.LookAsync(mine, isFetched: false, CancellationToken.None)).Should().Be(new UpdateFinding("1 commit behind main."));
         List<string> steps = [];
-        await FluentActions.Awaiting(() => sut.UpdateAsync(mine, null, output, steps.Add, CancellationToken.None)).Should().ThrowAsync<UpdateProblemException>().WithMessage("*no Python environment*");
+        (await sut.UpdateAsync(mine, null, output, steps.Add, CancellationToken.None)).Should().StartWith("It is up to date now: main @ ");
 
         File.ReadAllText(Path.Combine(mine.Folder, "a.txt")).Should().Be("2");
-        steps.Should().Equal("Fetching the newest code");
-        File.ReadAllText(output).Should().Contain("=== Fetching the newest code ===").And.Contain("merge --ff-only").And.Contain("Fast-forward").And.Contain("no Python environment");
+        steps.Should().StartWith("Fetching the newest code");
+        File.ReadAllText(output).Should().Contain("=== Fetching the newest code ===").And.Contain("merge --ff-only").And.Contain("Fast-forward").And.Contain("It is up to date now");
     }
 
     [Theory]
@@ -68,6 +72,37 @@ public sealed class InstallationUpdaterTests : IDisposable
         UpdateTools.Find("git").Should().EndWith(@"\git.exe");
         UpdateTools.Find("no-such-program-dnx").Should().BeNull();
         UpdateTools.Find(Path.Combine(_root, "none.exe")).Should().BeNull();
+
+        // Windows itself would take this one first.
+        var here = Path.Combine(Environment.CurrentDirectory, "dnx-planted.exe");
+        File.WriteAllText(here, "");
+        try { UpdateTools.Find("dnx-planted", ".;relative").Should().BeNull(); }
+        finally { File.Delete(here); }
+
+        // One whose setup has run while Studio was open.
+        var usual = Directory.CreateDirectory(Path.Combine(_root, "usual")).FullName;
+        File.WriteAllText(Path.Combine(usual, "git.exe"), "");
+        UpdateTools.Find("git", "", [usual]).Should().Be(Path.Combine(usual, "git.exe"));
+    }
+
+    // It is called between steps that have to be finished or taken back.
+    [Fact]
+    public async Task AFileThatCannotBeWritten_EndsNoStep()
+    {
+        var output = Path.Combine(_root, "held.txt");
+        await using (new FileStream(output, FileMode.Create, FileAccess.ReadWrite, FileShare.None))
+        {
+            FluentActions.Invoking(() => new UpdateTools(_programs, "x", output, onStep: null).Tell("words")).Should().NotThrow();
+        }
+    }
+
+    [Fact]
+    public async Task WhatAnInstallationAsksGitFor_FindsGit()
+    {
+        var work = Directory.CreateDirectory(Path.Combine(_root, "work")).FullName;
+        var variables = new Dictionary<string, string?> { ["PATH"] = Environment.SystemDirectory };
+        var answer = await new UpdateTools(_programs, "x", output: null, onStep: null).AskAsync(new ToolCall(Path.Combine(Environment.SystemDirectory, "cmd.exe"), work, variables, ["/d", "/c", "git", "--version"]), CancellationToken.None);
+        answer.Output.Should().StartWith("git version");
     }
 
     // The console shows the file: who has closed the card's sentence still finds the reason at its end.

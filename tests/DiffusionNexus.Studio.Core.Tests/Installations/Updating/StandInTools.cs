@@ -9,6 +9,9 @@ internal sealed class StandInTools : IUpdateTools
     /// <summary>What a stand-in answers to these arguments; null: it was glad to.</summary>
     public Func<string, string, ToolAnswer?> Answers { get; set; } = (_, _) => null;
 
+    /// <summary>Right after the real git has ended, with its arguments.</summary>
+    public Action<string> After { get; set; } = _ => { };
+
     /// <summary>Git has nothing new to say, and says it at once: for what is about the packages alone.</summary>
     public bool HasNoNews { get; init; }
 
@@ -57,6 +60,8 @@ internal sealed class StandInTools : IUpdateTools
         using var git = Process.Start(start)!;
         var (output, error) = (git.StandardOutput.ReadToEndAsync(cancellationToken), git.StandardError.ReadToEndAsync(cancellationToken));
         await git.WaitForExitAsync(cancellationToken);
-        return new ToolAnswer(git.ExitCode, await output, await error);
+        var answer = new ToolAnswer(git.ExitCode, await output, await error);
+        After(arguments);
+        return answer;
     }
 }

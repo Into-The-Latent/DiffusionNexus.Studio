@@ -1,3 +1,4 @@
+using DiffusionNexus.Studio.Core.Installations;
 using DiffusionNexus.Studio.Core.Installations.Updating;
 using FluentAssertions;
 using Xunit;
@@ -55,7 +56,7 @@ public sealed class ToolkitUpdateTests : IDisposable
     public async Task WithoutItsServer_ItIsNotKnown()
     {
         Directory.Move(_git.There, _git.There + "-gone");
-        (await FluentActions.Awaiting(() => Look()).Should().ThrowAsync<UpdateProblemException>()).Which.Message.Should().Be("The newest code could not be fetched. Is the internet there?");
+        (await FluentActions.Awaiting(() => Look()).Should().ThrowAsync<UpdateProblemException>()).Which.Should().Match<UpdateProblemException>(e => e.Message == "The newest code could not be fetched. Is the internet there?" && e.Words!.Contains("fatal"));
         Directory.Move(_git.There + "-gone", _git.There);
     }
 
@@ -144,6 +145,7 @@ public sealed class ToolkitUpdateTests : IDisposable
     [Fact]
     public async Task OneWithCommitsOfItsOwn_IsLeftAlone()
     {
+        Environment();
         MadeRepository.Write(_git.Here, "own.py", "");
         _git.Git(_git.Here, "add", "-A");
         _git.Git(_git.Here, "commit", "-q", "-m", "mine");
@@ -156,6 +158,7 @@ public sealed class ToolkitUpdateTests : IDisposable
     [Fact]
     public async Task WithoutGitOnThePc_ThatIsSaid()
     {
+        Environment();
         _tools.Answers = (p, _) => p == "git" ? ToolAnswer.Missing : null;
         (await FluentActions.Awaiting(() => Update()).Should().ThrowAsync<UpdateProblemException>()).Which.Message.Should().Be("Studio needs Git for this and does not find it on this PC.");
     }
@@ -190,5 +193,95 @@ public sealed class ToolkitUpdateTests : IDisposable
         };
         await Update();
         isMarked.Should().BeTrue();
+    }
+
+    // Git does not take "I could not count" for "nothing".
+    [Fact]
+    public async Task WhatCannotBeCounted_IsNotUpToDate()
+    {
+        _tools.Answers = (p, a) => p == "git" && a.Contains("rev-list") ? StandInTools.Bad("fatal") : null;
+        await FluentActions.Awaiting(() => Look()).Should().ThrowAsync<UpdateProblemException>();
+    }
+
+    // The requirements name git addresses: pip and uv call git themselves, and nobody would see it ask.
+    [Fact]
+    public async Task ThePackagesGetTheirEnvironmentsPrograms_AndAGitThatAsksNothing()
+    {
+        var venv = Environment();
+        await Update();
+        _tools.Calls.Where(c => c.Program != "git").Should().NotBeEmpty().And.OnlyContain(c =>
+            c.Variables["PATH"]!.StartsWith(Path.Combine(venv, "Scripts") + ";") && c.Variables["GIT_TERMINAL_PROMPT"] == "0" && c.Variables["GCM_INTERACTIVE"] == "Never" && c.Variables["GIT_LFS_SKIP_SMUDGE"] == "1");
+    }
+
+    // The output file could not be read any more: what git did is done all the same.
+    [Fact]
+    public async Task AFaultAfterTheCodeCame_DoesNotHideIt()
+    {
+        Environment();
+        _git.Publish("run.py", "two");
+        _tools.After = a => { if (a.Contains("merge --ff-only")) throw new IOException("no room"); };
+        await Update();
+        _git.ReadHere("run.py").Should().Be("two");
+        _tools.Packages.Should().Contain(p => p.Contains(" -r "));
+    }
+
+    // ---------- a move that fails in the middle ----------
+
+    private FileStream Hold(string file) => File.Open(Path.Combine(_git.Here, file), FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+
+    private void PublishSome()
+    {
+        MadeRepository.Write(_git.There, "a.py", "new");
+        MadeRepository.Write(_git.There, "toolkit/x", "two");
+        MadeRepository.Write(_git.There, "zz.py", "new");
+        _git.Publish("run.py", "two");
+    }
+
+    [Fact]
+    public async Task AFileThatIsHeld_LeavesEverythingAsItWas_AndTheNextTryWorks()
+    {
+        Environment();
+        PublishSome();
+        MadeRepository.Write(_git.Here, "requirements.txt", "mine\n");
+        using (Hold("run.py"))
+        {
+            (await FluentActions.Awaiting(() => Update()).Should().ThrowAsync<UpdateProblemException>()).Which.Message.Should().Be("The new code could not be put in place, so everything is as it was. Close what uses its folder, then try again.");
+        }
+
+        _git.Git(_git.Here, "status", "--porcelain").Should().Be("M requirements.txt");
+        await Update();
+        (_git.ReadHere("run.py"), _git.ReadHere("a.py"), _git.ReadHere("toolkit/x"), _git.ReadHere("requirements.txt")).Should().Be(("two", "new", "two", "mine\n"));
+    }
+
+    // What could not be put back then is put back before the next try. A file the user has written in since is his.
+    [Fact]
+    public async Task OneThatIsHalfNew_SaysSo_AndIsMendedByTheNextTry()
+    {
+        Environment();
+        PublishSome();
+        List<FileStream> held = [Hold("run.py")];
+        _tools.After = a => { if (a.Contains("merge --ff-only")) held.AddRange([Hold("toolkit/x"), Hold("a.py")]); };
+        (await FluentActions.Awaiting(() => Update()).Should().ThrowAsync<UpdateProblemException>()).Which.Message.Should().Be("The new code could not be put in place, and some of its files are new already, so it may not start. Close what uses its folder, then update it again.");
+        UpdateState.IsUnfinished(Installed).Should().BeTrue();
+        held.ForEach(h => h.Dispose());
+        _tools.After = _ => { };
+
+        await Update();
+
+        (_git.ReadHere("run.py"), _git.ReadHere("a.py"), _git.ReadHere("toolkit/x")).Should().Be(("two", "new", "two"));
+        _git.Git(_git.Here, "status", "--porcelain").Should().BeEmpty();
+        UpdateState.IsUnfinished(Installed).Should().BeFalse();
+    }
+
+    private Installation Installed => new("1", "x", _git.Here, InstallationKind.AiToolkit, null, false);
+
+    [Fact]
+    public async Task OneWhosePackagesAreNotIn_IsUnfinished()
+    {
+        Environment();
+        UpdateState.IsUnfinished(Installed).Should().BeFalse();
+        _tools.Answers = (_, a) => a.Contains(" -r ") ? StandInTools.Bad("no room") : null;
+        await FluentActions.Awaiting(() => Update()).Should().ThrowAsync<UpdateProblemException>();
+        UpdateState.IsUnfinished(Installed).Should().BeTrue();
     }
 }

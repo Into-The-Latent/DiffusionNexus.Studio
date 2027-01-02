@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Text;
 using DiffusionNexus.Studio.Core.Installations;
+using DiffusionNexus.Studio.Core.Installations.Updating;
 using DiffusionNexus.Studio.Core.Library;
 using DiffusionNexus.Studio.Core.Logging;
 using DiffusionNexus.Studio.Core.Settings;
@@ -94,7 +95,13 @@ public sealed partial class Installations : IInstallations, IDisposable
         (_store, _programs, _pages, _toolkit, _updater, _gallery, _secrets, _outputs) = (store, programs, pages, toolkit, updater, gallery, secrets, outputs);
         (_isInPath, _log) = (isInPath ?? IsInPath, logger ?? NullLogger<Installations>.Instance);
         _clock = clock;
-        _lookAtFolder = lookAtFolder ?? (folder => Directory.Exists(folder) ? new FolderFacts(true, GitVersion.Of(folder, KindAt(folder))) : new FolderFacts(false, null));
+        _lookAtFolder = lookAtFolder ?? (folder =>
+        {
+            if (!Directory.Exists(folder)) return new FolderFacts(false, null);
+
+            var kind = KindAt(folder);
+            return new FolderFacts(true, GitVersion.Of(folder, kind), UpdateState.IsUnfinished(new Installation("", "", folder, kind, null)));
+        });
         _timer = clock.CreateTimer(_ => { lock (_gate) _work = LookAsync(_isGoing); }, null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
     }
 
@@ -186,6 +193,7 @@ public sealed partial class Installations : IInstallations, IDisposable
             if (installation is null || IsUpdated(installation) || !_asked.TryAdd(id, ProgramState.Starting)) return;
 
             _said.Remove(id);
+            _looked.Remove(id);
             _mine.Remove(id);
             _failed.Remove(id);
             _startedAt.Remove(id);
@@ -258,6 +266,7 @@ public sealed partial class Installations : IInstallations, IDisposable
             if (!_mine.ContainsKey(id) || !_asked.TryAdd(id, ProgramState.Stopping)) return;
 
             _said.Remove(id);
+            _looked.Remove(id);
         }
 
         Publish();
@@ -586,6 +595,7 @@ public sealed partial class Installations : IInstallations, IDisposable
             {
                 // Another Studio has started it: what is known of the last run is not about this one.
                 _said.Remove(id);
+                _looked.Remove(id);
                 _failed.Remove(id);
                 _startedAt.Remove(id);
                 _lastLines.Remove(id);
@@ -693,6 +703,7 @@ public sealed partial class Installations : IInstallations, IDisposable
             foreach (var id in _elsewhere.Except(before))
             {
                 _said.Remove(id);
+                _looked.Remove(id);
                 _failed.Remove(id);
             }
         }
@@ -757,15 +768,17 @@ public sealed partial class Installations : IInstallations, IDisposable
         var isToolkit = installation.Kind == InstallationKind.AiToolkit;
         var facts = _folders.GetValueOrDefault(installation.Folder);
         var isMissing = facts is { IsThere: false };
+        var isUnfinished = facts is { IsUnfinished: true };
+        var looked = state is ProgramState.Off or ProgramState.Running or ProgramState.Elsewhere && _looked.TryGetValue(id, out var look) && (_clock.GetElapsedTime(look.At) < LookedFor || _newsAsked.ContainsKey(id)) ? look.What : null;
         return new InstallationRow(
             installation, state, state == ProgramState.Running ? page is "" ? null : page : state == ProgramState.Elsewhere && isToolkit ? AiToolkitClient.Address : null,
-            _said.GetValueOrDefault(id) ?? (state != ProgramState.Elsewhere ? state == ProgramState.Running && page is "" ? "Its page is not at this PC's own address. What it writes says where it is." : null
+            looked ?? _said.GetValueOrDefault(id) ?? (state is ProgramState.Off && isUnfinished ? "Its last update did not come to its end, so it may not start. Update it first." : state != ProgramState.Elsewhere ? state == ProgramState.Running && page is "" ? "Its page is not at this PC's own address. What it writes says where it is." : null
                 : isToolkit && _list.Count(i => i.Kind == InstallationKind.AiToolkit) > 1 ? "An AI-Toolkit is running that was started outside Studio. Studio cannot tell which one it is." : null),
             isMissing ? "Its folder is not there right now."
                 : state == ProgramState.Off && IsUpdated(installation) ? "A program in its folder is being updated."
                 : !isToolkit && installation.Script is null ? "Say first what it is started with: click “⚙”."
                 : isToolkit && toolkitThatRuns is not null && toolkitThatRuns != id ? "Another AI-Toolkit is running, and both use the same address." : null, _written.Contains(id), isMissing, facts?.Version,
-            state == ProgramState.Starting ? StartOf(id) : null, state == ProgramState.Off && _failed.Contains(id), _news.GetValueOrDefault(id),
+            state == ProgramState.Starting ? StartOf(id) : null, state == ProgramState.Off && looked is null && _failed.Contains(id), _news.GetValueOrDefault(id) ?? (isUnfinished ? UpdateState.Unfinished : null),
             state == ProgramState.Updating ? new UpdateProgress(update is null ? null : (int)_clock.GetElapsedTime(update.Since).TotalSeconds, update?.Step) : null);
     }
 

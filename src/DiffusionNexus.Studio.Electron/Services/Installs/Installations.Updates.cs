@@ -9,7 +9,8 @@ namespace DiffusionNexus.Studio.Electron.Services.Installs;
 /// <summary>What is new for the installations, and bringing them up to date (#169).</summary>
 public sealed partial class Installations
 {
-    private static readonly TimeSpan LookLimit = TimeSpan.FromMinutes(2), NewsAreGoodFor = TimeSpan.FromMinutes(10);
+    // Whoever asks for it himself may have a slow line: without an answer there is no update.
+    private static readonly TimeSpan LookLimit = TimeSpan.FromMinutes(2), AskedLimit = TimeSpan.FromMinutes(30), NewsAreGoodFor = TimeSpan.FromMinutes(10), LookedFor = TimeSpan.FromMinutes(1);
 
     // All of it under _gate.
     private readonly Dictionary<string, UpdateRun> _updates = [];
@@ -18,14 +19,17 @@ public sealed partial class Installations
     private readonly HashSet<string> _updatesLeft = [];
     private readonly Dictionary<string, UpdateFinding> _news = [];
     private readonly Dictionary<string, long> _newsAt = [];
-    private readonly Dictionary<string, (Task<News> Answer, CancellationTokenSource Stop)> _newsAsked = [];
+    private readonly Dictionary<string, NewsLook> _newsAsked = [];
+
+    // What "Check for updates" has answered. It is no news about the program itself, so it goes again and leaves that as it was.
+    private readonly Dictionary<string, (string What, long At)> _looked = [];
 
     public Task LookForUpdatesAsync()
     {
         List<Installation> due;
         lock (_gate)
         {
-            due = [.. _current.Rows.Where(r => !r.IsMissing && r.State != ProgramState.Updating && InstallationUpdater.Knows(r.Installation.Kind)
+            due = [.. _current.Rows.Where(r => !r.IsMissing && r.State != ProgramState.Updating && InstallationUpdater.Knows(r.Installation.Kind) && !IsUpdated(r.Installation)
                 && !(_newsAt.TryGetValue(r.Installation.Id, out var at) && _clock.GetElapsedTime(at) < NewsAreGoodFor)).Select(r => r.Installation)];
         }
 
@@ -37,7 +41,7 @@ public sealed partial class Installations
         if (Current.Rows.FirstOrDefault(r => r.Installation.Id == id) is not { State: not ProgramState.Updating, Installation: var installation } || !InstallationUpdater.Knows(installation.Kind)) return;
 
         Say("Looking for updates…");
-        var news = await NewsAsync(installation, isFetched: false).ConfigureAwait(false);
+        var news = await NewsAsync(installation, isFetched: false, isAskedFor: true).ConfigureAwait(false);
         Say(news.Problem ?? news.Finding?.Summary ?? "It is up to date.");
 
         void Say(string what)
@@ -46,7 +50,7 @@ public sealed partial class Installations
             {
                 if (_updates.ContainsKey(id)) return;
 
-                (_said[id], _saidAt[id]) = (what, _clock.GetTimestamp());
+                _looked[id] = (what, _clock.GetTimestamp());
             }
 
             Publish();
@@ -57,21 +61,20 @@ public sealed partial class Installations
     {
         Installation? installation;
         var run = new UpdateRun(_clock.GetTimestamp());
-        Task? look = null;
+        Task looks;
         lock (_gate)
         {
             installation = _current.Rows.FirstOrDefault(r => r.Installation.Id == id && r.CanUpdate)?.Installation;
             if (installation is null || _asked.ContainsKey(id) || !_updates.TryAdd(id, run)) return;
 
             _said.Remove(id);
+            _looked.Remove(id);
             _failed.Remove(id);
 
-            // Two gits in one folder are in each other's way.
-            if (_newsAsked.TryGetValue(id, out var asked))
-            {
-                _ = asked.Stop.CancelAsync();
-                look = asked.Answer;
-            }
+            // Two gits in one folder are in each other's way, also those of two entries of the list.
+            var asked = LooksAt(installation).ToList();
+            foreach (var look in asked) _ = look.Stop.CancelAsync();
+            looks = Task.WhenAll(asked.Select(l => l.Answer));
         }
 
         Publish();
@@ -79,7 +82,7 @@ public sealed partial class Installations
         var (said, hasFailed) = ("", true);
         try
         {
-            if (look is not null) await look.ConfigureAwait(false);
+            await looks.ConfigureAwait(false);
             await InTurnAsync(async () =>
             {
                 await AskAsync(isWhole: true).ConfigureAwait(false);
@@ -97,7 +100,7 @@ public sealed partial class Installations
         }
         catch (OperationCanceledException)
         {
-            (said, hasFailed) = ("The update was stopped. It can be done again.", false);
+            (said, hasFailed) = (await Task.Run(() => UpdateState.IsUnfinished(installation)).ConfigureAwait(false) ? "The update was stopped in the middle. It may not start before it is updated again." : "The update was stopped. It can be done again.", false);
             _log.Info("The update of an installation was stopped.", detail);
         }
         catch (Exception ex)
@@ -125,17 +128,21 @@ public sealed partial class Installations
 
     private async Task AfterUpdateAsync(Installation installation)
     {
-        // Its version.
-        LookAtFolders([installation]);
+        // Its version, and that of another entry of the same place.
+        List<Installation> there;
+        lock (_gate) there = [.. _list.Where(i => i.Id != installation.Id && InstallationUpdater.Knows(i.Kind) && IsSamePlace(i, installation)).Prepend(installation)];
+        LookAtFolders(there);
         await LookAsync().ConfigureAwait(false);
-        await NewsAsync(installation, isFetched: true).ConfigureAwait(false);
+        await Task.WhenAll(there.Select(i => NewsAsync(i, isFetched: true))).ConfigureAwait(false);
     }
 
     private async Task StopUpdateAsync(string id)
     {
         UpdateRun? run;
+        Installation? installation;
         lock (_gate)
         {
+            installation = _list.FirstOrDefault(i => i.Id == id);
             if (_updates.TryGetValue(id, out run))
             {
                 // Not by ending its programs: new code is never put in place by half.
@@ -146,7 +153,10 @@ public sealed partial class Installations
         }
 
         Publish();
-        if (run is null && await Task.Run(() => _programs.End(InstallationUpdater.JobOf(id))).ConfigureAwait(false)) await LookAsync().ConfigureAwait(false);
+        if (run is not null || installation is null) return;
+
+        // One of an earlier Studio. The same holds for it: in a few seconds the code is there, and then nobody goes on with the rest anyway.
+        if (await Task.Run(() => !UpdateState.IsPlacingCode(installation) && _programs.End(InstallationUpdater.JobOf(id))).ConfigureAwait(false)) await LookAsync().ConfigureAwait(false);
     }
 
     // It has to be as it was when nobody uses it: files that are open cannot be replaced, and a training would go on with half of the new code.
@@ -154,13 +164,14 @@ public sealed partial class Installations
     {
         if (_programs.IsRunning(InstallationUpdater.JobOf(installation.Id))) return "An update of it is still at work.";
 
-        var folders = InstallationFolder.ProgramFolders(installation);
+        // The Python whose packages would be changed may lie outside its folder, and run there.
+        IReadOnlyList<string> folders = [.. InstallationFolder.ProgramFolders(installation), .. UpdateState.PythonFolder(installation) is { } python ? new[] { python } : []];
         var runs = _programs.RunningFrom(folders).Count > 0;
         bool hasOwnToolkit;
         lock (_gate)
         {
             runs |= _list.Any(i => IsSamePlace(i, installation) && (_mine.ContainsKey(i.Id) || _asked.ContainsKey(i.Id) || _restarting.Contains(i.Id)));
-            if (_updates.Keys.Any(id => id != installation.Id && _list.FirstOrDefault(i => i.Id == id) is { } other && IsSamePlace(other, installation))) return "Something else in its folder is being updated.";
+            if (_list.Any(i => i.Id != installation.Id && (_updates.ContainsKey(i.Id) || _updatesLeft.Contains(i.Id)) && IsSamePlace(i, installation))) return "Something else in its folder is being updated.";
 
             hasOwnToolkit = _list.Any(i => i.Kind == InstallationKind.AiToolkit && _mine.ContainsKey(i.Id));
         }
@@ -190,17 +201,41 @@ public sealed partial class Installations
         }
     }
 
-    private Task<News> NewsAsync(Installation installation, bool isFetched)
+    // Under _gate.
+    private IEnumerable<NewsLook> LooksAt(Installation installation) => _newsAsked.Values.Where(l => IsSamePlace(l.Installation, installation));
+
+    private Task<News> NewsAsync(Installation installation, bool isFetched, bool isAskedFor = false)
     {
         lock (_gate)
         {
-            if (_newsAsked.TryGetValue(installation.Id, out var asked)) return asked.Answer;
+            if (_newsAsked.TryGetValue(installation.Id, out var asked))
+            {
+                if (!isAskedFor) return asked.Answer;
 
-            var stop = new CancellationTokenSource(LookLimit, _clock);
-            var answer = Task.Run(() => AskForNewsAsync(installation, isFetched, stop));
-            _newsAsked[installation.Id] = (answer, stop);
+                asked.Limit = AskedLimit;
+                if (asked.HasBegun) asked.Stop.CancelAfter(asked.Limit);
+                return asked.Answer;
+            }
+
+            if (IsUpdated(installation)) return Task.FromResult(new News(null, "It is being updated right now."));
+
+            // One after the other where two entries lead to one place.
+            var before = LooksAt(installation).Select(l => l.Answer).ToList();
+            var look = new NewsLook(installation, new CancellationTokenSource(Timeout.InfiniteTimeSpan, _clock)) { Limit = isAskedFor ? AskedLimit : LookLimit };
+            look.Answer = Task.Run(async () =>
+            {
+                await Task.WhenAll(before).ConfigureAwait(false);
+                lock (_gate)
+                {
+                    look.HasBegun = true;
+                    look.Stop.CancelAfter(look.Limit);
+                }
+
+                return await AskForNewsAsync(installation, isFetched, look.Stop).ConfigureAwait(false);
+            });
+            _newsAsked[installation.Id] = look;
             _newsAt[installation.Id] = _clock.GetTimestamp();
-            return answer;
+            return look.Answer;
         }
     }
 
@@ -214,12 +249,15 @@ public sealed partial class Installations
         }
         catch (Exception ex)
         {
+            bool isUpdated;
+            lock (_gate) isUpdated = IsUpdated(installation);
             var why = ex switch
             {
-                OperationCanceledException => "It could not be told in two minutes what is new. Try again later.", UpdateProblemException => ex.Message, _ => $"It could not be told what is new: {ex.Message}"
+                OperationCanceledException when isUpdated => "It is being updated right now.",
+                OperationCanceledException => "It took too long to ask what is new. Try again later.", UpdateProblemException => ex.Message, _ => $"It could not be told what is new: {ex.Message}"
             };
             news = new News(null, why);
-            _log.Debug("Studio could not tell what is new for an installation.", $"{installation.Name}\n{installation.Folder}\n{why}");
+            _log.Debug("Studio could not tell what is new for an installation.", $"{installation.Name}\n{installation.Folder}\n{why}\n{(ex as UpdateProblemException)?.Words}".TrimEnd());
         }
 
         lock (_gate)
@@ -234,6 +272,19 @@ public sealed partial class Installations
 
         Publish();
         return news;
+    }
+
+    private sealed class NewsLook(Installation installation, CancellationTokenSource stop)
+    {
+        public Installation Installation => installation;
+
+        public CancellationTokenSource Stop => stop;
+
+        public Task<News> Answer { get; set; } = null!;
+
+        public TimeSpan Limit { get; set; }
+
+        public bool HasBegun { get; set; }
     }
 
     private sealed record News(UpdateFinding? Finding, string? Problem);

@@ -83,13 +83,13 @@ public sealed class PythonPackagesTests : IDisposable
             await Update();
             _tools.Packages.Should().Contain("uv pip check");
         }
-        else (await FluentActions.Awaiting(() => Update()).Should().ThrowAsync<UpdateProblemException>()).Which.Message.Should().Be("The code is new, but its Python packages were not updated: neither pip nor uv was found for it.");
+        else (await FluentActions.Awaiting(() => Update()).Should().ThrowAsync<UpdateProblemException>()).Which.Message.Should().Be("Neither pip nor uv was found for its Python, so its packages could not be updated with the code. Nothing was changed.");
     }
 
     [Fact]
-    public async Task WithoutAnEnvironment_TheCodeIsNew_AndThatIsSaid()
+    public async Task WithoutAnEnvironment_NothingIsChanged_AndThatIsSaid()
     {
-        (await FluentActions.Awaiting(() => Update()).Should().ThrowAsync<UpdateProblemException>()).Which.Message.Should().Be("The code is new, but its Python packages were not updated: there is no Python environment (.venv or venv) in its folder.");
+        (await FluentActions.Awaiting(() => Update()).Should().ThrowAsync<UpdateProblemException>()).Which.Message.Should().Be("There is no Python environment (.venv or venv) in its folder, so its packages could not be updated with the code. Nothing was changed.");
         (await Look()).Should().BeNull();
     }
 
