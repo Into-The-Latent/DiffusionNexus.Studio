@@ -7,6 +7,7 @@ namespace DiffusionNexus.Studio.Electron.Tests.Support;
 internal sealed class FakeCaptionWriter : ICaptionWriter
 {
     private CaptionRun? _current;
+    private IReadOnlyList<WrittenText> _written = [];
 
     public CaptionRun? Current
     {
@@ -14,6 +15,14 @@ internal sealed class FakeCaptionWriter : ICaptionWriter
         set
         {
             _current = value;
+            foreach (var entry in value?.Entries ?? [])
+            {
+                if (entry is not { Step: CaptionStep.Written, Text: { } text }) continue;
+
+                var written = new WrittenText(entry.Target, text, value!.Order.IsFix);
+                if (entry.IsTakenBack ? _written.Contains(written) : !_written.Contains(written)) _written = entry.IsTakenBack ? [.. _written.Where(w => w != written)] : [.. _written, written];
+            }
+
             Changed?.Invoke();
         }
     }
@@ -72,6 +81,37 @@ internal sealed class FakeCaptionWriter : ICaptionWriter
         if (_current is { } run && TakingBack is not null) Current = TakingBack(run);
         return Task.FromResult(TakenBack);
     }
+
+    public IReadOnlyList<WrittenText> WrittenIn(string folder) => _written;
+
+    /// <summary>File names of captions another program holds.</summary>
+    public HashSet<string> Held { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>On the real files, as the writer does it.</summary>
+    public Task<TakenBack> TakeFixesBackAsync(string folder, CancellationToken ct = default)
+    {
+        Calls.Add("take fixes back");
+        var (back, kept, failed) = (new HashSet<WrittenText>(), 0, 0);
+        foreach (var text in _written.Where(w => w.IsFix).Reverse())
+        {
+            var file = Path.ChangeExtension(text.Target.Media.Path, ".txt");
+            if (Held.Contains(Path.GetFileName(file))) failed++;
+            else if (!File.Exists(file) || File.ReadAllText(file) != text.Text) kept++;
+            else
+            {
+                File.WriteAllText(file, text.Target.Text);
+                back.Add(text);
+            }
+        }
+
+        _written = [.. _written.Where(w => !back.Contains(w))];
+        if (_current is { } run) Current = run with { Entries = [.. run.Entries.Select(e => e.Text is { } t && back.Any(b => b.Target == e.Target && b.Text == t) ? e with { IsTakenBack = true } : e)] };
+        return Task.FromResult(new TakenBack(back.Count, kept, failed));
+    }
+
+    public List<string> LeftAlone { get; } = [];
+
+    public void Leave(IEnumerable<string> mediaPaths) => LeftAlone.AddRange(mediaPaths.Select(p => Path.GetFileName(p)!));
 
     public void Dismiss()
     {

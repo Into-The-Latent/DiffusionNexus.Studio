@@ -31,13 +31,13 @@
             {
                 @if (CanUndo)
                 {
-                    <button type="button" class="eng-btn" title="Brings back what every caption was before, unless you changed it since" @onclick="() => Do(OnUndo)">Undo all</button>
+                    <button type="button" class="eng-btn" disabled="@IsBusy" title="@($"Brings back what {DatasetText.Captions(Undoable)} {(Undoable == 1 ? "was" : "were")} before “Fix all”, unless you changed {(Undoable == 1 ? "it" : "them")} since")" @onclick="() => Do(OnUndo)">Undo all</button>
                 }
-                @if (Count > 0 && !CanWrite && !IsBusy)
+                @if (IsLink)
                 {
                     <a class="eng-btn" href="@CaptionsLink" title="The Captions step sets the engine up, or says what is missing">Get it ready</a>
                 }
-                else if (Count > 0 || !IsDone)
+                else if (IsOffer)
                 {
                     <button type="button" class="eng-btn go" disabled="@(Count == 0 || !CanWrite)" title="Studio writes these captions, one after the other" @onclick="() => Do(OnFix)">Fix all</button>
                 }
@@ -79,6 +79,12 @@
     /// <summary>How the captions are going to be: "as tags".</summary>
     [Parameter] public string How { get; set; } = "";
 
+    /// <summary>The word each caption is going to begin with; empty: none.</summary>
+    [Parameter] public string Trigger { get; set; } = "";
+
+    /// <summary>How many captions of this version "Fix all" has written, and can take back.</summary>
+    [Parameter] public int Undoable { get; set; }
+
     [Parameter, EditorRequired] public string CaptionsLink { get; set; } = "";
 
     [Parameter] public EventCallback OnFix { get; set; }
@@ -101,15 +107,19 @@
     /// <summary>Of a run another step began nothing is said when it is over: that is the Captions step's.</summary>
     private bool IsDone => Run is { End: not CaptionRunEnd.None, Order.IsFix: true };
 
-    private bool CanUndo => IsDone && CaptionWords.CanTakeBack(Run!);
+    private bool CanUndo => !IsWriting && Undoable > 0;
+
+    private bool IsLink => !IsWriting && Count > 0 && !CanWrite && !IsBusy;
+
+    private bool IsOffer => !IsWriting && !IsLink && (Count > 0 || !IsDone);
 
     // Which buttons stand there. They change by themselves, e.g. when a run ends, and the click that was meant for one must not reach the next.
-    private (bool, bool, bool) _buttons;
+    private (bool, bool, bool, bool) _buttons;
     private long _changed;
 
     protected override void OnParametersSet()
     {
-        var now = (IsWriting, CanUndo, Count > 0);
+        var now = (IsWriting, CanUndo, IsLink, IsOffer);
         if (now == _buttons) return;
 
         (_buttons, _changed) = (now, Clock.GetTimestamp());
@@ -118,11 +128,11 @@
     private Task Do(EventCallback what) => Clock.GetElapsedTime(_changed) < ViewerSession.MeantForTheOneBefore ? Task.CompletedTask : what.InvokeAsync();
 
     private string Says => IsWriting ? CaptionWords.Progress(Run!, Engine.Current.Power == EnginePower.Starting)
-        : IsDone ? FixWords.Done(Run!, View.Fixes.Doubted)
+        : IsDone ? $"{FixWords.Done(Run!, View.Fixes.Doubted)}{(Count > 0 ? $" {Now(FixWords.Next(Count, How))}" : null)}"
         : Count == 0 ? IsLookedAt ? FixWords.Nothing : FixWords.NotLooked
-        : IsBusy ? FixWords.Elsewhere
-        : CanWrite ? FixWords.Offer(Count, How)
-        : FixWords.NoEngine;
+        : Now(FixWords.Offer(Count, How, Trigger));
+
+    private string Now(string offer) => IsBusy ? FixWords.Elsewhere : CanWrite ? offer : FixWords.NoEngine;
 
     // The run says nothing while the engine starts.
     protected override void OnInitialized()

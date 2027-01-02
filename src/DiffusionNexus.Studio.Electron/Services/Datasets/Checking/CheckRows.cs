@@ -197,7 +197,7 @@ public static class CheckRows
         {
             // It may hold all the same, also for another text than the one it was called fine for.
             if (findings.TryGetValue(finding.Id, out var now))
-                return new CheckRowFinding(now, view.IsFine(now) ? CheckRowState.Ignored : filter == CheckFilter.Ignored ? CheckRowState.CountsAgain : CheckRowState.Open, view.Fixes.Of(now));
+                return new CheckRowFinding(now, view.IsFine(now) ? CheckRowState.Ignored : filter == CheckFilter.Ignored ? CheckRowState.CountsAgain : CheckRowState.Open, view.IsFine(now) ? solver : view.Fixes.Of(now));
 
             if (row.IsOfOnePicture)
             {

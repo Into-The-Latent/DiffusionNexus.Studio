@@ -26,6 +26,7 @@ public sealed record CheckFixes(IReadOnlyList<string> Pictures, IReadOnlySet<str
 {
     private HashSet<string> _writable = new(StringComparer.OrdinalIgnoreCase);
     private HashSet<string> _tried = new(StringComparer.OrdinalIgnoreCase);
+    private HashSet<string> _approved = new(StringComparer.OrdinalIgnoreCase);
 
     public static CheckFixes None { get; } = new([], new HashSet<string>());
 
@@ -46,12 +47,14 @@ public sealed record CheckFixes(IReadOnlyList<string> Pictures, IReadOnlySet<str
 
         // What is about the whole set names no picture.
         if (finding.Pictures.Count == 0) return _writable.Count > 0 ? Solver.Studio : _tried.Count > 0 ? Solver.Tried : Solver.You;
-        return finding.Pictures.Any(_writable.Contains) ? Solver.Studio : finding.Pictures.Any(_tried.Contains) ? Solver.Tried : Solver.You;
+        return finding.Pictures.Any(_writable.Contains) || (finding.Pictures.Count == 1 && _approved.Contains(finding.Pictures[0])) ? Solver.Studio
+            : finding.Pictures.Any(_tried.Contains) ? Solver.Tried : Solver.You;
     }
 
     /// <param name="open">What is neither fine nor only a note.</param>
     /// <param name="written">What the engine wrote last, by <see cref="KeyOf"/>.</param>
-    public static CheckFixes Of(IReadOnlyList<CheckFinding> open, IReadOnlyList<CheckedPicture> pictures, IReadOnlyDictionary<string, WrittenCaption>? written)
+    /// <param name="fine">What the user has called fine.</param>
+    public static CheckFixes Of(IReadOnlyList<CheckFinding> open, IReadOnlyList<CheckedPicture> pictures, IReadOnlyDictionary<string, WrittenCaption>? written, IEnumerable<CheckFinding>? fine = null)
     {
         ArgumentNullException.ThrowIfNull(open);
         ArgumentNullException.ThrowIfNull(pictures);
@@ -59,9 +62,17 @@ public sealed record CheckFixes(IReadOnlyList<string> Pictures, IReadOnlySet<str
         // Only what the check has looked at: a picture that came later may have a good caption, and a finding about the whole set is not about it. A caption that cannot be read is not
         // replaced, and of a picture that cannot be read the engine writes none.
         var judged = pictures.Where(p => p.IsJudged && p.Caption is not null && p.Measure!.State != MeasureState.Unreadable).ToList();
-        var tried = judged.Where(IsWritten).Select(p => p.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var writable = judged.Select(p => p.Name).Where(n => !tried.Contains(n)).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var fixes = new CheckFixes([], new HashSet<string>()) { _writable = writable, _tried = tried };
+        // A caption somebody has called fine stays, also when it is equal to another one. And what the user has written after the engine's try is his own.
+        var approved = (fine ?? []).Where(f => IsAboutCaption(f) && f.Pictures.Count == 1).Select(f => f.Pictures[0]).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var (tried, writable) = (new HashSet<string>(StringComparer.OrdinalIgnoreCase), new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+        foreach (var picture in judged)
+        {
+            var text = WrittenFor(picture);
+            if (text is not null && text == picture.Caption) tried.Add(picture.Name);
+            else if ((text is null || string.IsNullOrWhiteSpace(picture.Caption)) && !approved.Contains(picture.Name)) writable.Add(picture.Name);
+        }
+
+        var fixes = new CheckFixes([], new HashSet<string>()) { _writable = writable, _tried = tried, _approved = approved };
 
         var (mine, doubted) = (new HashSet<string>(StringComparer.OrdinalIgnoreCase), new HashSet<string>(StringComparer.OrdinalIgnoreCase));
         foreach (var finding in open.Where(IsAboutCaption))
@@ -77,8 +88,8 @@ public sealed record CheckFixes(IReadOnlyList<string> Pictures, IReadOnlySet<str
         string[] names = [.. judged.Select(p => p.Name).Where(mine.Contains)];
         return fixes with { Pictures = names, Doubted = doubted, Captions = names.DistinctBy(KeyOf).Count() };
 
-        bool IsWritten(CheckedPicture picture) => written?.GetValueOrDefault(KeyOf(picture.Name)) is { } it && it.Text == picture.Caption
-            && (!string.Equals(it.Picture, picture.Name, StringComparison.OrdinalIgnoreCase) || (it.Length == picture.Length && it.LastWriteUtc == picture.LastWriteUtc));
+        string? WrittenFor(CheckedPicture picture) => written?.GetValueOrDefault(KeyOf(picture.Name)) is { } it
+            && (!string.Equals(it.Picture, picture.Name, StringComparison.OrdinalIgnoreCase) || (it.Length == picture.Length && it.LastWriteUtc == picture.LastWriteUtc)) ? it.Text : null;
     }
 
     /// <summary>The caption file of a picture.</summary>

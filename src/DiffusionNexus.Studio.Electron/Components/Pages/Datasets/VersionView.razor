@@ -63,7 +63,7 @@ else
                 break;
             case "check":
                 <CheckStep View="CheckNow()" Items="_items" Run="Checks.Current" IsRunHere="@IsOfThis(Checks.Current)" Problem="@CheckProblem" CaptionsLink="@DatasetLinks.Page(Dataset.Name, Version.Number, "captions")"
-                           CanWrite="_canWrite" Wish="WishAsync" Writing="_run" How="@_how" OnFixAll="FixAllAsync" OnStopWriting="Writer.Stop" OnUndoAll="TakeBackAsync"
+                           CanWrite="_canWrite" Wish="WishAsync" Writing="_run" How="@_how" OnFixAll="FixAllAsync" OnStopWriting="Writer.Stop" OnUndoAll="UndoAllAsync" FixTrigger="@FixTrigger" Undoable="_fixed"
                            OnStart="() => AskForCheckAsync(false)" OnStop="Checks.Stop" OnCompare="() => AskForCheckAsync(true)" OnSettings="SetCheckAsync" OnFine="SetFineAsync"
                            OnOpen="Open" OnCommitted="SaveCaptionAsync" OnRate="RateAsync" OnMore="OpenMenu" />
                 break;
@@ -219,7 +219,7 @@ else
     {
         // What is written from here on changes the boxes; what was written before is in the files this view is about to read.
         _run = Mine(Writer.Current);
-        if (_run is not null) TakeWritten(_run);
+        TakeWritten();
         _canWrite = CanWrite;
         Writer.Changed += OnWriter;
         Engine.Changed += OnEngine;
@@ -475,6 +475,7 @@ else
     // One after the other, like the captions: what differs from the disk is known only when the save before it is done.
     private Task SaveRatingsAsync()
     {
+        LeaveAlone((_items ?? []).Where(i => i.Rating == ImageRating.Trash).Select(i => i.Media.Name));
         var before = _ratingSave;
         if (before.IsCompleted && Changed().Count == 0) return Task.CompletedTask;
 
@@ -619,7 +620,7 @@ else
             _ = LookAsync();
         }
 
-        if (_run is not null) TakeWritten(_run);
+        TakeWritten();
         MarkCaptions();
     }
 
@@ -697,8 +698,12 @@ else
 
     // ---------- "Fix all" in the check (#220) ----------
 
-    // What the engine wrote last for each caption file, as far as this page has seen it: it is not written again when it is doubted.
+    // What the engine wrote last for each caption file since Studio was started: it is not written again when it is doubted.
+    private IReadOnlyList<WrittenText> _texts = [];
     private Dictionary<string, WrittenCaption>? _written;
+
+    // How many captions "Undo all" brings back.
+    private int _fixed;
 
     private string _how = "";
 
@@ -714,7 +719,41 @@ else
         await TypedCaptionsAsync();
         var names = CheckNow().Fixes.Pictures.ToHashSet(StringComparer.OrdinalIgnoreCase);
         DatasetPictureItem[] items = [.. (_items ?? []).Where(i => names.Contains(i.Media.Name))];
-        if (items.Length > 0) await WriteCaptionsAsync(new CaptionChoice(items, await WishAsync(), IsFix: true));
+        if (items.Length > 0) await WriteCaptionsAsync(new CaptionChoice(items, await WishAsync(FixTrigger), IsFix: true));
+    }
+
+    // Of the captions that stay: one that is going to be replaced says nothing about the others, and nobody sees the word in a window before.
+    private string FixTrigger
+    {
+        get
+        {
+            if (_check.Settings.Trigger is { } said) return said;
+
+            var goes = CheckNow().Fixes.Pictures.Select(CheckFixes.KeyOf).ToHashSet();
+            return CaptionChoice.TriggerOf((_items ?? []).Where(i => !goes.Contains(CheckFixes.KeyOf(i.Media.Name))));
+        }
+    }
+
+    private async Task UndoAllAsync()
+    {
+        var done = await Writer.TakeFixesBackAsync(Version.Folder);
+        Say(CaptionWords.TakenBack(done));
+        if (_disposed) return;
+
+        TakeRun();
+        if (done.Failed == 0 && _run is { End: not CaptionRunEnd.None, Order.IsFix: true }) Writer.Dismiss();
+
+        // The run this view knows is only the last one of them.
+        await LookAsync();
+    }
+
+    // What the user says while "Fix all" goes on counts at once: one that is fine, or not trained with, gets no other caption.
+    private void LeaveAlone(IEnumerable<string> pictures)
+    {
+        if (_run is not { End: CaptionRunEnd.None, Order.IsFix: true }) return;
+
+        var names = pictures.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (names.Count > 0) Writer.Leave([.. (_items ?? []).Where(i => names.Contains(i.Media.Name)).Select(i => i.Media.Path)]);
     }
 
     private async Task TakeHowAsync()
@@ -723,21 +762,14 @@ else
         _how = FixWords.How(setting, presets);
     }
 
-    private void TakeWritten(CaptionRun run)
+    private void TakeWritten()
     {
-        Dictionary<string, WrittenCaption>? all = null;
-        foreach (var entry in run.Entries)
-        {
-            if (entry is not { Step: CaptionStep.Written, IsTakenBack: false, Text: { } text, Target.Media: var media }) continue;
+        var texts = Writer.WrittenIn(Version.Folder);
+        if (ReferenceEquals(texts, _texts)) return;
 
-            var (key, now) = (CheckFixes.KeyOf(media.Name), new WrittenCaption(media.Name, media.Length, media.LastWriteUtc, text));
-            if ((all ?? _written)?.GetValueOrDefault(key) == now) continue;
-
-            all ??= _written is null ? [] : new Dictionary<string, WrittenCaption>(_written);
-            all[key] = now;
-        }
-
-        _written = all ?? _written;
+        (_texts, _written) = (texts, []);
+        foreach (var (target, text, _) in texts) _written[CheckFixes.KeyOf(target.Media.Name)] = new WrittenCaption(target.Media.Name, target.Media.Length, target.Media.LastWriteUtc, text);
+        _fixed = texts.Where(t => t.IsFix).Select(t => CheckFixes.KeyOf(t.Target.Media.Name)).Distinct().Count();
     }
 
     private async Task WriteCaptionsAsync(CaptionChoice choice)
@@ -914,10 +946,16 @@ else
         });
     }
 
-    private Task SetFineAsync((CheckFinding Finding, bool IsFine) answer) => ChangeCheckAsync(r => r with
+    private Task SetFineAsync((CheckFinding Finding, bool IsFine) answer)
     {
-        Fine = (answer.IsFine ? r.Fine.Append(answer.Finding.Fingerprint) : r.Fine.Where(f => f != answer.Finding.Fingerprint)).ToHashSet()
-    });
+        var before = CheckNow().Fixes.Pictures;
+        var saved = ChangeCheckAsync(r => r with
+        {
+            Fine = (answer.IsFine ? r.Fine.Append(answer.Finding.Fingerprint) : r.Fine.Where(f => f != answer.Finding.Fingerprint)).ToHashSet()
+        });
+        if (answer.IsFine) LeaveAlone(before.Except(CheckNow().Fixes.Pictures, StringComparer.OrdinalIgnoreCase));
+        return saved;
+    }
 
     // It counts on the page at once.
     private Task ChangeCheckAsync(Func<CheckRecord, CheckRecord> change)
@@ -958,7 +996,9 @@ else
     }
 
     // As the dialog of "Write captions…" was left, with the word the user named, or else the one the captions show.
-    private async Task<CaptionWish> WishAsync() => CaptionChoice.WishOf((await CaptionSettingAsync()).Setting, _check.Settings.Trigger ?? CaptionChoice.TriggerOf(_items ?? []));
+    private Task<CaptionWish> WishAsync() => WishAsync(_check.Settings.Trigger ?? CaptionChoice.TriggerOf(_items ?? []));
+
+    private async Task<CaptionWish> WishAsync(string trigger) => CaptionChoice.WishOf((await CaptionSettingAsync()).Setting, trigger);
 
     // ---------- adding, replacing, exporting ----------
 

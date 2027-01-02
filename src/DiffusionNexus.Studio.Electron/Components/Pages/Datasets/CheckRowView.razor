@@ -25,9 +25,9 @@
                     @Better
                 }
                 <div class="ck-acts">
-                    @if (Row.HasCaptionBox && CanWrite && Better is null)
+                    @if (Row.HasCaptionBox && (CanWrite || IsBusy) && Better is null)
                     {
-                        <button type="button" class="eng-btn" @onclick="() => OnBetter.InvokeAsync(item)">@(item.Caption.Text.Length > 0 ? "Write a better caption" : "Write a caption")</button>
+                        <button type="button" class="eng-btn" disabled="@(!CanWrite)" title="@(CanWrite ? "Shows you a text first. Nothing is saved until you use it" : "Studio is writing captions right now")" @onclick="() => OnBetter.InvokeAsync(item)">@(item.Caption.Text.Length > 0 ? "Write a better caption" : "Write a caption")</button>
                     }
                     @Tools(item)
                 </div>
@@ -83,6 +83,9 @@
 
     /// <summary>The engine can write a caption right now.</summary>
     [Parameter] public bool CanWrite { get; set; }
+
+    /// <summary>It writes some. The button stays then, or those beside it would jump.</summary>
+    [Parameter] public bool IsBusy { get; set; }
 
     /// <summary>What the engine writes for this picture, while the user has asked for it.</summary>
     [Parameter] public RenderFragment? Better { get; set; }

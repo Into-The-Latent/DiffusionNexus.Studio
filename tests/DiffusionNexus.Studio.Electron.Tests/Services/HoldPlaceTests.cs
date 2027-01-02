@@ -26,9 +26,11 @@ public class HoldPlaceTests
     // Twenty rows of 100 px in a list that begins at 50 and shows 600: row 4 begins at 450.
     private static Task<Held> RunAsync(int watch, int scrollTop, params object[][] steps) => RunWithAsync(0, watch, scrollTop, steps);
 
-    private static Task<Held> RunWithAsync(int gap, int watch, int scrollTop, params object[][] steps) =>
+    private static Task<Held> RunWithAsync(int gap, int watch, int scrollTop, params object[][] steps) => RunBelowAsync(0, gap, watch, scrollTop, steps);
+
+    private static Task<Held> RunBelowAsync(int head, int gap, int watch, int scrollTop, params object[][] steps) =>
         NodeScript.RunAsync<Held>(Path.Combine("Shell", "run-hold-place.js"), AppContext.BaseDirectory, Path.Combine(StartUpScreenTests.FindProjectFolder(), "wwwroot", "shell.js"),
-            JsonSerializer.Serialize(new { rows = Enumerable.Repeat(100, 20), gap, top = 50, height = 600, scrollTop, watch, steps }));
+            JsonSerializer.Serialize(new { rows = Enumerable.Repeat(100, 20), gap, top = 50, height = 600, scrollTop, watch, steps, head }));
 
     [Theory]
     [InlineData(0, 450)] // the browser itself holds nothing at the top of a list
@@ -215,5 +217,21 @@ public class HoldPlaceTests
     {
         var held = await RunAsync(4, 0, Focus(4), ["type"], Scroll(40), Frame, Grow(0, 90), Frame);
         held.Tops[^1].Should().Be(410);
+    }
+
+    // The Check step: its rows are below the rating and the boxes, and all of it scrolls. Row 2 begins at 550.
+    [Fact]
+    public async Task RowsBelowOtherThings_AreHeldAsWell()
+    {
+        var held = await RunBelowAsync(300, 0, 2, 0, Mouse(590), Grow(0, 90), Frame, Grow(1, 90), Frame);
+        held.Tops[2].Should().Be(550);
+        held.Tops[4].Should().Be(550);
+    }
+
+    [Fact]
+    public async Task AMouseAboveTheRows_HoldsNone()
+    {
+        var held = await RunBelowAsync(300, 0, 2, 0, Mouse(200), Grow(0, 90), Frame);
+        (held.Tops[^1], held.Anchor).Should().Be((640, ""));
     }
 }

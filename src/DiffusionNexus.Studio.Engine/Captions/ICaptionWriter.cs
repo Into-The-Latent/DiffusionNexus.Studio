@@ -40,6 +40,17 @@ public interface ICaptionWriter
     /// </summary>
     Task<TakenBack> TakeBackAsync(CancellationToken ct = default);
 
+    /// <summary>
+    /// What was written in a version's folder since Studio was started, the oldest first, and not taken back: also by runs that are forgotten. The same list as long as nothing changes.
+    /// </summary>
+    IReadOnlyList<WrittenText> WrittenIn(string folder);
+
+    /// <summary>Puts back what the captions of a version were before "Fix all", however many runs that took, unless they were changed since (#220).</summary>
+    Task<TakenBack> TakeFixesBackAsync(string folder, CancellationToken ct = default);
+
+    /// <summary>The user wants nothing written for these any more. What the run has not saved yet stays as it is.</summary>
+    void Leave(IEnumerable<string> mediaPaths);
+
     /// <summary>Forgets a run that has ended.</summary>
     void Dismiss();
 

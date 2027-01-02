@@ -72,7 +72,7 @@ public sealed record CaptionChoice(IReadOnlyList<DatasetPictureItem> Items, Capt
     public static IReadOnlyList<DatasetPictureItem> Writable(IEnumerable<DatasetPictureItem> items) =>
         [.. items.Where(i => !i.Media.IsVideo && !i.HasUnsavedCaption).DistinctBy(i => DatasetFiles.BaseName(i.Media.Name), StringComparer.OrdinalIgnoreCase)];
 
-    /// <summary>The trigger word of a version, when its captions show one.</summary>
+    /// <summary>The trigger word of a version, when its captions show one. What the model said instead of a caption shows none: "Sorry, I can't…".</summary>
     public static string TriggerOf(IEnumerable<DatasetPictureItem> items) =>
-        CaptionText.CommonFirstWord(items.Where(i => i.HasCaption).Select(i => i.SavedCaption));
+        CaptionText.CommonFirstWord(items.Where(i => i.HasCaption && !CaptionRules.IsRefusal(i.SavedCaption, null)).Select(i => i.SavedCaption));
 }

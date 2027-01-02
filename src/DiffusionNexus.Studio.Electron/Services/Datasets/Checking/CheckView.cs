@@ -110,7 +110,7 @@ public sealed record CheckView(
         return new CheckView(
             record, pictures, findings, CheckSummary.Of(pictures, findings, record.Fine, isAll), kind, videos, animated, trash, notMeasured, unread, captions.Count, notCompared, cannotSay, variety, rating, belongs)
         {
-            Open = open, Fixes = CheckFixes.Of(open, pictures, written),
+            Open = open, Fixes = CheckFixes.Of(open, pictures, written, record.Fine.Count == 0 ? null : findings.Where(f => record.Fine.Contains(f.Fingerprint))),
             _scores = scores, _written = written, _fits = compared.Where(j => j.Fit != CaptionFit.CannotSay).ToDictionary(j => j.Picture, j => j.Fit, StringComparer.OrdinalIgnoreCase)
         };
     }

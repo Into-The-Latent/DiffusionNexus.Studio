@@ -944,17 +944,20 @@ window.dnShell = (() => {
         // A list whose rows get higher by themselves (#163: captions that arrive, above the one the user is at). What he is at stays where it is on
         // the screen: the text box with the cursor, else the row under the mouse, where his next click goes. The browser's own holding does nothing
         // at the top of a list and does not know where the cursor is; with neither of the two in view the list is left to it.
-        holdPlace(list) {
+        // Inner: what holds the rows, when other things scroll with them (the Check step, #220).
+        holdPlace(list, inner) {
             if (!list || list.dnHolds) return;
             list.dnHolds = true;
+            const holder = inner || list;
             // What is held, where its upper edge belongs on the screen, and how far that may lie above the list's own one.
             let held = null, top = 0, above = 0;
             let mouse = null, pressed = null, scrolled = list.scrollTop, moving = 0, isTyped = false;
 
             // By its place, not by what is on top there: a window that lies over the list goes, and nothing tells of the mouse then. Between two rows it is the next one.
             const rowAt = ({ x, y }) => {
-                const view = list.getBoundingClientRect(), rows = list.children;
+                const view = list.getBoundingClientRect(), rows = holder.children;
                 if (x < view.left || x >= view.right || y < view.top || y >= view.bottom) return null;
+                if (inner && y < inner.getBoundingClientRect().top) return null;
                 let [from, to] = [0, rows.length];
                 while (from < to) {
                     const middle = (from + to) >> 1;
@@ -1034,7 +1037,7 @@ window.dnShell = (() => {
             list.addEventListener('input', () => { isTyped = true; });
             list.addEventListener('pointerdown', e => {
                 let row = e.target;
-                while (row && row.parentElement !== list) row = row.parentElement;
+                while (row && row.parentElement !== holder) row = row.parentElement;
                 pressed = row;
                 look();
             });
@@ -1053,7 +1056,7 @@ window.dnShell = (() => {
 
             const sizes = new ResizeObserver(settle);
             sizes.observe(list);
-            for (const row of list.children) sizes.observe(row);
+            for (const row of holder.children) sizes.observe(row);
             new MutationObserver(changes => {
                 for (const change of changes) {
                     for (const row of change.removedNodes) if (row.nodeType === 1) sizes.unobserve(row);
@@ -1061,7 +1064,7 @@ window.dnShell = (() => {
                 }
 
                 look();
-            }).observe(list, { childList: true });
+            }).observe(holder, { childList: true });
             pick();
         },
 

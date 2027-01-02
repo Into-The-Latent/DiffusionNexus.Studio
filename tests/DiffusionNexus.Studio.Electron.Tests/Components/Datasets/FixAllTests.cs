@@ -38,13 +38,13 @@ public class FixAllTests : DatasetPagesContext
     private string Folder => Fixture.PathOf("Robot", "V1");
 
     /// <summary>Picture 3 is small, which only the user can change.</summary>
-    private IRenderedComponent<IComponent> Page(string step = "check", Func<string, bool>? isMeasured = null)
+    private IRenderedComponent<IComponent> Page(string step = "check", Func<string, bool>? isMeasured = null, string? trigger = "sks")
     {
         var pictures = Fixture.Content("Robot", 1).Items.Where(i => !i.Media.IsVideo && isMeasured?.Invoke(i.Media.Name) != false).ToDictionary(i => i.Media.Name, i =>
             new PictureMeasure(i.Media.Length, i.Media.LastWriteUtc, MeasureState.Measured, i.Media.Name == "03.png" ? 300 : 1024, i.Media.Name == "03.png" ? 300 : 1024, 1, 1, null, 0, 0, false), StringComparer.OrdinalIgnoreCase);
         CheckFile.Change(Folder, _ => CheckRecord.Empty with
         {
-            Settings = CheckSettings.Default with { Trigger = "sks" }, Pictures = pictures, IsComplete = true, History = [new CheckedOnce(DateTime.UtcNow, 100, 0, 0, 0)]
+            Settings = CheckSettings.Default with { Trigger = trigger }, Pictures = pictures, IsComplete = true, History = [new CheckedOnce(DateTime.UtcNow, 100, 0, 0, 0)]
         });
         GoTo(step);
         var cut = RenderWithHeader<PageForAddress>();
@@ -91,7 +91,7 @@ public class FixAllTests : DatasetPagesContext
     {
         var cut = Page();
 
-        Studio(cut).Should().Be("2: Writes 2 captions as whole sentences. “Undo all” brings the old ones back. [Fix all]");
+        Studio(cut).Should().Be("2: Writes 2 captions as whole sentences, beginning with “sks”. “Undo all” brings the old ones back. [Fix all]");
         You(cut).Should().Be("1: Studio says at each what would help. [Show]");
     }
 
@@ -101,7 +101,7 @@ public class FixAllTests : DatasetPagesContext
         var tags = new CaptionAsk(CaptionSubject.Style, CaptionForm.Tags, CaptionAsk.UsuallyNamed).Instruction;
         Settings.Settings = Settings.Settings with { CaptionDialog = new CaptionDialogSetting(tags, 50, "blurry") };
         var cut = Page();
-        Studio(cut).Should().Contain("Writes 2 captions as tags.");
+        Studio(cut).Should().Contain("Writes 2 captions as tags, beginning with “sks”.");
 
         Press(cut, "Fix all");
 
@@ -130,21 +130,15 @@ public class FixAllTests : DatasetPagesContext
     public void UndoAll_TakesThemBack()
     {
         var cut = Page();
-        Press(cut, "Fix all");
-        cut.WaitForAssertion(() => Writer.Orders.Should().ContainSingle(), PatientWaits.Guard);
+        Begin(cut);
         Write(cut, "A robot waves from a hill.", "A robot sits by the sea.");
         cut.WaitForAssertion(() => Studio(cut).Should().StartWith("0:"), PatientWaits.Guard);
 
-        Writer.TakenBack = new TakenBack(2, 0, 0);
-        Writer.TakingBack = run =>
-        {
-            File.Delete(Path.Combine(Folder, "01.txt"));
-            Fixture.Write(@"Robot\V1\02.txt", Refused);
-            return run with { Entries = [.. run.Entries.Select(e => e with { IsTakenBack = true })] };
-        };
         Press(cut, "Undo all");
 
         cut.WaitForAssertion(() => Studio(cut).Should().StartWith("2: Writes 2 captions").And.EndWith("[Fix all]"), PatientWaits.Guard);
+        File.ReadAllText(Path.Combine(Folder, "02.txt")).Should().Be(Refused);
+        Writer.Current.Should().BeNull();
     }
 
     [Fact]
@@ -301,7 +295,7 @@ public class FixAllTests : DatasetPagesContext
         _clock.Advance(TimeSpan.FromMilliseconds(50));
         Do(cut, () => cut.Find(".ck-fix-acts button").Click());
 
-        Writer.Calls.Should().NotContain("take back");
+        Writer.Calls.Should().NotContain("take fixes back");
     }
 
     [Fact]
@@ -364,17 +358,16 @@ public class FixAllTests : DatasetPagesContext
         Begin(cut);
         Write(cut, "A robot waves from a hill.", Refused);
         cut.WaitForAssertion(() => You(cut).Should().StartWith("2:"), PatientWaits.Guard);
-        string Line() => Row().QuerySelector(".ck-solve")!.TextContent;
-        AngleSharp.Dom.IElement Row() => cut.FindAll(".ck-row").Single(r => r.QuerySelector(".cap-name span")?.TextContent == "02.png");
+        string Line() => Row(cut, "02.png").QuerySelector(".ck-solve")!.TextContent;
         Line().Should().StartWith("You: Studio has written it");
 
         _clock.Advance(TimeSpan.FromSeconds(1));
-        Do(cut, () => Row().QuerySelectorAll("button").Single(b => b.TextContent.Trim() == "It's fine").Click());
-        cut.WaitForAssertion(() => Row().TextContent.Should().Contain("Ignored"), PatientWaits.Guard);
+        Do(cut, () => Row(cut, "02.png").QuerySelectorAll("button").Single(b => b.TextContent.Trim() == "It's fine").Click());
+        cut.WaitForAssertion(() => Row(cut, "02.png").TextContent.Should().Contain("Ignored"), PatientWaits.Guard);
         Line().Should().StartWith("You: Studio has written it");
 
-        Do(cut, () => Row().QuerySelector("textarea")!.Change("A red robot I described myself."));
-        cut.WaitForAssertion(() => Row().TextContent.Should().Contain("In order now"), PatientWaits.Guard);
+        Do(cut, () => Row(cut, "02.png").QuerySelector("textarea")!.Change("A red robot I described myself."));
+        cut.WaitForAssertion(() => Row(cut, "02.png").TextContent.Should().Contain("In order now"), PatientWaits.Guard);
         Line().Should().StartWith("You: Studio has written it");
     }
 
@@ -404,16 +397,11 @@ public class FixAllTests : DatasetPagesContext
         Begin(cut);
         Write(cut, "A robot waves from a hill.", "A robot sits by the sea.");
         cut.WaitForAssertion(() => Studio(cut).Should().StartWith("0: 2 captions written."), PatientWaits.Guard);
-        Writer.TakenBack = new TakenBack(1, 0, 1);
-        Writer.TakingBack = run =>
-        {
-            File.Delete(Path.Combine(Folder, "01.txt"));
-            return run with { Entries = [run.Entries[0] with { IsTakenBack = true }, run.Entries[1]] };
-        };
+        Writer.Held.Add("02.txt");
 
         Press(cut, "Undo all");
 
-        cut.WaitForAssertion(() => Studio(cut).Should().Be("1: 1 caption written. [Undo all, Fix all]"), PatientWaits.Guard);
+        cut.WaitForAssertion(() => Studio(cut).Should().Be("1: 1 caption written. “Fix all” writes 1 caption as whole sentences. [Undo all, Fix all]"), PatientWaits.Guard);
     }
 
     [Fact]
@@ -441,5 +429,145 @@ public class FixAllTests : DatasetPagesContext
         Do(cut, () => GoTo("check"));
 
         cut.WaitForAssertion(() => Studio(cut).Should().Contain("as whole sentences"), PatientWaits.Guard);
+    }
+
+    // ---------- what the second review found ----------
+
+    // Nobody sees the trigger word before the captions are written, so it comes from those that stay.
+    [Theory]
+    [InlineData("Sorry, I can't help with that.", "")]
+    [InlineData("1girl, solo, smile, standing", "")]
+    public void TheTriggerWord_IsNeverOneOfTheCaptionsThatGo(string onAll, string expected)
+    {
+        for (var i = 0; i < 12; i++) Fixture.Write($@"Robot\V1\{i:00}.txt", onAll);
+
+        Begin(Page(trigger: null)).Wish.Trigger.Should().Be(expected);
+    }
+
+    [Fact]
+    public void TheTriggerWord_IsThatOfTheCaptionsThatStay_AndTheBoxNamesIt()
+    {
+        for (var i = 3; i < 12; i++) Fixture.Write($@"Robot\V1\{i:00}.txt", $"ohwx, a robot at place number {i}.");
+        Fixture.Write(@"Robot\V1\00.txt", "ohwx, a robot waves.");
+        var cut = Page(trigger: null);
+
+        Studio(cut).Should().Contain("beginning with “ohwx”.");
+        Begin(cut).Wish.Trigger.Should().Be("ohwx");
+    }
+
+    [Fact]
+    public void UndoAll_BringsBackWhatSeveralRunsHaveWritten()
+    {
+        var cut = Page();
+        Begin(cut);
+        Fixture.Write(@"Robot\V1\01.txt", "A robot waves from a hill.");
+        Do(cut, () => Writer.Current = Writer.Current! with { End = CaptionRunEnd.Stopped, Entries = [Writer.Current.Entries[0] with { Step = CaptionStep.Written, Text = "A robot waves from a hill." }, Writer.Current.Entries[1]] });
+        cut.WaitForAssertion(() => Studio(cut).Should().StartWith("1: Stopped. 1 caption written. “Fix all” writes 1 caption"), PatientWaits.Guard);
+        Begin(cut).Targets.Select(t => t.Media.Name).Should().Equal("02.png");
+        Write(cut, "A robot sits by the sea.");
+        cut.WaitForAssertion(() => Studio(cut).Should().StartWith("0: 1 caption written."), PatientWaits.Guard);
+
+        Press(cut, "Undo all");
+
+        cut.WaitForAssertion(() => Studio(cut).Should().StartWith("2: Writes 2 captions"), PatientWaits.Guard);
+        File.ReadAllText(Path.Combine(Folder, "01.txt")).Should().BeEmpty();
+        File.ReadAllText(Path.Combine(Folder, "02.txt")).Should().Be(Refused);
+    }
+
+    // One written in the Captions step, or its bar closed there, is no reason to keep the others.
+    [Fact]
+    public void UndoAll_StaysWhenTheRunIsForgotten()
+    {
+        var cut = Page();
+        Begin(cut);
+        Write(cut, "A robot waves from a hill.", "A robot sits by the sea.");
+        cut.WaitForAssertion(() => Studio(cut).Should().EndWith("[Undo all]"), PatientWaits.Guard);
+
+        Do(cut, Writer.Dismiss);
+
+        cut.WaitForAssertion(() => Studio(cut).Should().Be("0: Nothing at the moment. [Undo all, Fix all]"), PatientWaits.Guard);
+    }
+
+    [Fact]
+    public void WhatIsCalledFine_OrTrash_WhileItWrites_IsLeftAlone()
+    {
+        var cut = Page();
+        Begin(cut);
+        cut.WaitForAssertion(() => Studio(cut).Should().EndWith("[Stop]"), PatientWaits.Guard);
+
+        _clock.Advance(TimeSpan.FromSeconds(1));
+        Do(cut, () => Row(cut, "02.png").QuerySelectorAll("button").Single(b => b.TextContent.Trim() == "It's fine").Click());
+        cut.WaitForAssertion(() => Writer.LeftAlone.Should().Equal("02.png"), PatientWaits.Guard);
+
+        _clock.Advance(TimeSpan.FromSeconds(1));
+        Do(cut, () => Row(cut, "01.png").QuerySelector(".ck-trash")!.Click());
+        cut.WaitForAssertion(() => Writer.LeftAlone.Should().Contain("01.png"), PatientWaits.Guard);
+    }
+
+    private static AngleSharp.Dom.IElement Row(IRenderedComponent<IComponent> cut, string picture) => cut.FindAll(".ck-row").Single(r => r.QuerySelector(".cap-name span")?.TextContent == picture);
+
+    [Fact]
+    public void WhatTheUserWritesAfterStudio_IsNotWrittenAnew()
+    {
+        var cut = Page();
+        Begin(cut);
+        Write(cut, "A robot waves from a hill.", Refused);
+        cut.WaitForAssertion(() => You(cut).Should().StartWith("2:"), PatientWaits.Guard);
+
+        Do(cut, () => Row(cut, "02.png").QuerySelector("textarea")!.Change("I cannot describe this image."));
+
+        cut.WaitForAssertion(() => File.ReadAllText(Path.Combine(Folder, "02.txt")).Should().Contain("cannot"), PatientWaits.Guard);
+        cut.WaitForAssertion(() => Row(cut, "02.png").QuerySelector(".ck-solve")!.TextContent.Should().Be("You: have a look at it, and say when it is fine."), PatientWaits.Guard);
+        Studio(cut).Should().StartWith("0:");
+    }
+
+    // The link and the button stand in one place, and the engine gets ready by itself.
+    [Fact]
+    public void AClickOnGetItReadyThatComesTooLate_BeginsNothing()
+    {
+        TheEngine.Current = new EngineState(EngineStage.NotLooked, EnginePower.Off, null, null, null, null, null);
+        var cut = Page();
+        cut.WaitForAssertion(() => Studio(cut).Should().EndWith("[Get it ready]"), PatientWaits.Guard);
+        _clock.Advance(TimeSpan.FromMinutes(1));
+        Do(cut, () => TheEngine.Current = EngineStates.Ready(EnginePower.On));
+        cut.WaitForAssertion(() => Studio(cut).Should().EndWith("[Fix all]"), PatientWaits.Guard);
+
+        _clock.Advance(TimeSpan.FromMilliseconds(50));
+        Do(cut, () => cut.Find(".ck-fix-acts button").Click());
+        Writer.Calls.Should().NotContain("too full");
+
+        Begin(cut);
+    }
+
+    // The button beside it would jump to its place.
+    [Fact]
+    public void WhileItWrites_TheButtonsOfARowStay()
+    {
+        var cut = Page();
+        string[] Buttons() => [.. Row(cut, "02.png").QuerySelectorAll(".ck-acts button").Select(b => b.TextContent.Trim())];
+        var before = Buttons();
+        before[0].Should().Be("Write a better caption");
+
+        Begin(cut);
+
+        cut.WaitForAssertion(() => Studio(cut).Should().EndWith("[Stop]"), PatientWaits.Guard);
+        Buttons().Should().Equal(before);
+        Row(cut, "02.png").QuerySelector(".ck-acts button")!.HasAttribute("disabled").Should().BeTrue();
+        JSInterop.Invocations["dnShell.holdPlace"].Should().ContainSingle();
+    }
+
+    [Fact]
+    public void WhatDidNotWork_IsSaid_AndWhereTheReasonIs()
+    {
+        var cut = Page();
+        Begin(cut);
+
+        Do(cut, () => Writer.Current = Writer.Current! with
+        {
+            End = CaptionRunEnd.Failed, Problem = "The engine ended by itself twice. The Console says why.",
+            Entries = [Writer.Current.Entries[0] with { Step = CaptionStep.Failed, Why = "No." }, Writer.Current.Entries[1] with { Step = CaptionStep.Skipped, Why = "Left." }]
+        });
+
+        cut.WaitForAssertion(() => Studio(cut).Should().StartWith("2: The engine ended by itself twice. The Console says why. No caption was written. 1 did not work: the Captions step says why. 1 was left as it is."), PatientWaits.Guard);
     }
 }
