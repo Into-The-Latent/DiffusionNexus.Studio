@@ -793,7 +793,7 @@ It copies one of his jobs there with the pictures, the name, the trigger word, t
 - **The balance is undocumented** (`buzz.getBuzzAccount`), so nothing depends on it: without it the line says so, and "enough or not" comes from a price request for each kind. It is never logged nor written down (`BuzzBalance.ToString` has no numbers).
   Where the number says "enough" and Civitai's price says no, Civitai wins.
 - `CivitaiPrices` decides what is asked when: the same again asks nothing, a typed number is asked for after 500 ms, three at a time, the chosen model first. Another key forgets everything.
-  Back in the window (`Renew`) it asks for the chosen model again, and for every one without a price, with "too little", or with one older than a minute. An older "too little" of Civitai's does not count against a newer balance.
+  Back in the window (`Renew`) it asks for the chosen model again, and for every one without a price, with "too little", or with one older than a minute. A "too little" of Civitai's counts until a balance is told that was asked for after it.
   A "too many requests" holds back every price, not only the one it answered (`CivitaiTrainingClient`).
 - **Nothing about money is behind a click or a scroll:** all three kinds, the price and why there is none stand in `BuzzPanel`, which has to fit at 1,000 × 650 also with the balance not told. What is added there needs a look at that size.
   The reason has two lines, whatever Civitai says (the rest by scrolling, all of it in the tooltip): what one pays with must not move under the mouse.

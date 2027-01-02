@@ -349,6 +349,55 @@ public sealed class CivitaiPricesTests : IDisposable
         _prices.Look(BuzzKind.Green).Should().Be(new BuzzLook(BuzzEnough.Enough, 700), "nobody asked for this kind, and the number is enough");
     }
 
+    // Review round 3: a key may not be allowed to spend it, and the number is no newer than that no.
+    [Fact]
+    public void CivitaisOwnNo_DoesNotWearOff()
+    {
+        _civitai.Price = (_, kind) => FakeCivitaiTraining.Priced(500, isTooLittle: kind == BuzzKind.Yellow);
+        _prices.AskBalance();
+        Ask(kind: BuzzKind.Yellow);
+        _clock.Advance(TimeSpan.FromSeconds(61));
+
+        Ask(kind: BuzzKind.Blue);
+
+        _prices.Look(BuzzKind.Yellow).Should().Be(new BuzzLook(BuzzEnough.TooLittle, null));
+    }
+
+    [Fact]
+    public void ANoThatIsOlderThanTheBalance_IsAskedForOnceMore_AndNotForEver()
+    {
+        _civitai.Price = (_, _) => FakeCivitaiTraining.Priced(500, isTooLittle: true);
+        Ask();
+        _civitai.Forget();
+
+        _prices.AskBalance();
+
+        _civitai.Asked.Should().Equal((Run("illustrious"), BuzzKind.Blue));
+        _prices.Look(BuzzKind.Blue).Should().Be(new BuzzLook(BuzzEnough.TooLittle, null), "a newer no counts again");
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void BackInTheWindow_ANoStaysUntilSomethingNewerIsKnown(bool hasPrice)
+    {
+        _civitai.Price = (_, _) => hasPrice ? FakeCivitaiTraining.Priced(500, isTooLittle: true) : new PriceAnswer(PriceState.Refused, IsTooLittle: true, Status: 402);
+        _prices.AskBalance();
+        Ask();
+        _civitai.IsHeld = true;
+        _civitai.HoldBalance();
+
+        _prices.Renew();
+        _prices.Look(BuzzKind.Blue).Should().Be(new BuzzLook(BuzzEnough.TooLittle, null));
+
+        _civitai.AnswerBalance();
+        _prices.Look(BuzzKind.Blue).Enough.Should().Be(BuzzEnough.Asking, "the number is newer than the no, and the new answer is on its way");
+
+        _civitai.Price = (_, _) => FakeCivitaiTraining.Priced(500, isTooLittle: false);
+        _civitai.AnswerOne("illustrious");
+        _prices.Look(BuzzKind.Blue).Enough.Should().Be(BuzzEnough.Enough);
+    }
+
     [Fact]
     public void WithoutABalance_EachKindIsAsked()
     {
@@ -553,6 +602,36 @@ public sealed class CivitaiPricesTests : IDisposable
         warning.Detail.Should().Be("SD 1.5: refused (400)", "said once, and not for every number that is typed");
         string.Join('\n', _log.Log.Lines.Select(l => l.Message + l.Detail)).Should().NotContainAny("987", "876", "765");
         _log.NoMessageHolds("SD 1.5");
+    }
+
+    // Review round 3: three are asked at once, and come back in another order each time.
+    [Fact]
+    public void TheLog_WarnsOfNewsOnly()
+    {
+        IReadOnlyList<string> failing = ["illustrious", "pony", "sdxl"];
+        _civitai.Price = (run, _) => failing.Contains(run.Base.Id) ? new PriceAnswer(PriceState.NotReachable, Status: 503) : FakeCivitaiTraining.Priced(500);
+        int Warnings() => _log.Log.Lines.Count(l => l.Message.StartsWith("Civitai gave no price"));
+        Ask();
+        Warnings().Should().Be(1);
+
+        _civitai.IsHeld = true;
+        Ask(steps: 3000);
+        foreach (var id in new[] { "sdxl", "pony", "illustrious" }) _civitai.AnswerOne(id);
+        while (_civitai.Held.Count > 0) _civitai.AnswerOne(_civitai.Held[0].Run.Base.Id);
+        _civitai.IsHeld = false;
+        Warnings().Should().Be(1, "the same in another order is nothing new");
+
+        failing = ["illustrious", "pony"];
+        Ask(steps: 3100);
+        Warnings().Should().Be(1, "fewer than before is none either");
+
+        _prices.Ask(Run("flux1-dev", 7), [Run("flux1-dev", 7)], BuzzKind.Blue, false);
+        Ask(steps: 3200);
+        Warnings().Should().Be(1, "nobody had asked for the others meanwhile");
+
+        failing = ["illustrious", "pony", "sdxl"];
+        Ask(steps: 3300);
+        Warnings().Should().Be(2, "that one had worked again");
     }
 
     [Fact]

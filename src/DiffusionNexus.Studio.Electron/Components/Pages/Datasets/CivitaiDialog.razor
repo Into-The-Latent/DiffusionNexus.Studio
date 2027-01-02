@@ -164,13 +164,14 @@
     private string? WhyNot =>
         _set.WhyNot is not null ? "Civitai would not take this set. The top of the window says why."
         : WhyNotNumbers
-        ?? (_prices.Look(_kind).Enough == BuzzEnough.TooLittle ? $"You have too little {CivitaiWords.Buzz(_kind)}. Choose another kind, or fewer steps."
-        : (_run is null ? null : _prices.Of(_run)) switch
+        ?? (_run is null ? null : _prices.Of(_run)) switch
         {
+            var price when price is { State: PriceState.Refused, IsTooLittle: true } || _prices.Look(_kind).Enough == BuzzEnough.TooLittle =>
+                $"You have too little {CivitaiWords.Buzz(_kind)}. Choose another kind, or fewer steps.",
             null or { State: PriceState.Priced } => null,
             { State: PriceState.Refused } => "Civitai does not take this training as it is set.",
             _ => "Civitai gives no price for this training right now.",
-        });
+        };
 
     private string? WhyNotNumbers =>
         Number(_steps, TrainingRun.MostSteps) is not { } steps ? $"The steps are a whole number from 1 to {LibraryText.Number(TrainingRun.MostSteps)}."

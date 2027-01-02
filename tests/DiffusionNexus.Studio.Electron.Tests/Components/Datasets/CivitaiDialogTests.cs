@@ -486,6 +486,22 @@ public class CivitaiDialogTests : DatasetPagesContext
         Prices(cut).Should().OnlyContain(p => p.EndsWith("· no price"));
     }
 
+    // Review round 3: the panel said "too little", the line below "does not take this training as it is set".
+    [Fact]
+    public async Task TooLittleInPlaceOfAPrice_IsSaidAlsoWhileItIsAskedAgain()
+    {
+        Civitai.Price = (_, _) => new PriceAnswer(PriceState.Refused, IsTooLittle: true, Status: 402);
+        var cut = await OpenAsync();
+        Until(cut, () => Sum(cut).Should().StartWith("You have too little"));
+        Civitai.IsHeld = true;
+
+        Services.GetRequiredService<WindowFocus>().RaiseReturned();
+        Until(cut, () => Civitai.BalanceAsked.Should().Be(2));
+        await cut.InvokeAsync(() => { });
+
+        Sum(cut).Should().Be("You have too little blue Buzz. Choose another kind, or fewer steps.");
+    }
+
     [Fact]
     public async Task AKindCivitaiDoesNotTake_SaysSo()
     {

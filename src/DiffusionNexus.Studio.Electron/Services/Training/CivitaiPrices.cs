@@ -43,8 +43,9 @@ public sealed class CivitaiPrices(ICivitaiTraining training, TimeProvider clock,
     private readonly Dictionary<(TrainingRun Run, BuzzKind Kind), CancellationTokenSource> _running = [];
     private readonly CancellationTokenSource _closed = new();
 
+    /// <param name="Number">Which question it answers: the balance is one in the same row, so that it can be told which of them is newer.</param>
     /// <param name="IsOld">Shown, and asked for once more.</param>
-    private sealed record Known(PriceAnswer Answer, DateTimeOffset At, bool IsOld = false);
+    private sealed record Known(PriceAnswer Answer, DateTimeOffset At, int Number, bool IsOld = false);
 
     private TrainingRun? _chosen;
     private IReadOnlyList<TrainingRun> _others = [];
@@ -52,11 +53,13 @@ public sealed class CivitaiPrices(ICivitaiTraining training, TimeProvider clock,
     private BuzzKind? _notFor;
     private ITimer? _typing;
     private BuzzBalance? _balance;
-    private int _balanceAsked;
+    private int _questions, _balanceAsked, _balanceTold;
     private PriceState? _keyProblem;
     private bool _isDisposed;
     private int _askedInARow;
-    private string _saidOfFailures = "";
+
+    // What the log has been told of each model without a price.
+    private readonly Dictionary<string, string> _saidOfFailures = [];
 
     /// <summary>Null: not answered yet. What Civitai does not tell is null in it.</summary>
     public BuzzBalance? Balance
@@ -141,7 +144,7 @@ public sealed class CivitaiPrices(ICivitaiTraining training, TimeProvider clock,
         {
             if (_isDisposed) return;
             foreach (var ask in _known.Where(k => k.Value.Answer.State != PriceState.Priced).Select(k => k.Key).ToList()) _known.Remove(ask);
-            _saidOfFailures = "";
+            _saidOfFailures.Clear();
         }
 
         AskBalance();
@@ -158,7 +161,7 @@ public sealed class CivitaiPrices(ICivitaiTraining training, TimeProvider clock,
             (_chosen, _others, _balance, _keyProblem) = (null, [], null, null);
 
             // One that is on its way is the other account's.
-            _balanceAsked++;
+            _balanceAsked = ++_questions;
         }
     }
 
@@ -177,7 +180,12 @@ public sealed class CivitaiPrices(ICivitaiTraining training, TimeProvider clock,
             // The account may have the Buzz, and the key may not be allowed to spend it: a no of Civitai's wins. But not one from before the number was asked for.
             var own = _known.GetValueOrDefault((run, kind));
             var have = _balance?.Of(kind);
-            if (have is not null && own is { IsOld: true }) own = null;
+            if (own is not null && IsOvertaken(own, kind))
+            {
+                // Of the chosen kind a newer answer is on its way.
+                if (kind == _kind) return new BuzzLook(BuzzEnough.Asking, null);
+                own = null;
+            }
 
             // The price is the same for all kinds: a no to the chosen one says nothing of what the others are good for.
             if (kind != _kind && best.State != PriceState.Priced && AnyPrice(run) is { } other) best = other;
@@ -214,6 +222,9 @@ public sealed class CivitaiPrices(ICivitaiTraining training, TimeProvider clock,
 
     private bool IsWanted(TrainingRun run) => run == _chosen || _others.Contains(run);
 
+    // "Too little" of what there was before the balance was asked for.
+    private bool IsOvertaken(Known known, BuzzKind kind) => known.Answer.IsTooLittle == true && known.Number < _balanceTold && _balance?.Of(kind) is not null;
+
     private bool IsKeptTooLong(Known known) => clock.GetUtcNow() - known.At > LongestKept;
 
     // The price is the same for all kinds, so another one's stands in while the chosen one is asked for. A no is not: it counts for its own kind alone.
@@ -235,7 +246,7 @@ public sealed class CivitaiPrices(ICivitaiTraining training, TimeProvider clock,
 
     private void Pump()
     {
-        var starts = new List<((TrainingRun Run, BuzzKind Kind) Ask, CancellationTokenSource Stop)>();
+        var starts = new List<((TrainingRun Run, BuzzKind Kind) Ask, int Number, CancellationTokenSource Stop)>();
         lock (_gate)
         {
             if (_isDisposed || _keyProblem is not null || _typing is not null) return;
@@ -246,12 +257,12 @@ public sealed class CivitaiPrices(ICivitaiTraining training, TimeProvider clock,
 
                 var stop = CancellationTokenSource.CreateLinkedTokenSource(_closed.Token);
                 _running.Add(ask, stop);
-                starts.Add((ask, stop));
+                starts.Add((ask, ++_questions, stop));
                 _askedInARow++;
             }
         }
 
-        foreach (var (ask, stop) in starts) _ = AskAsync(ask, stop);
+        foreach (var (ask, number, stop) in starts) _ = AskAsync(ask, number, stop);
     }
 
     // The first is what the user looks at.
@@ -261,7 +272,7 @@ public sealed class CivitaiPrices(ICivitaiTraining training, TimeProvider clock,
 
         // Only a kind whose amount is not told has to be asked for itself.
         var kinds = Enum.GetValues<BuzzKind>().Where(k => k != _kind && k != _notFor && _balance is { } balance && balance.Of(k) is null).Prepend(_kind);
-        var missing = kinds.Select(k => (chosen, k)).Where(a => _known.GetValueOrDefault(a) is null or { IsOld: true } && !_running.ContainsKey(a)).ToList();
+        var missing = kinds.Select(k => (chosen, k)).Where(a => (_known.GetValueOrDefault(a) is not { IsOld: false } known || IsOvertaken(known, a.Item2)) && !_running.ContainsKey(a)).ToList();
         missing.AddRange(_others.Where(o => o != chosen && _running.Keys.All(r => r.Run != o) && !_known.Any(k => k.Key.Run == o && IsGood(k.Key.Kind, k.Value))).Select(o => (o, _kind)));
         return missing;
 
@@ -269,7 +280,7 @@ public sealed class CivitaiPrices(ICivitaiTraining training, TimeProvider clock,
         bool IsGood(BuzzKind kind, Known known) => !known.IsOld && (kind == _kind || known.Answer.State == PriceState.Priced);
     }
 
-    private async Task AskAsync((TrainingRun Run, BuzzKind Kind) ask, CancellationTokenSource stop)
+    private async Task AskAsync((TrainingRun Run, BuzzKind Kind) ask, int number, CancellationTokenSource stop)
     {
         PriceAnswer answer;
         try
@@ -293,7 +304,7 @@ public sealed class CivitaiPrices(ICivitaiTraining training, TimeProvider clock,
 
             _running.Remove(ask);
             stop.Dispose();
-            _known[ask] = new Known(answer, clock.GetUtcNow());
+            _known[ask] = new Known(answer, clock.GetUtcNow(), number);
 
             // In the list one kind is asked for, and it stands for all.
             if (ask.Run != _chosen)
@@ -317,7 +328,7 @@ public sealed class CivitaiPrices(ICivitaiTraining training, TimeProvider clock,
         lock (_gate)
         {
             if (_isDisposed || _keyProblem is not null) return;
-            number = ++_balanceAsked;
+            number = _balanceAsked = ++_questions;
         }
 
         BuzzBalance balance;
@@ -335,7 +346,7 @@ public sealed class CivitaiPrices(ICivitaiTraining training, TimeProvider clock,
         lock (_gate)
         {
             if (_isDisposed || number != _balanceAsked) return;
-            _balance = balance;
+            (_balance, _balanceTold) = (balance, number);
         }
 
         logger.Debug(balance == BuzzBalance.Unknown ? "Civitai does not tell the Buzz balance" : "Civitai has told the Buzz balance");
@@ -348,20 +359,28 @@ public sealed class CivitaiPrices(ICivitaiTraining training, TimeProvider clock,
     {
         int asked;
         List<string> failed;
-        string before;
+        var isNews = false;
         lock (_gate)
         {
             if (_running.Count > 0 || _askedInARow == 0) return;
 
             (asked, _askedInARow) = (_askedInARow, 0);
-            failed = [.. _known.Keys.Select(k => k.Run).Distinct().Select(r => (r.Base.Name, Answer: Best(r))).Where(f => f.Answer is { State: not PriceState.Priced })
-                .Select(f => $"{f.Name}: {f.Answer!.State.ToString().ToLowerInvariant()}{(f.Answer.Status is { } status ? $" ({status})" : "")}")];
-            before = _saidOfFailures;
-            _saidOfFailures = string.Join('\n', failed);
+            var models = _known.Keys.Select(k => k.Run).Distinct().Select(r => (r.Base.Name, Answer: Best(r))).ToList();
+            failed = [.. models.Where(m => m.Answer is { State: not PriceState.Priced }).Select(m => $"{m.Name}: {TextOf(m.Answer!)}")];
+
+            // Nobody asked for the models that are not known now, so what was said of them stays.
+            foreach (var (name, answer) in models)
+            {
+                if (answer is null) continue;
+                if (answer.State == PriceState.Priced) _saidOfFailures.Remove(name);
+                else if (_saidOfFailures.GetValueOrDefault(name) != TextOf(answer)) (isNews, _saidOfFailures[name]) = (true, TextOf(answer));
+            }
         }
 
         logger.Debug($"Civitai was asked for {asked} {(asked == 1 ? "price" : "prices")}");
-        if (failed.Count > 0 && string.Join('\n', failed) != before)
+        if (isNews)
             logger.Warning($"Civitai gave no price for {failed.Count} base {(failed.Count == 1 ? "model" : "models")}", string.Join('\n', failed));
+
+        static string TextOf(PriceAnswer answer) => $"{answer.State.ToString().ToLowerInvariant()}{(answer.Status is { } status ? $" ({status})" : "")}";
     }
 }
