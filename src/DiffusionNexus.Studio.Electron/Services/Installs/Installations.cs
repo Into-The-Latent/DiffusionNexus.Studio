@@ -565,7 +565,7 @@ public sealed class Installations : IInstallations, IDisposable
 
                 // One that an earlier Studio started may have been too busy to answer, for hours. A script Studio does not know has no page.
                 var isEarly = isNew && was is null && installation.Kind != InstallationKind.Other;
-                var isAtOnce = installation.Kind == InstallationKind.Other && _startedAt.TryGetValue(id, out var at) && _clock.GetElapsedTime(at) < AtOnce;
+                var isAtOnce = installation.Kind == InstallationKind.Other && _startedAt.TryGetValue(id, out var at) && _clock.GetElapsedTime(at) < AtOnce + WhileStarting;
                 _said[id] = isEarly ? "It ended before its page was there." : isAtOnce ? "It ended right after its start." : "It has ended.";
                 if (isEarly || isAtOnce) _failed.Add(id);
                 _log.Info("A program has ended by itself.", installation.Name);
@@ -574,7 +574,16 @@ public sealed class Installations : IInstallations, IDisposable
 
             // The moment is over.
             if (_notEnded.TryGetValue(id, out var since) && _clock.GetElapsedTime(since) >= SaidFor && _notEnded.Remove(id)) _said.Remove(id);
-            _mine.TryAdd(id, null);
+            if (_mine.TryAdd(id, null))
+            {
+                // Another Studio has started it: what is known of the last run is not about this one.
+                _said.Remove(id);
+                _failed.Remove(id);
+                _startedAt.Remove(id);
+                _lastLines.Remove(id);
+                _sizes.Remove(id);
+            }
+
             page = _mine[id];
         }
 
@@ -694,7 +703,10 @@ public sealed class Installations : IInstallations, IDisposable
 
             // What is left of one Studio has just ended looks as if somebody else had started it, and goes by itself.
             _isGoing = _current.Rows.Any(r => r.State == ProgramState.Elsewhere && _ended.TryGetValue(r.Installation.Id, out var since) && _clock.GetElapsedTime(since) < Going);
-            var isStarting = _current.Rows.Any(r => r.State == ProgramState.Starting);
+            var isStarting = _current.Rows.Any(r => r.State == ProgramState.Starting)
+
+                // Whether it ended at once is told by the time at which its end is seen.
+                || _list.Any(i => i.Kind == InstallationKind.Other && _mine.ContainsKey(i.Id) && _startedAt.TryGetValue(i.Id, out var at) && _clock.GetElapsedTime(at) < AtOnce);
 
             // All of it is too much for every second.
             _isGoing &= !isStarting;

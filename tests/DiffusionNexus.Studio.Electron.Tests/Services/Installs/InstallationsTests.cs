@@ -935,4 +935,55 @@ public sealed class InstallationsTests : IDisposable
         await _sut.StartAsync(id);
         (await _sut.ReadOutputAsync(id))!.End.Text.Should().Contain("of the other one");
     }
+
+    // ---------- review round 3 of #170 ----------
+
+    // By its own looks: every five seconds would be too seldom to tell.
+    [Theory]
+    [InlineData(4, true)]
+    [InlineData(7, true)]
+    [InlineData(9, true)]
+    [InlineData(14, false)]
+    public async Task WhetherAnOwnScriptEndedAtOnce_IsToldByStudiosOwnLooks(int seconds, bool hasFailed)
+    {
+        var id = await _sut.AddAsync(new Installation("", "Own", Folder("Own", "go.bat"), InstallationKind.Other, "go.bat"));
+        await _sut.StartAsync(id);
+        for (var i = 0; i < 20; i++)
+        {
+            if (i == seconds) _programs.Running.Clear();
+            _clock.Advance(TimeSpan.FromSeconds(1));
+            await _sut.Settled;
+        }
+
+        (Row(id).State, Row(id).HasFailed).Should().Be((ProgramState.Off, hasFailed));
+    }
+
+    [Fact]
+    public async Task OneThatAnotherStudioStarts_HasNothingOfTheLastRun()
+    {
+        var id = await AddComfy();
+        await _sut.StartAsync(id);
+        _programs.Running.Clear();
+        await _sut.LookAsync();
+        Row(id).HasFailed.Should().BeTrue();
+
+        _clock.Advance(TimeSpan.FromHours(3));
+        _programs.Running.Add(id);
+        await _sut.LookAsync();
+        (Row(id).State, Row(id).Said, Row(id).HasFailed, Row(id).Start?.Seconds).Should().Be((ProgramState.Starting, null, false, null));
+        _programs.Running.Clear();
+        await _sut.LookAsync();
+        (Row(id).Said, Row(id).HasFailed).Should().Be(("It has ended.", false));
+    }
+
+    // It does not change every second, so it is read out.
+    [Fact]
+    public async Task ASentenceDuringAStart_Stays()
+    {
+        var id = await AddComfy();
+        await _sut.StartAsync(id);
+        _programs.CannotEnd = true;
+        await _sut.StopAsync(id);
+        Row(id).Should().Match<InstallationRow>(r => r.State == ProgramState.Starting && r.Said != null);
+    }
 }

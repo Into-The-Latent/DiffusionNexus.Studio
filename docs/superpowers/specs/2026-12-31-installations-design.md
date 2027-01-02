@@ -93,3 +93,10 @@ After review round 2:
 - A start that comes to nothing shows no lines of the run before.
 - "Failed" is kept for what this Studio has started and whose page never came, and for an own script that ends within 10 seconds of its start. One that somebody else has run meanwhile leaves no old failure behind.
 - The keyboard focus has a place after every answer to the question, and after "Show it".
+
+After review round 3:
+
+- A program that is young and whose page Studio does not know is looked at every second, or an own script that ends after 7 seconds would not count as one that failed.
+- A program another Studio has started begins without anything known of the run before.
+- The question before a training is ended goes away when the program has ended by itself meanwhile.
+- A file that cannot be read right now is called that, not empty, and is read again.
