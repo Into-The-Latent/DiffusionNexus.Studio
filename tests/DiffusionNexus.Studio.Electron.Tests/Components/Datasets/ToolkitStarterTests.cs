@@ -187,8 +187,16 @@ public sealed class ToolkitStarterTests : DatasetPagesContext
         Press(cut, "Start AI-Toolkit");
         Says(cut, "Starting AI-Toolkit…");
         LocalPages.Answering.Add(ToolkitPage);
-        await Later();
-        cut.WaitForAssertion(() => cut.FindAll(".ts").Should().BeEmpty(), PatientWaits.Guard);
+
+
+        // The next look may be asked for only after the clock has moved.
+        for (var i = 0; i < 600 && cut.FindAll(".ts").Count > 0; i++)
+        {
+            await Later();
+            await Task.Delay(100);
+        }
+
+        cut.FindAll(".ts").Should().BeEmpty();
         cut.Find(".tr-name").GetAttribute("value").Should().Be("my_name");
         cut.FindAll(".dlg .dlg-error").Select(e => e.TextContent.Trim()).Should().OnlyContain(t => t.Length == 0);
     }

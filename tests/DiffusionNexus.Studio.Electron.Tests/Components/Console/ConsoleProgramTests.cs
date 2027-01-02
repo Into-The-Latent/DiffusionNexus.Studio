@@ -305,7 +305,16 @@ public sealed class ConsoleProgramTests : InstallationsContext
         await Sut.StartAsync(id);
         var cut = Drawer(id);
         cut.WaitForAssertion(() => Text(cut).Should().Be("one"), PatientWaits.Guard);
-        using (File.Open(Sut.OutputFileOf(id)!, FileMode.Open, FileAccess.Read, FileShare.None))
+
+        // The console may be reading it at this very moment.
+        FileStream? held = null;
+        await Wait.Until(() =>
+        {
+            try { held = File.Open(Sut.OutputFileOf(id)!, FileMode.Open, FileAccess.Read, FileShare.None); }
+            catch (IOException) { }
+            return held is not null;
+        }, "the file to be free");
+        using (held)
         {
             for (var i = 0; i < 5; i++) (await Sut.ReadOutputAsync(id)).Should().BeNull();
             await Later(1);

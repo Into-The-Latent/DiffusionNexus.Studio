@@ -318,6 +318,40 @@ public sealed class InstallationsTests : IDisposable
         _log.Messages.Should().Contain("A program was not restarted: its folder is not there.");
     }
 
+    // The program would be ended, and could not be started any more.
+    [Fact]
+    public async Task ALookAtAFolder_ThatAnswersLate_TakesNothingBack()
+    {
+        var looks = 0;
+        var (begun, late) = (new TaskCompletionSource(), new TaskCompletionSource());
+        using var sut = New(_ =>
+        {
+            switch (Interlocked.Increment(ref looks))
+            {
+                case 101:
+                    begun.SetResult();
+                    late.Task.Wait();
+                    return new FolderFacts(true, null);
+                case > 101: return new FolderFacts(false, null);
+                default: return new FolderFacts(true, null);
+            }
+        });
+        var id = await sut.AddAsync(new Installation("", "Comfy", Folder("Comfy", "run.bat"), InstallationKind.ComfyUi, "run.bat"));
+        await sut.StartAsync(id);
+        await sut.FoldersSettled;
+        Volatile.Write(ref looks, 100);
+        var look = sut.LookAsync();
+        await begun.Task.WaitAsync(PatientWaits.Guard);
+
+        await sut.RestartAsync(id).WaitAsync(PatientWaits.Guard);
+        late.SetResult();
+        await look;
+        await sut.FoldersSettled;
+
+        sut.Current.Rows.Single().IsMissing.Should().BeTrue();
+        _programs.Running.Should().Contain(id);
+    }
+
     // Review round 3: a stop while the restart still looked at the folder was undone.
     [Fact]
     public async Task ARestart_CountsFromTheClickOn()

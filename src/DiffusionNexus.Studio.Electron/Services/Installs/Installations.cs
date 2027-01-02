@@ -72,6 +72,8 @@ public sealed partial class Installations : IInstallations, IDisposable
 
     // By the folder, which may be on a drive that does not answer: it is asked beside everything else, and once at a time.
     private readonly Dictionary<string, FolderFacts> _folders = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, long> _lookedAt = new(StringComparer.OrdinalIgnoreCase);
+    private long _looks;
     private readonly Dictionary<string, Task> _foldersAsked = new(StringComparer.OrdinalIgnoreCase);
 
     // Asked for again while they were looked at: what that look finds may be over by then.
@@ -451,12 +453,20 @@ public sealed partial class Installations : IInstallations, IDisposable
         }
     }
 
+    // Two of them may be under way. One that began earlier and answers later knows less: it would call a folder there that is gone.
     private void LookNow(string folder)
     {
         try
         {
+            var number = Interlocked.Increment(ref _looks);
             var facts = _lookAtFolder(folder);
-            lock (_gate) _folders[folder] = facts;
+            lock (_gate)
+            {
+                if (_lookedAt.GetValueOrDefault(folder) > number) return;
+
+                (_folders[folder], _lookedAt[folder]) = (facts, number);
+            }
+
             Publish();
         }
         catch (Exception ex)
