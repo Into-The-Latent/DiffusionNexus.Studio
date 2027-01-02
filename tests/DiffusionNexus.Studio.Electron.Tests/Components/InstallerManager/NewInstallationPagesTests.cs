@@ -193,7 +193,7 @@ public sealed class NewInstallationPagesTests : InstallationsContext
 
         Installing.Newer = [@"models\mine.safetensors"];
         await Click(cut, "Try again");
-        cut.Find(".dlg-body").TextContent.Should().Contain("1 file in it is newer").And.Contain(@"models\mine.safetensors").And.Contain(Target);
+        cut.Find(".dlg-body").TextContent.Should().Contain("1 thing in it may be yours").And.Contain(@"models\mine.safetensors").And.Contain(Target);
         await Click(cut, "Cancel");
         Installing.Runs.Should().HaveCount(1);
 
@@ -226,5 +226,226 @@ public sealed class NewInstallationPagesTests : InstallationsContext
         cut.Find(".in-link").GetAttribute("title").Should().Be("What its installation wrote");
         await Click(cut, "Launch");
         cut.WaitForAssertion(() => Said(cut).Should().NotContain("Ready"));
+    }
+
+    // ---------- review round 1 ----------
+
+    private TaskCompletionSource Hold()
+    {
+        var until = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Catalog.Until = until.Task;
+        return until;
+    }
+
+    private static Task Type(IRenderedComponent<InstallSettingsPage> cut, string folder) => cut.InvokeAsync(() => cut.Find("#ni-folder").ChangeAsync(new() { Value = folder }));
+
+    // The box says one folder, and the offer is of another one.
+    [Fact]
+    public async Task After_a_look_that_failed_nothing_is_installed_into_the_folder_before()
+    {
+        var cut = Settings();
+        cut.WaitForElement(".ni-go");
+        Catalog.Error = new PathTooLongException();
+        await Type(cut, @"D:\TooLong");
+        Clock.Advance(TimeSpan.FromSeconds(1));
+        cut.Find("#ni-folder").GetAttribute("value").Should().Be(@"D:\TooLong");
+        Go(cut).HasAttribute("disabled").Should().BeTrue();
+        cut.Find(".ni-why").TextContent.Should().Be("Studio could not find out what it needs. The Console shows why.");
+        cut.Find(".ni-hint").TextContent.Should().BeEmpty();
+        cut.FindAll(".ni-sum dt").Should().ContainSingle("what is free is that of the other drive");
+
+        Catalog.Error = null;
+        await Type(cut, @"D:\Good");
+        Go(cut).HasAttribute("disabled").Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task The_answer_about_an_older_folder_counts_for_nothing()
+    {
+        var cut = Settings();
+        cut.WaitForElement(".ni-go");
+        var first = Hold();
+        var older = Type(cut, @"D:\First");
+        Catalog.Until = Task.CompletedTask;
+        await Type(cut, @"D:\Second");
+        first.SetResult();
+        await older;
+        cut.Find("#ni-folder").GetAttribute("value").Should().Be(@"D:\Second");
+        cut.Find(".ni-hint").TextContent.Should().Contain(@"D:\Second\AI-Toolkit");
+    }
+
+    [Fact]
+    public async Task A_click_that_comes_with_the_look_or_right_after_it_installs_nothing()
+    {
+        var cut = Settings();
+        cut.WaitForElement(".ni-go");
+        var until = Hold();
+        var look = Type(cut, Path.Combine(Root, "typed"));
+        await cut.InvokeAsync(() => Go(cut).ClickAsync(new()));
+        until.SetResult();
+        await look;
+        await cut.InvokeAsync(() => Go(cut).ClickAsync(new()));
+        Sut.Current.Rows.Should().BeEmpty("nobody has seen yet where it goes");
+
+        Clock.Advance(TimeSpan.FromSeconds(1));
+        await cut.InvokeAsync(() => Go(cut).ClickAsync(new()));
+        Sut.Current.Rows.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task Whoever_has_left_the_page_stays_where_he_is()
+    {
+        var cut = Settings();
+        cut.WaitForElement(".ni-go");
+        Services.GetRequiredService<NavigationManager>().NavigateTo("gallery");
+        await cut.InvokeAsync(() =>
+        {
+            var click = Go(cut).ClickAsync(new());
+            cut.Instance.Dispose();
+            return click;
+        });
+        await Wait.Until(() => Sut.Current.Rows.Count == 1, "the installation, which goes on all the same");
+        Services.GetRequiredService<NavigationManager>().Uri.Should().EndWith("/gallery");
+        Panel.Program.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task One_that_is_only_being_installed_is_not_called_here()
+    {
+        await Sut.InstallAsync(new InstallDraft(FakeProgramCatalog.Toolkit.Id, InstallationKind.AiToolkit, "Coming", Path.Combine(Root, "coming")));
+        var cut = Settings();
+        cut.WaitForElement(".ni-go");
+        cut.FindAll(".ni-note").Should().BeEmpty();
+        var all = Render<NewInstallationPage>();
+        all.WaitForAssertion(() => all.FindAll(".ni-have")[0].TextContent.Should().BeEmpty());
+    }
+
+    [Fact]
+    public async Task The_question_goes_when_its_program_is_at_work_again()
+    {
+        var (cut, id) = await Card();
+        await Click(cut, "Stop");
+        cut.WaitForElement(".in-remove");
+        await Click(cut, "Remove what is there…");
+        cut.FindAll(".dlg-body").Should().ContainSingle();
+        await Sut.TryAgainAsync(id);
+        cut.WaitForAssertion(() => cut.FindAll(".dlg-body").Should().BeEmpty());
+    }
+
+    [Fact]
+    public async Task While_Studio_looks_at_it_nothing_can_be_clicked_twice()
+    {
+        var (cut, id) = await Card();
+        await Click(cut, "Stop");
+        cut.WaitForElement(".in-remove");
+        var until = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Installing.LookUntil = until.Task;
+        var again = cut.InvokeAsync(() => Sut.TryAgainAsync(id));
+        cut.WaitForAssertion(() => Said(cut).Should().Be("Checking Looking at what is there. Nothing is deleted yet."));
+        cut.FindAll(".in-remove, .in-stop").Should().BeEmpty();
+        cut.Find(".in-main").TextContent.Should().Be("Console");
+        until.SetResult();
+        await again;
+    }
+
+    [Fact]
+    public async Task What_nobody_can_tell_is_said_and_not_taken_off()
+    {
+        var (cut, _) = await Card();
+        await Click(cut, "Stop");
+        cut.WaitForElement(".in-remove");
+        Installing.Unknown = @"Its drive is not there right now: X:\";
+        await Click(cut, "Remove what is there…");
+        cut.Find(".dlg-body").TextContent.Trim().Should().Be(Installing.Unknown);
+        Button(cut, "Delete").HasAttribute("disabled").Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task A_question_that_was_cancelled_while_it_looked_does_not_come_back()
+    {
+        var (cut, _) = await Card();
+        await Click(cut, "Stop");
+        cut.WaitForElement(".in-remove");
+        var until = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Installing.LookUntil = until.Task;
+        var click = Click(cut, "Remove what is there…");
+        cut.WaitForAssertion(() => cut.Find(".dlg-body").TextContent.Should().Contain("Looking at what is there…"));
+        await Click(cut, "Cancel");
+        until.SetResult();
+        await click;
+        cut.FindAll(".dlg-body").Should().BeEmpty();
+    }
+
+    // "Stop" has become "Remove what is there…" under the mouse.
+    [Fact]
+    public async Task A_click_right_after_its_end_does_nothing()
+    {
+        var (cut, _) = await Card();
+        Clock.Advance(TimeSpan.FromSeconds(1));
+        Installing.Last.Fail("no");
+        cut.WaitForElement(".in-remove");
+        await cut.InvokeAsync(() => cut.Find(".in-remove").ClickAsync(new()));
+        cut.FindAll(".dlg-body").Should().BeEmpty();
+        await Click(cut, "Remove what is there…");
+        cut.FindAll(".dlg-body").Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task One_that_is_only_missing_in_the_list_says_that()
+    {
+        var (cut, _) = await Card();
+        Store.SaveError = new IOException("in use");
+        Installing.Last.Finish();
+        cut.WaitForAssertion(() => Said(cut).Should().StartWith("Not in the list It is installed, but the list could not be saved"));
+        cut.FindAll(".in-remove").Should().BeEmpty("it is the user's");
+        cut.Find(".in-main").GetAttribute("title").Should().Be("Puts it into the list. Nothing is installed again.");
+    }
+
+    [Fact]
+    public async Task One_of_another_Studio_has_no_Stop()
+    {
+        var id = Guid.NewGuid().ToString("N");
+        var notes = new PendingInstalls(Path.Combine(Root, "installing"));
+        using var held = notes.Hold(id);
+        notes.Write(new PendingInstall(id, "Theirs", InstallationKind.ComfyUi, FakeProgramCatalog.Comfy.Id, Target, false, false));
+        await Sut.LookAsync();
+        var cut = Render<InstallationsPage>();
+        cut.WaitForAssertion(() => Said(cut).Should().Be("Installing Another Studio on this PC is at work on it."));
+        cut.FindAll(".in-stop, .in-remove").Should().BeEmpty();
+        cut.FindAll("[aria-label^='More about']").Should().BeEmpty("it has no folder yet");
+    }
+
+    [Fact]
+    public async Task One_that_is_taken_away_says_so_and_has_no_buttons()
+    {
+        var (cut, _) = await Card();
+        await Click(cut, "Stop");
+        cut.WaitForElement(".in-remove");
+        var until = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Installing.RemoveUntil = until.Task;
+        await Click(cut, "Remove what is there…");
+        var click = Click(cut, "Delete");
+        cut.WaitForAssertion(() => Said(cut).Should().Be("Removing What its installation has left is being deleted."));
+        cut.FindAll(".in-stop, .in-remove, .in-restart").Should().BeEmpty();
+        until.SetResult();
+        await click;
+    }
+
+    [Fact]
+    public async Task The_menu_of_an_unfinished_one_opens_its_folder_and_can_keep_it()
+    {
+        var (cut, _) = await Card();
+        await cut.InvokeAsync(() => cut.Find("[aria-label^='More about']").ClickAsync(new()));
+        cut.FindAll("[role=menuitem]").Select(i => i.TextContent.Trim()).Should().Equal("Open folder");
+        await cut.InvokeAsync(() => cut.Find(".pop-backdrop").ClickAsync(new()));
+
+        await Click(cut, "Stop");
+        cut.WaitForElement(".in-remove");
+        await cut.InvokeAsync(() => cut.Find("[aria-label^='More about']").ClickAsync(new()));
+        await Click(cut, "Take it off the list, keep the files…");
+        cut.Find(".dlg-body").TextContent.Should().Contain("Nothing is deleted").And.Contain(Target);
+        await Click(cut, "Take it off");
+        cut.WaitForAssertion(() => cut.FindAll(".in-card").Should().BeEmpty());
+        Directory.Exists(Target).Should().BeTrue();
     }
 }

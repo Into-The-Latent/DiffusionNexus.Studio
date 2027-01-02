@@ -85,7 +85,7 @@ else
             start.QuietSeconds >= 10 ? $"nothing new for {ProgramWords.For(start.QuietSeconds)}" : null
         }.OfType<string>()),
         { State: ProgramState.Updating } => ProgramWords.Progress(Row.Updating),
-        { State: ProgramState.Waiting or ProgramState.Installing } => ProgramWords.Progress(Row.Installing),
+        { IsInstalled: false } => ProgramWords.OfInstalling(Row),
         { State: ProgramState.Running } => Row.Address,
         { State: ProgramState.Elsewhere } => $"It was started outside Studio, so what it writes is there too.{(_text is { Bytes: > 0 } ? " This is from the last time Studio started it." : null)}",
         _ => null

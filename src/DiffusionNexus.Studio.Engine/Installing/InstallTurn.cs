@@ -54,8 +54,15 @@ internal sealed class InstallTurn
             (next, others) = (_line[0], _line[1..]);
         }
 
-        next.Turn.TrySetResult();
-        foreach (var other in others) other.WaitsFor?.Invoke(next.Who);
+        try
+        {
+            // Before it begins: the one after it may be at work itself before it hears that it waits.
+            foreach (var other in others) other.WaitsFor?.Invoke(next.Who);
+        }
+        finally
+        {
+            next.Turn.TrySetResult();
+        }
     }
 
     private sealed class Place(InstallTurn turns, string who, Action<string>? waitsFor) : IDisposable

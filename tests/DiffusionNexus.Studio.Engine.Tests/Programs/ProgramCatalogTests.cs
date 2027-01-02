@@ -51,7 +51,7 @@ public sealed class ProgramCatalogTests : IDisposable
         _folder.File(@"AI\x");
         var waits = _folder.At("AI", "Toolkit");
         (await Offer(null, null, waits)).Folder.Should().Be(_folder.At("AI", "Toolkit-2"));
-        (await Offer(waits.ToUpperInvariant(), null, waits)).Folder.Should().EndWithEquivalentOf(@"\AI\Toolkit\Toolkit");
+        (await Offer(waits.ToUpperInvariant(), null, waits)).Folder.Should().BeEquivalentTo(_folder.At("AI", "Toolkit-2"), "never into the folder of another one");
     }
 
     [Fact]
@@ -195,5 +195,65 @@ public sealed class ProgramCatalogTests : IDisposable
         var offer = await Offer(null, FakeProgramSdk.Comfy);
         offer.CardWarning.Should().Be("The graphics card's driver (566.03) is too old for the PyTorch that ComfyUI gets. Install driver 580 or newer before you start it.");
         offer.AsksForProcessor.Should().BeFalse();
+    }
+
+    // ---------- folders that cannot work (review round 1) ----------
+
+    // Whoever deletes ComfyUI would delete the new program with it.
+    [Theory]
+    [InlineData(@"AI\ComfyUI\models")]
+    [InlineData(@"AI\ComfyUI\new\deep")]
+    public async Task Never_into_a_folder_of_another_program(string inside)
+    {
+        _folder.File(@"AI\ComfyUI\comfy\x.py");
+        _folder.File(@"AI\ComfyUI\models\x.txt");
+        (await Offer(_folder.At(inside.Split('\\')))).Folder.Should().Be(_folder.At("AI", "Toolkit"));
+    }
+
+    [Fact]
+    public async Task A_drive_that_is_not_there_is_the_problem()
+    {
+        var letter = "QRSTUVWXYZ".First(l => !Directory.Exists($@"{l}:\"));
+        (await Offer($@"{letter}:\AI")).Problem.Should().Be($"There is no drive {letter}: right now. Choose a folder on another one.");
+    }
+
+    [Fact]
+    public async Task A_file_on_the_way_is_the_problem()
+    {
+        _folder.File(@"AI\notes.txt");
+        (await Offer(_folder.At("AI", "notes.txt", "x"))).Problem.Should().Be($"{_folder.At("AI", "notes.txt")} is a file. Choose a folder.");
+    }
+
+    [Fact]
+    public async Task What_Windows_protects_is_the_problem()
+    {
+        foreach (var folder in new[] { Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "AI"), Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "AI"), @"C:\System Volume Information\AI" })
+            (await Offer(folder)).Problem.Should().StartWith("Windows protects this folder", folder);
+    }
+
+    [Theory]
+    [InlineData(@"C:\con")]
+    [InlineData(@"C:\AI\nul.txt\x")]
+    [InlineData("C:\\AI\tTools")]
+    public async Task What_Windows_does_not_take_as_a_name_is_the_problem(string folder) => (await Offer(folder)).Problem.Should().Be(ProgramCatalog.NotAFolder);
+
+    // Whoever removes the engine would delete the program with it.
+    [Theory]
+    [InlineData("Engine")]
+    [InlineData(@"Engine\ComfyUI\models\mine")]
+    public async Task Never_into_Studios_own_engine(string inside)
+    {
+        _folder.File($@"AI\Engine\{DiffusionNexus.Studio.Engine.Installing.EngineNote.FileName}");
+        (await Offer(_folder.At(["AI", .. inside.Split('\\')]))).Folder.Should().Be(_folder.At("AI", "Toolkit"));
+    }
+
+    // Its removal would take the link alone, and say that all is gone.
+    [Fact]
+    public async Task A_link_is_the_problem()
+    {
+        _folder.Folder("real");
+        await Links.MakeAsync(_folder.At("link"), _folder.At("real"));
+        (await Offer(_folder.At("link"))).Problem.Should().Be($"This folder is a link. Choose the folder it leads to: {_folder.At("real")}");
+        (await Offer(_folder.At("link", "x"))).Problem.Should().BeNull();
     }
 }

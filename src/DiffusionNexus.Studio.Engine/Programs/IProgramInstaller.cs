@@ -48,7 +48,9 @@ public sealed record ProgramReports
 /// <summary>What an installation that never came to its end has left.</summary>
 /// <param name="NewerFiles">How many files came into it, or were changed, after its end: somebody has used it all the same.</param>
 /// <param name="NewerNames">Some of them, from the folder on.</param>
-public sealed record ProgramLeftover(string Folder, long Bytes, int NewerFiles, IReadOnlyList<string> NewerNames);
+/// <param name="IsComplete">It can be started, and nobody has noted how its installation ended: it may have worked.</param>
+/// <param name="Unknown">Why nobody can tell right now what is there; the rest says nothing then, and nothing may be forgotten or begun anew.</param>
+public sealed record ProgramLeftover(string Folder, long Bytes, int NewerFiles, IReadOnlyList<string> NewerNames, bool IsComplete = false, string? Unknown = null);
 
 /// <summary>Installs the programs of <see cref="IProgramCatalog"/>, one after the other, and takes away what one left that did not work (#190).</summary>
 public interface IProgramInstaller
@@ -56,7 +58,7 @@ public interface IProgramInstaller
     /// <summary>Runs to its end. Never throws: whatever goes wrong is the answer.</summary>
     Task<ProgramEnd> RunAsync(ProgramOrder order, ProgramReports reports, CancellationToken ct);
 
-    /// <summary>What is there of an installation that never came to its end; null: nothing of it.</summary>
+    /// <summary>What is there of an installation that never came to its end; null: nothing of it. Never throws but for <paramref name="ct"/>.</summary>
     /// <param name="identity">As <see cref="ProgramReports.Made"/> told it. Another folder at that place is somebody else's.</param>
     /// <param name="end">When it ended.</param>
     Task<ProgramLeftover?> LookAsync(string folder, FileIdentity identity, DateTimeOffset end, CancellationToken ct = default);

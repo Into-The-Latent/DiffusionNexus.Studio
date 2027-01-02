@@ -3,9 +3,12 @@ using System.Text.RegularExpressions;
 using DiffusionNexus.Installer.SDK.Models.Installation;
 using DiffusionNexus.Installer.SDK.Services;
 using DiffusionNexus.Studio.Core;
+using DiffusionNexus.Studio.Core.Datasets;
 using DiffusionNexus.Studio.Core.Files;
 using DiffusionNexus.Studio.Core.Installations;
 using DiffusionNexus.Studio.Core.Logging;
+using DiffusionNexus.Studio.Downloads;
+using DiffusionNexus.Studio.Downloads.Models;
 using DiffusionNexus.Studio.Engine.Installing;
 using DiffusionNexus.Studio.Engine.Machine;
 using Microsoft.Extensions.Logging;
@@ -20,6 +23,7 @@ internal sealed partial class ProgramInstaller(
 {
     internal const string TakenText = "There is something in its folder by now. Studio installs only into an empty one.";
     internal const string NoFolderText = "Its folder could not be made. The console shows why.";
+    internal const string LinkText = "Its folder is a link by now. Studio installs only into a folder itself.";
     internal const string UnknownText = "This Studio does not know the program any more. Take this one off the list and choose another.";
     internal const string StoppedText = "The installation was stopped.";
     internal const string HeldText = "Another program uses a file in its folder. Nothing was deleted; the Console says which file.";
@@ -55,6 +59,7 @@ internal sealed partial class ProgramInstaller(
         {
             if ((await sdk.ProgramsAsync(ct).ConfigureAwait(false)).FirstOrDefault(p => p.Configuration.Id == order.ProgramId) is not { } entry) return Failed(UnknownText, "the catalog has no such entry");
             if (File.Exists(order.Folder) || EngineFolder.HoldsSomething(order.Folder)) return Failed(TakenText, "its folder holds something");
+            if (new DirectoryInfo(order.Folder).LinkTarget is not null) return Failed(LinkText, "its folder is a link");
 
             if (MakeFolder(order.Folder, reports) is { } problem) return Failed(NoFolderText, "its folder could not be made", problem);
 
@@ -65,9 +70,10 @@ internal sealed partial class ProgramInstaller(
             var result = await sdk.InstallProgramAsync(entry, order.Folder, order.IsForProcessor, Follow, Keep, Print, ct).ConfigureAwait(false);
             _takeNewPath();
 
-            ct.ThrowIfCancellationRequested();
+            // One that is through is a success, also when "Stop" was clicked in its last moment.
             if (!result.IsSuccess)
             {
+                ct.ThrowIfCancellationRequested();
                 Print(SdkLogLevel.Error, result.Message);
                 return Failed($"{(words.Length > 0 ? words : "The installation")} did not work. The console shows why.", $"at “{words}”", result.Message);
             }
@@ -75,7 +81,10 @@ internal sealed partial class ProgramInstaller(
             // The SDK calls it a success also when a part is missing that it takes for unimportant.
             var look = InstallationFolder.Look(order.Folder);
             if (look.Kind != entry.Kind.Kind || !look.CanStart)
+            {
+                ct.ThrowIfCancellationRequested();
                 return Failed($"The installation came to its end, but {entry.Kind.Name} is not complete. The console shows what was said.", "there is nothing to start in its folder");
+            }
 
             List<string> missing;
             lock (rows) missing = [.. rows.Where(r => r.Outcome == InstallReportOutcome.Failed).Select(ProgramSteps.MissingOf).Distinct(StringComparer.Ordinal)];
@@ -148,7 +157,7 @@ internal sealed partial class ProgramInstaller(
 
         try
         {
-            reports.Made(FileIdentity.OfFolder(folder));
+            reports.Made(FileIdentity.OfFolder(folder) ?? throw new IOException("Windows does not say which folder it is."));
             return null;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -178,29 +187,80 @@ internal sealed partial class ProgramInstaller(
 
     public Task<ProgramLeftover?> LookAsync(string folder, FileIdentity identity, DateTimeOffset end, CancellationToken ct = default) => Task.Run(() =>
     {
-        if (Left(folder, identity) is not { } there) return null;
-
         long bytes = 0;
         var newer = 0;
         List<string> names = [];
-        foreach (var file in EngineFolder.Files(there))
+        var there = folder;
+        try
         {
-            ct.ThrowIfCancellationRequested();
-            bytes += EngineFolder.Bytes(file);
+            if (Left(folder, identity) is not { } left) return WhyUnknown(folder) is { } why ? Unknown(why) : null;
 
-            // A file that was copied keeps its date; when it came here is another one.
-            if (file.LastWriteTimeUtc <= end.UtcDateTime && file.CreationTimeUtc <= end.UtcDateTime) continue;
+            there = left;
+            HashSet<string> counted = new(StringComparer.OrdinalIgnoreCase);
+            foreach (var file in EngineFolder.Files(there))
+            {
+                ct.ThrowIfCancellationRequested();
+                bytes += EngineFolder.Bytes(file);
 
-            newer++;
-            if (names.Count < 5) names.Add(Path.GetRelativePath(there, file.FullName));
+                // A file that was copied keeps its date; when it came here is another one.
+                var path = Path.GetRelativePath(there, file.FullName);
+                if (file.LastWriteTimeUtc <= end.UtcDateTime && file.CreationTimeUtc <= end.UtcDateTime && !LooksLikeTheUsers(path)) continue;
+
+                counted.Add(file.DirectoryName!);
+                Count(path);
+            }
+
+            // One that was moved here keeps both dates. Only its new folder tells that something has come, or gone.
+            foreach (var place in EngineFolder.Folders(there).Select(d => d.FullName).Prepend(there))
+            {
+                ct.ThrowIfCancellationRequested();
+                if (!counted.Contains(place) && Directory.GetLastWriteTimeUtc(place) > end.UtcDateTime) Count(Path.Combine(Path.GetRelativePath(there, place), "…"));
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _log.Warning("What an installation has left could not be looked through.", there, ex);
+            return Unknown(WhyUnknown(folder) ?? "Studio could not look through its folder. Try it again in a moment.");
         }
 
         return new ProgramLeftover(there, bytes, newer, names);
+
+        ProgramLeftover Unknown(string why) => new(folder, 0, 0, [], Unknown: why);
+
+        void Count(string path)
+        {
+            newer++;
+            if (names.Count < 5) names.Add(path);
+        }
     }, ct);
 
-    public Task<string?> RemoveAsync(string folder, FileIdentity identity) => Task.Run(async () =>
+    private static readonly string[] PlacesOfUsers = ["models", "input", "output", "outputs", "datasets", "loras", "embeddings"];
+
+    /// <summary>A model or a picture where users put theirs, whatever its dates are: it may have come while the program was being installed. What a program brings along itself there is only asked about once too often.</summary>
+    private static bool LooksLikeTheUsers(string path)
     {
-        if (Left(folder, identity) is not { } there) return null;
+        if (!ModelKinds.IsModelFile(path) && !DatasetFiles.IsMedia(path)) return false;
+
+        var parts = path.Split(Path.DirectorySeparatorChar);
+        return parts[..^1].Any(p => PlacesOfUsers.Contains(p, StringComparer.OrdinalIgnoreCase)) && !parts.Any(p => p.Equals("site-packages", StringComparison.OrdinalIgnoreCase) || p is "node_modules" or "VAE-approx" or "example.png");
+    }
+
+    public async Task<string?> RemoveAsync(string folder, FileIdentity identity)
+    {
+        try
+        {
+            return await Task.Run(() => RemoveLeftAsync(folder, identity)).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _log.Warning("What an installation has left could not be taken away.", folder, ex);
+            return WhyUnknown(folder) ?? "Studio could not delete its folder. The Console shows why.";
+        }
+    }
+
+    private async Task<string?> RemoveLeftAsync(string folder, FileIdentity identity)
+    {
+        if (Left(folder, identity) is not { } there) return WhyUnknown(folder);
 
         var step = _log.Step("Removing an installation that did not come to its end", there, clock);
         var away = there;
@@ -232,24 +292,26 @@ internal sealed partial class ProgramInstaller(
 
         step.Failed(detail: LogText.List(kept), result: $"{LogText.Count(kept.Count, "file", "files")} stayed");
         return $"Windows kept a part of it. Try it again in a moment, or delete the folder yourself: {away}";
-    });
+    }
 
-    /// <summary>Where it is: at its place, or beside it under the name a removal gave it that was cut off. Null: nowhere.</summary>
+    /// <summary>"Not found" means gone only where somebody could have found it. Null: it is gone.</summary>
+    private static string? WhyUnknown(string folder)
+    {
+        if (!DriveSpace.IsReachable(Path.Combine(folder, "x"))) return $"Its drive is not there right now: {Path.GetPathRoot(folder)}";
+
+        // Windows does not say what it is.
+        return Directory.Exists(folder) && FileIdentity.OfFolder(folder) is null ? "Windows does not let Studio look at its folder right now. Try it again in a moment." : null;
+    }
+
+    /// <summary>Where it is: at its place, or beside it under the name a removal gave it that was cut off. Null: nowhere. Throws when the disk does not answer.</summary>
     private static string? Left(string folder, FileIdentity identity)
     {
         if (!Path.IsPathFullyQualified(folder) || Path.GetPathRoot(folder) == folder) return null;
         if (Directory.Exists(folder) && FileIdentity.OfFolder(folder) == identity) return folder;
 
-        try
-        {
-            return Path.GetDirectoryName(folder) is { } place && Directory.Exists(place)
-                ? Directory.EnumerateDirectories(place, $"{Path.GetFileName(folder)}.deleting-*").FirstOrDefault(d => IsAway(d) && FileIdentity.OfFolder(d) == identity)
-                : null;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            return null;
-        }
+        return Path.GetDirectoryName(folder) is { } place && Directory.Exists(place)
+            ? Directory.EnumerateDirectories(place, $"{Path.GetFileName(folder)}.deleting-*").FirstOrDefault(d => IsAway(d) && FileIdentity.OfFolder(d) == identity)
+            : null;
     }
 
     private static string AwayOf(string folder)

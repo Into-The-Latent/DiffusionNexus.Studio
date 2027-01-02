@@ -30,6 +30,15 @@ public sealed record PendingInstall(string Id, string Name, InstallationKind Kin
 
     public PendingEnd End { get; init; }
 
+    /// <summary>When it was begun the first time: its place in the list. The file's own time is a new one after each change.</summary>
+    public DateTimeOffset Begun { get; init; }
+
+    /// <summary>What could not be installed beside it, when it is finished.</summary>
+    public IReadOnlyList<string>? Missing { get; init; }
+
+    /// <summary>The AI-Toolkit that trained when this one was to take its place; null: there was none.</summary>
+    public string? InsteadOf { get; init; }
+
     /// <summary>Why it failed.</summary>
     public string? Reason { get; init; }
 
@@ -58,7 +67,7 @@ public sealed class PendingInstalls(string folder, ILogger<PendingInstalls>? log
     {
         if (!Directory.Exists(folder)) return [];
 
-        List<(DateTime Begun, PendingInstall Install)> all = [];
+        List<PendingInstall> all = [];
         foreach (var file in new DirectoryInfo(folder).EnumerateFiles("*.json"))
         {
             try
@@ -69,7 +78,8 @@ public sealed class PendingInstalls(string folder, ILogger<PendingInstalls>? log
                 if (install is not { Name.Length: > 0 } || !Guid.TryParseExact(install.Id, "N", out _) || !file.Name.Equals($"{install.Id}.json", StringComparison.OrdinalIgnoreCase) || !Path.IsPathFullyQualified(install.Folder ?? ""))
                     throw new JsonException("it is not one of Studio's");
 
-                all.Add((file.CreationTimeUtc, install.End == PendingEnd.None ? install with { At = new DateTimeOffset(file.LastWriteTimeUtc) } : install));
+                if (install.Begun == default) install = install with { Begun = new DateTimeOffset(file.CreationTimeUtc) };
+                all.Add(install.End == PendingEnd.None ? install with { At = new DateTimeOffset(file.LastWriteTimeUtc) } : install);
                 lock (_unread) _unread.Remove(file.Name);
             }
             catch (FileNotFoundException)
@@ -84,7 +94,7 @@ public sealed class PendingInstalls(string folder, ILogger<PendingInstalls>? log
             }
         }
 
-        return [.. all.OrderBy(i => i.Begun).Select(i => i.Install)];
+        return [.. all.OrderBy(i => i.Begun)];
     }
 
     /// <summary>Throws the original I/O error when it cannot; what was there before is still there then.</summary>
@@ -106,7 +116,7 @@ public sealed class PendingInstalls(string folder, ILogger<PendingInstalls>? log
     public void Forget(string id)
     {
         // Without the folder Windows calls it an error.
-        if (File.Exists(FileOf(id))) File.Delete(FileOf(id));
+        if (File.Exists(FileOf(id))) AtomicFile.Patiently(() => File.Delete(FileOf(id)));
     }
 
     /// <summary>Takes it for this Studio: whoever has it works on it. Windows gives it back also when Studio is killed. Null: another Studio has it.</summary>

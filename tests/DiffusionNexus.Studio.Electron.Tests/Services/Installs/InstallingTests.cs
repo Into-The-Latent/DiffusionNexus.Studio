@@ -80,7 +80,7 @@ public sealed class InstallingTests : IDisposable
         _installer.Last.Reports.Step(new ProgramStep("Installing PyTorch", 4, 8));
         await Later(75);
         var row = Row(id);
-        row.Installing.Should().Be(new InstallProgress(75, "Installing PyTorch", 4, 8, null));
+        row.Installing.Should().Be(new InstallProgress(75, "Installing PyTorch", 4, 8, null, HasFolder: true));
         (row.IsInstalled, row.CanStart, row.CanUpdate, row.HasOutput).Should().Be((false, false, false, true));
         _store.Settings.Installations.Should().BeEmpty("it is not there yet");
     }
@@ -140,7 +140,7 @@ public sealed class InstallingTests : IDisposable
         Row(id).Installing!.WaitsFor.Should().Be("Studio's engine");
 
         _installer.Last.Begin();
-        (Row(id).State, Row(id).Installing).Should().Be((ProgramState.Installing, new InstallProgress(0, "Getting the program", 1, 8, null)));
+        (Row(id).State, Row(id).Installing).Should().Be((ProgramState.Installing, new InstallProgress(0, "Getting the program", 1, 8, null, HasFolder: true)));
     }
 
     // ---------- when it does not work ----------
@@ -310,7 +310,7 @@ public sealed class InstallingTests : IDisposable
 
         _store.SaveError = null;
         await _sut.TryAgainAsync(id);
-        Row(id).State.Should().Be(ProgramState.Off);
+        (Row(id).State, Row(id).Said).Should().Be((ProgramState.Off, "Triton could not be installed. It can be started without it."));
         _store.Settings.Installations.Should().ContainSingle(i => i.Id == id);
     }
 
@@ -370,5 +370,223 @@ public sealed class InstallingTests : IDisposable
         File.GetLastWriteTimeUtc(file).Year.Should().Be(2026);
         await Later(15);
         File.GetLastWriteTimeUtc(file).Should().BeAfter(new DateTime(2026, 6, 1));
+    }
+
+    // ---------- review round 1 ----------
+
+    // A card that moves takes its buttons from under the mouse.
+    [Fact]
+    public async Task A_card_keeps_its_place_whatever_becomes_of_it_and_the_others()
+    {
+        List<string> ids = [];
+        foreach (var name in new[] { "One", "Two", "Three" })
+        {
+            ids.Insert(0, await Install(name));
+            await Until(ids[0], ProgramState.Installing);
+            _clock.Advance(TimeSpan.FromSeconds(1));
+        }
+
+        Order().Should().Equal(ids);
+        var runs = _installer.Runs.ToDictionary(r => r.Order.Name);
+        runs["One"].Fail("no");
+        await Until(ids[2], ProgramState.NotInstalled);
+        Order().Should().Equal(ids);
+
+        runs["Two"].Finish();
+        await Until(ids[1], ProgramState.Off);
+        Order().Should().Equal(ids, "the finished one is between an older one that failed and a newer one");
+
+        runs["Three"].Finish();
+        await Until(ids[0], ProgramState.Off);
+        await Later(20);
+        Order().Should().Equal(ids);
+
+        await _sut.TryAgainAsync(ids[2]);
+        await Until(ids[2], ProgramState.Installing);
+        Order().Should().Equal(ids, "it was begun first");
+
+        IEnumerable<string> Order() => _sut.Current.Rows.Select(r => r.Installation.Id);
+    }
+
+    [Fact]
+    public async Task While_nobody_can_tell_what_is_there_nothing_is_forgotten()
+    {
+        var id = await Install();
+        await Until(id, ProgramState.Installing);
+        await _sut.StopAsync(id);
+        var made = Notes.Read().Single().Made;
+        _installer.Unknown = _installer.RemoveProblem = @"Its drive is not there right now: X:\";
+
+        (await _sut.LookAtLeftoverAsync(id))!.Unknown.Should().Be(_installer.Unknown);
+        foreach (var act in new Func<Task>[] { () => _sut.TryAgainAsync(id), () => _sut.TryAgainAsync(id, isAgreed: true), () => _sut.RemoveLeftoverAsync(id) })
+        {
+            await act();
+            (Row(id).State, Row(id).Said, _installer.Runs.Count).Should().Be((ProgramState.NotInstalled, _installer.Unknown, 1));
+            Notes.Read().Single().Made.Should().Be(made);
+        }
+    }
+
+    [Fact]
+    public async Task While_Studio_looks_at_what_is_there_the_card_says_so_and_nothing_else_is_done()
+    {
+        var id = await Install();
+        await Until(id, ProgramState.Installing);
+        await _sut.StopAsync(id);
+        var until = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _installer.LookUntil = until.Task;
+
+        var again = _sut.TryAgainAsync(id);
+        Row(id).State.Should().Be(ProgramState.Checking);
+        await _sut.RemoveLeftoverAsync(id);
+        _installer.Removed.Should().BeEmpty();
+
+        until.SetResult();
+        await again;
+        await Until(id, ProgramState.Installing);
+    }
+
+    // It took an hour, and the user has said something else meanwhile.
+    [Fact]
+    public async Task One_the_user_has_chosen_for_training_meanwhile_stays_it()
+    {
+        foreach (var name in new[] { "First", "Second" }) await _sut.AddAsync(new Installation("", name, Directory.CreateDirectory(At(name)).FullName, InstallationKind.AiToolkit, null));
+        var chosen = _sut.Current.Rows.Single(r => r.Installation.Id != _sut.ForTraining!.Installation.Id).Installation;
+        var id = await Install("New trainer", kind: InstallationKind.AiToolkit, isForTraining: true);
+        await Until(id, ProgramState.Installing);
+        await _sut.UseForTrainingAsync(chosen.Id);
+
+        _installer.Last.Finish();
+        await Until(id, ProgramState.Off);
+        _sut.ForTraining!.Installation.Id.Should().Be(chosen.Id);
+        Row(id).Said.Should().Be($"“{chosen.Name}” stays the one for training, because it was chosen meanwhile.");
+        _store.Settings.Installations.Count(i => i.IsForTraining).Should().Be(1);
+    }
+
+    [Fact]
+    public async Task Of_two_new_ones_for_training_the_later_one_is_it()
+    {
+        var one = await Install("One", kind: InstallationKind.AiToolkit, isForTraining: true);
+        await Until(one, ProgramState.Installing);
+        _clock.Advance(TimeSpan.FromSeconds(1));
+        var two = await Install("Two", kind: InstallationKind.AiToolkit, isForTraining: true);
+        await Until(two, ProgramState.Installing);
+        foreach (var name in new[] { "One", "Two" })
+        {
+            _installer.Runs.Single(r => r.Order.Name == name).Finish();
+            await Until(name == "One" ? one : two, ProgramState.Off);
+        }
+
+        _sut.ForTraining!.Installation.Id.Should().Be(two);
+        Row(two).Said.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task An_error_while_it_is_looked_at_or_deleted_is_said_and_ends_nothing()
+    {
+        var id = await Install();
+        await Until(id, ProgramState.Installing);
+        await _sut.StopAsync(id);
+        _installer.Error = new InvalidOperationException("what is this");
+
+        (await _sut.LookAtLeftoverAsync(id))!.Unknown.Should().Contain("nothing was deleted");
+        await _sut.TryAgainAsync(id);
+        (Row(id).State, Row(id).Said).Should().Be((ProgramState.NotInstalled, "That did not work, and nothing was deleted. The Console shows why."));
+        await _sut.RemoveLeftoverAsync(id);
+        Row(id).Said.Should().StartWith("That did not work, so a part of it may still be there.");
+        Notes.Read().Single().IsToGo.Should().BeFalse();
+    }
+
+    // It would be tried at every look, for ever.
+    [Fact]
+    public async Task A_removal_that_was_cut_off_goes_on_once_and_not_again_and_again()
+    {
+        var id = await Install();
+        await Until(id, ProgramState.Installing);
+        await _sut.StopAsync(id);
+        Notes.Write(Notes.Read().Single() with { IsToGo = true });
+        _installer.RemoveProblem = "Another program uses a file in its folder.";
+
+        var next = New();
+        using (new FileStream(Path.Combine(_root, "installing", $"{id}.json"), FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            await next.LookAsync();
+            await Until(next, s => s.Rows[0].Said == _installer.RemoveProblem);
+            for (var i = 0; i < 5; i++) await next.LookAsync();
+        }
+
+        _installer.Tries.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task One_the_user_got_to_work_can_be_kept()
+    {
+        var id = await Install();
+        await Until(id, ProgramState.Installing);
+        await _sut.StopAsync(id);
+
+        await _sut.KeepLeftoverAsync(id);
+        (_sut.Current.Rows.Count, Notes.Read().Count, _installer.Tries, Directory.Exists(At("My Comfy"))).Should().Be((0, 0, 0, true));
+        await _sut.AddAsync(new Installation("", "Mine", At("My Comfy"), InstallationKind.ComfyUi, "run.bat"));
+        _sut.Current.Rows.Should().ContainSingle();
+    }
+
+    // Neither its end nor the list could be saved, and then Studio was closed.
+    [Fact]
+    public async Task One_that_looks_complete_is_not_deleted_without_a_question()
+    {
+        var id = await Install();
+        await Until(id, ProgramState.Installing);
+        await _sut.EndInstallingAsync();
+        Directory.CreateDirectory(Path.Combine(At("My Comfy"), "program", "comfy"));
+        File.WriteAllText(Path.Combine(At("My Comfy"), "program", "main.py"), "");
+        File.WriteAllText(Path.Combine(At("My Comfy"), "program", "run.bat"), "");
+
+        var next = New();
+        await next.LookAsync();
+        (await next.TryAgainAsync(id))!.IsComplete.Should().BeTrue();
+        (_installer.Tries, _installer.Runs.Count).Should().Be((0, 1));
+        await next.TryAgainAsync(id, isAgreed: true);
+        await Until(next, s => s.Rows[0].Installing?.Step is not null);
+    }
+
+    // The file still says that there is no end.
+    [Fact]
+    public async Task A_finished_one_whose_end_could_not_be_noted_is_not_deleted_and_noted_later()
+    {
+        var id = await Install();
+        await Until(id, ProgramState.Installing);
+        _store.SaveError = new IOException("the file is in use");
+        using (new FileStream(Path.Combine(_root, "installing", $"{id}.json"), FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            _installer.Last.Finish();
+            await Until(id, ProgramState.NotInstalled);
+            await _sut.RemoveLeftoverAsync(id);
+            await _sut.TryAgainAsync(id, isAgreed: true);
+            (_installer.Tries, _installer.Runs.Count).Should().Be((0, 1));
+            Notes.Read().Single().End.Should().Be(PendingEnd.None);
+        }
+
+        await _sut.LookAsync();
+        Notes.Read().Single().End.Should().Be(PendingEnd.Done);
+    }
+
+    [Fact]
+    public async Task One_that_was_taken_off_the_list_does_not_come_back()
+    {
+        var id = await Install();
+        await Until(id, ProgramState.Installing);
+        _installer.Last.Finish();
+        await Until(id, ProgramState.Off);
+        Notes.Write(new PendingInstall(id, "My Comfy", InstallationKind.ComfyUi, Comfy, At("My Comfy"), false, false) { End = PendingEnd.Done });
+        await _sut.RemoveAsync(id);
+        await _sut.LookAsync();
+        _sut.Current.Rows.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task A_folder_inside_a_program_of_the_list_is_refused()
+    {
+        await _sut.AddAsync(new Installation("", "Old one", Directory.CreateDirectory(At("old")).FullName, InstallationKind.ComfyUi, "run.bat"));
+        (await FluentActions.Awaiting(() => Install(folder: At(@"old\models\x"))).Should().ThrowAsync<InstallationException>()).WithMessage("This folder belongs to “Old one”*");
     }
 }

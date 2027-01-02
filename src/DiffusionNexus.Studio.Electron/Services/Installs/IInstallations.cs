@@ -25,7 +25,10 @@ public enum ProgramState
     Waiting,
     Installing,
 
-    /// <summary>What an installation that did not work has left is taken away.</summary>
+    /// <summary>Studio looks at what an installation that did not work has left, before it is taken away or begun anew.</summary>
+    Checking,
+
+    /// <summary>What it has left is taken away.</summary>
     Removing,
 
     /// <summary>Its installation never came to its end.</summary>
@@ -43,7 +46,8 @@ public sealed record InstallDraft(Guid ProgramId, InstallationKind Kind, string 
 /// <param name="Number">0: nobody knows yet.</param>
 /// <param name="WaitsFor">The name of the one before it.</param>
 /// <param name="IsDone">It is installed, and only the list could not be saved: there is nothing to take away.</param>
-public sealed record InstallProgress(int? Seconds, string? Step, int Number, int Of, string? WaitsFor, bool IsDone = false);
+/// <param name="HasFolder">Its folder was made.</param>
+public sealed record InstallProgress(int? Seconds, string? Step, int Number, int Of, string? WaitsFor, bool IsDone = false, bool HasFolder = false);
 
 /// <summary>How a start goes.</summary>
 /// <param name="Seconds">Since it was started; null: an earlier Studio did that.</param>
@@ -163,12 +167,15 @@ public interface IInstallations
     Task<ProgramLeftover?> LookAtLeftoverAsync(string id);
 
     /// <summary>Takes away what it has left and begins anew.</summary>
-    /// <param name="isAgreed">The user knows that there are files in it which are newer than the installation.</param>
-    /// <returns>There are such files, and nothing was done: the user has to be asked. Null: it goes on.</returns>
+    /// <param name="isAgreed">The user knows that there are files in it which may be theirs, or that it may be complete.</param>
+    /// <returns>It is so, and nothing was done: the user has to be asked. Null: it goes on.</returns>
     Task<ProgramLeftover?> TryAgainAsync(string id, bool isAgreed = false);
 
     /// <summary>Deletes for good what an installation that did not work has left, and takes it off the list. The row says why when it cannot.</summary>
     Task RemoveLeftoverAsync(string id);
+
+    /// <summary>Takes one that did not work off the list and leaves its folder as it is: the user may have got it to work.</summary>
+    Task KeepLeftoverAsync(string id);
 
     /// <summary>Studio is closing: what is being installed ends, and can be tried again next time.</summary>
     Task EndInstallingAsync();

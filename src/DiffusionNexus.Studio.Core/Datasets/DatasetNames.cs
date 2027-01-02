@@ -30,10 +30,16 @@ public static class DatasetNames
         if (name != name.Trim() || name.EndsWith('.')) return "A name cannot begin or end with a space, or end with a dot.";
         if (name.StartsWith('.')) return "A name cannot begin with a dot.";
 
-        // Windows takes "con.txt" for the console too.
-        if (Reserved.Contains(name.Split('.')[0].Trim())) return "Windows keeps this name for itself.";
+        if (IsWindowsOwn(name)) return "Windows keeps this name for itself.";
         if (taken.Contains(name, StringComparer.OrdinalIgnoreCase)) return "There is already one with this name.";
         return null;
+    }
+
+    /// <summary>A name Windows takes for a device. "con.txt" is the console too.</summary>
+    public static bool IsWindowsOwn(string name)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        return Reserved.Contains(name.Split('.')[0].Trim());
     }
 
     /// <summary>The name for a dataset of what was dropped (#157): that of the one folder or ZIP file, with a number when it is taken. Empty when there is none that could be used.</summary>

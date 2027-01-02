@@ -179,4 +179,8 @@ The first installation of each real program is a hand test and needs the owner's
 - **"Remove what is there…" stands on the card**, where "Stop" was, and not behind "⋮": nothing that matters is hidden behind a click.
 - **AI-Toolkit's "For training"** is ticked only when there is none yet. Without the tick the one that trains now stays that, also when it never had a mark.
 - The SDK's own step for AI-Toolkit's page starts npm past Studio's process runner, so "Stop" could not end it. Studio has its own step for it. To be said at the SDK.
+- **Two states and one entry came with the first review:** "Checking" while Studio looks at what is there, "Not in the list" for a finished one that could not be saved, and "Take it off the list, keep the files…" in the menu of an unfinished one.
+- **What speaks against deleting** is said as "1 thing in it may be yours": something newer than the installation, a folder that has changed since, or a model or a picture where users put theirs.
+- Known limits: the free space on the second page does not take off what waiting installations will need: on a drive that gets full, a step fails and says so. After "Stop" a setup program of Windows runs to its end, and the next installation in the line may begin before that.
+  After a restart of Studio, finished programs stand in the order of the list, below the unfinished ones.
 - Not tried: a real installation of any of the six. That is the owner's.

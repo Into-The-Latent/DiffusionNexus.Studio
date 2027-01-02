@@ -1,4 +1,5 @@
 using System.Globalization;
+using DiffusionNexus.Studio.Core.Datasets;
 using DiffusionNexus.Studio.Core.Installations;
 using DiffusionNexus.Studio.Core.Library;
 using DiffusionNexus.Studio.Core.Logging;
@@ -18,7 +19,7 @@ internal sealed class ProgramCatalog(IProgramSdk sdk, IGraphicsCards cards, IFre
     internal const string NotAFolder = "It needs a folder on a drive of this PC.";
 
     // Beside the folder of the program itself: the home of an AI-Toolkit from the installer, and ComfyUI's own package.
-    private static readonly string[] OfAHome = ["Start-AI-Toolkit.bat", "run_nvidia_gpu.bat", "run_cpu.bat", "python_embeded", "python_embedded"];
+    private static readonly string[] OfAHome = ["Start-AI-Toolkit.bat", "run_nvidia_gpu.bat", "run_cpu.bat", "python_embeded", "python_embedded", EngineNote.FileName];
 
     private readonly ILogger _log = logger ?? NullLogger<ProgramCatalog>.Instance;
 
@@ -50,7 +51,7 @@ internal sealed class ProgramCatalog(IProgramSdk sdk, IGraphicsCards cards, IFre
             if (found is null) return (folder!.Trim(), null, NotAFolder, new List<string>());
 
             var bytes = space.FreeBytes(found);
-            return (found, bytes, Room.TooLong(found, kind.Repository) ?? Room.NoSpace(space, found, bytes, kind.Bytes, pipFolder), Missing(kind));
+            return (found, bytes, WhyNot(found) ?? Room.TooLong(found, kind.Repository) ?? Room.NoSpace(space, found, bytes, kind.Bytes, pipFolder), Missing(kind));
         }, ct).ConfigureAwait(false);
 
         var python = entry.Configuration.Python.PythonVersion;
@@ -78,8 +79,7 @@ internal sealed class ProgramCatalog(IProgramSdk sdk, IGraphicsCards cards, IFre
     {
         if (!Room.IsOnADrive(folder)) return null;
 
-        var place = Above(Path.TrimEndingDirectorySeparator(folder));
-        while (place is not null && IsAProgram(place)) place = Above(place);
+        var place = Above(Path.TrimEndingDirectorySeparator(folder)) is { } above ? OutOfPrograms(above) : null;
         if (place is null || !Directory.Exists(place)) return null;
 
         return Path.GetPathRoot(place) == place ? Path.Combine(place, "AI") : place;
@@ -89,10 +89,9 @@ internal sealed class ProgramCatalog(IProgramSdk sdk, IGraphicsCards cards, IFre
     private static string? FolderFor(string chosen, ProgramKind kind, IReadOnlyList<string> beside)
     {
         chosen = chosen.Trim();
-        if (!Room.IsOnADrive(chosen)) return null;
+        if (!Room.IsOnADrive(chosen) || chosen.Split('\\', '/').Any(DatasetNames.IsWindowsOwn)) return null;
 
-        var folder = Path.TrimEndingDirectorySeparator(Path.GetFullPath(chosen));
-        while (IsAProgram(folder) && Above(folder) is { } above) folder = above;
+        var folder = OutOfPrograms(Path.TrimEndingDirectorySeparator(Path.GetFullPath(chosen)), beside);
 
         var isNoHome = Path.GetPathRoot(folder) == folder || IsTaken(folder, beside) || Path.GetFileName(folder).Equals(kind.Repository, StringComparison.OrdinalIgnoreCase);
         return isNoHome ? NewIn(folder, kind.FolderName, beside) : folder;
@@ -100,8 +99,41 @@ internal sealed class ProgramCatalog(IProgramSdk sdk, IGraphicsCards cards, IFre
 
     private static string? Above(string folder) => Path.GetDirectoryName(folder);
 
-    // Nothing is installed into another program's folder.
-    private static bool IsAProgram(string folder) => InstallationFolder.ProgramRoot(folder) == folder || OfAHome.Any(n => Path.Exists(Path.Combine(folder, n)));
+    /// <summary>Why nothing can be installed there, before anybody tries. Null: nothing speaks against it.</summary>
+    private static string? WhyNot(string folder)
+    {
+        if (Path.GetPathRoot(folder) is { } root && !Directory.Exists(root)) return $"There is no drive {root.TrimEnd('\\')} right now. Choose a folder on another one.";
+
+        for (var at = folder; at is not null; at = Above(at))
+        {
+            if (File.Exists(at)) return $"{at} is a file. Choose a folder.";
+
+            // Taken away later, only the link would go, and all of the program would stay.
+            if (at == folder && new DirectoryInfo(at).LinkTarget is { } target) return $"This folder is a link. Choose the folder it leads to: {target}";
+            if (OfWindows.Any(w => FolderPaths.Same(w, at)) || Path.GetFileName(at).Equals("System Volume Information", StringComparison.OrdinalIgnoreCase)) return "Windows protects this folder, and a program in it could not change its own files. Choose another one.";
+        }
+
+        return null;
+    }
+
+    private static readonly string[] OfWindows =
+    [
+        .. new[] { Environment.SpecialFolder.Windows, Environment.SpecialFolder.ProgramFiles, Environment.SpecialFolder.ProgramFilesX86 }.Select(Environment.GetFolderPath).Where(f => f.Length > 0)
+    ];
+
+    /// <summary>Nothing is installed into another program's folder, however deep: who deletes that one would delete this one too.</summary>
+    private static string OutOfPrograms(string folder, IReadOnlyList<string>? beside = null)
+    {
+        var found = folder;
+        for (var at = folder; Above(at) is { } above; at = above)
+        {
+            if (IsAProgram(at) || beside is not null && beside.Any(b => FolderPaths.Same(b, at))) found = above;
+        }
+
+        return found;
+    }
+
+    private static bool IsAProgram(string folder) => InstallationFolder.IsProgram(folder) || OfAHome.Any(n => Path.Exists(Path.Combine(folder, n)));
 
     private static string NewIn(string place, string name, IReadOnlyList<string> beside)
     {

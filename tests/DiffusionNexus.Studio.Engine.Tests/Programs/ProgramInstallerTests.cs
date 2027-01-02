@@ -244,7 +244,7 @@ public sealed class ProgramInstallerTests : IDisposable
         File.SetLastWriteTimeUtc(old, new DateTime(2020, 1, 1));
         File.SetCreationTimeUtc(old, DateTime.UtcNow.AddHours(1));
         var look = (await _sut.LookAsync(Home, mine, at))!;
-        (look.NewerFiles, look.Bytes > 2000).Should().Be((2, true));
+        (look.NewerFiles, look.Bytes > 2000).Should().Be((2, true), "each in a folder that is told by its file already");
         look.NewerNames.Should().BeEquivalentTo(@"AI-Toolkit\output\mine.safetensors", "old.txt");
     }
 
@@ -312,5 +312,86 @@ public sealed class ProgramInstallerTests : IDisposable
         (await _sut.RemoveAsync(Home, mine)).Should().BeNull();
 
         (Directory.Exists(Home), File.Exists(model)).Should().Be((false, true));
+    }
+
+    // Its drive is away: "nothing of it is there any more" would make Studio forget gigabytes.
+    [Fact]
+    public async Task What_lies_on_a_drive_that_is_away_is_not_gone()
+    {
+        var mine = await Broken();
+        var folder = $@"{"QRSTUVWXYZ".First(l => !Directory.Exists($@"{l}:\"))}:\AI\Toolkit";
+
+        var look = (await _sut.LookAsync(folder, mine, default))!;
+        look.Unknown.Should().Be($"Its drive is not there right now: {folder[..3]}");
+        (await _sut.RemoveAsync(folder, mine)).Should().Be(look.Unknown);
+    }
+
+    // Explorer moves a file on the same drive without a new date: it looks as old as it is.
+    [Fact]
+    public async Task A_model_that_was_moved_into_it_is_told_though_it_is_old()
+    {
+        var mine = await Broken();
+        _folder.Folder(@"Programs\Toolkit\AI-Toolkit\checkpoints");
+        var model = Old(_folder.File(@"downloads\mine.bin", 2000));
+        var end = DateTimeOffset.UtcNow.AddMinutes(1);
+        foreach (var place in Directory.EnumerateDirectories(Home, "*", SearchOption.AllDirectories).Prepend(Home)) Directory.SetLastWriteTimeUtc(place, DateTime.UtcNow);
+        (await _sut.LookAsync(Home, mine, end))!.NewerFiles.Should().Be(0);
+
+        var into = Path.Combine(Home, "AI-Toolkit", "checkpoints");
+        File.Move(model, Path.Combine(into, "mine.bin"));
+        Directory.SetLastWriteTimeUtc(into, end.UtcDateTime.AddMinutes(1));
+
+        (await _sut.LookAsync(Home, mine, end))!.NewerNames.Should().Equal(@"AI-Toolkit\checkpoints\…");
+    }
+
+    // Also while it was still being installed: then no date tells anything.
+    [Theory]
+    [InlineData(@"models\loras\mine.safetensors", 1)]
+    [InlineData(@"output\picture.png", 1)]
+    [InlineData(@"models\put_loras_here.txt", 0)]
+    [InlineData(@"venv\Lib\site-packages\x\models\weights.bin", 0)]
+    [InlineData(@"docs\picture.png", 0)]
+    public async Task A_model_or_a_picture_where_users_put_theirs_is_told(string file, int count)
+    {
+        var mine = await Broken();
+        Old(_folder.File($@"Programs\Toolkit\AI-Toolkit\{file}", 10));
+        (await _sut.LookAsync(Home, mine, DateTimeOffset.UtcNow.AddMinutes(1)))!.NewerFiles.Should().Be(count);
+    }
+
+    private static string Old(string file)
+    {
+        File.SetCreationTimeUtc(file, new DateTime(2024, 1, 1));
+        File.SetLastWriteTimeUtc(file, new DateTime(2024, 1, 1));
+        return file;
+    }
+
+    [Fact]
+    public async Task A_link_in_its_place_is_not_used()
+    {
+        _folder.Folder("real");
+        _folder.Folder("Programs");
+        await Links.MakeAsync(Home, _folder.At("real"));
+        (await Run()).Reason.Should().Be(ProgramInstaller.LinkText);
+        _sdk.Installs.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task A_stop_in_the_last_moment_does_not_throw_a_finished_one_away()
+    {
+        using var stop = new CancellationTokenSource();
+        _sdk.At = (step, _, _) => step == InstallationStep.PostInstall ? stop.CancelAsync() : Task.CompletedTask;
+        (await Run(ct: stop.Token)).Outcome.Should().Be(ProgramOutcome.Done);
+    }
+
+    [Fact]
+    public async Task Another_program_in_its_folder_is_not_it()
+    {
+        _sdk.At = (step, folder, _) =>
+        {
+            // The program is there, and nothing that starts it.
+            if (step == InstallationStep.PostInstall) foreach (var file in Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories)) File.Delete(file);
+            return Task.CompletedTask;
+        };
+        (await Run()).Outcome.Should().Be(ProgramOutcome.Failed);
     }
 }

@@ -1338,12 +1338,20 @@ Automatic1111, Fooocus and ACE-Step: `/installer-manager/new` (which one), `/ins
 - **One installation at a time in the whole app, the engine's included** (`InstallTurn`): they share pip's cache and Windows' setup programs. The others wait in their order and say for whom.
 - **Each has a folder of its own, new or empty, and everything of it is in there;** the program itself goes to `{folder}\{repository}`. The folder never has the repository's own name: the SDK takes it for the program and installs one folder higher.
   A folder that holds something gets a new one inside it. One that waits has no folder yet, so whoever proposes one passes all rows' folders (`beside`).
+  - Never into another program's folder, however deep, nor into the engine's: who deletes that one would delete this one too. Every folder on the way up is asked (`InstallationFolder.IsProgram`), so that question never looks into a folder's own folders.
+  - Nor into a folder that is a link: its removal would take the link alone and say that all is gone.
 - **One that is not finished is a row of the list (`InstallationRow.Installing` is set) and not in the settings.** It has a note of its own (`PendingInstalls`, `installing\{id}.json`), written before anything else happens. So whoever takes rows for programs asks
   `IsInstalled`, and whoever ends one asks `CanStop`: a button that ended another Studio's installation would do nothing.
   - The note is held by the Studio that works on it (a file lock); another one shows the card and leaves it alone.
   - Finished is noted first, then the settings get it. From then on nothing of Studio deletes it, whatever becomes of the list.
-- **Studio deletes only a folder this installation has made, known by its Windows identity, and never one that was finished.** It is renamed first. "Try again" deletes what is there without a question, unless files in it are newer than the last try's end:
-  then somebody has used it, and the user is asked. "Remove what is there…" always asks.
+- **Studio deletes only a folder this installation has made, known by its Windows identity, and never one that was finished.** It is renamed first. "Try again" deletes what is there without a question, unless something in it may be the user's or it looks
+  complete (`ProgramLeftover`). "Remove what is there…" always asks, and names the same. "Take it off the list, keep the files…" (⋮) deletes nothing: the user may have got it to work.
+  - **A file's dates alone say nothing** (review round 1): one that is moved on the same drive keeps both. So a folder that changed since the end counts as well, and a model or a picture where users put theirs always does.
+  - **"Not there" is not "gone"** (`ProgramLeftover.Unknown`): while its drive is away or Windows does not answer, nothing is forgotten, and no new try takes the place of the note, which alone knows whose folder it is.
+  - A removal that was cut off is gone on with once for each start of Studio, not at every look.
+  - An error while it looks or deletes is a sentence on the card, never an exception for the page.
+- **A card keeps its place** (`PendingInstall.Begun`), also when it is finished, as long as Studio runs: one that moves takes its buttons from under the mouse.
+- **A new AI-Toolkit takes the training only from the one that had it when it was begun** (`InsteadOf`): an hour later the user may have chosen another one.
 - **Closing Studio ends it** (its programs are in `ChildProcesses`; Windows' setup programs are never killed halfway). Nothing begins again by itself.
 - After "done" of the SDK Studio looks itself whether there is a program of that kind it can start. What is missing and not needed is named on the card.
 - npm is started by `NpmInstallStep` instead of the SDK's own step: that one would go on after "Stop".

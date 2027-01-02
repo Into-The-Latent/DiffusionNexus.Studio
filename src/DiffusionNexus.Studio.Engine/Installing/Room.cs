@@ -18,7 +18,7 @@ internal static class Room
     /// </summary>
     public static bool IsOnADrive(string folder) =>
         Path.IsPathFullyQualified(folder) && !folder.StartsWith(@"\\", StringComparison.Ordinal) && !folder.StartsWith("//", StringComparison.Ordinal)
-        && folder.IndexOfAny(['<', '>', '"', '|', '?', '*', '\0']) < 0 && folder.IndexOf(':', 2) < 0;
+        && folder.IndexOfAny(['<', '>', '"', '|', '?', '*', '\0']) < 0 && folder.IndexOf(':', 2) < 0 && !folder.Any(char.IsControl);
 
     /// <param name="inner">The name of the folder the SDK makes in it.</param>
     public static string? TooLong(string folder, string inner)

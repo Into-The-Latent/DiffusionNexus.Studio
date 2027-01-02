@@ -179,11 +179,11 @@ public sealed partial class Installations : IInstallations, IDisposable
         if (Current.Rows.Any(r => r.Installation.Id == id && !r.IsInstalled)) throw new InstallationException("It is not installed yet.");
 
         var output = OutputFileOf(id);
+
+        // A note that was left over goes first: the look after the save would bring it back.
+        if (!Forget(id)) throw new InstallationException("It could not be taken off the list. Try it again in a moment.");
         await SaveAsync(list => [.. list.Where(i => i.Id != id)]).ConfigureAwait(false);
         _log.Info("An installation was taken off the list.");
-
-        // One that was left over would bring it back.
-        Forget(id);
         try
         {
             if (output is not null) File.Delete(output);
@@ -782,9 +782,11 @@ public sealed partial class Installations : IInstallations, IDisposable
         {
             var toolkit = _list.FirstOrDefault(i => i.Kind == InstallationKind.AiToolkit && (_mine.ContainsKey(i.Id) || _asked.ContainsKey(i.Id)))?.Id;
 
-
-            // The newest first, and it stays there when it is installed.
-            var next = new InstallationsState([.. _pendings.Reverse().Where(p => _list.All(i => i.Id != p.Id)).Select(PendingRowOf), .. _list.Select(i => RowOf(i, toolkit))], _isKnown, _problem);
+            // The newest first, and it stays there when it is installed: a card that moves takes its buttons from under the mouse.
+            var rows = _pendings.Where(p => _list.All(i => i.Id != p.Id)).Select(p => (p.Begun, Row: PendingRowOf(p)))
+                .Concat(_list.Where(i => _begun.ContainsKey(i.Id)).Select(i => (Begun: _begun[i.Id], Row: RowOf(i, toolkit)))).OrderByDescending(r => r.Begun).Select(r => r.Row)
+                .Concat(_list.Where(i => !_begun.ContainsKey(i.Id)).Select(i => RowOf(i, toolkit)));
+            var next = new InstallationsState([.. rows], _isKnown, _problem);
             if (next.IsKnown == _current.IsKnown && next.Problem == _current.Problem && next.Rows.SequenceEqual(_current.Rows)) return;
 
             Volatile.Write(ref _current, next);

@@ -6,13 +6,16 @@
 @using DiffusionNexus.Studio.Electron.Services
 @using DiffusionNexus.Studio.Electron.Services.Console
 @using DiffusionNexus.Studio.Electron.Services.Installs
+@using DiffusionNexus.Studio.Electron.Services.Viewer
 @using DiffusionNexus.Studio.Engine.Programs
 @inject IProgramCatalog Catalog
 @inject IInstallations Programs
 @inject IDesktopShell Desktop
 @inject ConsolePanelState Panel
 @inject NavigationManager Navigation
+@inject TimeProvider Clock
 @inject ILogger<InstallSettingsPage> Logger
+@implements IDisposable
 
 @* The second page (#190): everything is filled in, and what it needs of this PC is said before the click. *@
 <PageTitle>DiffusionNexus Studio</PageTitle>
@@ -64,7 +67,7 @@
                         <input id="ni-folder" type="text" title="Everything of this installation is in this folder" @bind:get="_folder" @bind:set="LookAsync" />
                         <button type="button" class="eng-btn" title="Choose another folder" @onclick="ChooseAsync">Browse…</button>
                     </div>
-                    <p class="ni-hint @(offer.Problem is null ? "ok" : null)" role="status">@(_isLooking ? "Looking at the folder…" : offer.Problem is null ? $"It goes to {offer.GoesTo}, which is made for it." : null)</p>
+                    <p class="ni-hint @(offer.Problem is null && !_isUnknown ? "ok" : null)" role="status">@(_isLooking ? "Looking at the folder…" : offer.Problem is null && !_isUnknown ? $"It goes to {offer.GoesTo}, which is made for it." : null)</p>
                 </div>
                 @if (program.Kind == InstallationKind.AiToolkit)
                 {
@@ -74,7 +77,7 @@
             <div class="ni-sum">
                 <dl>
                     <dt>The program</dt><dd title="With everything it loads from the internet">about @SizeText.Of(program.Bytes)</dd>
-                    @if (offer.FreeBytes is { } free)
+                    @if (!_isUnknown && offer.FreeBytes is { } free)
                     {
                         <dt>Free on @Path.GetPathRoot(offer.Folder)?.TrimEnd('\\')</dt><dd>@SizeText.Of(free)</dd>
                     }
@@ -88,9 +91,13 @@
                     {
                         <li>Everything it needs from Windows is here already.</li>
                     }
+                    @if (program.Kind == InstallationKind.AiToolkit)
+                    {
+                        <li>It downloads a model when the first training begins.</li>
+                    }
                 </ul>
                 <button type="button" class="eng-btn go wide ni-go" disabled="@(Why is not null || _isLooking || _isBeginning)" title="Begins it. You see every step on its card and in the Console." @onclick="InstallAsync">Install</button>
-                <p class="ni-why" role="status">@(_isLooking ? null : _problem ?? Why)</p>
+                <p class="ni-why" role="status">@(_isLooking ? null : Why ?? _problem)</p>
             </div>
         </div>
     }
@@ -103,11 +110,15 @@
     private IReadOnlyList<Installation> _mine = [];
     private string _name = "", _folder = "";
     private string? _failure, _problem;
-    private bool _isForProcessor, _isForTraining, _isLooking, _isBeginning;
+    private bool _isForProcessor, _isForTraining, _isLooking, _isBeginning, _isDisposed;
+
+    // What the last look was to find out is not known: the offer is of another folder than the one in the box.
+    private bool _isUnknown;
     private int _looks;
+    private long _lookedAt;
 
     // Why it cannot be installed like this.
-    private string? Why => _offer is not { } offer ? null
+    private string? Why => _offer is not { } offer ? null : _isUnknown ? _failure
         : offer.Problem ?? (string.IsNullOrWhiteSpace(_name) ? "Give it a name." : offer.AsksForProcessor && !_isForProcessor ? "Say at the top that it may be installed for the processor alone." : null);
 
     protected override async Task OnInitializedAsync()
@@ -156,9 +167,8 @@
         var offer = await OfferAsync(_folder.Length > 0 ? _folder : null);
         if (look != _looks) return;
 
-        _isLooking = false;
-        if (offer is null) _problem = _failure;
-        else (_offer, _folder) = (offer, offer.Folder);
+        (_isLooking, _isUnknown, _lookedAt) = (false, offer is null, Clock.GetTimestamp());
+        if (offer is not null) (_offer, _folder) = (offer, offer.Folder);
     }
 
     private async Task InstallAsync()
@@ -166,10 +176,17 @@
         // A folder that was typed a moment ago is still being looked at: the click came with leaving its box.
         if (_offer is not { } offer || _isBeginning || _isLooking || Why is not null) return;
 
+        // The second click of a double-click: nobody has seen yet where it goes.
+        if (_lookedAt != 0 && Clock.GetElapsedTime(_lookedAt) < ViewerSession.MeantForTheOneBefore) return;
+
         (_isBeginning, _problem) = (true, null);
         try
         {
             var id = await Programs.InstallAsync(new InstallDraft(offer.Program.Id, offer.Program.Kind, _name, offer.Folder, offer.AsksForProcessor && _isForProcessor, _isForTraining));
+
+            // It is installed all the same. Whoever has left this page is somewhere else by now.
+            if (_isDisposed) return;
+
             Panel.OpenProgram(id);
             Navigation.NavigateTo("installer-manager");
         }
@@ -178,4 +195,6 @@
             (_isBeginning, _problem) = (false, ex.Message);
         }
     }
+
+    public void Dispose() => _isDisposed = true;
 }

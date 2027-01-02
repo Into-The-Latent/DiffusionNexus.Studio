@@ -83,6 +83,9 @@ public static partial class InstallationFolder
         return below.Count == 1 ? below[0] : null;
     }
 
+    /// <summary>Whether the folder is itself a program Studio knows. Its own folders are not looked into: this is asked of every folder on the way up, and those may hold thousands.</summary>
+    public static bool IsProgram(string folder) => IsThere(folder) && OwnKind(folder) != InstallationKind.Other;
+
     private static InstallationKind KindOf(string folder) => ProgramRoot(folder) is { } root ? OwnKind(root) : InstallationKind.Other;
 
     private static InstallationKind OwnKind(string folder) => ByRepository(folder) is not InstallationKind.Other and var known ? known : ByFiles(folder);

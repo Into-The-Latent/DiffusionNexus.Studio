@@ -14,6 +14,17 @@ internal sealed class FakeInstaller : IProgramInstaller
     /// <summary>What somebody has put into the folder since.</summary>
     public IReadOnlyList<string> Newer { get; set; } = [];
 
+    /// <summary>Why nobody can tell what is there.</summary>
+    public string? Unknown { get; set; }
+
+    /// <summary>An error nobody thought of, when it looks or deletes.</summary>
+    public Exception? Error { get; set; }
+
+    /// <summary>How often it was to delete something.</summary>
+    public int Tries { get; private set; }
+
+    public Task LookUntil { get; set; } = Task.CompletedTask;
+
     public string? RemoveProblem { get; set; }
 
     public Task RemoveUntil { get; set; } = Task.CompletedTask;
@@ -34,15 +45,20 @@ internal sealed class FakeInstaller : IProgramInstaller
         return await run.End.Task;
     }
 
-    public Task<ProgramLeftover?> LookAsync(string folder, FileIdentity identity, DateTimeOffset end, CancellationToken ct = default)
+    public async Task<ProgramLeftover?> LookAsync(string folder, FileIdentity identity, DateTimeOffset end, CancellationToken ct = default)
     {
         LookedFor = end;
-        return Task.FromResult(FileIdentity.OfFolder(folder) == identity ? new ProgramLeftover(folder, 1_500_000_000, Newer.Count, Newer) : null);
+        await LookUntil;
+        if (Error is not null) throw Error;
+        if (Unknown is not null) return new ProgramLeftover(folder, 0, 0, [], Unknown: Unknown);
+        return FileIdentity.OfFolder(folder) == identity ? new ProgramLeftover(folder, 1_500_000_000, Newer.Count, Newer) : null;
     }
 
     public async Task<string?> RemoveAsync(string folder, FileIdentity identity)
     {
         await RemoveUntil;
+        lock (Removed) Tries++;
+        if (Error is not null) throw Error;
         if (RemoveProblem is not null) return RemoveProblem;
         if (FileIdentity.OfFolder(folder) != identity) return null;
 

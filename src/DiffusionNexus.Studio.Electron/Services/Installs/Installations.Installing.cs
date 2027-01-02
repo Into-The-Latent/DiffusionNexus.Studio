@@ -25,11 +25,17 @@ public sealed partial class Installations
     // Those this Studio is taking something away of, or asks whether it may. True: it is being deleted.
     private readonly Dictionary<string, bool> _removing = [];
     private readonly HashSet<string> _installedElsewhere = [];
+
+    // Those that were finished while this Studio runs: their cards stay where they stood among the others.
+    private readonly Dictionary<string, DateTimeOffset> _begun = [];
     private readonly HashSet<string> _fresh = [];
+
+    // Removals that were cut off and that this Studio has gone on with. Once: what does not work would be tried at every look.
+    private readonly HashSet<string> _goneOnWith = [];
 
     // Ends that could not be written yet: the file still says that there is none.
     private readonly Dictionary<string, PendingInstall> _unwritten = [];
-    private readonly FirstOfARow _unsaved = new(), _notesUnread = new(), _notInList = new();
+    private readonly FirstOfARow _unsaved = new(), _notesUnread = new(), _notInList = new(), _notForgotten = new();
     private IReadOnlyList<PendingInstall> _pendings = [];
     private bool _isEnding;
 
@@ -46,11 +52,12 @@ public sealed partial class Installations
         await InTurnAsync(async () =>
         {
             await AskAsync(isWhole: true).ConfigureAwait(false);
-            string? owner;
-            lock (_gate) owner = _list.FirstOrDefault(i => FolderPaths.Same(i.Folder, folder) || FolderPaths.IsInside(i.Folder, folder))?.Name;
+            string? owner, trainer;
+            lock (_gate) trainer = _list.Where(i => i.Kind == InstallationKind.AiToolkit).OrderByDescending(i => i.IsForTraining).FirstOrDefault()?.Id;
+            lock (_gate) owner = _list.FirstOrDefault(i => FolderPaths.Same(i.Folder, folder) || FolderPaths.IsInside(i.Folder, folder) || FolderPaths.IsInside(folder, i.Folder))?.Name;
             if ((owner ?? WhoHas(folder)) is { } name) throw new InstallationException($"This folder belongs to “{name}” in your list. Choose another one.");
 
-            Begin(new PendingInstall(id, draft.Name.Trim(), draft.Kind, draft.ProgramId, folder, draft.IsForProcessor, draft.IsForTraining && draft.Kind == InstallationKind.AiToolkit), null);
+            Begin(new PendingInstall(id, draft.Name.Trim(), draft.Kind, draft.ProgramId, folder, draft.IsForProcessor, draft.IsForTraining && draft.Kind == InstallationKind.AiToolkit) { Begun = _clock.GetUtcNow(), InsteadOf = trainer }, null);
         }).ConfigureAwait(false);
         return id;
     }
@@ -119,14 +126,14 @@ public sealed partial class Installations
                 {
                     install = run.Install = run.Install with
                     {
-                        At = _clock.GetUtcNow(), Reason = end.Reason,
+                        At = _clock.GetUtcNow(), Reason = end.Reason, Missing = end.Missing.Count > 0 ? end.Missing : null,
                         End = end.Outcome switch { ProgramOutcome.Done => PendingEnd.Done, ProgramOutcome.Stopped => PendingEnd.Stopped, ProgramOutcome.Failed => PendingEnd.Failed, _ => PendingEnd.None }
                     };
                 }
 
                 // First that it is finished: from here on nothing deletes it any more, whatever becomes of the list.
                 if (!Note(install)) lock (_gate) _unwritten[id] = install;
-                if (install.End == PendingEnd.Done) await CompleteAsync(install, end.Missing).ConfigureAwait(false);
+                if (install.End == PendingEnd.Done) await CompleteAsync(install).ConfigureAwait(false);
                 lock (_gate) _installs.Remove(id);
                 run.Held.Dispose();
                 await AskAsync(isWhole: true).ConfigureAwait(false);
@@ -224,9 +231,10 @@ public sealed partial class Installations
 
     /// <summary>Puts one that is finished into the user's list, at its beginning, where it stood while it was installed. In the turn.</summary>
     /// <returns>False: the settings could not be saved. The note stays, and the next look tries it again.</returns>
-    private async Task<bool> CompleteAsync(PendingInstall install, IReadOnlyList<string> missing)
+    private async Task<bool> CompleteAsync(PendingInstall install)
     {
-        var (id, isNew) = (install.Id, false);
+        var (id, isNew, missing) = (install.Id, false, install.Missing ?? []);
+        string? trains = null;
         try
         {
             var look = InstallationFolder.Look(install.Folder);
@@ -235,9 +243,13 @@ public sealed partial class Installations
             {
                 isNew = list.All(i => i.Id != id);
                 if (!isNew) return null;
+
+                // That was an hour ago, maybe: one the user has marked since stays the one.
+                trains = install.IsForTraining && list.FirstOrDefault(i => i.IsForTraining) is { } marked && !IsToGiveWay(marked.Id, install) ? marked.Name : null;
+                if (trains is not null) return [setting with { IsForTraining = false }, .. list];
                 if (install.IsForTraining) return [setting, .. list.Select(i => i with { IsForTraining = false })];
 
-                // Without a mark it is the first AI-Toolkit that trains, and that would be this one from now on.
+                // Without a mark it would be the first AI-Toolkit that trains, and that would be this one from now on.
                 var first = list.FirstOrDefault(i => KindOf(i.Kind) == InstallationKind.AiToolkit);
                 var isMarkNeeded = install.Kind == InstallationKind.AiToolkit && first is not null && !list.Any(i => i.IsForTraining);
                 return [setting, .. isMarkNeeded ? list.Select(i => i.Id == first!.Id ? i with { IsForTraining = true } : i) : list];
@@ -249,10 +261,16 @@ public sealed partial class Installations
                 _pendings = [.. _pendings.Where(p => p.Id != id)];
                 if (isNew)
                 {
-                    _list = [new Installation(id, setting.Name, setting.Folder, install.Kind, setting.Script, setting.IsForTraining), .. _list.Where(i => i.Id != id)];
+                    _list = [new Installation(id, setting.Name, setting.Folder, install.Kind, setting.Script, setting.IsForTraining && trains is null), .. _list.Where(i => i.Id != id)];
                     _fresh.Add(id);
                     _said.Remove(id);
-                    if (missing.Count > 0) _said[id] = $"{string.Join(", ", missing)} could not be installed. It can be started without {(missing.Count == 1 ? "it" : "them")}.";
+                    _begun[id] = install.Begun;
+                    string?[] says =
+                    [
+                        missing.Count > 0 ? $"{string.Join(", ", missing)} could not be installed. It can be started without {(missing.Count == 1 ? "it" : "them")}." : null,
+                        trains is not null ? $"“{trains}” stays the one for training, because it was chosen meanwhile." : null
+                    ];
+                    if (says.Any(s => s is not null)) _said[id] = string.Join(" ", says.OfType<string>());
                 }
             }
 
@@ -270,16 +288,23 @@ public sealed partial class Installations
         return true;
     }
 
+    // The one it was to follow, or another new one that was begun before it.
+    private bool IsToGiveWay(string id, PendingInstall install)
+    {
+        lock (_gate) return id == install.InsteadOf || _begun.TryGetValue(id, out var begun) && begun < install.Begun;
+    }
+
     private bool Forget(string id)
     {
         try
         {
             _pending.Forget(id);
+            _notForgotten.Worked();
             return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            _log.Warning("The note of an installation could not be deleted.", exception: ex);
+            if (_notForgotten.Failed()) _log.Warning("The note of an installation could not be deleted.", exception: ex);
             return false;
         }
     }
@@ -322,7 +347,27 @@ public sealed partial class Installations
     {
         PendingInstall? install;
         lock (_gate) install = _pendings.FirstOrDefault(p => p.Id == id);
-        return install is { Made: { } made, End: not PendingEnd.Done } ? await _installer.LookAsync(install.Folder, made, install.At + Margin).ConfigureAwait(false) : null;
+        if (install is not { Made: { } made, End: not PendingEnd.Done }) return null;
+
+        try
+        {
+            return await LookAtAsync(install, made).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _log.Warning("Studio could not look at what an installation has left.", install.Folder, ex);
+            return new ProgramLeftover(install.Folder, 0, 0, [], Unknown: NotDone);
+        }
+    }
+
+    private const string NotDone = "That did not work, and nothing was deleted. The Console shows why.";
+
+    private async Task<ProgramLeftover?> LookAtAsync(PendingInstall install, Core.Files.FileIdentity made)
+    {
+        var left = await _installer.LookAsync(install.Folder, made, install.At + Margin).ConfigureAwait(false);
+
+        // Its end may have been the last thing that could not be noted.
+        return left is { Unknown: null } && install.End == PendingEnd.None && await Task.Run(() => InstallationFolder.Look(install.Folder).CanStart).ConfigureAwait(false) ? left with { IsComplete = true } : left;
     }
 
     public async Task<ProgramLeftover?> TryAgainAsync(string id, bool isAgreed = false)
@@ -337,8 +382,14 @@ public sealed partial class Installations
 
             if (install.Made is { } made)
             {
-                var left = await _installer.LookAsync(install.Folder, made, install.At + Margin).ConfigureAwait(false);
-                if (left is { NewerFiles: > 0 } && !isAgreed) return left;
+                var left = await LookAtAsync(install, made).ConfigureAwait(false);
+                if (left is { Unknown: { } unknown })
+                {
+                    lock (_gate) _said[id] = unknown;
+                    return null;
+                }
+
+                if (left is { NewerFiles: > 0 } or { IsComplete: true } && !isAgreed) return left;
                 if (left is not null && await DeleteAsync(install, made).ConfigureAwait(false) is { } why)
                 {
                     lock (_gate) _said[id] = why;
@@ -350,7 +401,7 @@ public sealed partial class Installations
             {
                 var given = mine;
                 mine = null;
-                Begin(new PendingInstall(id, install.Name, install.Kind, install.ProgramId, install.Folder, install.IsForProcessor, install.IsForTraining), given);
+                Begin(new PendingInstall(id, install.Name, install.Kind, install.ProgramId, install.Folder, install.IsForProcessor, install.IsForTraining) { Begun = install.Begun, InsteadOf = install.InsteadOf }, given);
                 return Task.CompletedTask;
             }).ConfigureAwait(false);
             return null;
@@ -358,6 +409,12 @@ public sealed partial class Installations
         catch (InstallationException ex)
         {
             lock (_gate) _said[id] = ex.Message;
+            return null;
+        }
+        catch (Exception ex)
+        {
+            _log.Warning("An installation could not be tried again.", install.Folder, ex);
+            lock (_gate) _said[id] = NotDone;
             return null;
         }
         finally
@@ -401,6 +458,42 @@ public sealed partial class Installations
             }
 
             _log.Info("An installation that did not come to its end was taken off the list.", $"{install.Name}\n{install.Folder}");
+        }
+        catch (Exception ex)
+        {
+            _log.Warning("What an installation has left could not be taken away.", install.Folder, ex);
+            Note(install with { IsToGo = false });
+            lock (_gate) _said[id] = "That did not work, so a part of it may still be there. The Console shows why.";
+        }
+        finally
+        {
+            await GiveBackAsync(id, held).ConfigureAwait(false);
+        }
+    }
+
+    public async Task KeepLeftoverAsync(string id)
+    {
+        if (Take(id) is not var (install, held)) return;
+
+        try
+        {
+            if (install.End == PendingEnd.Done) return;
+
+            if (!Forget(id))
+            {
+                lock (_gate) _said[id] = "It could not be taken off the list. Try it again in a moment.";
+                return;
+            }
+
+            TakeAway(FileOf(id));
+            lock (_gate)
+            {
+                _pendings = [.. _pendings.Where(p => p.Id != id)];
+                _said.Remove(id);
+                _unwritten.Remove(id);
+            }
+
+            _log.Info("An installation that did not come to its end was taken off the list, and its folder stays.", $"{install.Name}\n{install.Folder}");
         }
         finally
         {
@@ -446,7 +539,12 @@ public sealed partial class Installations
             _log.Warning("The note of an installation could not be read.", exception: ex);
         }
 
-        if (held is not null && install is not null) return (install, held);
+        if (held is not null && install is not null)
+        {
+            // The look at a big folder takes its time, and the card says so.
+            Publish();
+            return (install, held);
+        }
 
         held?.Dispose();
         lock (_gate) _removing.Remove(id);
@@ -497,8 +595,14 @@ public sealed partial class Installations
                 else
                 {
                     if (!ReferenceEquals(install, file) && Note(install)) lock (_gate) _unwritten.Remove(install.Id);
-                    if (install.End == PendingEnd.Done && await CompleteAsync(install, []).ConfigureAwait(false)) continue;
-                    if (install is { IsToGo: true, End: not PendingEnd.Done }) toGo.Add(install.Id);
+                    if (install.End == PendingEnd.Done && await CompleteAsync(install).ConfigureAwait(false)) continue;
+                    if (install is { IsToGo: true, End: not PendingEnd.Done })
+                    {
+                        lock (_gate)
+                        {
+                            if (_goneOnWith.Add(install.Id)) toGo.Add(install.Id);
+                        }
+                    }
                 }
             }
 
@@ -550,9 +654,9 @@ public sealed partial class Installations
         var state = run is { IsStopping: true } ? ProgramState.Stopping
             : run is { WaitsFor: not null } ? ProgramState.Waiting
             : run is not null || isElsewhere ? ProgramState.Installing
-            : _removing.GetValueOrDefault(id) ? ProgramState.Removing
+            : _removing.TryGetValue(id, out var isDeleting) ? isDeleting ? ProgramState.Removing : ProgramState.Checking
             : ProgramState.NotInstalled;
-        var said = run is not null || state == ProgramState.Removing ? null
+        var said = run is not null || state is ProgramState.Removing or ProgramState.Checking ? null
             : isElsewhere ? "Another Studio on this PC is at work on it."
             : _said.GetValueOrDefault(id) ?? install.End switch
             {
@@ -564,7 +668,7 @@ public sealed partial class Installations
         return new InstallationRow(
             new Installation(id, install.Name, install.Folder, install.Kind, null, install.IsForTraining), state, Said: said, HasOutput: _written.Contains(id),
             HasFailed: state == ProgramState.NotInstalled && install.End == PendingEnd.Failed,
-            Installing: new InstallProgress(run?.Since is { } since ? (int)_clock.GetElapsedTime(since).TotalSeconds : null, run?.Step?.Words, run?.Step?.Number ?? 0, run?.Step?.Of ?? 0, run?.WaitsFor, run is null && install.End == PendingEnd.Done));
+            Installing: new InstallProgress(run?.Since is { } since ? (int)_clock.GetElapsedTime(since).TotalSeconds : null, run?.Step?.Words, run?.Step?.Number ?? 0, run?.Step?.Of ?? 0, run?.WaitsFor, run is null && install.End == PendingEnd.Done, (run?.Install ?? install).Made is not null));
     }
 
     private sealed class InstallRun(PendingInstall install, IDisposable held)

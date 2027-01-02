@@ -10585,6 +10585,8 @@ button.rp-title:hover {
 }
 
 .ni-sum {
+    position: sticky;
+    top: 12px;
     align-self: start;
     padding: 16px;
     border: 1px solid #3d3d3d;

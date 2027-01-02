@@ -40,7 +40,7 @@
     {
         @if (Folder is null)
         {
-            <p class="ts-quiet">Studio can start it for you when it knows where it is.</p>
+            <p class="ts-quiet" role="status">@(_isComing ? "One is being installed. It can be started here when it is ready." : "Studio can start it for you when it knows where it is.")</p>
         }
         else
         {
@@ -95,6 +95,9 @@
     private bool _isKnown, _isWorking, _isAsking, _isDisposed;
     private long _lastClick;
     private readonly CancellationTokenSource _cancel = new();
+
+    // Nobody has to choose a folder then.
+    private bool _isComing => Programs.Current.Rows.Any(r => r is { State: ProgramState.Waiting or ProgramState.Installing, Installation.Kind: InstallationKind.AiToolkit });
 
     private string? Folder => _row?.Installation.Folder ?? _proposed;
 

@@ -30,7 +30,7 @@ internal sealed record ProgramKind(
         (RepositoryType.Fooocus, new(
             InstallationKind.Fooocus, "Fooocus", "Pictures, few settings", "Makes SDXL pictures from a prompt alone, with hardly any settings. Fetches its model at the first start.", "Fooocus-App", "Fooocus", 7)),
         (RepositoryType.AceStep, new(
-            InstallationKind.AceStep, "ACE-Step", "Music from text", "Makes whole songs from a description or from lyrics. Its model comes with it.", "ACE-Step", "ACE-Step-1.5", 28))
+            InstallationKind.AceStep, "ACE-Step 1.5", "Music from text", "Makes whole songs from a description or from lyrics. Its model comes with it.", "ACE-Step", "ACE-Step-1.5", 28))
     ];
 
     /// <summary>Null: Studio does not install it.</summary>

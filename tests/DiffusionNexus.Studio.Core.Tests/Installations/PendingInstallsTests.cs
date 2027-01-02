@@ -23,7 +23,7 @@ public sealed class PendingInstallsTests : IDisposable
 
     private static PendingInstall Some(string name = "My Trainer") => new(Guid.NewGuid().ToString("N"), name, InstallationKind.AiToolkit, Guid.NewGuid(), @"E:\AI\Toolkit", false, true)
     {
-        Made = new FileIdentity(7, ulong.MaxValue), End = PendingEnd.Failed, Reason = "Installing PyTorch did not work.", Step = "Installing PyTorch", At = new DateTimeOffset(2027, 1, 2, 12, 0, 0, TimeSpan.Zero)
+        Made = new FileIdentity(7, ulong.MaxValue), End = PendingEnd.Failed, Reason = "Installing PyTorch did not work.", Step = "Installing PyTorch", At = new DateTimeOffset(2027, 1, 2, 12, 0, 0, TimeSpan.Zero), Begun = new DateTimeOffset(2027, 1, 2, 11, 0, 0, TimeSpan.Zero)
     };
 
     [Fact]
@@ -36,10 +36,10 @@ public sealed class PendingInstallsTests : IDisposable
     [Fact]
     public void It_is_all_there_again_until_it_is_forgotten()
     {
-        var (one, two) = (Some(), Some("Zweiter"));
+        var one = Some();
+        var two = Some("Zweiter") with { Begun = one.Begun.AddMinutes(1) };
         _sut.Write(one);
         _sut.Write(two);
-        File.SetCreationTimeUtc(Path.Combine(Files, $"{one.Id}.json"), new DateTime(2026, 1, 1));
 
         New().Read().Should().Equal(one, two);
 
@@ -107,5 +107,26 @@ public sealed class PendingInstallsTests : IDisposable
         other.IsHeld(id).Should().BeFalse();
         using var next = other.Hold(id);
         next.Should().NotBeNull();
+    }
+
+    // The file's own time is a new one after each change of it.
+    [Fact]
+    public void They_are_in_the_order_they_were_begun()
+    {
+        var at = new DateTimeOffset(2027, 1, 2, 12, 0, 0, TimeSpan.Zero);
+        var (first, second) = (Some("first") with { Begun = at }, Some("second") with { Begun = at.AddMinutes(1) });
+        _sut.Write(second);
+        _sut.Write(first);
+        File.SetCreationTimeUtc(Path.Combine(Files, $"{second.Id}.json"), new DateTime(2026, 1, 1));
+        New().Read().Select(i => i.Name).Should().Equal("first", "second");
+        New().Read()[0].Begun.Should().Be(at);
+    }
+
+    [Fact]
+    public void What_could_not_be_installed_beside_it_is_kept()
+    {
+        _sut.Write(Some() with { Missing = ["Triton"], InsteadOf = "other" });
+        var read = New().Read().Single();
+        (read.Missing!.Single(), read.InsteadOf).Should().Be(("Triton", "other"));
     }
 }
