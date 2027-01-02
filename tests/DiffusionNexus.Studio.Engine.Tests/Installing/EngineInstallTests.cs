@@ -177,7 +177,7 @@ public sealed class EngineInstallTests : IDisposable
         var name = typeof(DiffusionNexus.Installer.SDK.Services.Installation.InstallationPipeline).GetMethod(
             "GetStepDisplayName", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!;
 
-        foreach (var (step, text) in SdkSteps.Names) name.Invoke(null, [step]).Should().Be(text);
+        foreach (var (step, text) in Engine.Programs.ProgramSteps.Reported) name.Invoke(null, [step]).Should().Be(text);
     }
 
     [Fact]
