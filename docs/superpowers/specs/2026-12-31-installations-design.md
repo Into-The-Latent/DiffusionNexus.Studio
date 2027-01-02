@@ -100,3 +100,42 @@ After review round 3:
 - A program another Studio has started begins without anything known of the run before.
 - The question before a training is ended goes away when the program has ended by itself meanwhile.
 - A file that cannot be read right now is called that, not empty, and is read again.
+
+## As built: updates (issue 169)
+
+The owner on 2027-01-01: "I seem to be unable to update AI Toolkit." The old app could, and its two update services are ported with their rules.
+
+- The card says "Update Available" when there is one, with how much is new in its tooltip, and one click updates. The console opens and shows git and pip live; the card says how long it takes and which step it is at, then what came of it.
+- While the program runs the button is there, but off: "It can be updated when it does not run."
+- A ComfyUI whose Manager is set to releases and which is newer than the newest one gets "Back to v…" instead, and a question that says what happens to its database. The old app asked the same.
+- "Check for updates" in the "⋮" menu looks right now and says its answer on the card.
+- An update can be stopped and repeated. One that goes on after Studio was closed is seen by the next Studio.
+- Left out: Forge, Automatic1111, Fooocus, custom nodes, and going back to an earlier version by choice.
+- Looked at on 2027-01-02 in a browser at 1,280 and 1,000 px, with made-up repositories and a made-up pip. The first update of a real AI-Toolkit is the owner's own test.
+
+### After review round 1
+
+- An update that fails in the middle puts all files back. Before, a file that was held left half of them new, and every further try said "You have changed files that the update changes too".
+- A ComfyUI on no branch went back to its old local branch first. Now it is one step, and a branch with commits of its own is left alone.
+- Without a Python, or without pip and uv, nothing is changed. Before, the code came and the packages did not.
+- A Python outside the program's folder counts when Studio asks whether anything runs.
+- An update that is not finished is said on the card and in the training window, also without a network.
+- What "Check for updates" has answered goes again after a minute, and why the last update failed is there again then.
+
+### After review round 2
+
+- A ComfyUI on releases is moved with another command of git's, which says "done" although it could not replace a file. Such a copy was called up to date and no later update got past it. Studio now looks at the files itself after every move.
+- A file that another program holds is found before anything is changed.
+- A look that was ended by a click on "Update Available" could leave dozens of locks in git's folder, and then no update could be fetched any more. They are taken away.
+- Files git had only begun to write, files it had noted but not kept, renamed files, and files the user had deleted are put right after an end in the middle.
+- A file of the user's that git ignores is not overwritten when the makers publish one of that name, and commits on no branch are not left behind.
+- A merge or rebase of the user's that is not finished is said, and nothing is changed.
+- What "Check for updates" has answered goes by itself; before, it stayed until something else happened on the page.
+
+### After review round 3
+
+- A file the user has changed and told git not to look at was overwritten, while the card said that nothing was updated. Now it is found before anything is touched, and named.
+- After an update that ended half new, the next one could bring the code to its end, fail at the network, and then say "up to date" though the packages were never installed.
+- What git refuses for a reason Studio does not know is no longer called "in use". Putting the new code in place is a step of its own on the card.
+- Looked at again on 2027-01-02: a file that is held while the update runs (refused, everything as it was), and the next try without it. In the smallest window the gear stays in the card.
+- Not tried: a power cut, a full drive, a drive that is not NTFS, symbolic links, and a real AI program.

@@ -34,7 +34,7 @@
     }
     else if (_row is { State: not ProgramState.Off } there)
     {
-        <p class="ts-quiet" role="status">@(there.State == ProgramState.Stopping ? "It is being stopped." : _isAsking ? "It is running. Asking it…" : Refusal ?? "It is running, but it does not answer right now.")</p>
+        <p class="ts-quiet" role="status">@(there.State == ProgramState.Updating ? "It is being updated. It can be started after that." : there.State == ProgramState.Stopping ? "It is being stopped." : _isAsking ? "It is running. Asking it…" : Refusal ?? "It is running, but it does not answer right now.")</p>
     }
     else
     {
@@ -118,8 +118,8 @@
 
     private bool IsThere => _row is { State: ProgramState.Running or ProgramState.Elsewhere };
 
-    // All of them have the same address: whichever runs is the one that answers.
-    private InstallationRow? Row() => Programs.Current.Rows.FirstOrDefault(r => r.Installation.Kind == InstallationKind.AiToolkit && r.State != ProgramState.Off) ?? Programs.ForTraining;
+    // All of them have the same address: whichever runs is the one that answers. One that is being updated does not run.
+    private InstallationRow? Row() => Programs.Current.Rows.FirstOrDefault(r => r.Installation.Kind == InstallationKind.AiToolkit && r.State is not (ProgramState.Off or ProgramState.Updating)) ?? Programs.ForTraining;
 
     // Its page may be there a moment before it can say anything. A few times and not for ever: one that trains may be too busy for minutes.
     private async Task AskAsync()

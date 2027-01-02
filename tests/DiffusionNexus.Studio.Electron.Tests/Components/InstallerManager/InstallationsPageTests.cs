@@ -2,6 +2,7 @@ using AngleSharp.Dom;
 using Bunit;
 using Bunit.TestDoubles;
 using DiffusionNexus.Studio.Core.Installations;
+using DiffusionNexus.Studio.Core.Installations.Updating;
 using DiffusionNexus.Studio.Core.Training;
 using DiffusionNexus.Studio.Electron.Components.Pages.InstallerManager;
 using DiffusionNexus.Studio.Electron.Tests.Support;
@@ -272,6 +273,7 @@ public sealed class InstallationsPageTests : InstallationsContext
         Programs.Running.Add(id);
         var answer = new TaskCompletionSource();
         Pages.Until = answer.Task;
+        Updater.LookUntil = new TaskCompletionSource().Task;
         var cut = Render<InstallationsPage>();
         cut.FindAll(".im-loading").Should().BeEmpty();
         Badge(cut, id).Should().BeOneOf(["Not running", "Starting"], "the look goes on, and may have come this far");
@@ -489,7 +491,7 @@ public sealed class InstallationsPageTests : InstallationsContext
         var id = await AddComfy();
         var cut = Page();
         await Menu(cut, id);
-        cut.FindAll(".pop button").Select(b => b.TextContent).Should().Equal("Settings…", "Open folder", "Remove from the list…");
+        cut.FindAll(".pop button").Select(b => b.TextContent).Should().Equal("Settings…", "Open folder", "Check for updates", "Remove from the list…");
         await Click(cut, "Open folder", ".pop");
         Desktop.OpenedFolders.Should().Equal(Path.Combine(Root, "Comfy"));
 
@@ -507,7 +509,7 @@ public sealed class InstallationsPageTests : InstallationsContext
         Programs.Running.Add(id);
         var cut = Page();
         await Menu(cut, id);
-        cut.FindAll(".pop button").Select(b => b.TextContent).Should().Equal("Settings…", "Open folder");
+        cut.FindAll(".pop button").Select(b => b.TextContent).Should().Equal("Settings…", "Open folder", "Check for updates");
     }
 
     // ---------- adding and editing ----------
@@ -651,5 +653,115 @@ public sealed class InstallationsPageTests : InstallationsContext
         await DisposeComponentsAsync();
         await Sut.StartAsync(Sut.Current.Rows[0].Installation.Id);
         Sut.Current.Rows[0].State.Should().Be(Electron.Services.Installs.ProgramState.Starting);
+    }
+
+    // ---------- updates (#169) ----------
+
+    private static readonly UpdateFinding Behind = new("12 commits behind main.");
+
+    private async Task<IRenderedComponent<InstallationsPage>> PageWith(UpdateFinding finding, string name = "Trainer")
+    {
+        Updater.News[name] = finding;
+        var cut = Render<InstallationsPage>();
+        await cut.WaitForElementAsync(".in-update");
+        return cut;
+    }
+
+    [Fact]
+    public async Task AnUpdateThatIsThere_IsOneClickAway_AndSaysHowItGoes()
+    {
+        var id = await AddToolkit();
+        var cut = await PageWith(Behind);
+        cut.Find(".in-update").TextContent.Should().Be("⬆ Update Available");
+        cut.Find(".in-update").GetAttribute("title").Should().Be("12 commits behind main. Click to update it.");
+
+        var (begun, until) = (new TaskCompletionSource(), new TaskCompletionSource<string>());
+        Updater.Run = (onStep, _) =>
+        {
+            onStep("Installing the packages it asks for");
+            begun.SetResult();
+            return until.Task;
+        };
+        var click = Click(cut, "⬆ Update Available");
+        await begun.Task.WaitAsync(PatientWaits.Guard);
+        await Later(1);
+        cut.WaitForAssertion(() => cut.Find(".im-message").TextContent.Should().EndWith("Installing the packages it asks for…"));
+        cut.Find(".im-badge").TextContent.Should().Be("Updating");
+        Panel.Program.Should().Be(id, "what it writes is seen at once");
+        cut.FindAll(".in-update, .in-restart").Should().BeEmpty();
+        Button(cut, "Stop").IsDisabled().Should().BeFalse();
+
+        until.SetResult("It is up to date now: main @ 1a2b3c4.");
+        await click;
+        cut.WaitForAssertion(() => cut.Find(".im-message").TextContent.Should().Be("It is up to date now: main @ 1a2b3c4."));
+        cut.FindAll(".in-update").Should().BeEmpty();
+        Button(cut, "Launch").IsDisabled().Should().BeFalse();
+    }
+
+    // No training runs in one that is being updated: nothing is asked.
+    [Fact]
+    public async Task AnUpdate_IsStoppedWithoutAQuestion()
+    {
+        await AddToolkit();
+        var cut = await PageWith(Behind);
+        Updater.Run = async (_, stop) =>
+        {
+            await Task.Delay(Timeout.Infinite, stop);
+            return "";
+        };
+        var click = Click(cut, "⬆ Update Available");
+        cut.WaitForAssertion(() => cut.Find(".im-badge").TextContent.Should().Be("Updating"));
+        await Click(cut, "Stop");
+        await click.WaitAsync(PatientWaits.Guard);
+        Question.FindAll(".dlg").Should().BeEmpty();
+        cut.WaitForAssertion(() => cut.Find(".im-message").TextContent.Should().Be("The update was stopped. It can be done again."));
+    }
+
+    [Fact]
+    public async Task GoingBack_IsAskedFirst_WithWhatItDoesToTheDatabase()
+    {
+        await AddComfy();
+        var cut = await PageWith(new UpdateFinding("It is newer than the newest release, v0.3.60.", "It goes BACK to v0.3.60.\nIts database is set aside.", "v0.3.60"), "Comfy");
+        await Click(cut, "⬇ Back to v0.3.60");
+        Updater.Updates.Should().BeEmpty();
+        cut.FindAll(".dlg-body p").Select(p => p.TextContent).Should().Equal("It goes BACK to v0.3.60.", "Its database is set aside.");
+        await Click(cut, "Cancel", ".dlg");
+        cut.FindAll(".dlg").Should().BeEmpty();
+
+        await Click(cut, "⬇ Back to v0.3.60");
+        await Click(cut, "Go back", ".dlg");
+        Updater.Updates.Should().Equal(("Comfy", "It goes BACK to v0.3.60.\nIts database is set aside."));
+    }
+
+    [Fact]
+    public async Task OneThatRuns_SaysThatThereIsAnUpdate_ButIsNotUpdated()
+    {
+        var id = await AddComfy();
+        await Sut.StartAsync(id);
+        var cut = await PageWith(Behind, "Comfy");
+        cut.Find(".in-update").IsDisabled().Should().BeTrue();
+        cut.Find(".in-update").GetAttribute("title").Should().Be("12 commits behind main. It can be updated when it does not run.");
+    }
+
+    [Fact]
+    public async Task TheMenu_LooksForUpdates_OfWhatCanBeUpdatedAlone()
+    {
+        await AddComfy();
+        var cut = Render<InstallationsPage>();
+        await Click(cut, "⋮");
+        cut.WaitForAssertion(() => cut.FindAll(".pop button").Select(b => b.TextContent.Trim()).Should().Contain("Check for updates"));
+        await Click(cut, "Check for updates");
+        cut.WaitForAssertion(() => cut.Find(".im-message").TextContent.Should().Be("It is up to date."));
+    }
+
+    // The page is there at once, whatever git does.
+    [Fact]
+    public async Task ALookForUpdates_HoldsNobodyUp()
+    {
+        await AddToolkit();
+        Updater.LookUntil = new TaskCompletionSource().Task;
+        var cut = Render<InstallationsPage>();
+        cut.WaitForAssertion(() => Button(cut, "Launch").IsDisabled().Should().BeFalse());
+        cut.Find(".im-message").TextContent.Should().BeEmpty();
     }
 }
