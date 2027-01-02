@@ -108,7 +108,7 @@
                                 @if (row is { State: ProgramState.NotInstalled, Installing.IsDone: false })
                                 {
                                     var hasFolder = row.Installing is { HasFolder: true };
-                                    <button type="button" class="in-remove" title="@(hasFolder ? "Deletes what the installation has made so far, and nothing else. Asks first." : "It has made nothing on the disk. Asks first.")" @onclick="() => MeantAsync(() => AskToRemoveAsync(row))">@(hasFolder ? "Remove what is there…" : "Take it off the list…")</button>
+                                    <button type="button" class="in-remove" title="@(hasFolder ? "Deletes its folder with everything in it. Asks first." : "It has made nothing on the disk. Asks first.")" @onclick="() => MeantAsync(() => AskToRemoveAsync(row))">@(hasFolder ? "Remove what is there…" : "Take it off the list…")</button>
                                 }
                                 else if (isOn && row.State is not (ProgramState.Removing or ProgramState.Checking) && row is not { State: ProgramState.Installing, Said: not null })
                                 {
@@ -164,7 +164,7 @@
 }
 @if (_goesBack is var (back, finding))
 {
-    <Dialog Title="@($"Take {back.Installation.Name} back to {finding.BackTo}?")" ConfirmLabel="Go back" Danger OnConfirm="() => UpdateAsync(back.Installation.Id, finding.Question)" OnCancel="() => _goesBack = null">
+    <Dialog Title="@($"Take {back.Installation.Name} back to {finding.BackTo}?")" ConfirmLabel="Go back" Danger OnConfirm="() => AnswerAsync(() => UpdateAsync(back.Installation.Id, finding.Question))" OnCancel="() => _goesBack = null">
         @foreach (var line in finding.Question!.Split('\n'))
         {
             <p>@line</p>
@@ -174,7 +174,7 @@
 @if (_again is var (again, newer))
 {
     <Dialog Title="@($"Install {again.Name} anew?")" ConfirmLabel="Delete and try again" Danger OnConfirm="() => AnswerAsync(() => TryAgainAsync(again.Id, newer))" OnCancel="() => _again = null">
-        @foreach (var doubt in Doubts(newer))
+        @foreach (var doubt in Doubts(newer, Mode.Mode == ContentMode.Sfw))
         {
             <p>@doubt</p>
         }
@@ -201,7 +201,7 @@
         else
         {
             <p>Studio deletes this folder for good, about @SizeText.Of(left.Bytes): <b>@left.Folder</b></p>
-            foreach (var doubt in Doubts(left))
+            foreach (var doubt in Doubts(left, Mode.Mode == ContentMode.Sfw))
             {
                 <p>@doubt</p>
             }
@@ -211,14 +211,14 @@
 }
 @if (_kept is { } kept)
 {
-    <Dialog Title="@($"Take {kept.Name} off the list?")" ConfirmLabel="Take it off" OnConfirm="() => KeepAsync(kept)" OnCancel="() => _kept = null">
+    <Dialog Title="@($"Take {kept.Name} off the list?")" ConfirmLabel="Take it off" OnConfirm="() => AnswerAsync(() => KeepAsync(kept))" OnCancel="() => _kept = null">
         <p>Nothing is deleted from the disk. Its folder stays as it is: <b>@kept.Folder</b></p>
         <p>When it works, “+ Add Existing” puts it into the list again.</p>
     </Dialog>
 }
 @if (_removed is { } removed)
 {
-    <Dialog Title="@($"Remove {removed.Name} from the list?")" ConfirmLabel="Remove" OnConfirm="() => RemoveAsync(removed)" OnCancel="() => _removed = null">
+    <Dialog Title="@($"Remove {removed.Name} from the list?")" ConfirmLabel="Remove" OnConfirm="() => AnswerAsync(() => RemoveAsync(removed))" OnCancel="() => _removed = null">
         <p>Nothing is deleted from the disk. You can add it again at any time.</p>
     </Dialog>
 }
@@ -311,7 +311,9 @@
                 _state = Programs.Current;
 
                 // One that has come to its end by itself: "Stop" and "Console" have become other buttons, and a click may be on its way.
-                if (before.Rows.Any(r => IsOn(r.State) && StateOf(r.Installation.Id) is var state && (state is null || !IsOn(state.Value)))) _lastClick = Clock.GetTimestamp();
+                // So has "Open Web UI" of one that was started elsewhere, and "Update Available" takes the place of ⚙.
+                if (before.Rows.Any(r => (IsOn(r.State) || r.State == ProgramState.Elsewhere) && StateOf(r.Installation.Id) is var state && (state is null || !IsOn(state.Value) && state != ProgramState.Elsewhere))
+                    || _state.Rows.Any(r => r.Update is not null && before.Rows.FirstOrDefault(b => b.Installation.Id == r.Installation.Id) is { Update: null })) _lastClick = Clock.GetTimestamp();
 
                 // Its question is answered: it is at work again, or gone.
                 if (_leftover is { } open && StateOf(open.Installation.Id) != ProgramState.NotInstalled) _leftover = null;
@@ -337,7 +339,14 @@
     };
 
     // A question comes up, or can be answered, when a look has ended: nobody has read it then, and the mouse may be there.
-    private Task AnswerAsync(Func<Task> answer) => _askedAt != 0 && Clock.GetElapsedTime(_askedAt) < ViewerSession.MeantForTheOneBefore ? Task.CompletedTask : answer();
+    private Task AnswerAsync(Func<Task> answer)
+    {
+        if (_askedAt != 0 && Clock.GetElapsedTime(_askedAt) < ViewerSession.MeantForTheOneBefore) return Task.CompletedTask;
+
+        // The second click of a double-click meets the card under the dialog.
+        _lastClick = Clock.GetTimestamp();
+        return answer();
+    }
 
     private ProgramState? StateOf(string id) => _state.Rows.FirstOrDefault(r => r.Installation.Id == id)?.State;
 
@@ -375,12 +384,12 @@
         return Task.CompletedTask;
     }
 
-    // What speaks against deleting it.
-    private static IEnumerable<string> Doubts(ProgramLeftover left)
+    // What speaks against deleting it. SFW mode names none of the files: they may be the user's own pictures.
+    private static IEnumerable<string> Doubts(ProgramLeftover left, bool isSfw)
     {
         if (left.IsComplete) yield return "It looks complete. Studio may have been closed right after its installation. “Take it off the list, keep the files…” in its menu (⋮) leaves it as it is.";
         if (left.NewerFiles > 0)
-            yield return $"{(left.NewerFiles == 1 ? "1 thing in it may be yours" : $"{left.NewerFiles.ToString("N0", System.Globalization.CultureInfo.InvariantCulture)} things in it may be yours")}: {string.Join(", ", left.NewerNames)}{(left.NewerFiles > left.NewerNames.Count ? ", …" : null)}";
+            yield return $"{(left.NewerFiles == 1 ? "1 thing in it may be yours" : $"{left.NewerFiles.ToString("N0", System.Globalization.CultureInfo.InvariantCulture)} things in it may be yours")}{(isSfw ? ". Switch to NSFW mode to read which." : $": {string.Join(", ", left.NewerNames)}{(left.NewerFiles > left.NewerNames.Count ? ", …" : null)}")}";
     }
 
     private async Task TryAgainAsync(string id, ProgramLeftover? agreed)
@@ -405,7 +414,11 @@
     private async Task RemoveLeftoverAsync(Installation installation, ProgramLeftover? agreed)
     {
         _leftover = null;
-        if (await Programs.RemoveLeftoverAsync(installation.Id, agreed) is { } more)
+
+        // It may take minutes, and the button that was clicked goes at once.
+        var removal = Programs.RemoveLeftoverAsync(installation.Id, agreed);
+        await FocusAsync(installation.Id);
+        if (await removal is { } more)
         {
             // Something has come while the question was open.
             (_leftover, _askedAt) = ((installation, more, false), Clock.GetTimestamp());

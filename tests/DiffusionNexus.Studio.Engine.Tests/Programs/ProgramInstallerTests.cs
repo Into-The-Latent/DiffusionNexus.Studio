@@ -452,4 +452,18 @@ public sealed class ProgramInstallerTests : IDisposable
         Directory.SetLastWriteTimeUtc(Home, end.UtcDateTime.AddMinutes(1));
         (await _sut.LookAsync(Home, mine, end))!.NewerFiles.Should().Be(1);
     }
+
+    // A drive without lasting identities (exFAT) may give it another one with its longer name.
+    [Fact]
+    public async Task What_a_removal_has_renamed_is_not_forgotten_when_Windows_knows_it_by_another_number()
+    {
+        var mine = await Broken();
+        Directory.Move(Home, Home + ".deleting-1");
+        var elsewhere = mine with { Index = mine.Index + 1 };
+
+        var look = (await _sut.LookAsync(Home, elsewhere, default))!;
+        look.Unknown.Should().Be($"A folder is beside its place that may be the rest of it. Studio is not sure and deletes nothing there. Delete it yourself: {Home}.deleting-1");
+        (await _sut.RemoveAsync(Home, elsewhere)).Should().Be(look.Unknown);
+        Directory.Exists(Home + ".deleting-1").Should().BeTrue();
+    }
 }

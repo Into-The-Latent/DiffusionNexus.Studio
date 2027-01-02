@@ -28,6 +28,8 @@ internal sealed class FakeInstaller : IProgramInstaller
     /// <summary>False: a setup program of Windows is under way, which is not cut off.</summary>
     public bool EndsOnStop { get; set; } = true;
 
+    public long Bytes { get; set; } = 1_500_000_000;
+
     public string? RemoveProblem { get; set; }
 
     public Exception? RemoveError { get; set; }
@@ -59,7 +61,7 @@ internal sealed class FakeInstaller : IProgramInstaller
         await LookUntil;
         if (Error is not null) throw Error;
         if (Unknown is not null) return new ProgramLeftover(folder, 0, 0, [], Unknown: Unknown);
-        return FileIdentity.OfFolder(folder) == identity ? new ProgramLeftover(folder, 1_500_000_000, Newer.Count, Newer) : null;
+        return FileIdentity.OfFolder(folder) == identity ? new ProgramLeftover(folder, Bytes, Newer.Count, Newer) : null;
     }
 
     public async Task<string?> RemoveAsync(string folder, FileIdentity identity, Action<string>? line = null)

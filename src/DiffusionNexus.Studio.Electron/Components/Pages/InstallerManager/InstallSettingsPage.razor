@@ -67,7 +67,7 @@
                         <input id="ni-folder" type="text" title="Everything of this installation is in this folder" @bind:get="_folder" @bind:set="LookAsync" />
                         <button type="button" class="eng-btn" title="Choose another folder" @onclick="ChooseAsync">Browse…</button>
                     </div>
-                    <p class="ni-hint @(offer.Problem is null && !_isUnknown ? "ok" : null)" role="status">@(_isLooking ? "Looking at the folder…" : offer.Problem is null && !_isUnknown ? $"It goes to {offer.GoesTo}, which is made for it." : null)</p>
+                    <p class="ni-hint @(offer.Problem is null && !_isUnknown ? "ok" : null) @(_isLooking ? "looking" : null)" role="status">@if (_isLooking) { <span class="ni-looking">Looking at the folder…</span> }@* As high as it was: nothing below it moves. *@@if (offer.Problem is null && !_isUnknown) { <span class="ni-goes" aria-hidden="@(_isLooking ? "true" : null)">It goes to @offer.GoesTo, which is made for it.</span> }</p>
                 </div>
                 @if (program.Kind == InstallationKind.AiToolkit)
                 {

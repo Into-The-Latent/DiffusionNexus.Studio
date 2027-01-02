@@ -725,4 +725,150 @@ public sealed class InstallingTests : IDisposable
         await _sut.GoOnRemovingAsync(id);
         (_installer.Tries, Row(id).State).Should().Be((0, ProgramState.NotInstalled));
     }
+
+    // ---------- what the third review found ----------
+
+    // Studio was closed before anything was deleted, and the user went on with the folder by hand.
+    [Fact]
+    public async Task A_removal_that_was_cut_off_does_not_take_what_has_come_since()
+    {
+        var id = await Install();
+        await Until(id, ProgramState.Installing);
+        await _sut.StopAsync(id);
+        Notes.Write(Notes.Read().Single() with { IsToGo = true });
+        _installer.Newer = ["mine.txt"];
+
+        var next = New();
+        await next.LookAsync();
+        await Until(next, s => s.Rows[0] is { State: ProgramState.NotInstalled, Said: { } said } && said != "The installation was stopped.");
+        (_installer.Tries, next.Current.Rows[0].Said, Notes.Read().Single().IsToGo).Should().Be((0, "Studio was closed before its files were deleted, and something has come into its folder since. Nothing was deleted.", false));
+
+        (await Delete(next, id)).Should().BeNull("the user was asked again");
+        next.Current.Rows.Should().BeEmpty();
+    }
+
+    // The drive of the output is full: what was written last is still in the stream, and closing it throws.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task What_it_wrote_cannot_be_kept_and_its_end_is_known_all_the_same(bool isDone)
+    {
+        // Only its locks stand in for a full drive.
+        if (!OperatingSystem.IsWindows()) return;
+
+        var id = await Install();
+        await Until(id, ProgramState.Installing);
+        using (var output = new FileStream(Path.Combine(_root, "out", $"{id}.txt"), FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite | FileShare.Delete))
+        {
+            output.Lock(0, long.MaxValue);
+            _installer.Last.Reports.Line("the last words");
+            if (isDone) _installer.Last.Finish();
+            else _installer.Last.Fail("There is not enough space on the disk.");
+            await Until(id, isDone ? ProgramState.Off : ProgramState.NotInstalled);
+            output.Unlock(0, long.MaxValue);
+        }
+
+        if (isDone) _store.Settings.Installations.Should().ContainSingle(i => i.Id == id);
+        else Row(id).Said.Should().Be("There is not enough space on the disk.");
+    }
+
+    // The folder counts once, however much is moved into it.
+    [Fact]
+    public async Task More_of_the_same_is_asked_about_again_too()
+    {
+        var id = await Install();
+        await Until(id, ProgramState.Installing);
+        await _sut.StopAsync(id);
+        _installer.Newer = ["…"];
+        var agreed = await _sut.LookAtLeftoverAsync(id);
+        _installer.Bytes += 5_000;
+
+        (await _sut.RemoveLeftoverAsync(id, agreed)).Should().NotBeNull();
+        (await _sut.TryAgainAsync(id, agreed)).Should().NotBeNull();
+        (_installer.Tries, _installer.Runs.Count).Should().Be((0, 1));
+    }
+
+    // This Studio could not write its end, and another one has gone on with it since.
+    [Fact]
+    public async Task An_end_that_could_not_be_noted_does_not_take_the_place_of_another_Studios()
+    {
+        var id = await Install();
+        await Until(id, ProgramState.Installing);
+        using (new FileStream(Path.Combine(_root, "installing", $"{id}.json"), FileMode.Open, FileAccess.Read, FileShare.Read)) await _sut.StopAsync(id);
+        var note = Notes.Read().Single();
+        note.End.Should().Be(PendingEnd.None);
+        Notes.Write(note with { Made = new DiffusionNexus.Studio.Core.Files.FileIdentity(1, 2), End = PendingEnd.Failed, Reason = "The other one's reason." });
+
+        await _sut.LookAsync();
+        (Notes.Read().Single().Reason, Row(id).Said).Should().Be(("The other one's reason.", "The other one's reason."));
+    }
+
+    // And one that is under way again has no end yet, but another folder.
+    [Fact]
+    public async Task Nor_of_one_another_Studio_has_begun_anew()
+    {
+        var id = await Install();
+        await Until(id, ProgramState.Installing);
+        using (new FileStream(Path.Combine(_root, "installing", $"{id}.json"), FileMode.Open, FileAccess.Read, FileShare.Read)) await _sut.StopAsync(id);
+        Notes.Write(Notes.Read().Single() with { Made = new DiffusionNexus.Studio.Core.Files.FileIdentity(1, 2) });
+
+        await _sut.LookAsync();
+        (Notes.Read().Single().End, Notes.Read().Single().Made).Should().Be((PendingEnd.None, new DiffusionNexus.Studio.Core.Files.FileIdentity(1, 2)));
+    }
+
+    // The PC's clock was ahead and was put right since: no date says what came later.
+    [Fact]
+    public async Task An_end_that_has_not_come_yet_tells_nothing()
+    {
+        var id = await Install();
+        await Until(id, ProgramState.Installing);
+        await _sut.StopAsync(id);
+        await _sut.LookAtLeftoverAsync(id);
+        _installer.LookedFor.Should().Be(_clock.GetUtcNow() + TimeSpan.FromMinutes(1));
+
+        Notes.Write(Notes.Read().Single() with { At = _clock.GetUtcNow().AddDays(1) });
+        await _sut.LookAsync();
+        await _sut.LookAtLeftoverAsync(id);
+        _installer.LookedFor.Should().Be(DateTimeOffset.MinValue, "then everything is asked about");
+    }
+
+    // With a yes that was given before it was finished.
+    [Fact]
+    public async Task A_finished_one_is_not_deleted_whatever_was_agreed_to()
+    {
+        var id = await Install();
+        await Until(id, ProgramState.Installing);
+        _store.SaveError = new IOException("the file is in use");
+        _installer.Last.Finish();
+        await Until(id, ProgramState.NotInstalled);
+
+        await _sut.RemoveLeftoverAsync(id, new ProgramLeftover(At("My Comfy"), long.MaxValue, 99, [], true));
+        (_installer.Tries, Directory.Exists(At("My Comfy")), Notes.Read().Count).Should().Be((0, true, 1));
+    }
+
+    [Fact]
+    public async Task A_folder_that_cannot_be_noted_is_told_to_the_installer()
+    {
+        var id = await Install();
+        await Until(id, ProgramState.Installing);
+        using (new FileStream(Path.Combine(_root, "installing", $"{id}.json"), FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            FluentActions.Invoking(() => _installer.Last.Reports.Made(new DiffusionNexus.Studio.Core.Files.FileIdentity(1, 2))).Should().Throw<Exception>().Which.Should().Match(e => e is IOException || e is UnauthorizedAccessException);
+        }
+    }
+
+    // Another Studio has finished it since this one's last look.
+    [Fact]
+    public async Task What_the_note_says_now_counts_and_not_what_it_said_at_the_last_look()
+    {
+        var id = await Install();
+        await Until(id, ProgramState.Installing);
+        await _sut.StopAsync(id);
+        var agreed = await _sut.LookAtLeftoverAsync(id);
+        _store.SaveError = new IOException("the file is in use");
+        Notes.Write(Notes.Read().Single() with { End = PendingEnd.Done });
+
+        await _sut.RemoveLeftoverAsync(id, agreed);
+        _installer.Tries.Should().Be(0);
+    }
 }

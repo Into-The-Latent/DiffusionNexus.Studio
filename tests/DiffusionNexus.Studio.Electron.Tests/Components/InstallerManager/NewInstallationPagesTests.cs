@@ -94,7 +94,8 @@ public sealed class NewInstallationPagesTests : InstallationsContext
         Catalog.Until = until.Task;
         var change = cut.InvokeAsync(() => cut.Find("#ni-folder").ChangeAsync(new() { Value = @"D:\Full" }));
         Go(cut).HasAttribute("disabled").Should().BeTrue();
-        cut.Find(".ni-hint").TextContent.Should().Be("Looking at the folder…");
+        cut.Find(".ni-looking").TextContent.Should().Be("Looking at the folder…");
+        cut.Find(".ni-goes").GetAttribute("aria-hidden").Should().Be("true", "it keeps its height and is not seen");
 
         until.SetResult();
         await change;
@@ -502,6 +503,7 @@ public sealed class NewInstallationPagesTests : InstallationsContext
     public async Task What_came_while_the_question_was_open_is_asked_about_again()
     {
         var (cut, _) = await Card();
+        var add = IdOf(cut, ".in-head a[href]");
         await Click(cut, "Stop");
         cut.WaitForElement(".in-remove");
         await Click(cut, "Remove what is there…");
@@ -512,7 +514,7 @@ public sealed class NewInstallationPagesTests : InstallationsContext
         Installing.Tries.Should().Be(0);
         await Click(cut, "Delete");
         cut.WaitForAssertion(() => cut.FindAll(".in-card").Should().BeEmpty());
-        JSInterop.Invocations.Should().Contain(i => i.Identifier == "dnShell.focusIfNone", "the button that was clicked is gone");
+        LastFocused().Should().Be(add, "the button that was clicked is gone, and its card too");
     }
 
     // The tile of the page before lies over the button.
@@ -630,5 +632,154 @@ public sealed class NewInstallationPagesTests : InstallationsContext
         Every();
 
         void Every() => cut.FindAll(".in-card button").Should().OnlyContain(b => !string.IsNullOrEmpty(b.GetAttribute("title")));
+    }
+
+    // ---------- what the third review found ----------
+
+    // Only the first markup has it: a later one names no element any more.
+    private static string IdOf(IRenderedComponent<InstallationsPage> cut, string selector)
+    {
+        var id = cut.Find(selector).GetAttribute("blazor:elementReference");
+        id.Should().NotBeNullOrEmpty();
+        return id!;
+    }
+
+    private string? LastFocused() => ((ElementReference)JSInterop.Invocations["dnShell.focusIfNone"][^1].Arguments[0]!).Id;
+
+    private async Task<string> Stopped(string name, string folder)
+    {
+        var id = await Sut.InstallAsync(new InstallDraft(FakeProgramCatalog.Comfy.Id, InstallationKind.ComfyUi, name, folder));
+        await Wait.Until(() => Sut.Current.Rows.First(r => r.Installation.Id == id).Installing?.Step is not null, "its first step");
+        await Sut.StopAsync(id);
+        return id;
+    }
+
+    // They may be the user's own pictures.
+    [Fact]
+    public async Task Sfw_mode_names_none_of_the_users_files()
+    {
+        await Stopped("New one", Target);
+        Mode.Mode = DiffusionNexus.Studio.Core.Content.ContentMode.Sfw;
+        Installing.Newer = [@"output\naughty nurse.png"];
+        var cut = Render<InstallationsPage>();
+        cut.WaitForElement(".in-remove");
+        foreach (var ask in new[] { "Remove what is there…", "Try again" })
+        {
+            await Click(cut, ask);
+            cut.Find(".dlg-body").TextContent.Should().NotContain("naughty").And.Contain("1 thing in it may be yours. Switch to NSFW mode to read which.");
+            await Click(cut, "Cancel");
+        }
+    }
+
+    // Another card lies under the dialog.
+    [Fact]
+    public async Task The_second_click_on_an_answer_does_nothing_to_the_card_under_it()
+    {
+        await Stopped("Other", Path.Combine(Root, "other"));
+        await Stopped("New one", Target);
+        var cut = Render<InstallationsPage>();
+        cut.WaitForElement(".in-remove");
+        await Click(cut, "Remove what is there…", ".in-card[aria-label='New one']");
+        var until = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Installing.RemoveUntil = until.Task;
+        var click = Click(cut, "Delete");
+        cut.WaitForAssertion(() => cut.Markup.Should().Contain("is being deleted"));
+
+        var second = cut.InvokeAsync(() => cut.Find(".in-card[aria-label='Other'] .in-main").ClickAsync(new()));
+        until.SetResult();
+        await click;
+        await second;
+        Installing.Runs.Should().HaveCount(2);
+        Sut.Current.Rows.Should().ContainSingle().Which.State.Should().Be(ProgramState.NotInstalled);
+    }
+
+    // The tile of one that was removed went, and "Stop" of the next one is where that of the one before was.
+    [Fact]
+    public async Task A_tile_that_goes_puts_no_other_Stop_under_the_mouse()
+    {
+        var c = await AddComfy("C");
+        await Sut.StartAsync(c);
+        var a = await Stopped("New one", Target);
+        var cut = Render<DiffusionNexus.Studio.Electron.Components.Console.ProgramTiles>(p => p.Add(x => x.Rows, Sut.Current.Rows));
+        Clock.Advance(TimeSpan.FromSeconds(5));
+        await Sut.RemoveLeftoverAsync(a, await Sut.LookAtLeftoverAsync(a));
+        cut.Render(p => p.Add(x => x.Rows, Sut.Current.Rows));
+        cut.FindAll(".con-tile").Should().HaveCount(2, "Studio's own is one too");
+
+        await cut.InvokeAsync(() => cut.Find("[aria-label='Stop C']").ClickAsync(new()));
+        Sut.Current.Rows.Single(r => r.Installation.Id == c).State.Should().NotBe(ProgramState.Off);
+        Clock.Advance(TimeSpan.FromMilliseconds(500));
+        await cut.InvokeAsync(() => cut.Find("[aria-label='Stop C']").ClickAsync(new()));
+        await Wait.Until(() => Sut.Current.Rows.Single(r => r.Installation.Id == c).State == ProgramState.Off, "its end");
+    }
+
+    // And so it is with a card.
+    [Fact]
+    public async Task A_card_that_goes_puts_no_other_one_under_the_mouse()
+    {
+        var a = await Stopped("First", Target);
+        await Stopped("Second", Target + "2");
+        var cut = Render<InstallationsPage>();
+        cut.WaitForElement(".in-remove");
+        var left = await Sut.LookAtLeftoverAsync(a);
+        var until = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Installing.RemoveUntil = until.Task;
+        var removal = Sut.RemoveLeftoverAsync(a, left);
+        cut.WaitForAssertion(() => cut.Markup.Should().Contain("is being deleted"));
+        Clock.Advance(TimeSpan.FromSeconds(5));
+        until.SetResult();
+        await removal;
+        cut.WaitForAssertion(() => cut.FindAll(".in-card").Should().ContainSingle());
+        await cut.InvokeAsync(() => cut.Find(".in-main").ClickAsync(new()));
+        Installing.Runs.Should().HaveCount(2);
+    }
+
+    [Fact]
+    public async Task A_program_of_somebody_else_that_ends_is_not_started_by_a_click_on_its_page()
+    {
+        await AddToolkit();
+        Pages.Answering.Add(ToolkitPage);
+        await Sut.LookAsync();
+        var cut = Render<InstallationsPage>();
+        cut.WaitForAssertion(() => cut.Find(".in-main").TextContent.Should().Be("Open Web UI"));
+        Clock.Advance(TimeSpan.FromSeconds(5));
+        Pages.Answering.Clear();
+        await Sut.LookAsync();
+        cut.WaitForAssertion(() => cut.Find(".in-main").TextContent.Should().Be("Launch"));
+        await cut.InvokeAsync(() => cut.Find(".in-main").ClickAsync(new()));
+        Programs.Starts.Should().BeEmpty();
+    }
+
+    // The question comes up anew by itself, when the look before the deletion has ended.
+    [Fact]
+    public async Task A_question_that_is_asked_again_takes_no_click_at_once()
+    {
+        await Stopped("New one", Target);
+        var cut = Render<InstallationsPage>();
+        cut.WaitForElement(".in-remove");
+        await Click(cut, "Remove what is there…");
+        Installing.Newer = ["mine.txt"];
+        await Click(cut, "Delete");
+        cut.Find(".dlg-body").TextContent.Should().Contain("mine.txt");
+        await cut.InvokeAsync(() => Button(cut, "Delete").ClickAsync(new()));
+        Installing.Tries.Should().Be(0);
+    }
+
+    // Deleting gigabytes takes minutes, and the button that was clicked is gone.
+    [Fact]
+    public async Task While_it_is_deleted_the_keyboard_focus_is_on_its_card()
+    {
+        await Stopped("New one", Target);
+        var cut = Render<InstallationsPage>();
+        cut.WaitForElement(".in-remove");
+        var main = IdOf(cut, ".in-main");
+        await Click(cut, "Remove what is there…");
+        var until = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Installing.RemoveUntil = until.Task;
+        var click = Click(cut, "Delete");
+        cut.WaitForAssertion(() => JSInterop.Invocations["dnShell.focusIfNone"].Should().NotBeEmpty());
+        LastFocused().Should().Be(main);
+        until.SetResult();
+        await click;
     }
 }
