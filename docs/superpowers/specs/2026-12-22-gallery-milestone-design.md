@@ -823,7 +823,7 @@ above):
 |---|---|
 | From the top to the end | 379 steps of 600 px, 1,847 frames: no tile that stayed drawn moved in any frame, the view was never blank, 360 tiles drawn at most. In 63 looks no two tiles overlapped or were closer than 8 px, none lay outside the wall, and the columns filled the width. No block but the first started flat. Every gap that was not 8 px was above a wide picture |
 | Grouped by day, from the top | 261 steps, 1,226 frames: nothing moved, 311 tiles at most. Each group starts flat 8 px under its heading, and the next heading stands 8 px under its lowest tile |
-| End, and up to the top | One press reaches the last tile. 767 steps of 300 px: the view moved by the step alone each time, nothing overlapped, and there was **one seam in all** (blocks 2 and 3, up to 455 px of free space): the first blocks were known since the page was opened, so the next one went on from them and met the wall from below. After another tile size at the end nothing above is known, and the one seam is under the first block (992 pictures, up to 846 px, measured before the last change of the rule). Down again over the first 120,000 px of it nothing moved in 813 frames |
+| End, and up to the top | One press reaches the last tile. 767 steps of 300 px: the view moved by the step alone each time, nothing overlapped, and there was **one seam in all** (blocks 2 and 3, up to 455 px of free space): the first blocks were known since the page was opened, so the next one went on from them and met the wall from below. After another tile size at the end nothing above is known, and the one seam is under the first block (992 pictures, up to 846 px, measured before the last change of the rule). **Gone since #97, below.** Down again over the first 120,000 px of it nothing moved in 813 frames |
 | A jump into the middle, then 130 steps up and 260 down | The view was never off. 18 block boundaries, the biggest free space at one 40 px (a quarter column is 46): no seam |
 | Down after a jump into the middle | 90 steps each, plain and grouped: the view was never off, though the heights above it changed 5 and 9 times |
 | Another width | 1500, 1280, 1000, 1900, 2560 and 1600 px, one after the other in the middle of the list: the first picture in view stays, cut off by the same part of it |
@@ -838,16 +838,13 @@ above):
 
 Known limits:
 
-- **A big seam where a wall grown upward meets one grown downward** (a meeting from below): once per such meeting. For example, open the page, press End and scroll all the way up: near the
-  top the wall from below meets the first blocks, which were laid out when the page was opened. The pictures cannot be fitted there without moving some that are on
-  the screen, so two ragged edges face each other and it looks as if pictures were missing: up to 460 px free in one column in the full gallery, up to 846 px in a list of 992. It goes with the next other number of columns, width or list, not by scrolling down over it again.
-  A meeting from above leaves no seam since review round 1, as long as the other wall is not drawn.
+- A big seam where a wall grown upward meets one grown downward, up to 846 px free in one column: **gone since #97**, "No seam where two walls meet" below.
 - Leaving the Gallery page and coming back in the middle of the list lays the wall out anew: the first picture in view returns to its place, but its neighbours can sit in other columns.
 - After a change of the list, pictures never seen before are drawn as squares first, and the visible wall rearranges once their sizes are read.
 - A far block whose picture was replaced by one of another shape is laid out anew only when it is drawn again, and the blocks that went on from it with it.
 - Files that arrive at the top of the list have every block laid out anew, so what is in view shifts and the pictures change places.
 - The previews are 480 px on their long side: a wide picture is drawn larger than that from about 240 px of tile size on, and looks soft (889 px wide at 360 px).
-- The view stays in place when far blocks above it change their height because Chromium anchors it (seen in the headless one).
+- The view stays in place when far blocks above it change their height because Chromium anchors it (seen in the headless one), as long as a tile is in the view to hold on to.
 
 - No test of the repository runs `shell.js` (as since #74): that a list which starts anew goes to its top before anything is measured or painted, and all else the script does for a wall, was
   seen in a headless browser only.
@@ -878,6 +875,25 @@ Review round 2 (2026-12-23):
   blocks now as it takes to hold 240 pictures. In the page, days of 5 pictures, ten changes of the sort and the search at 120 and 180 px: before, one or two frames in eight of them in
   which the pictures filled only 52 to 73 % of the view; now none.
 - "Not checked" was missing on pictures of one column 53 to 82 px high too, although only a video's mark is in its way there.
+
+No seam where two walls meet (#97, 2027-01-02, plan `docs/superpowers/plans/2027-01-02-gallery-wall-seam.md`):
+
+- **A block between two edges that stay fits both.** When a block is laid out downward, or as a group's first, and the one after it belongs to a wall that is on the page, its middle
+  pictures are shared out so that the columns end where the wall below begins. What is left is taken up by these pictures being a little higher or lower than their
+  shape, an eighth at most; the tile crops them by that much, as it does with every picture beyond 0.4 to 4.
+- That only the side which is not on the screen gives way was ruled out: it moves the seam up to the group's first block, whose upper edge is fixed too, and there it is as big.
+
+| Most free space beside a picture, in the page (1600 × 1000, 4,000 generated pictures, a debug build of each) | Before | Now | A quarter column |
+|---|---|---|---|
+| End, and up to the top, seven columns | 191 px | 46 px | 46 px |
+| The same, grouped by month | 656 px | 46 px | 46 px |
+| Two walls that meet after three jumps, four columns (300 px) | 586 px | 81 px | 82 px |
+
+- Calculated, 300 walls for each of 15 cases: before, up to 2,118 px; now 0 to 12 px in the middle one and the quarter column at most. The pictures give 0.9 to 1.9 % in the middle case of a mixed
+  gallery, and 9.3 % at most (one of 2:3 and 3:2 only, in 16 or 24 columns).
+- Frame by frame over more than 1,000 steps, plain and grouped, up and down, at 120, 180 and 300 px: no tile that stayed drawn moved, none overlapped, and the view was never blank.
+- **Known, as before #97:** who scrolls so fast that the blocks are not drawn in time (some 5,000 px a second in the check) sees an empty block for a moment, and when it is laid out while it
+  is in the view the pictures below it shift by what its height was estimated wrongly (62 to 332 px, as often without #97). Chromium has no tile to hold on to then.
 
 ### #82 Check my pictures
 

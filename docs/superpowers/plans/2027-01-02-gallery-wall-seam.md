@@ -83,3 +83,14 @@ as four others has no reason the user could see); laying out everything above an
 4. `CLAUDE.md` and the design's "As built" name the seam as a known limit: corrected.
 
 Out of scope: that the wall is laid out anew after coming back to the page; any other known limit of #84.
+
+## As built
+
+The table under "Decision" is the prototype's. Of the code as it is, the same 300 walls for each case:
+
+- Free at the meeting: 0 to 12 px in the median case. At most 110, 46, 31, 46 and 30 px for 3, 7, 10, 16 and 24 columns: that is the quarter column a wide picture may leave beside it, as
+  everywhere in the wall. 0 in a gallery of one shape.
+- Higher or lower than its picture, median / most: mixed 0.9 to 1.9 % / 2 to 5.3 %; 2:3 and 3:2 in 16 and 24 columns 4.2 and 6.9 % / 9.3 %; all of one shape 7 % at most.
+- A layout takes a few ms, up to about 35 ms (54 ms once).
+
+Seen in a headless browser, against a build of `main`: the table in the design, "No seam where two walls meet (#97)".
