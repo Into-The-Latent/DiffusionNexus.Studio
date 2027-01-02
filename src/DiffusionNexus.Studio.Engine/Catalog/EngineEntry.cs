@@ -13,8 +13,10 @@ internal sealed record EngineEntry(
     InstallationConfiguration Configuration, string? WheelUrl, string? WheelName, int CatalogVersion, string CatalogCommit, IReadOnlyList<ModelSize> Sizes)
 {
     /// <summary>For a line of the log.</summary>
-    public string Catalog => CatalogVersion == 0 ? "a checkout of the catalog"
-        : $"catalog v{CatalogVersion.ToString(CultureInfo.InvariantCulture)} ({CatalogCommit[..Math.Min(7, CatalogCommit.Length)]})";
+    public string Catalog => NameOf(CatalogVersion, CatalogCommit);
+
+    internal static string NameOf(int version, string commit) => version == 0 ? "a checkout of the catalog"
+        : $"catalog v{version.ToString(CultureInfo.InvariantCulture)} ({commit[..Math.Min(7, commit.Length)]})";
 }
 
 /// <summary>The model's two files for cards from this many gigabytes on.</summary>

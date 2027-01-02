@@ -15,25 +15,31 @@ namespace DiffusionNexus.Studio.Engine.Programs;
 internal sealed record ProgramKind(
     InstallationKind Kind, string Name, string About, string FolderName, string Repository, double Gigabytes, bool NeedsNode = false, bool NeedsVcRuntime = false, bool NeedsOwnPython = false)
 {
-    private static readonly Dictionary<RepositoryType, ProgramKind> All = new()
-    {
-        [RepositoryType.AIToolkit] = new(
-            InstallationKind.AiToolkit, "AI-Toolkit", "Trains LoRAs from your own pictures. Studio hands your datasets to it.", "Toolkit", "AI-Toolkit", 10.5, NeedsNode: true, NeedsVcRuntime: true),
-        [RepositoryType.ComfyUI] = new(
-            InstallationKind.ComfyUi, "ComfyUI", "Makes pictures and videos with workflows you can change. Comes with its Manager and without models.", "Comfy", "ComfyUI", 7, NeedsVcRuntime: true),
-        [RepositoryType.Forge] = new(
-            InstallationKind.Forge, "Forge", "Makes pictures on a simple page, and needs less graphics memory than Automatic1111. Comes without models.", "Forge", "stable-diffusion-webui-forge", 9),
-        [RepositoryType.A1111] = new(
+    /// <summary>In the order they are shown.</summary>
+    private static readonly (RepositoryType Type, ProgramKind Kind)[] All =
+    [
+        (RepositoryType.AIToolkit, new(
+            InstallationKind.AiToolkit, "AI-Toolkit", "Trains LoRAs from your own pictures. Studio hands your datasets to it.", "Toolkit", "AI-Toolkit", 10.5, NeedsNode: true, NeedsVcRuntime: true)),
+        (RepositoryType.ComfyUI, new(
+            InstallationKind.ComfyUi, "ComfyUI", "Makes pictures and videos with workflows you can change. Comes with its Manager and without models.", "Comfy", "ComfyUI", 7, NeedsVcRuntime: true)),
+        (RepositoryType.Forge, new(
+            InstallationKind.Forge, "Forge", "Makes pictures on a simple page, and needs less graphics memory than Automatic1111. Comes without models.", "Forge", "stable-diffusion-webui-forge", 9)),
+        (RepositoryType.A1111, new(
             InstallationKind.Automatic1111, "Automatic1111", "The classic page for Stable Diffusion, with the most extensions. Comes without models.", "Automatic1111", "stable-diffusion-webui", 9,
-            NeedsOwnPython: true),
-        [RepositoryType.Fooocus] = new(
-            InstallationKind.Fooocus, "Fooocus", "Makes SDXL pictures from a prompt alone, with hardly any settings. Fetches its model at the first start.", "Fooocus-App", "Fooocus", 7),
-        [RepositoryType.AceStep] = new(
-            InstallationKind.AceStep, "ACE-Step", "Makes whole songs from a description or from lyrics. Its model comes with it.", "ACE-Step", "ACE-Step-1.5", 28)
-    };
+            NeedsOwnPython: true)),
+        (RepositoryType.Fooocus, new(
+            InstallationKind.Fooocus, "Fooocus", "Makes SDXL pictures from a prompt alone, with hardly any settings. Fetches its model at the first start.", "Fooocus-App", "Fooocus", 7)),
+        (RepositoryType.AceStep, new(
+            InstallationKind.AceStep, "ACE-Step", "Makes whole songs from a description or from lyrics. Its model comes with it.", "ACE-Step", "ACE-Step-1.5", 28))
+    ];
 
     /// <summary>Null: Studio does not install it.</summary>
-    public static ProgramKind? Of(RepositoryType type) => All.GetValueOrDefault(type);
+    public static ProgramKind? Of(RepositoryType type) => Array.Find(All, k => k.Type == type).Kind;
+
+    /// <summary>Null: Studio does not install it.</summary>
+    public static ProgramKind? Of(InstallationKind kind) => Array.Find(All, k => k.Kind.Kind == kind).Kind;
+
+    public static int OrderOf(RepositoryType type) => Array.FindIndex(All, k => k.Type == type);
 
     public long Bytes => (long)(Gigabytes * (1L << 30));
 }

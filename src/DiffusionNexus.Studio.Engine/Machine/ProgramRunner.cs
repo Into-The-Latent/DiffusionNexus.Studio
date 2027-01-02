@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text;
+using System.Text.RegularExpressions;
 using DiffusionNexus.Installer.SDK.Services;
 
 namespace DiffusionNexus.Studio.Engine.Machine;
@@ -8,7 +9,7 @@ namespace DiffusionNexus.Studio.Engine.Machine;
 /// How the SDK's installation runs git, pip and the rest in Studio: as the SDK's own runner does it (its answers are the same), but every program is one
 /// of <see cref="ChildProcesses"/> and ends with Studio.
 /// </summary>
-internal sealed class ProgramRunner(ChildProcesses children) : IProcessRunner
+internal sealed partial class ProgramRunner(ChildProcesses children) : IProcessRunner
 {
     private static readonly string[] Setups = ["GitInstaller.exe", "vc_redist.x64.exe", "winget", "winget.exe"];
 
@@ -16,10 +17,14 @@ internal sealed class ProgramRunner(ChildProcesses children) : IProcessRunner
     private readonly ProcessRunner _sdk = new();
 
     /// <summary>
-    /// An installer of something Windows itself keeps (Git, the Visual C++ runtime). It is never ended in the middle, not by "Stop" and not with Studio:
+    /// An installer of something Windows itself keeps (Git, Node.js, the Visual C++ runtime, a Python from python.org). It is never ended in the middle, not by "Stop" and not with Studio:
     /// that would leave the PC half changed.
     /// </summary>
-    internal static bool IsSetup(string program) => Setups.Contains(Path.GetFileName(program), StringComparer.OrdinalIgnoreCase);
+    internal static bool IsSetup(string program) =>
+        Path.GetFileName(program) is var name && (Setups.Contains(name, StringComparer.OrdinalIgnoreCase) || PythonSetup().IsMatch(name));
+
+    [GeneratedRegex(@"^python-[0-9.]+-amd64\.exe$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex PythonSetup();
 
     public Task<ProcessResult> RunAsync(ProcessRunOptions options, CancellationToken cancellationToken = default) =>
         RunWithOutputAsync(options, null, null, cancellationToken);
