@@ -463,7 +463,7 @@ public class MasonryLayoutTests
         }
     }
 
-    // What the eye would see: mixed pictures in up to ten columns give 2 % at most.
+    // What the eye would see: mixed pictures in up to ten columns give some 2 %, and 6 at most.
     [Fact]
     public void MixedPictures_HardlyGive()
     {
@@ -475,8 +475,31 @@ public class MasonryLayoutTests
             var block = MasonryLayout.LayOutBetween(columns, own, MasonryLayout.LayOut(columns, shapes(120)), after);
 
             block.Tiles.Zip(own).Max(t => Math.Abs(t.First.Height * Math.Clamp(t.Second, 0.4, 4) / columns.WidthOf(t.First.Span) - 1))
-                .Should().BeLessThan(0.022, $"seed {seed}");
+                .Should().BeLessThan(0.06, $"seed {seed}");
         }
+    }
+
+    // A picture that takes part in the fit gets one column. Fitting to the last percent made all of them narrow (review round 1): such a block
+    // stood out in the wall more than what it was to avoid.
+    [Theory]
+    [InlineData(7)]
+    [InlineData(10)]
+    public void TheWidePicturesOfSuchABlock_MostlyStayWide(int count)
+    {
+        var columns = new MasonryColumns(count, 180, 8);
+        var (wide, usual) = (0, 0);
+        for (var seed = 0; seed < 40; seed++)
+        {
+            var random = new Random(seed);
+            double[] Shapes() => [.. Enumerable.Range(0, 120).Select(_ => random.Next(2) == 0 ? 2 / 3.0 : 1.5)];
+            var (before, own) = (MasonryLayout.LayOut(columns, Shapes()), Shapes());
+            var after = MasonryLayout.LayOutBackward(columns, Shapes(), MasonryLayout.LayOut(columns, Shapes()));
+
+            wide += MasonryLayout.LayOutBetween(columns, own, before, after).Tiles.Count(t => t.Span == 2);
+            usual += MasonryLayout.LayOut(columns, own, before).Tiles.Count(t => t.Span == 2);
+        }
+
+        wide.Should().BeGreaterThan(usual / 2);
     }
 
     // So many columns that three pictures stand in each: nothing overlaps, and what stays free is less than a picture.

@@ -38,7 +38,7 @@ public sealed record MasonryTile(int Column, int Span, double Top, double Height
 /// </param>
 /// <param name="Height">The block's box in whole px: every tile of it lies inside.</param>
 /// <param name="Rise">How far the box reaches up into the one before it, in whole px: its first tiles fill the notches there.</param>
-/// <param name="Sink">How far the box reaches down into the one after it, in whole px, when it was laid out backward on that one.</param>
+/// <param name="Sink">How far the box reaches down into the one after it, in whole px: 0, unless it stands on that one's upper edge.</param>
 public sealed record MasonryBlock(
     IReadOnlyList<MasonryTile> Tiles, IReadOnlyList<double> Skyline, IReadOnlyList<double> Roof, int Height, int Rise, int Sink);
 
@@ -120,12 +120,13 @@ public static class MasonryLayout
     }
 
     // #97: by how much a picture between two edges may be higher or lower than its proportions say, which its tile crops. And what nobody sees:
-    // with so little no better fit is looked for.
+    // less than that is no better.
     private const double MostGive = 0.125;
     private const double HardlyGives = 0.02;
 
-    // How many pictures of each column are placed for the fit, and how many more at each further try.
-    private const int RowsToFit = 4;
+    // By how much less the pictures have to give for one more row of them to be worth it: no picture of such a row is wide. Without it a gallery of portraits and
+    // landscapes lost all its wide ones in ten columns, for 2 % where it is 5 now.
+    private const double WorthARow = 0.01;
 
     /// <summary>
     /// Lays out one block between two that stay as they are (#97): downward from the one before it, and its lower edge fits the one after it, so
@@ -133,8 +134,8 @@ public static class MasonryLayout
     /// </summary>
     /// <remarks>
     /// How high the block is, is open, so only the differences between the columns have to come out right. The pictures in its middle see to that: each has one
-    /// column, chosen for the edge below, and at last those of a column get a little higher or lower together. As few as will do, because a wide picture
-    /// among them is not wide.
+    /// column, chosen for the edge below, and at last those of a column get a little higher or lower together. Each further row of them has to be worth it
+    /// (<see cref="WorthARow"/>), because a wide picture among them is not wide.
     /// </remarks>
     /// <param name="before">Null: the block's upper edge is a straight line, as a group's first one has.</param>
     /// <param name="after">A block that goes on from no other one: its box begins where this one's ends, less what this one sinks.</param>
@@ -143,12 +144,15 @@ public static class MasonryLayout
         ArgumentNullException.ThrowIfNull(proportions);
         ArgumentNullException.ThrowIfNull(after);
 
-        for (var (rows, best, least) = (RowsToFit, (MasonryBlock?)null, double.PositiveInfinity); ; rows += RowsToFit)
+        for (var (rows, best, least) = (1, (MasonryBlock?)null, double.PositiveInfinity); ; rows++)
         {
             var middle = Math.Min(rows * columns.Count, proportions.Count);
             var (block, give) = Fit(columns, proportions, before, after, middle);
-            if (best is null || give < least) (best, least) = (block, give);
-            if (least <= HardlyGives || middle == proportions.Count) return best;
+
+            // One that would have to give more than it may leaves a hole: only where there is no other.
+            var price = rows * WorthARow + Math.Max(give, HardlyGives) + (give > MostGive ? 1 : 0);
+            if (best is null || price < least) (best, least) = (block, price);
+            if (least <= (rows + 1) * WorthARow + HardlyGives || middle == proportions.Count) return best;
         }
     }
 
@@ -179,12 +183,18 @@ public static class MasonryLayout
 
         // So it goes where the pictures give least: between the two columns that are hardest to bring together. And nowhere where some would
         // have to get lower than they may; what is left then stays free.
-        var (give, ground) = (0.0, ends.Min());
+        var (give, ground, isOpen) = (0.0, ends.Min(), false);
         for (var a = 0; a < ends.Length; a++)
         {
             for (var b = 0; b < ends.Length; b++)
             {
-                if (ends[b] <= ends[a] || natural[a] + natural[b] <= 0) continue;
+                if (ends[b] <= ends[a] + Same) continue;
+                if (natural[a] + natural[b] <= 0)
+                {
+                    isOpen = true;
+                    continue;
+                }
+
                 var share = (ends[b] - ends[a]) / (natural[a] + natural[b]);
                 if (share > give) (give, ground) = (share, ends[a] + share * natural[a]);
             }
@@ -210,7 +220,7 @@ public static class MasonryLayout
         // As of one laid out backward: a block that takes the place of the one after it later starts at the edge this one fits.
         double[] skyline = [.. after.Roof.Select(r => down + r + columns.Gap)];
         var box = (int)Math.Ceiling(skyline.Max() - Same);
-        return (new MasonryBlock(tiles, skyline, roof, box, before is null ? 0 : before.Height - start, box - down), give);
+        return (new MasonryBlock(tiles, skyline, roof, box, before is null ? 0 : before.Height - start, box - down), isOpen ? double.PositiveInfinity : give);
     }
 
     /// <summary>
