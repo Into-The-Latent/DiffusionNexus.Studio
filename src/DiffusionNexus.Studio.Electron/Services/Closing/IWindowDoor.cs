@@ -6,7 +6,7 @@ namespace DiffusionNexus.Studio.Electron.Services.Closing;
 /// </summary>
 public interface IWindowDoor
 {
-    /// <summary>From now on a closing waits for an answer, or does not. Throws when it cannot be said.</summary>
+    /// <summary>From now on a closing waits for an answer, or does not. Throws, as the others here, when there is no bridge to Electron; a message that gets lost on its way is not noticed.</summary>
     /// <param name="number">Higher every time: messages may overtake each other.</param>
     void Hold(bool isOn, int number);
 

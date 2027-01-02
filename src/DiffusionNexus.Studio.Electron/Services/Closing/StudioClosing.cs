@@ -109,13 +109,16 @@ public sealed class StudioClosing
         Changed?.Invoke();
     }
 
-    /// <summary>Restarts for an update, at once or when the user has agreed.</summary>
+    /// <summary>Restarts for an update, at once or when the user has agreed. Does nothing while they are asked about the closing of the window.</summary>
     public void Restart(Action restart)
     {
         ArgumentNullException.ThrowIfNull(restart);
         List<ClosingItem> items;
         lock (_gate)
         {
+            // The window is being closed and waits for the answer to that: without one it would close, whatever is said to the restart.
+            if (_question is { IsRestart: false }) return;
+
             items = UnderWay();
             if (items.Count > 0) (_question, _restart, _askedAt) = (new ClosingQuestion(true, 0, items), restart, _clock.GetTimestamp());
         }

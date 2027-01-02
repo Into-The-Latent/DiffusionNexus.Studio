@@ -1382,6 +1382,7 @@ or waits for its turn.
   - The 10 seconds do not start anew with another press, and every press has to be answered anew.
   - Messages carry no press. So the user's click on "Close Studio" is a message of its own (`IWindowDoor.Close`) that closes also when an older answer has let go of the closing already.
 - **`StudioClosing` is the one that decides** (a singleton; `Program.cs` gives it the window). What counts is its `UnderWay`: **another kind of installation that ends with Studio goes in there.** One that is being stopped, or that another Studio does, does not count.
+  - Known limit: while "Try again" still deletes what the last try left, nothing is being installed yet, so nothing is asked; closing then only loses that click.
 - **The page says "shown" only after a round trip through the browser** (`dnShell.answers`): a page whose connection is gone renders into nothing. And only when it can be seen: a video in full screen lies above every dialog, so that is left first.
 - **Nobody calls `AutoUpdater.QuitAndInstall` but through `StudioClosing.Restart`:** it starts the setup program first and ends Studio then, so nothing can be asked after it.
 - The question follows what happens: what has ended stays in its row ("is over"), and Studio never closes by itself then. Its text is true of the engine's step (`ClosingWords`): its model goes on by itself at the next start, everything before that begins anew.

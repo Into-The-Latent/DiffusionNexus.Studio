@@ -283,6 +283,29 @@ public class StudioClosingTests
         Told.Should().Equal("close");
     }
 
+    // The press runs beside the page, so a click on "Restart and install" may be handled after it. The window waits for the answer to the press and would close without one.
+    [Fact]
+    public void An_update_that_is_asked_for_after_a_press_leaves_that_question_open()
+    {
+        var restarts = 0;
+        _bench.With(Comfy());
+        Sut.Pressed();
+        var asked = Sut.Question;
+
+        Sut.Restart(() => restarts++);
+
+        Sut.Question.Should().BeSameAs(asked);
+        Sut.GoOn();
+        Told.Should().Equal("stay");
+
+        Sut.Pressed();
+        _bench.Programs();
+        Told.Clear();
+        Sut.Restart(() => restarts++);
+        Sut.Question!.IsOver.Should().BeTrue("also when nothing of it is left");
+        restarts.Should().Be(0);
+    }
+
     [Fact]
     public void A_restart_that_throws_is_an_error_in_the_log_and_not_on_the_page()
     {
