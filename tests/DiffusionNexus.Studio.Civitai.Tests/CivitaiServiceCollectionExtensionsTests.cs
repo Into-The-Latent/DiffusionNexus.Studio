@@ -1,5 +1,6 @@
 using System.Reflection;
 using DiffusionNexus.Studio.Civitai;
+using DiffusionNexus.Studio.Civitai.Training;
 using FluentAssertions;
 using Microsoft.Extensions.DependencyInjection;
 using Moq;
@@ -162,5 +163,16 @@ public sealed class CivitaiServiceCollectionExtensionsTests
         }
 
         return value;
+    }
+
+    /// <summary>A training's price (#182) needs the user's key, which the settings have, and nothing of the pacer.</summary>
+    [Fact]
+    public void TheTrainer_IsThere()
+    {
+        using var provider = new ServiceCollection().AddStudioCivitai().AddSingleton(Mock.Of<Core.Settings.IApiKeys>()).BuildServiceProvider();
+
+        provider.GetRequiredService<ICivitaiToken>().Should().BeOfType<CivitaiKeyToken>();
+        provider.GetRequiredService<ICivitaiTraining>().Should().BeOfType<CivitaiTrainingClient>()
+            .And.BeSameAs(provider.GetRequiredService<ICivitaiTraining>());
     }
 }
