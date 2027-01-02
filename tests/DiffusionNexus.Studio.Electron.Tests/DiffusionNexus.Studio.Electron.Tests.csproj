@@ -24,6 +24,7 @@
   <ItemGroup>
     <!-- Run by HostHookTests in plain Node (#81). -->
     <None Update="TestData/HostHook/run-hook.js" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="TestData/HostHook/run-closing.js" CopyToOutputDirectory="PreserveNewest" />
     <!-- By DialogKeysTests: the keys of every dialog (#164). -->
     <None Update="TestData/Shell/run-dialog-keys.js" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

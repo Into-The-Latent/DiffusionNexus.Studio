@@ -33,12 +33,13 @@ public class HostHookTests
     }
 
     [Fact]
-    public void The_hook_hears_the_drag_and_nothing_else()
+    public void The_hook_hears_what_Studio_sends_and_nothing_else()
     {
         var hook = File.ReadAllText(Path.Combine(HookFolder, "index.js"));
 
-        Regex.Matches(hook, @"\.on\(\s*[""']([^""']+)").Select(m => m.Groups[1].Value).Should().Equal("dnx-start-drag");
-        Regex.Matches(hook, @"\.on\(").Should().ContainSingle("an event with a computed name would not be seen above");
+        var names = Regex.Matches(hook, @"this(?:\.socket)?\.on\(\s*[""']([^""']+)").Select(m => m.Groups[1].Value).ToList();
+        names.Should().Equal("dnx-start-drag", "dnx-closing-hold", "dnx-closing-shown", "dnx-closing-answered", "disconnect");
+        Regex.Matches(hook, @"this(?:\.socket)?\.on\(").Should().HaveCount(names.Count, "an event with a computed name would not be seen above");
     }
 
     // Without the property the package waits for a TypeScript compiler, and the app would be built without a hook, and without a word.
@@ -71,7 +72,7 @@ public class HostHookTests
 
             var run = await NodeScript.RunAsync<HookRun>(Path.Combine("HostHook", "run-hook.js"), folder, HookFolder, first, second, inside, Path.Combine(folder, "missing.png"));
 
-            run.Events.Should().Equal("dnx-start-drag");
+            run.Events.Should().Contain("dnx-start-drag");
             run.Existing.Should().BeEquivalentTo([new Drag(first, [first, second], Icon)], o => o.WithStrictOrdering());
             run.Mixed.Should().BeEquivalentTo([new Drag(second, [second], Icon)], "a relative path, a folder, a missing file and what is no text are left out");
             run.NoneLeft.Should().BeEmpty();
@@ -90,5 +91,52 @@ public class HostHookTests
         {
             Directory.Delete(folder, recursive: true);
         }
+    }
+
+    // #191. What the window does is written down by a stand-in: "held" is a closing that did not close.
+    [Fact]
+    public async Task The_closing_is_held_only_while_something_is_installed_and_never_for_good()
+    {
+        var run = await NodeScript.RunAsync<Dictionary<string, string[]>>(Path.Combine("HostHook", "run-closing.js"), Path.GetTempPath(), HookFolder);
+        string[] held = ["in front", "held"], forced = ["destroyed", "quit"];
+        var expected = new Dictionary<string, string[]>
+        {
+            ["nobodySaidAnything"] = ["closed"],
+            ["off"] = ["closed"],
+            ["held"] = held,
+            ["minimised"] = ["restored", .. held],
+            ["offAgain"] = ["closed"],
+            ["olderNumberLast"] = held,
+            ["noSuchWindow"] = ["closed"],
+
+            ["almostTenSeconds"] = held,
+            ["noAnswer"] = [.. held, .. forced],
+            ["noAnswerAndPressedAgain"] = [.. held, .. held, .. forced],
+            ["shown"] = held,
+            ["shownAndThenDead"] = [.. held, .. held, .. forced],
+            ["goOn"] = [.. held, .. held],
+            ["close"] = [.. held, "closed"],
+            ["nothingToAsk"] = [.. held, "closed"],
+            ["answerWithoutAQuestion"] = held,
+            ["closeTwice"] = [.. held, "closed"],
+
+            ["update"] = ["closed"],
+            ["windowsAsks"] = ["closed"],
+            ["windowsAskedLongAgo"] = held,
+            ["windowsEnds"] = ["closed"],
+
+            ["crashedBefore"] = ["closed"],
+            ["crashedWhileAsked"] = [.. held, .. forced],
+            ["connectionGone"] = ["closed"],
+            ["connectionGoneWhileHeld"] = [.. held, .. forced],
+            ["connectionGoneWhileAsked"] = [.. held, .. forced],
+            ["connectionGoneAfterGoOn"] = held,
+
+            ["errorWhileAsked"] = ["error: dnx-closing: no answer today", "closed"],
+            ["errorInFront"] = ["error: dnx-closing: no front today", "held", .. forced],
+            ["noUpdater"] = ["error: dnx-closing: Cannot read properties of undefined (reading 'on')", "closed"]
+        };
+
+        run.Should().BeEquivalentTo(expected, o => o.WithStrictOrdering());
     }
 }
