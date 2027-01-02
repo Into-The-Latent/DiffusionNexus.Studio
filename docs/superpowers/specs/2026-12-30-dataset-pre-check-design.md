@@ -434,5 +434,5 @@ Measured, with the numbers only:
 
 What is missing to 100 and 50 could not be judged by eye either, or shows nobody. The wrong ones of the distance are one step beside the right one. All pictures are the owner's own sets, most of them rendered: photos of real people may do worse.
 
-20 real sets, taken as characters: 6 Good, 10 Fair, 4 Weak. Each was damaged on purpose in five ways (a third blurred, a third without a caption, half with the caption of the next, a third the same picture, only the first five):
+20 real sets, taken as characters: 5 Good, 11 Fair, 4 Weak. Each was damaged on purpose in five ways (a third blurred, a third without a caption, half with the caption of the next, a third the same picture, only the first five):
 the word never rose (`CheckRealRatingsTests`). **Whether the word is the one a person would give was not measured:** that needs sets which somebody who knows them has sorted into good and mediocre.
