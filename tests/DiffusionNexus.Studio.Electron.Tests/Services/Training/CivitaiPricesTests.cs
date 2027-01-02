@@ -1,0 +1,363 @@
+using DiffusionNexus.Studio.Civitai.Training;
+using DiffusionNexus.Studio.Electron.Services.Training;
+using DiffusionNexus.Studio.Electron.Tests.Support;
+using DiffusionNexus.Studio.Tests.Support;
+using FluentAssertions;
+using Xunit;
+
+namespace DiffusionNexus.Studio.Electron.Tests.Services.Training;
+
+/// <summary>What Civitai is asked for, when, and what of it may be shown (#182).</summary>
+public sealed class CivitaiPricesTests : IDisposable
+{
+    private readonly FakeCivitaiTraining _civitai = new();
+    private readonly ManualClock _clock = new(new DateTimeOffset(2027, 1, 2, 12, 0, 0, TimeSpan.Zero));
+    private readonly TestLog _log = new();
+    private readonly CivitaiPrices _prices;
+    private int _changes;
+
+    public CivitaiPricesTests() => _prices = new CivitaiPrices(_civitai, _clock, _log.For<CivitaiPrices>(), () => _changes++);
+
+    public void Dispose() => _prices.Dispose();
+
+    private static TrainingRun Run(string id, int steps = 2000) => TrainingRun.Of(TrainingBases.Of(id)!, steps, 57, 2);
+
+    private static IReadOnlyList<TrainingRun> All(int steps = 2000) => [.. TrainingBases.All.Select(b => TrainingRun.Of(b, steps, 57, 2))];
+
+    private void Ask(string id = "illustrious", int steps = 2000, BuzzKind kind = BuzzKind.Blue, bool typed = false) => _prices.Ask(Run(id, steps), All(steps), kind, typed);
+
+    // ---------- what is asked ----------
+
+    [Fact]
+    public void EveryBase_IsAskedOnce_TheChosenOneFirst()
+    {
+        Ask("klein-9b");
+
+        _civitai.AskedFor.Should().HaveCount(9).And.OnlyHaveUniqueItems().And.HaveElementAt(0, "klein-9b");
+        _prices.Of(Run("flux1-dev"))!.Buzz.Should().Be(1900);
+        _prices.Of(Run("klein-9b"))!.Buzz.Should().Be(1000);
+        _changes.Should().BeGreaterThan(0);
+    }
+
+    [Fact]
+    public void ThreeAtATime()
+    {
+        _civitai.IsHeld = true;
+
+        Ask("pony");
+
+        _civitai.Held.Select(h => h.Run.Base.Id).Should().Equal("pony", "illustrious", "sdxl");
+        _civitai.AnswerOne("illustrious");
+        _civitai.Held.Select(h => h.Run.Base.Id).Should().Equal("pony", "sdxl", "noobai");
+    }
+
+    [Fact]
+    public void TheSameAgain_AsksNothing()
+    {
+        Ask();
+        _civitai.Forget();
+
+        Ask();
+        Ask(typed: true);
+        _clock.Advance(TimeSpan.FromSeconds(1));
+
+        _civitai.Asked.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void AnotherBase_ShowsThePriceOfTheList()
+    {
+        Ask();
+        _civitai.Forget();
+
+        Ask("pony");
+
+        _prices.Of(Run("pony"))!.Buzz.Should().Be(500);
+        _civitai.AskedFor.Should().BeEmpty("its price is there, asked for a moment ago with the same numbers");
+    }
+
+    [Fact]
+    public void AnotherKind_AsksForTheChosenBaseAlone()
+    {
+        Ask();
+        _civitai.Forget();
+
+        Ask(kind: BuzzKind.Yellow);
+
+        _civitai.Asked.Should().Equal((Run("illustrious"), BuzzKind.Yellow));
+    }
+
+    [Fact]
+    public void WhatIsTyped_IsAskedOnce_AfterTheLastKey()
+    {
+        Ask();
+        _civitai.Forget();
+
+        foreach (var steps in new[] { 3, 30, 300, 3000 })
+        {
+            Ask(steps: steps, typed: true);
+            _clock.Advance(TimeSpan.FromMilliseconds(400));
+        }
+
+        _civitai.Asked.Should().BeEmpty();
+        _prices.Of(Run("illustrious", 3000)).Should().BeNull("a price of other numbers is none of these");
+
+        _clock.Advance(TimeSpan.FromMilliseconds(100));
+
+        _civitai.Asked.Should().HaveCount(9).And.OnlyContain(a => a.Run.Steps == 3000);
+        _prices.Of(Run("illustrious", 3000))!.Buzz.Should().Be(750);
+    }
+
+    [Fact]
+    public void AnAnswerForOtherNumbers_IsNeverShown()
+    {
+        _civitai.IsHeld = true;
+        Ask();
+        Ask(steps: 4000);
+
+        _civitai.Held.Where(h => h.Run.Steps == 2000).Should().HaveCount(3).And.OnlyContain(h => h.IsStopped, "nobody waits for them any more");
+        _civitai.Held.Count(h => h.Run.Steps == 4000).Should().Be(3);
+        var before = _changes;
+        _civitai.AnswerOne("illustrious");
+
+        _prices.Of(Run("illustrious", 4000)).Should().BeNull();
+        _prices.Of(Run("illustrious")).Should().BeNull();
+        _changes.Should().Be(before);
+    }
+
+    [Fact]
+    public void GoingBackToOlderNumbers_AsksAnew()
+    {
+        Ask();
+        Ask(steps: 4000);
+        _civitai.Forget();
+
+        Ask();
+
+        _civitai.Asked.Should().HaveCount(9);
+    }
+
+    [Fact]
+    public void WithoutNumbers_NothingIsAskedOrShown()
+    {
+        Ask();
+        _civitai.Forget();
+
+        _prices.Ask(null, [], BuzzKind.Blue, false);
+
+        _civitai.Asked.Should().BeEmpty();
+        _prices.Of(Run("illustrious")).Should().BeNull();
+    }
+
+    // ---------- what goes wrong ----------
+
+    [Fact]
+    public void ABaseThatIsRefused_LeavesTheOthers()
+    {
+        _civitai.Price = (run, _) => run.Base.Id == "sd15" ? new PriceAnswer(PriceState.Refused, Said: "Taken offline.", Status: 400) : FakeCivitaiTraining.Priced(500);
+
+        Ask();
+
+        _prices.Of(Run("sd15")).Should().Be(new PriceAnswer(PriceState.Refused, Said: "Taken offline.", Status: 400));
+        All().Count(r => _prices.Of(r)!.State == PriceState.Priced).Should().Be(8);
+    }
+
+    [Fact]
+    public void AKeyThatIsRefused_EndsTheAsking()
+    {
+        _civitai.Price = (_, _) => new PriceAnswer(PriceState.KeyRefused, Status: 401);
+
+        Ask();
+
+        _prices.IsKeyRefused.Should().BeTrue();
+        _civitai.Asked.Count.Should().BeLessThanOrEqualTo(3, "one is enough to know it, and no more than three are on their way");
+        Ask(steps: 3000);
+        _civitai.Asked.Count.Should().BeLessThanOrEqualTo(3);
+    }
+
+    [Fact]
+    public void AnotherKey_BeginsAnew()
+    {
+        _civitai.Price = (_, _) => new PriceAnswer(PriceState.KeyRefused, Status: 401);
+        Ask();
+        _civitai.Price = (_, _) => FakeCivitaiTraining.Priced(7);
+
+        _prices.Forget();
+        Ask();
+
+        _prices.IsKeyRefused.Should().BeFalse();
+        _prices.Of(Run("illustrious"))!.Buzz.Should().Be(7);
+    }
+
+    [Fact]
+    public void AnError_IsAnAnswerLikeAnyOther()
+    {
+        _civitai.Price = (run, _) => run.Base.Id == "pony" ? throw new InvalidOperationException("boom") : FakeCivitaiTraining.Priced(500);
+
+        Ask();
+
+        _prices.Of(Run("pony"))!.State.Should().Be(PriceState.Unreadable);
+        _prices.Of(Run("flux1-dev"))!.State.Should().Be(PriceState.Priced);
+    }
+
+    [Fact]
+    public void TryAgain_AsksForWhatIsMissing()
+    {
+        _civitai.Price = (run, _) => run.Base.Id == "pony" ? new PriceAnswer(PriceState.NotReachable) : FakeCivitaiTraining.Priced(500);
+        Ask();
+        _civitai.Forget();
+        _civitai.Price = (_, _) => FakeCivitaiTraining.Priced(500);
+
+        _prices.AskAgain();
+
+        _civitai.AskedFor.Should().Equal("pony");
+        _prices.Of(Run("pony"))!.Buzz.Should().Be(500);
+    }
+
+    [Fact]
+    public void AfterTheWindowIsClosed_NothingIsSaidOrAsked()
+    {
+        _civitai.IsHeld = true;
+        Ask();
+        _prices.Dispose();
+        var (before, asked) = (_changes, _civitai.Asked.Count);
+
+        _civitai.Held.Should().OnlyContain(h => h.IsStopped);
+        _civitai.AnswerOne("illustrious");
+        Ask(steps: 3000);
+        _prices.AskAgain();
+        _prices.AskBalance();
+        _clock.Advance(TimeSpan.FromSeconds(1));
+
+        (_changes, _civitai.Asked.Count).Should().Be((before, asked));
+    }
+
+    // ---------- enough or not ----------
+
+    [Fact]
+    public void WithABalance_TheNumbersSayIt()
+    {
+        _civitai.Balance = () => new(600, 500, 499);
+        _prices.AskBalance();
+        Ask();
+
+        _prices.Look(BuzzKind.Blue).Should().Be(new BuzzLook(BuzzEnough.Enough, 100));
+        _prices.Look(BuzzKind.Green).Should().Be(new BuzzLook(BuzzEnough.Enough, 0));
+        _prices.Look(BuzzKind.Yellow).Should().Be(new BuzzLook(BuzzEnough.TooLittle, 1));
+        _civitai.Asked.Count(a => a.Kind != BuzzKind.Blue).Should().Be(0);
+    }
+
+    [Fact]
+    public void CivitaisOwnNo_CountsMoreThanTheNumber()
+    {
+        // A key may have a limit of its own.
+        _civitai.Price = (_, _) => FakeCivitaiTraining.Priced(500, isTooLittle: true);
+        _prices.AskBalance();
+        Ask();
+
+        _prices.Look(BuzzKind.Blue).Should().Be(new BuzzLook(BuzzEnough.TooLittle, null));
+        _prices.Look(BuzzKind.Green).Should().Be(new BuzzLook(BuzzEnough.Enough, 700), "nobody asked for this kind, and the number is enough");
+    }
+
+    [Fact]
+    public void WithoutABalance_EachKindIsAsked()
+    {
+        _civitai.Balance = () => BuzzBalance.Unknown;
+        _civitai.Price = (_, kind) => FakeCivitaiTraining.Priced(500, kind switch { BuzzKind.Blue => true, BuzzKind.Green => false, _ => null });
+        _prices.AskBalance();
+        Ask();
+
+        _civitai.Asked.Where(a => a.Run.Base.Id == "illustrious").Select(a => a.Kind).Should().Equal(BuzzKind.Blue, BuzzKind.Green, BuzzKind.Yellow);
+        _civitai.Asked.Should().HaveCount(11);
+        _prices.Look(BuzzKind.Blue).Should().Be(new BuzzLook(BuzzEnough.TooLittle, null));
+        _prices.Look(BuzzKind.Green).Should().Be(new BuzzLook(BuzzEnough.Enough, null));
+        _prices.Look(BuzzKind.Yellow).Should().Be(new BuzzLook(BuzzEnough.NotTold, null));
+    }
+
+    [Fact]
+    public void OneKindThatIsNotTold_IsAskedFor()
+    {
+        _civitai.Balance = () => new(600, null, 3500);
+        Ask();
+        _civitai.Forget();
+
+        _prices.AskBalance();
+
+        _civitai.Asked.Should().Equal((Run("illustrious"), BuzzKind.Green));
+    }
+
+    [Fact]
+    public void WhileItIsAsked_NothingIsSaidOfIt()
+    {
+        _civitai.HoldBalance();
+        _prices.AskBalance();
+        Ask();
+
+        _prices.Balance.Should().BeNull();
+        _prices.Look(BuzzKind.Blue).Enough.Should().Be(BuzzEnough.Asking);
+
+        _civitai.AnswerBalance();
+        _prices.Look(BuzzKind.Blue).Enough.Should().Be(BuzzEnough.Enough);
+
+        _civitai.IsHeld = true;
+        Ask(steps: 3000);
+        _prices.Look(BuzzKind.Blue).Enough.Should().Be(BuzzEnough.Asking, "there is no price for these numbers yet");
+    }
+
+    [Fact]
+    public void WithoutAPrice_NothingIsSaid()
+    {
+        _civitai.Price = (_, _) => new PriceAnswer(PriceState.Refused, Said: "No.", Status: 400);
+        _prices.AskBalance();
+        Ask();
+
+        _prices.Look(BuzzKind.Blue).Enough.Should().Be(BuzzEnough.NoPrice);
+    }
+
+    [Fact]
+    public void BackFromTheBrowser_BuzzThatWasBoughtIsSeen()
+    {
+        _civitai.Price = (_, _) => FakeCivitaiTraining.Priced(500, isTooLittle: true);
+        _civitai.Balance = () => new(0, 0, 0);
+        _prices.AskBalance();
+        Ask();
+        _civitai.Forget();
+        _civitai.Price = (_, _) => FakeCivitaiTraining.Priced(500, isTooLittle: false);
+        _civitai.Balance = () => new(1000, 0, 0);
+
+        _prices.Renew();
+
+        _civitai.Asked.Should().Equal((Run("illustrious"), BuzzKind.Blue));
+        _prices.Look(BuzzKind.Blue).Should().Be(new BuzzLook(BuzzEnough.Enough, 500));
+    }
+
+    [Fact]
+    public void ABalanceThatIsNotToldAnyMore_IsNotShownAnyMore()
+    {
+        _prices.AskBalance();
+        Ask();
+        _civitai.Balance = () => BuzzBalance.Unknown;
+
+        _prices.Renew();
+
+        _prices.Balance.Should().Be(BuzzBalance.Unknown);
+        _prices.Look(BuzzKind.Green).Amount.Should().BeNull();
+    }
+
+    // ---------- the log ----------
+
+    [Fact]
+    public void TheLog_NamesNoBalanceAndNoneOfCivitaisWords()
+    {
+        _civitai.Balance = () => new(987654, 876543, 765432);
+        _civitai.Price = (run, _) => run.Base.Id == "sd15" ? new PriceAnswer(PriceState.Refused, Said: "You have 987,654.", Status: 400) : FakeCivitaiTraining.Priced(500);
+        _prices.AskBalance();
+        Ask();
+        Ask(steps: 3000);
+
+        var warning = _log.Line("Civitai gave no price for 1 base model");
+        warning.Detail.Should().Be("SD 1.5: refused (400)", "said once, and not for every number that is typed");
+        string.Join('\n', _log.Log.Lines.Select(l => l.Message + l.Detail)).Should().NotContainAny("987", "876", "765");
+        _log.NoMessageHolds("SD 1.5");
+    }
+}
