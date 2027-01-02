@@ -5,7 +5,8 @@ namespace DiffusionNexus.Studio.Core.Datasets.Checking;
 /// <summary>What was found of a version, and what of its captions was compared with the pictures.</summary>
 /// <param name="Findings">The heaviest first, then by name.</param>
 /// <param name="Captions">One for each caption that was held against the pictures (#141). Empty: none was.</param>
-public sealed record CheckJudgement(IReadOnlyList<CheckFinding> Findings, IReadOnlyList<CaptionJudgement> Captions);
+/// <param name="Variety">What repeats in the pictures (#199).</param>
+public sealed record CheckJudgement(IReadOnlyList<CheckFinding> Findings, IReadOnlyList<CaptionJudgement> Captions, VarietyReport Variety);
 
 /// <summary>
 /// What is wrong with a version of a dataset (#139), from what was measured of its pictures and from its captions as they are now. Works on plain data and reads
@@ -22,6 +23,7 @@ public static class CheckRules
 
     private const double LeastCast = 25, CastAgainstSpread = 5;
     private const double LeastShareOfPixels = 0.64;
+    private const double LeastRepeated = 0.6;
 
     /// <summary>The side the model trains with.</summary>
     public static int SideOf(TrainingModel model) => model == TrainingModel.Sd15 ? 512 : 1024;
@@ -46,9 +48,12 @@ public static class CheckRules
         List<CheckFinding> findings = [.. Looks(judged, settings.Model), .. Twice(judged, pairs), .. Captions(judged, settings, kind)];
 
         IReadOnlyList<CaptionJudgement> compared = [];
+        var variety = VarietyReport.None;
         if (scores is { Count: > 0 })
         {
             compared = CaptionMatch.Judge(judged, scores, pairs, settings.Trigger?.Trim());
+            variety = VarietyRules.Judge(judged, scores, kind, settings.ClothingBelongs);
+            findings.AddRange(Repeats(variety));
             findings.AddRange(Seen([.. judged.Where(p => scores.Has(p.Name))], settings.Trigger?.Trim(), compared, scores));
         }
 
@@ -56,7 +61,7 @@ public static class CheckRules
 
         return new CheckJudgement(
             [.. findings.OrderByDescending(f => f.Weight).ThenByDescending(f => f.IsAboutSet).ThenBy(f => f.Pictures.FirstOrDefault(), StringComparer.OrdinalIgnoreCase).ThenBy(f => f.Kind)],
-            compared);
+            compared, variety);
     }
 
     // ---------- how the pictures look ----------
@@ -123,6 +128,14 @@ public static class CheckRules
         ];
         return colours.MaxBy(c => c.A * a + c.B * b).Name;
     }
+
+    // ---------- what repeats ----------
+
+    // Only what keeps the set where it is: when the distance is always the same, that the light is nearly so can wait.
+    private static IEnumerable<CheckFinding> Repeats(VarietyReport variety) =>
+        from axis in variety.Axes
+        where axis is { Level: <= DatasetLevel.Fair, IsAsked: false, Top: not null } && axis.Level == variety.Level && axis.Top.Pictures.Count >= LeastRepeated * axis.Total
+        select About(CheckKind.Repeats, CheckWeight.Look, $"{axis.Aspect}|{axis.Top.Key}", [], new CheckFacts(Word: axis.Top.Key, Count: axis.Top.Pictures.Count, Of: axis.Total, Aspect: axis.Aspect));
 
     // ---------- what the tagger sees ----------
 

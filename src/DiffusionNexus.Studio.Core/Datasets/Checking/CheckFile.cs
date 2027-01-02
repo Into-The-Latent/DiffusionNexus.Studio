@@ -149,7 +149,8 @@ public static class CheckFile
         return new JsonObject
         {
             ["version"] = Format,
-            ["settings"] = new JsonObject { ["kind"] = record.Settings.Kind?.ToString(), ["model"] = record.Settings.Model.ToString(), ["trigger"] = record.Settings.Trigger },
+            ["settings"] = new JsonObject { ["kind"] = record.Settings.Kind?.ToString(), ["model"] = record.Settings.Model.ToString(), ["trigger"] = record.Settings.Trigger,
+                ["belongs"] = record.Settings.ClothingBelongs is { } clothing ? new JsonObject { ["clothing"] = clothing } : null },
             ["isComplete"] = record.IsComplete,
             ["fine"] = new JsonArray([.. record.Fine.Order(StringComparer.Ordinal).Select(f => (JsonNode)f)]),
             ["history"] = new JsonArray([.. record.History.TakeLast(MostHistory).Select(h => new JsonObject
@@ -209,7 +210,7 @@ public static class CheckFile
 
     private static CheckSettings SettingsOf(JsonObject? json) => json is null
         ? CheckSettings.Default
-        : new CheckSettings(Word<LoraKind>(json["kind"]), Word<TrainingModel>(json["model"]) ?? CheckSettings.Default.Model, Text(json["trigger"]));
+        : new CheckSettings(Word<LoraKind>(json["kind"]), Word<TrainingModel>(json["model"]) ?? CheckSettings.Default.Model, Text(json["trigger"]), Value<bool>((json["belongs"] as JsonObject)?["clothing"]));
 
     private static PictureMeasure? MeasureOf(JsonObject? json) =>
         json is not null && Value<long>(json["length"]) is { } length && Time(json["time"]) is { } time && Word<MeasureState>(json["state"]) is { } state

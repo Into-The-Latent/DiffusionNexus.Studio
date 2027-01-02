@@ -43,7 +43,10 @@ public enum CheckGroup
 {
     Caption,
     Picture,
-    Twice
+    Twice,
+
+    /// <summary>What repeats in the pictures (#199).</summary>
+    Variety
 }
 
 public enum CheckKind
@@ -76,13 +79,17 @@ public enum CheckKind
     Writing,
 
     /// <summary>Nearly all pictures have it in common, and no caption says it.</summary>
-    Shared
+    Shared,
+
+    /// <summary>Too many pictures are alike in something (#199).</summary>
+    Repeats
 }
 
 /// <summary>What the user says about a version's training.</summary>
 /// <param name="Kind">Null: not chosen, so what the dataset's category proposes counts.</param>
 /// <param name="Trigger">Null: not decided. Empty: there is none.</param>
-public sealed record CheckSettings(LoraKind? Kind, TrainingModel Model, string? Trigger)
+/// <param name="ClothingBelongs">Whether the clothes most pictures show are a part of the character (#199). Null: not said.</param>
+public sealed record CheckSettings(LoraKind? Kind, TrainingModel Model, string? Trigger, bool? ClothingBelongs = null)
 {
     public static CheckSettings Default { get; } = new(null, TrainingModel.Newer, null);
 }
@@ -139,10 +146,11 @@ public sealed record SharedWord(string Word, int Pictures);
 /// <summary>What the sentences about a finding need. Which are there depends on the kind.</summary>
 /// <param name="Says">What the caption says and the tagger does not see.</param>
 /// <param name="Sees">What the tagger sees and the caption does not say.</param>
-/// <param name="Of">Of how many pictures <paramref name="Shared"/> counts.</param>
+/// <param name="Of">Of how many pictures <paramref name="Shared"/> or <paramref name="Count"/> counts.</param>
+/// <param name="Aspect">In what the pictures are alike; <paramref name="Word"/> is the key of what repeats.</param>
 public sealed record CheckFacts(
     int? Width = null, int? Height = null, int? Count = null, string? Word = null, SameHow? How = null, bool CaptionsDiffer = false,
-    IReadOnlyList<string>? Says = null, IReadOnlyList<string>? Sees = null, IReadOnlyList<SharedWord>? Shared = null, int? Of = null);
+    IReadOnlyList<string>? Says = null, IReadOnlyList<string>? Sees = null, IReadOnlyList<SharedWord>? Shared = null, int? Of = null, VarietyAspect? Aspect = null);
 
 /// <summary>One thing the check has found.</summary>
 /// <param name="Pictures">Their file names. Empty: the set as a whole.</param>
@@ -154,12 +162,13 @@ public sealed record CheckFinding(CheckKind Kind, CheckWeight Weight, IReadOnlyL
     {
         CheckKind.SamePicture => CheckGroup.Twice,
         CheckKind.Writing => CheckGroup.Picture,
+        CheckKind.Repeats => CheckGroup.Variety,
         >= CheckKind.NoCaption => CheckGroup.Caption,
         _ => CheckGroup.Picture
     };
 
     /// <summary>Which finding it is, also after the caption was changed: its row on the page.</summary>
-    public string Id => IsAboutSet ? Kind.ToString() : $"{Kind}|{string.Join('|', Pictures)}";
+    public string Id => IsAboutSet ? $"{Kind}{Facts.Aspect}" : $"{Kind}|{string.Join('|', Pictures)}";
 
     /// <summary>What "It's fine" is remembered by.</summary>
     public string Fingerprint =>
