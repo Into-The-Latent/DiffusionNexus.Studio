@@ -730,7 +730,39 @@ public sealed class DatasetExportTests : IDisposable
 
         await somebody;
         if (File.Exists(_target.PathOf("set_V2", "mine.txt"))) _target.Names("set_V2").Should().Equal("mine.txt");
+
+        // Somebody came while the folder was Studio's for a moment, before it gave up.
+        else if (share == FileShare.Read) Directory.Exists(_target.PathOf("set_V2")).Should().BeFalse();
         else _target.Names("set_V2").Should().Equal("a.png", "a.txt", "b.png");
+    }
+
+    // File by file it takes a moment, and the folder has its name by then. When the export gives up it takes back what is its own.
+    [Theory]
+    [InlineData(false), InlineData(true)]
+    public async Task ToFolder_WhatSomebodyPutsIntoItMeanwhile_Stays(bool isNsfw)
+    {
+        FileStream? held = null;
+        Task somebody = Task.CompletedTask;
+        try
+        {
+            await FluentActions.Awaiting(() => _export.ToFolderAsync(_items, _target.Root, "set_V2", new Progress(p =>
+            {
+                if (p.Done != p.Total) return;
+                held = Hold(FileShare.Read);
+                somebody = Task.Factory.StartNew(() =>
+                {
+                    SpinWait.SpinUntil(() => File.Exists(_target.PathOf("set_V2", "a.png")), TimeSpan.FromMinutes(1)).Should().BeTrue();
+                    File.WriteAllText(_target.PathOf("set_V2", "mine.txt"), "mine");
+                }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+            }), isNsfw: isNsfw)).Should().ThrowAsync<DatasetFileException>();
+        }
+        finally
+        {
+            held?.Dispose();
+        }
+
+        await somebody;
+        _target.Names("set_V2").Should().Equal("mine.txt");
     }
 
     // The copy of b.png, before it has its place.

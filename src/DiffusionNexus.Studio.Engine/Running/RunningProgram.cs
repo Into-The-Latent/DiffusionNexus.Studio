@@ -53,8 +53,8 @@ internal sealed class RunningProgram : IRunningProgram
         if (process.HasExited) ended.TrySetResult();
         await ended.Task.ConfigureAwait(false);
 
-        // What it still said.
-        await Task.WhenAny(process.WaitForExitAsync(), Task.Delay(TimeSpan.FromSeconds(1))).ConfigureAwait(false);
+        // What it still said: why it did not start is in its last lines, and a busy PC takes its time to hand them over (#178).
+        await Task.WhenAny(process.WaitForExitAsync(), Task.Delay(TimeSpan.FromSeconds(5))).ConfigureAwait(false);
         var code = process.ExitCode;
         process.Dispose();
         return code;

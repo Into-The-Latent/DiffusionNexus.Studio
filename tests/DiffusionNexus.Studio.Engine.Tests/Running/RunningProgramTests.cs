@@ -15,11 +15,15 @@ public sealed class RunningProgramTests : IDisposable
 
     public void Dispose() => _children.Dispose();
 
-    private RunningProgram Start(string arguments) =>
+    private RunningProgram Start(string arguments, Action? before = null) =>
         RunningProgram.Start(_children, new ProcessStartInfo("cmd.exe", arguments)
         {
             UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
-        }, line => { lock (_lines) _lines.Add(line.Trim()); });
+        }, line =>
+        {
+            before?.Invoke();
+            lock (_lines) _lines.Add(line.Trim());
+        });
 
     [Fact]
     public async Task Its_lines_and_its_exit_code_arrive()
@@ -30,6 +34,22 @@ public sealed class RunningProgramTests : IDisposable
         _lines.Should().BeEquivalentTo("one", "two");
         program.Id.Should().BePositive();
         program.Invoking(p => p.End()).Should().NotThrow();
+    }
+
+    // On a busy PC. The last lines of an engine that did not start hold the reason.
+    [Fact]
+    public async Task Its_last_lines_arrive_also_when_they_take_their_time()
+    {
+        var isSlow = true;
+        var program = Start("/c echo one& echo two", () =>
+        {
+            if (isSlow) Thread.Sleep(1500);
+            isSlow = false;
+        });
+
+        await program.Exited.WaitAsync(Wait.Guard);
+
+        lock (_lines) _lines.Should().Equal("one", "two");
     }
 
     [Fact]

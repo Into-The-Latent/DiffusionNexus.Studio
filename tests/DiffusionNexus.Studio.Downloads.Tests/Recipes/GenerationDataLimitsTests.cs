@@ -20,10 +20,13 @@ public sealed class GenerationDataLimitsTests : IDisposable
 
     private static string Repeat(string text, int length) => string.Concat(Enumerable.Repeat(text, length / text.Length + 1))[..length];
 
+    // Ends a test that hangs, and no other: with all projects side by side, what takes 2 s alone took more than 10 (#178).
+    private static readonly TimeSpan Guard = TimeSpan.FromMinutes(2);
+
     /// <summary>On a thread of its own with a time limit, so a text that keeps the readers busy fails and does not hang the run.</summary>
     private static Task<GenerationRead> ReadAsync(params (string Key, string Value)[] texts) =>
         Task.Factory.StartNew(() => GenerationDataReader.FromTexts(new RecipeFileText(RecipeFileFormat.Png, texts.ToDictionary(t => t.Key, t => t.Value))),
-            CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default).WaitAsync(TimeSpan.FromSeconds(10));
+            CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default).WaitAsync(Guard);
 
     private static void ShouldBeLeftOut(GenerationRead read)
     {
@@ -294,7 +297,7 @@ public sealed class GenerationDataLimitsTests : IDisposable
 
         try
         {
-            await Task.Run(() => { while (Volatile.Read(ref reads) == 0) Thread.Sleep(1); }).WaitAsync(TimeSpan.FromSeconds(10));
+            await Task.Run(() => { while (Volatile.Read(ref reads) == 0) Thread.Sleep(1); }).WaitAsync(Guard);
             var step = () =>
             {
                 for (var i = 0; i < 100; i++)
@@ -312,7 +315,7 @@ public sealed class GenerationDataLimitsTests : IDisposable
         finally
         {
             Volatile.Write(ref isDone, true);
-            await reading.WaitAsync(TimeSpan.FromSeconds(10));
+            await reading.WaitAsync(Guard);
         }
     }
 

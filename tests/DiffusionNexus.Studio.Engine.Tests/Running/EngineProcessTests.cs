@@ -422,10 +422,18 @@ public sealed class EngineProcessTests : IDisposable
         var seen = new List<EnginePower>();
         _engine.Changed += () => { lock (seen) seen.Add(_engine.Power); };
 
+        // Whoever needed it has it a moment before the others are told, and by then it may be stopping again.
         await _engine.NeedAsync(default).WaitAsync(Wait.Guard);
+        await Wait.Until(() => Has(EnginePower.On), "it to be told that it is on");
         await _engine.StopAsync(StopReason.ByUser).WaitAsync(Wait.Guard);
+        await Wait.Until(() => Has(EnginePower.Off), "it to be told that it is off");
 
-        seen.Should().ContainInOrder(EnginePower.Starting, EnginePower.On, EnginePower.Stopping, EnginePower.Off);
+        lock (seen) seen.Should().ContainInOrder(EnginePower.Starting, EnginePower.On, EnginePower.Stopping, EnginePower.Off);
+
+        bool Has(EnginePower power)
+        {
+            lock (seen) return seen.Contains(power);
+        }
     }
 
     [Fact]

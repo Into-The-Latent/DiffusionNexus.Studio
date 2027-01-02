@@ -91,8 +91,7 @@ public sealed class DatasetExport(IRecycleBin bin, IPngMaker pngs)
                 }
                 catch
                 {
-                    // Studio made it a moment ago, and it holds only copies.
-                    DatasetImport.TryDeleteFolder(folder);
+                    TakeBack(pictures, folder);
                     throw;
                 }
             }
@@ -248,6 +247,25 @@ public sealed class DatasetExport(IRecycleBin bin, IPngMaker pngs)
             catch (IOException) when (Directory.Exists(folder) || File.Exists(folder))
             {
                 // It came in this very moment.
+            }
+        }
+    }
+
+    // Studio made it a moment ago, but it has had its name since then: what somebody else has put into it is his. So only Studio's own files go, and the folder when nothing is left in it.
+    private static void TakeBack(IReadOnlyList<Handed> pictures, string folder)
+    {
+        foreach (var name in pictures.SelectMany(p => new[] { p.Name, DatasetFiles.CaptionPath(p.Name) })) AtomicFile.TryDelete(Path.Combine(folder, name));
+        var settings = DatasetSettingsFile.PathIn(folder);
+        AtomicFile.TryDelete(settings);
+        foreach (var empty in new[] { Path.GetDirectoryName(settings)!, folder })
+        {
+            try
+            {
+                if (Directory.Exists(empty)) Directory.Delete(empty);
+            }
+            catch (Exception ex) when (AtomicFile.IsIo(ex))
+            {
+                // Something of somebody else's is in it.
             }
         }
     }
