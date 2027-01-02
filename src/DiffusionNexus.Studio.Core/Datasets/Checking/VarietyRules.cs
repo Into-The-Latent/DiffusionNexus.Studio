@@ -1,3 +1,5 @@
+using System.Runtime.CompilerServices;
+
 namespace DiffusionNexus.Studio.Core.Datasets.Checking;
 
 /// <summary>
@@ -20,6 +22,15 @@ public static class VarietyRules
 
     private static readonly VarietyAspect[] OfTheOthers = [VarietyAspect.Subject, VarietyAspect.Background, VarietyAspect.Distance, VarietyAspect.Light];
 
+    private sealed record Result(string[] Names, LoraKind Kind, bool? Belongs, VarietyReport Report);
+
+    private sealed class Holder
+    {
+        public volatile Result? Last;
+    }
+
+    private static readonly ConditionalWeakTable<WordScores, Holder> Known = [];
+
     /// <param name="pictures">All that are to be trained with. What nobody has looked at, or what moves, is left out here.</param>
     /// <param name="scores">What the tagger sees in them.</param>
     /// <param name="clothingBelongs">What the user says of a character's clothes; null: nothing yet.</param>
@@ -29,8 +40,15 @@ public static class VarietyRules
         ArgumentNullException.ThrowIfNull(scores);
 
         string[] all = [.. pictures.Where(p => p.IsJudged && scores.Has(p.Name)).Select(p => p.Name)];
+
+        // No caption has a say in it, and it is asked for at each one that is edited.
+        var holder = Known.GetOrCreateValue(scores);
+        if (holder.Last is { } last && (last.Kind, last.Belongs) == (kind, clothingBelongs) && last.Names.AsSpan().SequenceEqual(all)) return last.Report;
+
         string[] people = [.. all.Where(p => PictureTraits.HasPerson(p, scores))];
-        return new VarietyReport([.. (kind == LoraKind.Character ? OfACharacter : OfTheOthers).Select(Axis)]);
+        var report = new VarietyReport([.. (kind == LoraKind.Character ? OfACharacter : OfTheOthers).Select(Axis)]);
+        holder.Last = new Result(all, kind, clothingBelongs, report);
+        return report;
 
         VarietyAxis Axis(VarietyAspect aspect)
         {
@@ -88,16 +106,14 @@ public static class VarietyRules
     private static (IReadOnlyList<VarietyValue> Values, IReadOnlyList<string> Unknown) Outfits(string[] pictures, WordScores scores)
     {
         var words = PictureTraits.ClothesIn(pictures, scores);
-        var (values, left) = (new List<VarietyValue>(), pictures.ToList());
-        while (left.Count > 0 && words.Count > 0)
+        var (values, left) = (new List<VarietyValue>(), new HashSet<string>(pictures, StringComparer.OrdinalIgnoreCase));
+        while (words.Count > 0 && words.MaxBy(w => w.Wear.Count) is { Wear.Count: > 0 } most)
         {
-            var (word, wear) = words.Select(w => (Word: w, Wear: left.Where(p => PictureTraits.Wears(p, w, scores)).ToList())).MaxBy(w => w.Wear.Count);
-            if (wear.Count == 0) break;
-
-            values.Add(new VarietyValue(word, wear));
-            left = [.. left.Except(wear, StringComparer.OrdinalIgnoreCase)];
+            values.Add(new VarietyValue(most.Word, most.Wear));
+            left.ExceptWith(most.Wear);
+            words = [.. words.Select(w => (w.Word, Wear: w.Wear.Where(left.Contains).ToList())).Where(w => w.Wear.Count > 0)];
         }
 
-        return (values, left);
+        return (values, [.. pictures.Where(left.Contains)]);
     }
 }

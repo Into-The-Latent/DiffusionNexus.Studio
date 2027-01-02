@@ -100,11 +100,11 @@ internal static class PictureTraits
         _ => throw new ArgumentOutOfRangeException(nameof(aspect), aspect, null)
     };
 
-    /// <summary>The words for clothes that are in at least one of the pictures.</summary>
-    public static IReadOnlyList<string> ClothesIn(IReadOnlyList<string> pictures, WordScores scores) =>
-        [.. OfClothes.GetValue(scores.Words, words => [.. words.Where(IsTelling).Distinct()]).Where(w => pictures.Any(p => Wears(p, w, scores)))];
-
-    public static bool Wears(string picture, string clothes, WordScores scores) => scores.Of(picture, clothes) >= IsWorn;
+    /// <summary>The words for clothes that are in at least one of the pictures, and in which.</summary>
+    public static List<(string Word, List<string> Wear)> ClothesIn(IReadOnlyList<string> pictures, WordScores scores) =>
+    [
+        .. OfClothes.GetValue(scores.Words, words => [.. words.Where(IsTelling).Distinct()]).Select(w => (Word: w, Wear: pictures.Where(p => scores.Of(p, w) >= IsWorn).ToList())).Where(w => w.Wear.Count > 0)
+    ];
 
     private static bool IsTelling(string word) =>
         Telling.Contains(word) || (word.IndexOf('_') is > 0 and var at && Colours.Contains(word[..at]) && Garments.Contains(word[(at + 1)..]));

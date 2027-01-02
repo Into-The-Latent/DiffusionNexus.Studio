@@ -13,7 +13,7 @@ public class CheckRatingTests
 
     private static List<CheckedPicture> Set(int count = 30) => [.. Enumerable.Range(1, count).Select(i => Picture(i))];
 
-    private static VarietyReport Variety(DatasetLevel? level) => new([new VarietyAxis(VarietyAspect.Distance, [new VarietyValue("upper", ["01.png"])], [], level, [], false, false)]);
+    private static VarietyReport Variety(DatasetLevel? level) => new([.. new[] { VarietyAspect.Distance, VarietyAspect.View }.Select(a => new VarietyAxis(a, [new VarietyValue("one", ["01.png"])], [], level, [], false, false))]);
 
     private static CheckRating Rate(
         List<CheckedPicture> set, DatasetLevel? variety = Strong, SamePair[]? pairs = null, bool isFine = false, bool all = true, VarietyReport? report = null, string trigger = "mychar")

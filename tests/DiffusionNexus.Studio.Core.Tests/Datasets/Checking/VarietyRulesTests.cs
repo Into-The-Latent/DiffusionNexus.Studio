@@ -201,4 +201,18 @@ public class VarietyRulesTests
     [InlineData(0, DatasetLevel.Strong, null)]
     public void WhatCannotBeTold_IsNotPraised(int known, DatasetLevel each, DatasetLevel? level) =>
         new VarietyReport([.. Enumerable.Range(0, 7).Select(i => new VarietyAxis((VarietyAspect)i, [new VarietyValue("one", ["a.png"])], [], i < known ? each : null, [], false, false))]).Level.Should().Be(level);
+
+    // It is asked for again at every caption that is left, and 2,000 pictures took 0.3 s (#199).
+    [Fact]
+    public void ForTheSamePictures_ItIsWorkedOutOnce()
+    {
+        var scores = Of([.. Enumerable.Range(0, 20).Select(_ => Portrait)]);
+        var pictures = Pictures(20);
+        var first = VarietyRules.Judge(pictures, scores, LoraKind.Character, null);
+
+        VarietyRules.Judge([.. pictures.Select(p => p with { Caption = "another" })], scores, LoraKind.Character, null).Should().BeSameAs(first);
+        VarietyRules.Judge([.. pictures.Skip(1)], scores, LoraKind.Character, null).Axes[0].Total.Should().Be(19);
+        VarietyRules.Judge(pictures, scores, LoraKind.Character, true).Axes.Single(a => a.Aspect == VarietyAspect.Outfit).IsSettled.Should().BeTrue();
+        VarietyRules.Judge(pictures, scores, LoraKind.Style, null).Axes.Should().HaveCount(4);
+    }
 }
