@@ -175,7 +175,7 @@
 }
 @if (_leftover is var (given, left, isLooking))
 {
-    <Dialog Title="@($"Remove what is there of {given.Name}?")" ConfirmLabel="Delete" Danger ConfirmDisabled="isLooking" OnConfirm="() => RemoveLeftoverAsync(given)" OnCancel="() => _leftover = null">
+    <Dialog Title="@($"Remove what is there of {given.Name}?")" ConfirmLabel="@(isLooking || left is not null ? "Delete" : "Take it off")" Danger="isLooking || left is not null" ConfirmDisabled="isLooking" OnConfirm="() => RemoveLeftoverAsync(given)" OnCancel="() => _leftover = null">
         @if (isLooking)
         {
             <p role="status">Looking at what is there…</p>

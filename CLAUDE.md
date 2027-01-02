@@ -1262,7 +1262,7 @@ installs, starts, stops and removes a ComfyUI of its own; its first job is capti
 ## Installer Manager: the installations
 
 #166 (design `docs/superpowers/specs/2026-12-31-installations-design.md`, plan `docs/superpowers/plans/2026-12-31-installations.md`). The AI programs the user has (AI-Toolkit, ComfyUI, Forge, …): a list in the settings
-(`installations`), and Studio starts, opens, stops and updates them. It installs and deletes none. Studio's own engine is not in it.
+(`installations`), and Studio starts, opens, stops and updates them. What it installs itself has its own section below; it deletes none that is in the list. Studio's own engine is not in it.
 
 - **`IInstallations` is the one door** (a singleton in `Services/Installs/`). It never remembers that a program runs: Windows is asked at each look, every second while one starts, every 5 s while one runs, else only when
   a page is opened or the window comes back.
@@ -1327,6 +1327,29 @@ installs, starts, stops and removes a ComfyUI of its own; its first job is capti
 - "Open the whole file" and the training window's "Show what it writes" open the file in Windows' editor, whole and in both modes: outside Studio, as "Open folder" does. The console lies behind the training window, so that window says itself how the start goes.
 - Taking one off the list deletes nothing but Studio's file of what it wrote.
 - Tests use `FakeStartedPrograms` and `FakeLocalPages`; `WindowsStartedProgramsTests` starts `cmd.exe` with harmless scripts. **No test and no check starts a real AI program.**
+
+## Installer Manager: installing a program
+
+#190 (design `docs/superpowers/specs/2027-01-02-install-from-studio-design.md`, plan `docs/superpowers/plans/2027-01-02-install-a-program.md`). "+ New Installation" installs AI-Toolkit, ComfyUI, Forge,
+Automatic1111, Fooocus and ACE-Step: `/installer-manager/new` (which one), `/installer-manager/new/{id}` (what it needs, its folder, "Install"), then its card.
+
+- **Two doors in the Engine project, and no other:** `IProgramCatalog` (what can be installed, and what it means on this PC; it changes nothing) and `IProgramInstaller` (one run, and what one has left). Both reach the SDK through
+  `IProgramSdk` alone. Pages talk to `IInstallations`, which owns the cards.
+- **One installation at a time in the whole app, the engine's included** (`InstallTurn`): they share pip's cache and Windows' setup programs. The others wait in their order and say for whom.
+- **Each has a folder of its own, new or empty, and everything of it is in there;** the program itself goes to `{folder}\{repository}`. The folder never has the repository's own name: the SDK takes it for the program and installs one folder higher.
+  A folder that holds something gets a new one inside it. One that waits has no folder yet, so whoever proposes one passes all rows' folders (`beside`).
+- **One that is not finished is a row of the list (`InstallationRow.Installing` is set) and not in the settings.** It has a note of its own (`PendingInstalls`, `installing\{id}.json`), written before anything else happens. So whoever takes rows for programs asks
+  `IsInstalled`, and whoever ends one asks `CanStop`: a button that ended another Studio's installation would do nothing.
+  - The note is held by the Studio that works on it (a file lock); another one shows the card and leaves it alone.
+  - Finished is noted first, then the settings get it. From then on nothing of Studio deletes it, whatever becomes of the list.
+- **Studio deletes only a folder this installation has made, known by its Windows identity, and never one that was finished.** It is renamed first. "Try again" deletes what is there without a question, unless files in it are newer than the last try's end:
+  then somebody has used it, and the user is asked. "Remove what is there…" always asks.
+- **Closing Studio ends it** (its programs are in `ChildProcesses`; Windows' setup programs are never killed halfway). Nothing begins again by itself.
+- After "done" of the SDK Studio looks itself whether there is a program of that kind it can start. What is missing and not needed is named on the card.
+- npm is started by `NpmInstallStep` instead of the SDK's own step: that one would go on after "Stop".
+- What it prints goes to the program's own file, never into the log; each try is a run of the history.
+- Sizes are measured or estimated (`ProgramKind`), so the page says "about". A new program is a row in `ProgramKind`.
+- Tests use `FakeInstaller`, `FakeProgramCatalog` and `FakeProgramSdk`. **No test and no check installs anything; a click on "Install" in a scratch copy does.** The first installation of each real program is the owner's.
 
 ## Installer Manager: the install history
 

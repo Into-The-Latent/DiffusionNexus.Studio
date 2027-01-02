@@ -60,31 +60,31 @@
 ## Tasks
 
 ### Task 1: ACE-Step is a kind
-- [ ] Tests (`InstallationFolderTests`): a folder with origin `https://github.com/ace-step/ACE-Step-1.5` and one with `acestep\` are `AceStep`; of `Start-ACE-Step.bat` and `Start-ACE-Step-API.bat` the first is `Best`. Name "ACE-Step", purpose "Makes music".
-- [ ] RED, code, GREEN, commit.
+- [x] Tests (`InstallationFolderTests`): a folder with origin `https://github.com/ace-step/ACE-Step-1.5` and one with `acestep\` are `AceStep`; of `Start-ACE-Step.bat` and `Start-ACE-Step-API.bat` the first is `Best`. Name "ACE-Step", purpose "Makes music".
+- [x] RED, code, GREEN, commit.
 
 ### Task 2: What can be installed (`IProgramCatalog`)
 **Produces:** `InstallableProgram(Guid Id, InstallationKind Kind, string Name, string About, long Bytes, string? Hint)`; `ProgramOffer(InstallableProgram Program, string Folder, string GoesTo, long? FreeBytes, string? CardWarning, bool NeedsProcessorTick, IReadOnlyList<string> AlsoInstalls, string? Problem)`; `IProgramCatalog.ListAsync(ct)`, `.OfferAsync(Guid id, string? folder, string? beside, ct)`.
-- [ ] `EngineSdkTests`: the seed Studio brings along has exactly the six programs; an entry with a model, a legacy one and one that is not released are none.
-- [ ] `ProgramCatalogTests` (stand-ins): a folder that holds something, a drive, the repository's own name, a share, a path that is too long; the next free number; no space on the program's drive and on Windows' drive; the card; what is missing for Windows.
-- [ ] RED, code, GREEN, commit.
+- [x] `EngineSdkTests`: the seed Studio brings along has exactly the six programs; an entry with a model, a legacy one and one that is not released are none.
+- [x] `ProgramCatalogTests` (stand-ins): a folder that holds something, a drive, the repository's own name, a share, a path that is too long; the next free number; no space on the program's drive and on Windows' drive; the card; what is missing for Windows.
+- [x] RED, code, GREEN, commit.
 
 ### Task 3: One run (`IProgramInstaller`)
 **Produces:** `ProgramOrder(Guid ProgramId, string Name, string Folder, bool IsForProcessor)`; `ProgramStep(string Words, int Number, int Of)`; `ProgramEnd(ProgramOutcome Outcome, string? Reason, IReadOnlyList<string> Missing)` with `Done, Stopped, Failed, Cut`; `RunAsync(order, step, line, isAppEnding, ct)`; `RemoveAsync(folder, identity, ct)` → `string?`; `InstallTurn.TakeAsync(who, waits, ct)`.
-- [ ] `ProgramInstallerTests`: done; failed at a step (the reason names the step in words and why); stopped; cut by the end of Studio (no end in the history); success without a program in the folder is a failure; what failed beside is in `Missing`; the history's run.
-- [ ] `ProgramRemovalTests` on temp folders: another identity, a link, a drive, a file that is held, a removal that was cut off.
-- [ ] `InstallTurnTests`; the engine's installation takes the turn for its parts and says for whom it waits.
-- [ ] RED, code, GREEN, commit.
+- [x] `ProgramInstallerTests`: done; failed at a step (the reason names the step in words and why); stopped; cut by the end of Studio (no end in the history); success without a program in the folder is a failure; what failed beside is in `Missing`; the history's run.
+- [x] `ProgramRemovalTests` on temp folders: another identity, a link, a drive, a file that is held, a removal that was cut off.
+- [x] `InstallTurnTests`; the engine's installation takes the turn for its parts and says for whom it waits.
+- [x] RED, code, GREEN, commit.
 
 ### Task 4: The cards
 **Produces:** `ProgramState.Waiting, Installing, NotInstalled`; `InstallationRow.Installing` (`InstallProgress(int? Seconds, string? Step, int Number, int Of, string? WaitsFor)`); `IInstallations.InstallAsync(InstallDraft)`, `LookAtLeftoverAsync(id)`, `TryAgainAsync(id)`, `RemoveLeftoverAsync(id)`, `EndInstallingAsync()`.
-- [ ] `InstallingTests`: the row is there at once; steps, lines in its own file; finished → in the settings, same id, the file gone; failed, stopped, cut off; a second one waits; the five of "Review Focus".
-- [ ] RED, code, GREEN, commit.
+- [x] `InstallingTests`: the row is there at once; steps, lines in its own file; finished → in the settings, same id, the file gone; failed, stopped, cut off; a second one waits; the five of "Review Focus".
+- [x] RED, code, GREEN, commit.
 
 ### Task 5: The pages
-- [ ] `NewInstallationPageTests`, `InstallSettingsPageTests`, `InstallationsPageTests`, `ProgramTilesTests`: the six tiles, "You have one", every field filled in, why "Install" is off, the click leads to the list with the console open, the card in each state, "Try again" with and without its question, "Remove what is there…". Every choice has a tooltip. The cards keep their height.
-- [ ] Look at it in a headless scratch copy (own data folder, stand-in programs) at 1,000 px and wide.
-- [ ] RED, code, GREEN, commit.
+- [x] `NewInstallationPageTests`, `InstallSettingsPageTests`, `InstallationsPageTests`, `ProgramTilesTests`: the six tiles, "You have one", every field filled in, why "Install" is off, the click leads to the list with the console open, the card in each state, "Try again" with and without its question, "Remove what is there…". Every choice has a tooltip. The cards keep their height.
+- [x] Look at it in a headless scratch copy (own data folder, stand-in programs) at 1,000 px and wide.
+- [x] RED, code, GREEN, commit.
 
 ### Task 6: Close
-- [ ] CLAUDE.md ("Installer Manager: installing a program"), the design's "As built", all tests, push, PR text, three reviews.
+- [x] CLAUDE.md ("Installer Manager: installing a program"), the design's "As built", all tests, push, PR text, three reviews.

@@ -200,7 +200,8 @@ public sealed class NewInstallationPagesTests : InstallationsContext
         await Click(cut, "Try again");
         await Click(cut, "Delete and try again");
         cut.WaitForAssertion(() => Said(cut).Should().StartWith("Installing"));
-        (Installing.Runs.Count, Installing.Removed.Count).Should().Be((2, 1));
+        await Wait.Until(() => Installing.Runs.Count == 2, "the second try");
+        Installing.Removed.Should().ContainSingle();
     }
 
     [Fact]

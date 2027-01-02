@@ -168,3 +168,15 @@ The first installation of each real program is a hand test and needs the owner's
 1. **Graphics memory:** Studio marks the size that fits the card, and the user can take another one.
 2. **Models go into the shared folder** when there is one.
 3. **The catalog:** a new list is offered, and a tick "Always take the new list" does it without asking. The tick is off, as in the old app. This replaces "by itself" in question 3.
+
+## As built
+
+### Install a program (#190)
+
+- **The pages** are those of the mock-up, without the group of workloads, which comes with #193. The header's search does not narrow the six tiles.
+- **The folder** is the installation's own, and the program lies one folder below it (`{folder}\{repository}`): the SDK puts AI-Toolkit's Python and start scripts beside the repository. The page says where it goes.
+- **Three states more on a card** than the mock-up had: one that waits for another installation, one whose files are being deleted, and one that another Studio is installing. That one has no "Stop".
+- **"Remove what is there…" stands on the card**, where "Stop" was, and not behind "⋮": nothing that matters is hidden behind a click.
+- **AI-Toolkit's "For training"** is ticked only when there is none yet. Without the tick the one that trains now stays that, also when it never had a mark.
+- The SDK's own step for AI-Toolkit's page starts npm past Studio's process runner, so "Stop" could not end it. Studio has its own step for it. To be said at the SDK.
+- Not tried: a real installation of any of the six. That is the owner's.
