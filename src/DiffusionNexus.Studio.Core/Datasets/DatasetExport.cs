@@ -94,7 +94,7 @@ public sealed class DatasetExport(IRecycleBin bin, IPngMaker pngs)
                 {
                     if (TakeBack(folder, placed, mark)) throw;
 
-                    throw new DatasetFileException($"The export gave up, and some of its files could not be taken back. They are still in {folder}.", ex);
+                    throw new DatasetFileException($"{ex.Message.Replace(NothingExported, "")} Some of the files could not be taken back: look into {folder}.", ex);
                 }
             }
             finally
@@ -256,13 +256,16 @@ public sealed class DatasetExport(IRecycleBin bin, IPngMaker pngs)
     /// <summary>
     /// Studio made the folder a moment ago, but it has had its name since then, and what somebody else has put into it is his. So only what Studio has placed goes, and the folder when nothing is left in it.
     /// </summary>
-    /// <returns>False: something of Studio's is still there.</returns>
+    /// <returns>False: something of Studio's is still there, or nobody can tell.</returns>
     private static bool TakeBack(string folder, IReadOnlyList<string> placed, bool isMarked)
     {
         // Patience for one file, not for each: a drive that is gone would take a quarter of an hour.
         var isLeft = false;
-        foreach (var name in placed.TakeWhile(_ => Directory.Exists(folder)))
+        foreach (var name in placed)
         {
+            // Renamed, or its drive is away: what was placed is there, wherever that is now, and so has the mark to be.
+            if (!Directory.Exists(folder)) return false;
+
             try { AtomicFile.Patiently(() => File.Delete(Path.Combine(folder, name)), isLeft ? 1 : 5); }
             catch (Exception ex) when (AtomicFile.IsIo(ex)) { isLeft = true; }
         }
@@ -441,10 +444,12 @@ public sealed class DatasetExport(IRecycleBin bin, IPngMaker pngs)
             catch (Exception ex) when (AtomicFile.IsIo(ex))
             {
                 throw new DatasetFileException(
-                    replaced is null ? $"{name} could not be put into its place: {ex.Message} Nothing was exported." : $"{i} of {pictures.Count} exported into {folder}, then it stopped at {name}: {ex.Message}", ex);
+                    replaced is null ? $"{name} could not be put into its place: {ex.Message}{NothingExported}" : $"{i} of {pictures.Count} exported into {folder}, then it stopped at {name}: {ex.Message}", ex);
             }
         }
     }
+
+    private const string NothingExported = " Nothing was exported.";
 
     private static void MoveTogether(IReadOnlyList<string> names, string from, string folder, string? replaced, List<string>? placed)
     {
@@ -463,14 +468,22 @@ public sealed class DatasetExport(IRecycleBin bin, IPngMaker pngs)
 
             foreach (var name in names)
             {
-                AtomicFile.Patiently(() => File.Move(Path.Combine(from, name), Path.Combine(folder, name)));
+                try { AtomicFile.Patiently(() => File.Move(Path.Combine(from, name), Path.Combine(folder, name))); }
+                catch (IOException) when (replaced is null && File.Exists(Path.Combine(folder, name))) { throw new IOException($"{name} is there already."); }
+
                 moved.Add(name);
                 placed?.Add(name);
             }
         }
         catch (Exception ex) when (AtomicFile.IsIo(ex))
         {
-            foreach (var name in moved) AtomicFile.TryDelete(Path.Combine(folder, name));
+            foreach (var name in moved)
+            {
+                AtomicFile.TryDelete(Path.Combine(folder, name));
+
+                // What comes under this name from now on is somebody else's.
+                if (Directory.Exists(folder) && !File.Exists(Path.Combine(folder, name))) placed?.Remove(name);
+            }
             foreach (var name in aside) AtomicFile.Patiently(() => File.Move(Path.Combine(replaced!, name), Path.Combine(folder, name), overwrite: true));
             throw;
         }

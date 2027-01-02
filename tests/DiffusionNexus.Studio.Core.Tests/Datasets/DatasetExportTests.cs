@@ -814,6 +814,23 @@ public sealed class DatasetExportTests : IDisposable
         Directory.GetFileSystemEntries(Path.Combine(_folder.Root, "set_V2")).Select(Path.GetFileName).Should().Equal("mine.txt");
     }
 
+    // As a drive that is away for a moment: what has its place there is there again when it comes back.
+    [Fact]
+    public async Task ToFolder_WhenTheFolderIsGone_ItDoesNotSayThatNothingIsThere()
+    {
+        var elsewhere = Path.Combine(_folder.Root, "elsewhere");
+
+        await GivesUpAsync(_folder.Root, folder =>
+        {
+            Directory.Move(folder, elsewhere);
+            return elsewhere;
+        }, isNsfw: true);
+
+        _gaveUp.Should().Contain("could not be taken back").And.NotContain("Nothing was exported");
+        File.Exists(Path.Combine(elsewhere, "a.png")).Should().BeTrue();
+        File.Exists(Path.Combine(elsewhere, ".dataset", "config.json")).Should().BeTrue();
+    }
+
     // Its picture has no words of its own, so these would be thrown away as old ones, or the picture be replaced.
     [Theory]
     [InlineData("b.png"), InlineData("b.txt")]
@@ -883,7 +900,7 @@ public sealed class DatasetExportTests : IDisposable
             File.Exists(Path.Combine(folder, ".dataset", "config.json")).Should().BeTrue();
         }
 
-        _gaveUp.Should().Contain("could not be taken back").And.NotContain("Nothing was exported");
+        _gaveUp.Should().Contain("b.png could not be put into its place").And.Contain("could not be taken back").And.NotContain("Nothing was exported");
     }
 
     // The copy of b.png, before it has its place.
