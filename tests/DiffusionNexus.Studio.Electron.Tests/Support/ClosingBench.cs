@@ -19,7 +19,9 @@ internal sealed class FakeWindowDoor : IWindowDoor
 
     public void Shown() => Tell("shown");
 
-    public void Answer(bool closes) => Tell(closes ? "close" : "stay");
+    public void Answer(bool closes) => Tell(closes ? "nothing to ask" : "stay");
+
+    public void Close() => Tell("close");
 
     private void Tell(string what)
     {

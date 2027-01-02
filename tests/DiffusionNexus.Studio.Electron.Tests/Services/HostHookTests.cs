@@ -38,7 +38,7 @@ public class HostHookTests
         var hook = File.ReadAllText(Path.Combine(HookFolder, "index.js"));
 
         var names = Regex.Matches(hook, @"this(?:\.socket)?\.on\(\s*[""']([^""']+)").Select(m => m.Groups[1].Value).ToList();
-        names.Should().Equal("dnx-start-drag", "dnx-closing-hold", "dnx-closing-shown", "dnx-closing-answered", "disconnect");
+        names.Should().Equal("dnx-start-drag", "dnx-closing-hold", "dnx-closing-shown", "dnx-closing-answered", "dnx-closing-close", "disconnect");
         Regex.Matches(hook, @"this(?:\.socket)?\.on\(").Should().HaveCount(names.Count, "an event with a computed name would not be seen above");
     }
 
@@ -116,6 +116,7 @@ public class HostHookTests
             ["shownAndThenDead"] = [.. held, .. held, .. forced],
             ["goOn"] = [.. held, .. held],
             ["close"] = [.. held, "closed"],
+            ["closeAfterAnOlderAnswer"] = [.. held, .. held, "closed"],
             ["nothingToAsk"] = [.. held, "closed"],
             ["answerWithoutAQuestion"] = held,
             ["closeTwice"] = [.. held, "closed"],

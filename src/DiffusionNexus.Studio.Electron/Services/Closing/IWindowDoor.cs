@@ -13,8 +13,11 @@ public interface IWindowDoor
     /// <summary>The question is on the screen: the user takes the time they need.</summary>
     void Shown();
 
-    /// <summary>The user's answer to the closing that waits.</summary>
+    /// <summary>The answer to the closing that waits: it goes on, or is taken back. Without one that waits it says nothing, also when a later one comes.</summary>
     void Answer(bool closes);
+
+    /// <summary>The user said so: closes the window, whether or not a closing still waits. An older answer may have let go of it already.</summary>
+    void Close();
 }
 
 /// <param name="windowId">The main window's. Never an undocked viewer's: that one closes as it likes.</param>
@@ -25,6 +28,8 @@ internal sealed class ElectronWindowDoor(int windowId) : IWindowDoor
     public void Shown() => Call("dnx-closing-shown");
 
     public void Answer(bool closes) => Call("dnx-closing-answered", closes);
+
+    public void Close() => Call("dnx-closing-close");
 
     // Never CallAsync: the hook answers nothing, and whoever waited would wait for ever.
     private static void Call(string name, params object[] arguments) => ElectronNET.API.Electron.HostHook.Call(name, arguments);

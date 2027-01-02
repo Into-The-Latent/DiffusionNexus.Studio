@@ -13,7 +13,7 @@
         <ul class="cl-list">
             @foreach (var item in question.Items)
             {
-                <li class="cl-item" @key="item.Id" title="@ClosingWords.Hint(item.Standing)"><span class="cl-name">@item.Name</span><span class="cl-stands">@ClosingWords.Of(item.Standing)</span></li>
+                <li class="cl-item" @key="item.Id" title="@ClosingWords.Hint(item)"><span class="cl-name">@item.Name</span><span class="cl-stands">@ClosingWords.Of(item.Standing)</span></li>
             }
         </ul>
         <p class="cl-say @(question.Items.Any(i => i.EngineStep is not null) ? "long" : null)" role="status">@ClosingWords.Consequence(question)</p>

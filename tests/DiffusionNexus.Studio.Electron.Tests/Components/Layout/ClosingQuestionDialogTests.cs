@@ -152,8 +152,23 @@ public class ClosingQuestionDialogTests : BunitContext
 
         cut.WaitForAssertion(() => Rows(cut).Should().Equal(("My Comfy", "is over")));
         Says(cut).Should().Be("It has ended in the meantime, so nothing is lost any more.");
+        cut.Find(".cl-item").GetAttribute("title").Should().Be("Its installation has ended in the meantime. Its card says what came of it.");
         cut.FindAll(".dlg-foot button").Select(b => b.TextContent.Trim()).Should().Equal("Stay in Studio", "Close Studio");
         cut.Find(".dlg-go").ClassList.Should().NotContain("danger");
+    }
+
+    // It has no card.
+    [Fact]
+    public void Of_the_engine_it_says_where_to_look()
+    {
+        _bench.With();
+        _bench.Engine.Current = EngineStates.Installing(4);
+        _bench.Sut.Pressed();
+        var cut = Render<ClosingQuestionDialog>();
+
+        _bench.Engine.Current = EngineStates.Ready();
+
+        cut.WaitForAssertion(() => cut.Find(".cl-item").GetAttribute("title").Should().Be("Its installation has ended in the meantime. Its own page, “Engine”, says what came of it."));
     }
 
     [Fact]

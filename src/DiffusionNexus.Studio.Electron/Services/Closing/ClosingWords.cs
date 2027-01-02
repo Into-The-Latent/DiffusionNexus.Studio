@@ -16,11 +16,11 @@ internal static class ClosingWords
         _ => "is over"
     };
 
-    public static string Hint(ClosingStanding standing) => standing switch
+    public static string Hint(ClosingItem item) => item.Standing switch
     {
         ClosingStanding.Installing => "Studio is at work on it. It ends with Studio.",
         ClosingStanding.Waiting => "Studio installs one after the other, and another one is before it. It has not begun, and will not when Studio closes.",
-        _ => "Its installation has ended in the meantime. Its card says what came of it."
+        _ => $"Its installation has ended in the meantime. {(item.EngineStep is null ? "Its card" : "Its own page, “Engine”,")} says what came of it."
     };
 
     /// <summary>What is lost, and what is not.</summary>

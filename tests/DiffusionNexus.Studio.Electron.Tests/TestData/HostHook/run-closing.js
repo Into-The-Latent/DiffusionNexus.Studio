@@ -89,6 +89,7 @@ function scene(play) {
         hold: (isOn = true, number = 1, id = 1) => say("dnx-closing-hold", id, isOn, number),
         shown: () => say("dnx-closing-shown"),
         answered: closes => say("dnx-closing-answered", closes),
+        close: () => say("dnx-closing-close"),
         disconnect: () => heard["disconnect"]("transport close"),
         pass
     });
@@ -110,10 +111,11 @@ const scenes = {
     shown: s => { s.hold(); s.press(); s.shown(); s.pass(3600000); },
     shownAndThenDead: s => { s.hold(); s.press(); s.shown(); s.pass(60000); s.press(); s.pass(10000); },
     goOn: s => { s.hold(); s.press(); s.shown(); s.answered(false); s.pass(60000); s.press(); },
-    close: s => { s.hold(); s.press(); s.shown(); s.answered(true); s.pass(60000); },
+    close: s => { s.hold(); s.press(); s.shown(); s.close(); s.pass(60000); },
+    closeAfterAnOlderAnswer: s => { s.hold(); s.press(); s.shown(); s.press(); s.answered(false); s.shown(); s.close(); s.pass(60000); },
     nothingToAsk: s => { s.hold(); s.press(); s.answered(true); s.pass(60000); },
     answerWithoutAQuestion: s => { s.hold(); s.answered(true); s.press(); },
-    closeTwice: s => { s.hold(); s.press(); s.answered(true); s.answered(true); s.shown(); },
+    closeTwice: s => { s.hold(); s.press(); s.close(); s.close(); s.shown(); },
 
     update: s => { s.hold(); s.electron.autoUpdater.emit("before-quit-for-update"); s.press(); },
     windowsAsks: s => { s.hold(); s.window.emit("query-session-end", { preventDefault: () => s.world.did.push("in the way of Windows") }); s.press(); },

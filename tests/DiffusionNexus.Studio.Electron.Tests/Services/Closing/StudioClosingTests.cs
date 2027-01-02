@@ -203,7 +203,7 @@ public class StudioClosingTests
         Sut.Pressed();
 
         Sut.Question.Should().BeNull();
-        Told.Should().Equal("close");
+        Told.Should().Equal("nothing to ask");
     }
 
     [Fact]
@@ -295,6 +295,21 @@ public class StudioClosingTests
 
     // ---------- the log ----------
 
+    // The window tells of its closing also when the update ends Studio: nobody is asked then, and the log must not say so.
+    [Fact]
+    public void After_a_restart_was_agreed_to_the_log_still_says_what_is_true()
+    {
+        _bench.With(Comfy());
+        Sut.Restart(() => { });
+        _bench.Later();
+        Sut.CloseAllTheSame();
+        Sut.Pressed();
+
+        _bench.Log.Messages.Should().Equal(
+            "Studio is to restart for an update, and 1 installation is not finished.", "Studio restarts, and the installation ends with it.",
+            "Studio's window is to be closed, and 1 installation is not finished.");
+    }
+
     [Fact]
     public void The_log_says_what_was_asked_and_answered_without_names()
     {
@@ -306,8 +321,8 @@ public class StudioClosingTests
         Sut.CloseAllTheSame();
 
         _bench.Log.Messages.Should().Equal(
-            "Studio asks before it closes: 2 installations are not finished.", "Studio stays open, and the installations go on.",
-            "Studio asks before it closes: 2 installations are not finished.", "Studio closes, and the installations end with it.");
+            "Studio's window is to be closed, and 2 installations are not finished.", "Studio stays open, and the installations go on.",
+            "Studio's window is to be closed, and 2 installations are not finished.", "Studio closes, and the installations end with it.");
         _bench.Log.NoMessageHolds("My Comfy", "My Forge");
         _bench.Log.Log.Lines[0].Detail.Should().Contain("My Comfy").And.Contain("My Forge");
     }

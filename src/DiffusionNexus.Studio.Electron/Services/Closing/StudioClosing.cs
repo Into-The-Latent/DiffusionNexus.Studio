@@ -105,7 +105,7 @@ public sealed class StudioClosing
 
         // It ended a moment ago, and the window had not heard of it.
         if (items.Count == 0) Tell(door => door.Answer(closes: true));
-        else Say(items, "closes");
+        else Say(items, "Studio's window is to be closed");
         Changed?.Invoke();
     }
 
@@ -126,7 +126,7 @@ public sealed class StudioClosing
             return;
         }
 
-        Say(items, "restarts");
+        Say(items, "Studio is to restart for an update");
         Changed?.Invoke();
     }
 
@@ -176,7 +176,7 @@ public sealed class StudioClosing
         var does = question.IsRestart ? "restarts" : "closes";
         _log.Info(question.IsOver ? $"Studio {does}." : $"Studio {does}, and {(Left(question.Items) == 1 ? "the installation ends" : "the installations end")} with it.");
         if (restart is not null) RestartNow(restart);
-        else Tell(door => door.Answer(closes: true));
+        else Tell(door => door.Close());
         Changed?.Invoke();
     }
 
@@ -235,10 +235,11 @@ public sealed class StudioClosing
 
     private static int Left(IReadOnlyList<ClosingItem> items) => items.Count(i => i.Standing != ClosingStanding.Over);
 
-    private void Say(IReadOnlyList<ClosingItem> items, string does)
+    // Not "Studio asks": the window tells of its closing also when an update ends Studio, and nobody is asked then.
+    private void Say(IReadOnlyList<ClosingItem> items, string what)
     {
         var left = Left(items);
-        _log.Info($"Studio asks before it {does}: {LogText.Count(left, "installation is", "installations are")} not finished.", LogText.List(items.Select(i => i.Name)));
+        _log.Info($"{what}, and {LogText.Count(left, "installation is", "installations are")} not finished.", LogText.List(items.Select(i => i.Name)));
     }
 
     private bool Tell(Action<IWindowDoor> what)

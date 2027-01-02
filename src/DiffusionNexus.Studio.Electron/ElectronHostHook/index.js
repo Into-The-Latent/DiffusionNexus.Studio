@@ -133,6 +133,12 @@ class ClosingGuard {
         this.rest();
         if (closes !== true || !wasAsked) return;
 
+        this.close();
+    }
+
+    /** The user said so. Also when no closing waits any more: an older answer may have let go of it. */
+    close() {
+        this.rest();
         this.isOver = true;
         if (this.window && !this.window.isDestroyed()) this.window.close();
     }
@@ -186,6 +192,7 @@ class HookService extends Connector {
         this.on("dnx-closing-hold", quietly((windowId, isOn, number) => guard.hold(windowId, isOn, number)));
         this.on("dnx-closing-shown", quietly(() => guard.shown()));
         this.on("dnx-closing-answered", quietly(closes => guard.answered(closes)));
+        this.on("dnx-closing-close", quietly(() => guard.close()));
         this.socket.on("disconnect", () => guard.disconnected());
     }
 }
