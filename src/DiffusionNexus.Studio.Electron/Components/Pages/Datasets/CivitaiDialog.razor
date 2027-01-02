@@ -1,0 +1,308 @@
+@implements IDisposable
+@using System.Globalization
+@using DiffusionNexus.Studio.Civitai.Training
+@using DiffusionNexus.Studio.Core.Datasets
+@using DiffusionNexus.Studio.Core.Settings
+@using DiffusionNexus.Studio.Core.Training
+@using DiffusionNexus.Studio.Electron.Components.Pages.LoraViewer
+@using DiffusionNexus.Studio.Electron.Services
+@using DiffusionNexus.Studio.Electron.Services.Datasets
+@using DiffusionNexus.Studio.Electron.Services.Training
+@inject IApiKeys Keys
+@inject ICivitaiTraining Civitai
+@inject IDesktopShell Desktop
+@inject WindowFocus Focus
+@inject TimeProvider Clock
+@inject ILogger<CivitaiPrices> Logger
+
+@* "Train at Civitai…" (#182): without a key the page about it, else what a training would cost. Nothing is sent and nothing is paid; the steps after this one come with
+   #183. The window has one size whatever is in it (.cv-window in app.css). *@
+<Dialog Title="@($"Train {Dataset.Name}, V{Version.Number} at Civitai")" ConfirmLabel="Next: what is sent" ConfirmDisabled="true" ShowConfirm="@IsPriced"
+        Summary="@(IsPriced ? WhyNot ?? "Nothing has been sent or paid yet." : "Nothing has been sent or paid.")" SummaryWarns="@(IsPriced && WhyNot is not null)" OnConfirm="() => { }" OnCancel="OnCancel">
+    <div class="cv-window">
+        <ol class="cv-strip">
+            @for (var i = 0; i < Steps.Length; i++)
+            {
+                <li class="@(i == 0 && IsPriced ? "on" : null)" aria-current="@(i == 0 && IsPriced ? "step" : null)">@(i + 1). @Steps[i]</li>
+            }
+        </ol>
+        @if (_problem is not null)
+        {
+            <p class="bad" role="alert">@_problem</p>
+        }
+        else if (_key is null)
+        {
+            <LibraryWaiting Text="Looking for your key" />
+        }
+        else if (!IsPriced)
+        {
+            <CivitaiKeyPage Why="@WhyAKey" />
+        }
+        else
+        {
+            <p class="cv-not-yet">Studio shows you the price, but it cannot start a training at Civitai yet. <button type="button" class="text-button" title="Opens Civitai's own trainer in your browser." @onclick="() => Desktop.OpenExternalAsync(CivitaiWords.TrainerPage)">Open Civitai's trainer</button></p>
+            <div class="cv-cols">
+                <div class="cv-form">
+                    <p class="cv-set @(_set.WhyNot is null ? null : "cv-note")">@(_set.WhyNot ?? $"{DatasetText.Pictures(_set.Pictures)} for the training.{(_set.LeftOut is null ? null : $" {_set.LeftOut}")}")</p>
+                    <label class="dlg-field" title="Which model the LoRA is for. It works with this one and its relatives, not with others. Each price is for the steps and saved LoRAs you have set below.">Base model, with the price of this training
+                        <select class="cv-base" value="@_base.Id" @onchange="Choose">
+                            @foreach (var family in TrainingBases.All.GroupBy(b => b.Family))
+                            {
+                                <optgroup label="@family.Key">
+                                    @foreach (var of in family)
+                                    {
+                                        <option @key="of.Id" value="@of.Id">@CivitaiWords.Option(of, RunOf(of) is { } run ? _prices.Of(run) : null, _run is not null)</option>
+                                    }
+                                </optgroup>
+                            }
+                        </select>
+                    </label>
+                    <p class="cv-note cv-fit @(Fit.Fits ? "fits" : null)">@Fit.Said
+                        @if (!Fit.Fits)
+                        {
+                            @(" ")<button type="button" class="text-button" title="@($"Opens “Write captions…” with {(WantsTags ? "tags" : "whole sentences")} chosen.")" @onclick="() => OnWriteCaptions.InvokeAsync(WantsTags ? CaptionForm.Tags : CaptionForm.Sentences)">Write them as @(WantsTags ? "tags" : "sentences")…</button>
+                        }
+                    </p>
+                    <div class="dlg-cols">
+                        <label class="dlg-field" title="What the training is called here and at Civitai.">Name
+                            <input type="text" class="cv-name" @bind="_name" @bind:event="oninput" />
+                        </label>
+                        <label class="dlg-field" title="The word you write in a prompt to get what the LoRA learned. Studio puts it in front of every caption that lacks it.">Trigger word
+                            <input type="text" class="cv-trigger" @bind:get="_trigger" @bind:set="SetTrigger" @bind:event="oninput" />
+                        </label>
+                        <label class="dlg-field" title="How long it learns. More steps cost more; too many make it copy your pictures.">Steps
+                            <input type="text" inputmode="numeric" class="cv-steps" @bind:get="_steps" @bind:set="t => Typed(() => _steps = t)" @bind:event="oninput" />
+                        </label>
+                        <label class="dlg-field" title="How many versions are saved on the way. So you can take an earlier one when the last has learned too much.">Saved LoRAs
+                            <input type="text" inputmode="numeric" class="cv-saved" @bind:get="SavedText" @bind:set="t => Typed(() => _saved = t)" @bind:event="oninput" />
+                        </label>
+                    </div>
+                    <label class="dlg-field" title="Civitai makes a picture of each at every saved LoRA, so you see how it learns.">Test prompts, one per line
+                        <textarea class="cv-prompts" rows="2" @bind:get="PromptsText" @bind:set="t => Typed(() => _prompts = t)" @bind:event="oninput"></textarea>
+                    </label>
+                    <details>
+                        <summary title="Civitai's own website uses these. Leave them unless you know why.">More settings</summary>
+                        <div class="cv-more">
+                            <label class="dlg-field" title="How big each learning step is.">Learning rate
+                                <input type="text" inputmode="decimal" class="cv-rate" @bind:get="_rate" @bind:set="t => Typed(() => _rate = t)" @bind:event="oninput" />
+                            </label>
+                            <label class="dlg-field" title="How much the LoRA can hold. Bigger files, not always better.">Size (dim)
+                                <input type="text" inputmode="numeric" class="cv-dim" @bind:get="_dim" @bind:set="t => Typed(() => _dim = t)" @bind:event="oninput" />
+                            </label>
+                            <label class="dlg-field" title="How many pictures go into one step.">Pictures at once
+                                <input type="text" inputmode="numeric" class="cv-batch" @bind:get="_batch" @bind:set="t => Typed(() => _batch = t)" @bind:event="oninput" />
+                            </label>
+                        </div>
+                    </details>
+                </div>
+                <BuzzPanel Run="_run" Prices="_prices" Kind="_kind" KindChanged="Pay" IsNsfw="Version.IsNsfw" />
+            </div>
+        }
+    </div>
+</Dialog>
+
+@code {
+    private static readonly string[] Steps = ["Settings and price", "What is sent", "Upload", "Pay and start"];
+
+    [Parameter, EditorRequired] public Dataset Dataset { get; set; } = default!;
+
+    [Parameter, EditorRequired] public DatasetVersion Version { get; set; } = default!;
+
+    [Parameter, EditorRequired] public IReadOnlyList<DatasetPictureItem> Items { get; set; } = [];
+
+    /// <summary>What the check knows of the trigger word; empty: nothing, or that there is none.</summary>
+    [Parameter, EditorRequired] public string Trigger { get; set; } = "";
+
+    /// <summary>The captions are to be written anew, in this form.</summary>
+    [Parameter, EditorRequired] public EventCallback<CaptionForm> OnWriteCaptions { get; set; }
+
+    [Parameter, EditorRequired] public EventCallback OnCancel { get; set; }
+
+    private CivitaiPrices _prices = default!;
+    private bool _disposed;
+
+    // Null: not looked yet.
+    private ApiKeyState? _key;
+    private string? _problem;
+    private int _looks;
+
+    private CivitaiSet _set = CivitaiSet.Of([], "");
+    private TrainingBase _base = TrainingBases.All[0];
+    private BuzzKind _kind = BuzzKind.Blue;
+    private string? _name = "", _trigger = "", _rate, _dim, _batch;
+    private string? _steps = Whole(TrainingBases.UsualSteps);
+
+    // Null: the base model's own. What the user typed stays for every base model.
+    private string? _saved;
+
+    // Null: Studio's two, with the trigger word as it is.
+    private string? _prompts;
+
+    // What is in the boxes; null: nobody can train with it.
+    private TrainingRun? _run;
+
+    // Civitai may find out later than the settings that a key is none.
+    private bool IsPriced => _problem is null && _key == ApiKeyState.Saved && !_prices.IsKeyRefused;
+
+    private string? WhyAKey => _key == ApiKeyState.Unreadable ? "The saved key cannot be read on this PC. Enter it again."
+        : _prices.IsKeyRefused ? "Civitai does not take the saved key any more. Create a new one and paste it here." : null;
+
+    private bool WantsTags => _base.Labels == LabelKind.Tags;
+
+    private (string Said, bool Fits) Fit => CivitaiSet.Fit(_base, _set.Captions);
+
+    private string? SavedText => _saved ?? Whole(_base.Saved);
+
+    private string? PromptsText => _prompts ?? string.Join('\n', new[] { "a harbour at night", "a red car in the rain" }.Select(p => Word.Length == 0 ? p : $"{Word}, {p}"));
+
+    private string Word => (_trigger ?? "").Trim();
+
+    private int Prompts => (PromptsText ?? "").Split('\n').Count(p => !string.IsNullOrWhiteSpace(p));
+
+    // The first thing that is in the way, the set before the money.
+    private string? WhyNot =>
+        _set.WhyNot is not null ? "Civitai would not take this set. The top of the window says why."
+        : WhyNotNumbers ?? (_prices.Look(_kind).Enough == BuzzEnough.TooLittle ? $"You have too little {CivitaiWords.Buzz(_kind)}. Choose another kind, or fewer steps." : null);
+
+    private string? WhyNotNumbers =>
+        Number(_steps, TrainingRun.MostSteps) is not { } steps ? $"The steps are a whole number from 1 to {LibraryText.Number(TrainingRun.MostSteps)}."
+        : Number(SavedText, TrainingRun.MostSaved) is not { } saved ? $"The saved LoRAs are a whole number from 1 to {TrainingRun.MostSaved}."
+        : saved > steps ? "There cannot be more saved LoRAs than steps."
+        : Rate is null ? "The learning rate is a number above 0 and below 0.1."
+        : Number(_dim, TrainingRun.MostDim) is null ? $"The size is a whole number from 1 to {TrainingRun.MostDim}."
+        : Number(_batch, _base.MostBatch) is null ? (_base.MostBatch == 1 ? $"With {_base.Name}, 1 picture goes into one step." : $"With {_base.Name}, 1 to {_base.MostBatch} pictures go into one step.")
+        : null;
+
+    private double? Rate => double.TryParse(_rate, NumberStyles.Float & ~NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var rate) && rate is > 0 and < 0.1 ? rate : null;
+
+    protected override void OnInitialized()
+    {
+        _prices = new CivitaiPrices(Civitai, Clock, Logger, Show);
+        _name = TrainingTemplate.FreeName(Dataset.Name, Version.Number, []);
+        _trigger = Trigger;
+
+        // Before the key is looked for: as soon as that is known, the prices are asked for.
+        LookAtSet();
+        TakeNumbersOfBase();
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        Keys.Changed += OnKeys;
+        Focus.Returned += OnReturned;
+        await LookForKeyAsync();
+    }
+
+    // The page has looked at the folder again.
+    protected override void OnParametersSet()
+    {
+        if (Version.IsNsfw && _kind == BuzzKind.Green) _kind = BuzzKind.Blue;
+        LookAtSet();
+        Ask(typed: false);
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        Keys.Changed -= OnKeys;
+        Focus.Returned -= OnReturned;
+        _prices.Dispose();
+    }
+
+    private void OnKeys() => _ = InvokeAsync(LookForKeyAsync);
+
+    private void OnReturned() => _ = InvokeAsync(() =>
+    {
+        if (!_disposed && IsPriced) _prices.Renew();
+    });
+
+    // Of any thread, and many times while the prices come in.
+    private void Show() => _ = InvokeAsync(() =>
+    {
+        if (!_disposed) StateHasChanged();
+    });
+
+    // Another key is another account, so nothing that was answered before counts.
+    private async Task LookForKeyAsync()
+    {
+        if (_disposed) return;
+
+        var look = ++_looks;
+        ApiKeyState? key = null;
+        string? problem = null;
+        try
+        {
+            key = await Keys.GetStateAsync(ApiKeyKind.Civitai);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            problem = $"The settings could not be read: {ex.Message}";
+        }
+
+        if (_disposed || look != _looks) return;
+
+        (_key, _problem) = (key, problem);
+        _prices.Forget();
+        if (IsPriced)
+        {
+            _prices.AskBalance();
+            Ask(typed: false);
+        }
+
+        StateHasChanged();
+    }
+
+    private void LookAtSet() => _set = CivitaiSet.Of([.. Items.Select(i => new DatasetItem(i.Media, i.SavedCaption, i.Rating))], Word);
+
+    private void TakeNumbersOfBase() => (_rate, _dim, _batch) = (_base.LearningRate.ToString("0.########", CultureInfo.InvariantCulture), Whole(_base.Dim), Whole(_base.Batch));
+
+    private void Choose(ChangeEventArgs e)
+    {
+        if (TrainingBases.Of(e.Value as string) is not { } of) return;
+
+        _base = of;
+        TakeNumbersOfBase();
+        Ask(typed: false);
+    }
+
+    private void Pay(BuzzKind kind)
+    {
+        _kind = kind;
+        Ask(typed: false);
+    }
+
+    private void SetTrigger(string? text)
+    {
+        _trigger = text;
+        LookAtSet();
+    }
+
+    private void Typed(Action take)
+    {
+        take();
+        Ask(typed: true);
+    }
+
+    private void Ask(bool typed)
+    {
+        _run = WhyNotNumbers is null ? RunOf(_base) : null;
+        if (!IsPriced) return;
+
+        _prices.Ask(_run, _run is null ? [] : [.. TrainingBases.All.Select(RunOf).OfType<TrainingRun>()], _kind, typed);
+    }
+
+    // The chosen one with what is in the boxes. The others as they would be if they were chosen, so that choosing one changes no price.
+    private TrainingRun? RunOf(TrainingBase of)
+    {
+        if (WhyNotNumbers is not null) return null;
+
+        var run = TrainingRun.Of(of, Number(_steps, TrainingRun.MostSteps)!.Value, _set.Pictures, Prompts);
+        if (_saved is not null) run = run with { Saved = Number(_saved, TrainingRun.MostSaved)!.Value };
+        return of == _base ? run with { LearningRate = Rate!.Value, Dim = Number(_dim, TrainingRun.MostDim)!.Value, Batch = Number(_batch, of.MostBatch)!.Value } : run;
+    }
+
+    private static int? Number(string? text, int most) =>
+        int.TryParse(text?.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var number) && number >= 1 && number <= most ? number : null;
+
+    private static string Whole(int number) => number.ToString(CultureInfo.InvariantCulture);
+}
