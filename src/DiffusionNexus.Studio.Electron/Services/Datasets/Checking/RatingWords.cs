@@ -28,7 +28,7 @@ internal static class RatingWords
             $"{LibraryText.Number(Faults(view, CheckGroup.Twice))} of {DatasetText.Pictures(view.Summary.Judged)} {(Faults(view, CheckGroup.Twice) == 1 ? "is" : "are")} there already."),
         RatingPart.Quality => ("Held back by: picture quality.",
             $"{LibraryText.Number(Faults(view, CheckGroup.Picture, CheckGroup.Twice))} of {DatasetText.Pictures(view.Summary.Judged)} {(Faults(view, CheckGroup.Picture, CheckGroup.Twice) == 1 ? "has" : "have")} a fault."),
-        RatingPart.Amount => ("Held back by: the amount.", view.Rating.Different == 1 ? "There is only 1 picture." : $"There are only {LibraryText.Number(view.Rating.Different)} different pictures."),
+        RatingPart.Amount => ("Held back by: the amount.", view.Rating.Different == 1 ? view.Summary.Judged == 1 ? "There is only 1 picture." : "There is only 1 different picture." : $"There are only {LibraryText.Number(view.Rating.Different)} different pictures."),
         RatingPart.Belongs => ("Held back by: pictures that do not belong.", ""),
         _ => ("Held back by: variety.", Repeated(view))
     };
@@ -37,8 +37,14 @@ internal static class RatingWords
     {
         null when view.Rating.Level is null => NoWord(view).Help,
         null => $"“Strong” needs the pictures compared too: whether all show the same {(view.Kind == LoraKind.Character ? "character" : view.Kind == LoraKind.Style ? "style" : "thing")}. Studio cannot do that yet.",
-        RatingPart.Captions => Has(view, CheckKind.NoCaptions) ? "Studio can write them, in the step Captions." : "The step Check lists each, and Studio can write a better one.",
-        RatingPart.Quality => OnlyTwice(view) ? "Take them out. The step Check lists each." : "Take them out or bring better ones. The step Check lists each.",
+        RatingPart.Captions => Has(view, CheckKind.NoCaptions) ? "Studio can write them, in the step Captions." : Has(view, CheckKind.SameCaptionOnAll) ? "Studio can write one for each, in the step Captions." : "The step Check lists each, and Studio can write a better one.",
+        RatingPart.Quality => (OnlyTwice(view), Faults(view, CheckGroup.Picture, CheckGroup.Twice) == 1) switch
+        {
+            (true, true) => "Take it out. The step Check shows it.",
+            (true, false) => "Take them out. The step Check lists each.",
+            (false, true) => "Take it out or bring a better one. The step Check shows it.",
+            _ => "Take them out or bring better ones. The step Check lists each."
+        },
         RatingPart.Amount => "Most LoRAs need 15 to 40 different ones.",
         RatingPart.Belongs => "",
         _ => HelpVariety(Worst(view))
@@ -48,14 +54,15 @@ internal static class RatingWords
     private static string HelpVariety(List<VarietyAxis> worst)
     {
         var (first, isAsked) = (worst.FirstOrDefault(a => !a.IsAsked), worst.Any(a => a.IsAsked));
-        return string.Join(" ", [.. first is null ? Array.Empty<string>() : [Bring(first.Aspect, first.Missing)], .. isAsked ? ["Say in the step Check whether the clothes belong to the character."] : Array.Empty<string>()]);
+        return string.Join(" ", [.. first is null ? Array.Empty<string>() : [Bring(first.Aspect, first.Top?.Key ?? "", first.Missing)], .. isAsked ? ["Say in the step Check whether the clothes belong to the character."] : Array.Empty<string>()]);
     }
 
     /// <summary>Why there is no word: always the first thing that is missing, and never that nobody has looked when somebody has looked at some.</summary>
     private static (string Why, string Help) NoWord(CheckView view)
     {
         var judged = view.Summary.Judged;
-        if (view.Pictures.Count == 0) return ("There is no picture in it.", "");
+        if (view.Pictures.Count == 0) return (view.Videos > 0 ? "There are only videos in it, and only still pictures are rated." : view.Trash > 0 ? "All its pictures are rated Trash." : "There is no picture in it.", "");
+        if (view.Videos > view.Pictures.Count) return ("Most of it are videos, and only still pictures are rated.", "");
         if (view.Stills == 0) return ("There is no still picture in it, and only these are rated.", "");
 
         const string Again = "Check again: what was looked at already is not looked at twice.";
@@ -86,7 +93,7 @@ internal static class RatingWords
 
     private static string Share(int count, int of) => $"{LibraryText.Number(count)} of {LibraryText.Number(of)}";
 
-    private static IEnumerable<CheckFinding> Open(CheckView view) => view.Findings.Where(f => f.Weight != CheckWeight.Note && !view.IsFine(f));
+    private static IReadOnlyList<CheckFinding> Open(CheckView view) => view.Open;
 
     private static bool Has(CheckView view, CheckKind kind) => Open(view).Any(f => f.Kind == kind);
 
@@ -122,11 +129,14 @@ internal static class RatingWords
     {
         RatingPart.Belongs => "Studio cannot tell yet",
         _ when view.Stills == 0 => "No still picture",
+        _ when !view.Record.IsComplete && CheckRating.IsNearlyAll(view.NotMeasured, view.Stills) && view.Rating.Parts.Single(p => p.Part == part).Level is null => "The check was stopped",
         RatingPart.Amount when !CheckRating.IsNearlyAll(view.NotMeasured, view.Stills) => $"{Share(view.Summary.Judged, view.Stills)} looked at",
+        RatingPart.Amount when view.Rating.Different == 0 => "None can be read",
+        RatingPart.Amount when view.Rating.Different == 1 && view.Summary.Judged > 1 => $"1 different one of {LibraryText.Number(view.Summary.Judged)}",
         RatingPart.Amount => view.Rating.Different == view.Summary.Judged ? DatasetText.Pictures(view.Summary.Judged) : $"{LibraryText.Number(view.Rating.Different)} different ones of {LibraryText.Number(view.Summary.Judged)}",
         RatingPart.Variety => view.Variety.Level switch
         {
-            null or >= DatasetLevel.Good when view.Stills < VarietyRules.LeastPictures => "Too few pictures to tell",
+            null or >= DatasetLevel.Good when view.MayBeSeen < VarietyRules.LeastPictures => "Too few pictures to tell",
             null or >= DatasetLevel.Good when view.Variety.Seen == 0 => "Not looked at yet",
             null or >= DatasetLevel.Good when !CheckRating.IsNearlyAll(view.Variety.NotSeen + view.NotMeasured, view.Variety.Seen + view.Variety.NotSeen + view.NotMeasured) =>
                 $"{Share(view.Variety.Seen, view.Variety.Seen + view.Variety.NotSeen + view.NotMeasured)} looked at",
@@ -134,8 +144,9 @@ internal static class RatingWords
             DatasetLevel.Weak or DatasetLevel.Fair => "Too much is the same",
             _ => "Different enough"
         },
+        _ when view.Summary.Judged == 0 => "Not looked at yet",
         RatingPart.Captions when Readable(view) == 0 => "None can be read",
-        RatingPart.Captions => Has(view, CheckKind.NoCaptions) ? "There are none" : Has(view, CheckKind.SameCaptionOnAll) ? "All are the same" : InOrder(view, Readable(view), CheckGroup.Caption),
+        RatingPart.Captions => view.Pictures.All(p => !p.IsJudged || string.IsNullOrWhiteSpace(p.Caption)) ? "There are none" : Has(view, CheckKind.SameCaptionOnAll) ? "All are the same" : InOrder(view, Readable(view), CheckGroup.Caption),
         _ => InOrder(view, view.Summary.Judged, CheckGroup.Picture, CheckGroup.Twice)
     };
 
@@ -146,6 +157,9 @@ internal static class RatingWords
     {
         if (view.Stills == 0 && part is not (RatingPart.Amount or RatingPart.Belongs)) return ["There is no still picture in it."];
 
+        if (view.Summary.Judged == 0 && part is (RatingPart.Captions or RatingPart.Quality)) return ["Nobody has looked at these pictures as they are now."];
+
+        string[] notLooked = view.NotMeasured == 0 ? [] : [$"{DatasetText.Pictures(view.NotMeasured)} {(view.NotMeasured == 1 ? "was" : "were")} not looked at yet."];
         switch (part)
         {
             case RatingPart.Amount:
@@ -161,12 +175,15 @@ internal static class RatingWords
                 return [$"Studio cannot compare yet whether all pictures show the same {(view.Kind == LoraKind.Character ? "character" : view.Kind == LoraKind.Style ? "style" : "thing")}.", "So look yourself for one that does not belong. Until then no dataset is rated better than Good."];
             case RatingPart.Captions:
                 var inUse = view.Summary.Judged - Readable(view);
-                return [.. Readable(view) == 0 ? Array.Empty<string>() : Said(CheckGroup.Caption, "Nothing was found at the captions.", "What was found at the captions you called fine."),
-                    .. inUse > 0 ? [$"{DatasetText.Captions(inUse)} cannot be read right now."] : Array.Empty<string>(), .. view.NotCompared + view.CannotSay > 0 ? [$"{DatasetText.Captions(view.NotCompared + view.CannotSay)} could not be held against {(view.NotCompared + view.CannotSay == 1 ? "its picture" : "their pictures")}."] : Array.Empty<string>()];
+
+                // Only a note, and told all the same: whoever wants the word in them looks here.
+                string[] noTrigger = [.. view.Findings.Where(f => f.Kind == CheckKind.TriggerMissing && !view.IsFine(f)).Select(f => Fact(f.Kind, f.Pictures.Count))];
+                return [.. Readable(view) == 0 ? Array.Empty<string>() : Said(CheckGroup.Caption, noTrigger.Length > 0 ? null : "Nothing was found at the captions.", "What was found at the captions you called fine."), .. noTrigger,
+                    .. inUse > 0 ? [$"{DatasetText.Captions(inUse)} cannot be read right now."] : Array.Empty<string>(), .. view.NotCompared + view.CannotSay > 0 ? [$"{DatasetText.Captions(view.NotCompared + view.CannotSay)} {(view.NotCompared + view.CannotSay == 1 ? "was not compared with its picture" : "were not compared with their pictures")}."] : Array.Empty<string>(), .. notLooked];
             case RatingPart.Quality:
-                return [.. Said(CheckGroup.Picture, "No picture is blurred, damaged, empty or too small.", "What was found at the pictures you called fine."),
-                    .. Said(CheckGroup.Twice, view.Record.IsComplete ? "No picture is there twice." : null, "That some are there twice you called fine."),
-                    .. view.Record.IsComplete ? Array.Empty<string>() : ["Not all pictures were compared with each other."]];
+                return [.. Said(CheckGroup.Picture, "No picture is blurred, badly damaged, empty or too small.", "What was found at the pictures you called fine."),
+                    .. Said(CheckGroup.Twice, view.Record.IsComplete && view.NotMeasured == 0 ? "No picture is there twice." : null, "That some are there twice you called fine."),
+                    .. view.Record.IsComplete ? Array.Empty<string>() : ["Not all pictures were compared with each other."], .. notLooked];
             default:
                 return [];
         }
@@ -193,7 +210,7 @@ internal static class RatingWords
             CheckKind.NoCaptions => "No picture has a caption.",
             CheckKind.NoCaption => $"{pictures} {has} no caption.",
             CheckKind.Refusal => $"{DatasetText.Captions(n)} {is_} a refusal of the AI that was to write {(n == 1 ? "it" : "them")}.",
-            CheckKind.TriggerMissing => $"{DatasetText.Captions(n)} {(n == 1 ? "does" : "do")} not hold the trigger word.",
+            CheckKind.TriggerMissing => $"{DatasetText.Captions(n)} {(n == 1 ? "does" : "do")} not hold the trigger word. AI-Toolkit adds it by itself.",
             CheckKind.SameCaption => $"{pictures} share a caption with another one.",
             CheckKind.SameCaptionOnAll => "All pictures have the same caption.",
             CheckKind.WrongCaption => $"{DatasetText.Captions(n)} {(n == 1 ? "does" : "do")} not seem to be about {(n == 1 ? "its picture" : "their pictures")}.",
@@ -259,7 +276,8 @@ internal static class RatingWords
     {
         if (axis.IsSettled) return "Belongs to the character";
         if (axis.Total == 0) return "Nobody is in them";
-        if (axis.Level is null || axis.Top is not { } top) return axis.Total < VarietyRules.LeastPictures ? "Too few to tell" : Known(axis) * 2 >= axis.Total && VarietyRules.IsItself(axis.Aspect, kind) ? "May be the concept itself" : "Not known for most";
+        if (axis.Level is null || axis.Top is not { } top)
+            return Known(axis) * 2 < axis.Total && axis.Total >= VarietyRules.LeastPictures ? "Not known for most" : Known(axis) < VarietyRules.LeastPictures ? "Too few to tell" : VarietyRules.IsItself(axis.Aspect, kind) ? "May be the concept itself" : "Nobody is in most of them";
 
         var value = Value(axis.Aspect, top.Key).ToLowerInvariant();
         return IsNearlyAlways(axis) ? $"Nearly always: {value}"
@@ -270,10 +288,15 @@ internal static class RatingWords
     // Then it says enough, and what is missing goes without saying.
     private static bool IsNearlyAlways(VarietyAxis axis) => axis.Top is { } top && top.Pictures.Count >= 0.9 * axis.Total;
 
-    /// <summary>What the user can do about it.</summary>
-    public static string Bring(VarietyAspect aspect, IReadOnlyList<string> missing) => aspect switch
+    /// <summary>What the user can do about it. Never more of what repeats.</summary>
+    /// <param name="top">What repeats.</param>
+    public static string Bring(VarietyAspect aspect, string top, IReadOnlyList<string> missing) => aspect switch
     {
+        VarietyAspect.Distance when top == "face" || missing is ["whole"] => "Bring some from further away.",
+        VarietyAspect.Distance when top == "whole" || missing is ["face"] => "Bring some from nearer.",
         VarietyAspect.Distance => "Bring some from nearer and from further away.",
+        VarietyAspect.View when top == "side" => "Bring some from the front and from behind.",
+        VarietyAspect.View when top == "behind" => "Bring some from the front and from the side.",
         VarietyAspect.View => missing.Count == 1 ? $"Bring some {Missing(missing[0]).What}." : "Bring some from the side and from behind.",
         VarietyAspect.Background => "Bring some from another place. 5 or 6 are enough.",
         VarietyAspect.Outfit => "Bring some with other clothes, or say that these belong to the character.",

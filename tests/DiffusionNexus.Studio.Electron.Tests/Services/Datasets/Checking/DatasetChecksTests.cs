@@ -1,6 +1,8 @@
+using System.Globalization;
 using DiffusionNexus.Studio.Core.Datasets;
 using DiffusionNexus.Studio.Core.Datasets.Checking;
 using DiffusionNexus.Studio.Tests.Support;
+using DiffusionNexus.Studio.Electron.Services.Datasets;
 using DiffusionNexus.Studio.Electron.Services.Datasets.Checking;
 using DiffusionNexus.Studio.Electron.Services.Gallery.Tagging;
 using DiffusionNexus.Studio.Electron.Tests.Support;
@@ -521,5 +523,29 @@ public sealed class DatasetChecksTests : IDisposable
         _checks.IsTaggerDeclined.Should().BeFalse();
         _checks.IsTaggerDeclined = true;
         _checks.IsTaggerDeclined.Should().BeTrue();
+    }
+
+    // Review round 2 of #200: the first whole check after a stopped one was counted as if it had been stopped as well.
+    [Fact]
+    public async Task TheLineOfAWholeCheck_IsNotThatOfTheStoppedOneBefore()
+    {
+        // A good set: nothing repeats, and the faults of these little pictures are called fine.
+        Captioned(24);
+        string[][] seen = [["upper_body", "indoors", "red_jacket", "standing"], ["full_body", "outdoors", "armor", "sitting"], ["portrait", "white_background", "blue_dress", "walking"]];
+        string[] views = ["looking_at_viewer", "from_side", "from_behind"];
+        _tagger.Words = ["1girl", .. seen.SelectMany(w => w), .. views];
+        _tagger.Score = path => int.Parse(Path.GetFileNameWithoutExtension(path), CultureInfo.InvariantCulture) is var i
+            ? [.. _tagger.Words.Select(w => (Half)(w == "1girl" || seen[i % 3].Contains(w) || views[(i + i / 3) % 3] == w ? 0.9 : 0.01))] : [];
+        var first = await RunAsync();
+        var view = CheckView.Of(Record, Items(), LoraKind.Character, first.Scores);
+        CheckFile.Change(Folder, r => r with { IsComplete = false, Fine = view.Findings.Select(f => f.Fingerprint).ToHashSet() });
+
+        // What the tagger saw is kept, so the line is counted once.
+        await RunAsync();
+
+        CheckView.Of(Record, Items(), LoraKind.Character, _checks.Current!.Scores).Rating.Level.Should().Be(DatasetLevel.Good);
+        Record.Last!.Rating.Should().Be(DatasetLevel.Good);
+
+        List<DatasetPictureItem> Items() => [.. new DatasetReader().ReadContent(Version, CancellationToken.None).Items.Select(i => new DatasetPictureItem(i, new DatasetMediaKeys(), new DatasetPreviews(_fixture.Previews)))];
     }
 }

@@ -33,13 +33,19 @@ public sealed record CheckView(
     /// <summary>Pictures that can be read and that the tagger has not seen.</summary>
     public int NotSeen => Pictures.Count(p => p.Measure?.State == MeasureState.Measured && _scores?.Has(p.Name) != true);
 
+    /// <summary>Pictures the tagger can look at, as far as anybody knows.</summary>
+    public int MayBeSeen => Pictures.Count(p => p.Measure?.State is null or MeasureState.Measured);
+
+    /// <summary>What is not fine and not only a note. Kept, because every sentence of the rating asks for it, and each fingerprint is worked out anew.</summary>
+    public IReadOnlyList<CheckFinding> Open { get; private init; } = [];
+
     /// <summary>All written captions of still pictures, also of those nobody has looked at yet.</summary>
     public int Captioned => Pictures.Count(p => p.Measure?.State != MeasureState.Animated && !string.IsNullOrWhiteSpace(p.Caption));
 
-    public bool IsFine(CheckFinding finding) => Record.Fine.Contains(finding.Fingerprint);
+    public bool IsFine(CheckFinding finding) => Record.Fine.Count > 0 && Record.Fine.Contains(finding.Fingerprint);
 
     /// <summary>There are enough pictures to hold a caption against: of all of them, or of those the tagger has seen when only these are left.</summary>
-    public bool HasEnoughToCompare => Seen >= CaptionMatch.LeastPictures || (NotCompared > 0 && Pictures.Count(p => p.Measure?.State == MeasureState.Measured) >= CaptionMatch.LeastPictures);
+    public bool HasEnoughToCompare => Seen >= CaptionMatch.LeastPictures || (NotSeen > 0 && Pictures.Count(p => p.Measure?.State == MeasureState.Measured) >= CaptionMatch.LeastPictures);
 
     private int Seen => _scores is null ? 0 : Pictures.Count(p => p.IsJudged && _scores.Has(p.Name));
 
@@ -91,9 +97,13 @@ public sealed record CheckView(
         // Plain "Ready" is said only when nothing was left out.
         var isAll = record.IsComplete && videos + animated + notMeasured + unread + notCompared + cannotSay == 0;
         var rating = CheckRating.Of(pictures, findings, record.Pairs, record.Fine, variety, notCompared + cannotSay + unread == 0, record.IsComplete);
+
+        // A few pictures among videos say nothing about what is trained.
+        if (videos > pictures.Count) rating = rating with { Level = null, HeldBackBy = null };
         return new CheckView(
             record, pictures, findings, CheckSummary.Of(pictures, findings, record.Fine, isAll), kind, videos, animated, trash, notMeasured, unread, captions.Count, notCompared, cannotSay, variety, rating)
         {
+            Open = [.. findings.Where(f => f.Weight != CheckWeight.Note && !(record.Fine.Count > 0 && record.Fine.Contains(f.Fingerprint)))],
             _scores = scores, _fits = compared.Where(j => j.Fit != CaptionFit.CannotSay).ToDictionary(j => j.Picture, j => j.Fit, StringComparer.OrdinalIgnoreCase)
         };
     }

@@ -53,14 +53,17 @@ public sealed record CheckRating(DatasetLevel? Level, IReadOnlyList<PartRating> 
         var isMeasured = isComplete && IsNearlyAll(notMeasured, judged.Count + notMeasured);
 
         var captions = readable == 0 ? null : LevelOf([.. open[CheckGroup.Caption]], readable);
+        if (captions == DatasetLevel.Strong && (!everyCaptionWasCompared || judged.All(p => string.IsNullOrWhiteSpace(p.Caption)))) captions = DatasetLevel.Good;
+
+        // The ones nobody has looked at may make it enough.
         var amount = AmountOf(different);
-        if (amount < DatasetLevel.Good && AmountOf(different + notMeasured) >= DatasetLevel.Good) amount = null;
+        if (amount < AmountOf(different + notMeasured) && amount < DatasetLevel.Good) amount = null;
         PartRating[] parts =
         [
             new(RatingPart.Amount, If(isMeasured, amount)),
             new(RatingPart.Variety, If(isMeasured && IsNearlyAll(variety.NotSeen, variety.Seen + variety.NotSeen), variety.Level)),
             new(RatingPart.Belongs, null),
-            new(RatingPart.Captions, If(isMeasured && IsNearlyAll(judged.Count - readable, judged.Count), captions == DatasetLevel.Strong && !everyCaptionWasCompared ? DatasetLevel.Good : captions)),
+            new(RatingPart.Captions, If(isMeasured && IsNearlyAll(judged.Count - readable, judged.Count), captions)),
             new(RatingPart.Quality, If(isMeasured, judged.Count == 0 ? null : LevelOf([.. open[CheckGroup.Picture]], judged.Count)))
         ];
 

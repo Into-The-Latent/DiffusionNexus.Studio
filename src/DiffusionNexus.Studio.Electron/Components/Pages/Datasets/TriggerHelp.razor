@@ -16,7 +16,7 @@
     </div>
     <label class="dlg-field">Trigger word
         <input type="text" class="tw-word" maxlength="100" placeholder="@(_choice == TriggerChoice.None ? "none" : null)" disabled="@(_choice == TriggerChoice.None)"
-               value="@(_choice == TriggerChoice.None ? "" : _word)" @oninput="@(e => _word = e.Value?.ToString() ?? "")" @onkeydown="OnKeyAsync" />
+               @bind:event="oninput" @bind:get="@(_choice == TriggerChoice.None ? "" : _word)" @bind:set="@(text => _word = text ?? "")" @onkeydown="OnKeyAsync" />
     </label>
     <p class="tw-advice @(_choice != TriggerChoice.None && TriggerAdvice.Of(_word) != TriggerDoubt.None ? "doubt" : null)" role="status">@TriggerWords.Advice(_choice, _word)</p>
     <p class="tw-known">@TriggerWords.WhatIsKnown</p>

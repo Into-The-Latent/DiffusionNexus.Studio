@@ -727,17 +727,27 @@ The step "Check" says whether a version is ready to train, and lists what to loo
 - **The rating** (#200, `CheckRating` in Core, `RatingWords`): Weak, Fair, Good or Strong for five parts (amount, variety, what belongs together, captions, picture quality), and **the weakest part is the rating.** Nothing is averaged: in the old app
   many sharp pictures made up for a set that shows the same thing 30 times. There is no number on the screen.
   - It always says what holds it back and what to do about it. Without the tagger no set is Good: it is "Not rated yet", unless a part that is known is Fair or Weak already.
-  - **Praise is for all pictures, a fault counts at once** (review round 1). While more than a tenth was not measured, not seen by the tagger or has a caption nobody can read, or while the check was stopped, no part says more than Fair, and the page says how much was looked at
+  - **Praise is for all pictures, a fault counts at once** (review round 1). While more than a tenth was not measured, not seen by the tagger or has a caption nobody can read, or while the check was stopped, that part has no word better than Fair (only a fault is said of it), and so the set has none; the page says how much was looked at
     (`CheckRating.IsNearlyAll`). So a stopped tagger is never "Good", and 8 pictures of 40 are never "too few". No caption anywhere, or one for all, is as Weak as most of them missing.
   - **"Strong" needs to know whether all pictures show the same character, and nobody looks at that yet** (#215), so the best word is "Good", and the page says why. Whoever adds that look lifts the limit.
   - It is worked out anew from the findings, like them, and only the history keeps a word. What the user called fine does not hold it back, except for the variety and the amount: the pictures are no different for it, and a copy stays a copy. It stops nobody from training.
 - **What repeats** (#199): `PictureTraits` reads eight things out of the tagger's scores (distance, view, background, outfit, pose, expression and light for a character; what it shows, background, distance and light for a style or a concept), and `VarietyRules` says how much is the same.
   - **A picture the tagger says nothing about is no proof of either:** the share is taken of those that are known, and the unknown ones lift the word by one step at most. One known thing, or a character whose distance is not known, is no praise, and less than half of them is "Good" at most. A picture the tagger has not seen is one it says nothing about.
+    - **Of a character most of all pictures have to be known** (review round 2), not only most of those with somebody in them: the tagger now and then takes an animal for a girl. A concept that is a thing has its places alone, and that is "Good" at most.
+    - Whatever is asked about the clothes is a share of the pictures that show some: counted against all, one more face close up took the user's "Yes" away. Dresses of several colours are several outfits (`PictureTraits.ClothesIn`: the tagger says "dress" beside each "red_dress").
   - What all pictures of a concept show may be the concept itself (a car): that bar is shown and never judged (`VarietyRules.IsItself`).
   - **Clothes may belong to the character, and only the user knows:** the page asks ("Belongs to it? Yes / No", `CheckSettings.Clothing`, in the version's file). The answer holds for the clothes it was given for, and other ones are asked about again. An older Studio drops it, and the history's words, at its next save. Until it is answered they hold a set at Fair and never at Weak; "Yes" takes them out of it, "No" counts them like the rest.
-  - Only what holds the variety back is a finding (`CheckKind.Repeats`), or one set would have seven rows that say the same.
+  - Only what holds the variety back is a finding (`CheckKind.Repeats`), or one set would have seven rows that say the same. So a row that is gone may hold all the same (`CheckRowState.StillRepeats`), and is not "In order now".
+  - **The help never asks for more of what repeats** (`RatingWords.Bring` takes what it is): only faces need pictures from further away, not from nearer.
+  - **How many pictures the tagger could look at is `CheckView.MayBeSeen`,** for the button, the question and the sentences alike: the run counts only those that can be read, and with another count the button could not do anything.
+  - With more videos than pictures a set has no word.
   - The answer is kept with its `WordScores`: it is asked for at every caption that is edited, and 2,000 pictures take 0.2 s.
-  - The box and the parts have fixed heights (app.css: `.ck-rate`, `.ck-parts`), so nothing below them moves with a click or a check. A longer sentence needs a look at 1,000 px.
+  - The box and the parts have fixed heights (app.css: `.ck-rate`, `.ck-parts`), so nothing below them moves with a click or a check. A longer sentence needs a look at 1,000 px, also with the Downloads panel open: under 640 px the parts stand in a row above (the last `@container` step).
+
+- **Trigger words** (#201, plan `docs/superpowers/plans/2027-01-02-trigger-words.md`): `TriggerAdvice` (Core) says what speaks against a word, `TriggerWords` has every sentence, and one window, `TriggerHelp`, is used in the five places that ask for one (Check, "Write captions…", the drop
+  dialog, both training windows), opened by `TriggerLink`. A new place that asks for one takes these, with what the LoRA learns as `Kind`. It lies after the other dialog's markup, never inside: the keys would reach both.
+  - **It says only what is known:** that everyday words and long random strings are bad was tested, on older models; whether a name or an invented word is better on newer ones nobody has compared. It never refuses a word.
+  - **A caption without the trigger word is a Note,** set-wide, and holds no dataset back: AI-Toolkit puts the word in front of it, and Studio does so for Civitai. The export, which changes no caption, says how many do not hold it, for who trains elsewhere.
 
 ### A training in AI-Toolkit
 

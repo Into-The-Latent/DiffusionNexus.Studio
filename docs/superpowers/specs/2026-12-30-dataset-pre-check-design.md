@@ -422,6 +422,10 @@ Differences from the mock-up:
 
 - "Fix all" and the close-ups Studio cuts itself are not built yet (#209), nor the look at the picture that does not belong (#215). So "Belongs together" says "Not checked", and no set is "Strong".
 - "What to bring" is a sentence in the rating's box, not a list of its own.
+- Several captions that are nothing but the trigger word are a note, also when others have more: some train a character like that on purpose.
+- A dataset with more videos than pictures has no word.
+
+Trigger words (#201) came with a pull request of their own: the window "Do I need one?" in five places, and a caption without the word is a note now, because the training adds it. The export says how many there are.
 
 Measured, with the numbers only:
 
@@ -434,5 +438,5 @@ Measured, with the numbers only:
 
 What is missing to 100 and 50 could not be judged by eye either, or shows nobody. The wrong ones of the distance are one step beside the right one. All pictures are the owner's own sets, most of them rendered: photos of real people may do worse.
 
-20 real sets, taken as characters: 5 Good, 11 Fair, 4 Weak. Each was damaged on purpose in six ways (a third blurred, a third without a caption, half with the caption of the next, a third the same picture, every picture like the first, only the first five):
+20 real sets, taken as characters: 4 Good, 11 Fair, 4 Weak, and one without a word, because most of its pictures show nobody (as a style it is Good). Each of the 19 was damaged on purpose in six ways (a third blurred, a third without a caption, half with the caption of the next, a third the same picture, every picture like the first, only the first five):
 the word never rose, and fell for every set that was not Weak already, but for two whose pictures all look like the first (`CheckRealRatingsTests`). **Whether the word is the one a person would give was not measured:** that needs sets which somebody who knows them has sorted into good and mediocre.

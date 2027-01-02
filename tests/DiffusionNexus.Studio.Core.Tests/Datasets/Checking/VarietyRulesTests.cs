@@ -268,4 +268,80 @@ public class VarietyRulesTests
         With("armor", "red_jacket").IsSettled.Should().BeTrue("it is there, whatever else is");
         With("armor").Should().BeEquivalentTo(new { IsSettled = false, IsAsked = true });
     }
+
+    // ---------- what the second review found ----------
+
+    private static (string, double)[] Jacket(int i) => [.. Varied(i).Where(w => !Clothes.Contains(w.Item1)), ("red_jacket", 0.8)];
+
+    private static (string, double)[] Without(int i) => [.. Varied(i).Where(w => !Clothes.Contains(w.Item1))];
+
+    // A face close up shows no clothes: the more of them, the better the set, and the question stays what it was.
+    [Theory]
+    [InlineData(30)]
+    [InlineData(31)]
+    [InlineData(40)]
+    public void PicturesThatShowNoClothes_ChangeNothingAboutTheQuestion(int count)
+    {
+        var set = Set(count, i => i < 21 ? Jacket(i) : Without(i));
+
+        Axis(Judge(set), Outfit).Should().BeEquivalentTo(new { IsAsked = true, Level = Fair });
+        Axis(Judge(set, belongs: true), Outfit).Should().BeEquivalentTo(new { IsSettled = true, Level = Strong });
+        Axis(Judge(set, belongs: false), Outfit).Should().BeEquivalentTo(new { IsSettled = false, IsAsked = false });
+        Judge(set, belongs: true).Level.Should().Be(Strong);
+    }
+
+    // An animal that now and then is taken for a girl.
+    [Theory]
+    [InlineData(10)]
+    [InlineData(19)]
+    public void ACharacterThatIsSeenInFewPictures_IsNeitherPraisedNorBlamed(int seen)
+    {
+        var report = Judge(Set(40, i => i < seen ? Varied(i) : [(Places[i % 3], 0.8), (Lights[i % 3], 0.8)]));
+
+        report.Level.Should().BeNull();
+        Judge(Set(40, i => i < seen ? Portrait : [(Places[i % 3], 0.8), (Lights[i % 3], 0.8)])).Level.Should().BeNull("the few say nothing about the others");
+    }
+
+    // The tagger says "dress" of each, beside its colour.
+    [Fact]
+    public void DressesOfSeveralColours_AreNoSingleOutfit()
+    {
+        string[] dresses = ["red_dress", "blue_dress", "white_dress", "black_dress", "green_dress"];
+
+        var axis = Axis(Judge(Set(30, i => [.. Without(i), ("dress", 0.9), (dresses[i % 5], 0.7)])), Outfit);
+
+        (axis.Level, axis.IsAsked, axis.Values.Count).Should().Be((Strong, false, 5));
+    }
+
+    // The colour of a few it cannot tell: that is no other dress.
+    [Fact]
+    public void ADressWhoseColourIsNotAlwaysTold_StaysOneOutfit()
+    {
+        var axis = Axis(Judge(Set(30, i => i < 18 ? [.. Without(i), ("dress", 0.9), ("red_dress", 0.7)] : [.. Without(i), ("dress", 0.9)])), Outfit);
+
+        (axis.Top!.Key, axis.Top.Pictures.Count, axis.IsAsked).Should().Be(("dress", 30, true));
+    }
+
+    [Fact]
+    public void AThing_IsRatedByItsPlacesAlone_AndNeverBetterThanGood()
+    {
+        var thing = Set(30, i => [("car", 0.9), (Places[i % 3], 0.8)]);
+
+        Judge(thing, LoraKind.Concept).Level.Should().Be(Good);
+        Judge(Set(30, _ => [("car", 0.9), ("indoors", 0.8)]), LoraKind.Concept).Level.Should().Be(Fair);
+        Judge(thing, LoraKind.Style).Level.Should().Be(Weak, "a style is to show different things");
+        Judge(Set(30, i => [(Places[i % 3], 0.8)]), LoraKind.Style).Level.Should().BeNull();
+    }
+
+    // Neither a face nor a whole figure among 21, and a few more that nobody can tell: that is no reason for the best word.
+    [Theory]
+    [InlineData(0, Fair, 2)]
+    [InlineData(3, Good, 0)]
+    [InlineData(6, Good, 0)]
+    public void TwoGaps_AreNotForgotten_BecauseAFewAreNotKnown(int unknown, DatasetLevel level, int named)
+    {
+        var axis = Axis(Judge(Set(21 + unknown, i => i < 11 ? [("1girl", 0.9), ("upper_body", 0.8)] : i < 21 ? [("1girl", 0.9), ("cowboy_shot", 0.8)] : [("1girl", 0.9)])), Distance);
+
+        (axis.Level, axis.Missing.Count).Should().Be((level, named));
+    }
 }

@@ -31,7 +31,7 @@ public sealed record VarietyValue(string Key, IReadOnlyList<string> Pictures);
 /// <summary>What is known of one aspect.</summary>
 /// <param name="Values">The most frequent first. Each picture is in one of them.</param>
 /// <param name="Unknown">The pictures the tagger says nothing about.</param>
-/// <param name="Level">Null: too few are known to say.</param>
+/// <param name="Level">Null: too few are known to say, or it may be the concept itself.</param>
 /// <param name="Missing">Keys of what a character's set should have and has not.</param>
 /// <param name="IsAsked">Nearly all wear the same, and nobody has said whether that belongs to the character.</param>
 /// <param name="IsSettled">It belongs to it.</param>
@@ -47,11 +47,12 @@ public sealed record VarietyAxis(
 /// <summary>What repeats in the pictures of a version.</summary>
 /// <param name="Seen">How many pictures the tagger has looked at.</param>
 /// <param name="NotSeen">How many it has not, and could.</param>
-public sealed record VarietyReport(IReadOnlyList<VarietyAxis> Axes, int Seen = 0, int NotSeen = 0)
+/// <param name="Kind">What they are to teach. Null: nothing was looked at.</param>
+public sealed record VarietyReport(IReadOnlyList<VarietyAxis> Axes, int Seen = 0, int NotSeen = 0, LoraKind? Kind = null)
 {
     public static VarietyReport None { get; } = new([]);
 
-    /// <summary>That of the weakest one. But what is known of a few of them is no praise for all: with less than half it is Good at most, and with a single one, or of a character whose distance nobody can tell, only a fault is said. Null: nothing can be said.</summary>
+    /// <summary>That of the weakest one. But what is known of a few of them is no praise for all: with less than half it is Good at most, and with a single one, or of a character whose distance is not known for half of them, only a fault is said. Of a concept the tagger often tells the place alone, because what it shows is not judged: that is Good at most. Null: nothing can be said.</summary>
     public DatasetLevel? Level
     {
         get
@@ -59,10 +60,10 @@ public sealed record VarietyReport(IReadOnlyList<VarietyAxis> Axes, int Seen = 0
             var (weakest, known) = (Axes.Min(a => a.Level), Axes.Count(a => a.Level is not null));
             if (weakest is null or <= DatasetLevel.Fair) return weakest;
 
-            // Background and light are not what makes the set of a character, and only one has a view.
-            if (Axes.Any(a => a.Aspect == VarietyAspect.View) && Axes.Any(a => a is { Aspect: VarietyAspect.Distance, Level: null })) return null;
+            // Background and light are not what makes the set of a character.
+            if (Kind == LoraKind.Character && Axes.Any(a => a is { Aspect: VarietyAspect.Distance, Level: null })) return null;
 
-            return known < 2 ? null : known * 2 < Axes.Count ? DatasetLevel.Good : weakest;
+            return known < 2 && Kind != LoraKind.Concept ? null : known * 2 < Axes.Count ? DatasetLevel.Good : weakest;
         }
     }
 }

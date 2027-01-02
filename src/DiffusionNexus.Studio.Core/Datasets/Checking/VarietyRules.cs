@@ -15,7 +15,7 @@ public static class VarietyRules
     public const double Mostly = 0.7;
 
     private const double NearlyAlways = 0.9, Half = 0.5;
-    private const double MostUnknownForAGap = 0.1;
+    private const double MostUnknownForAGap = 0.1, MostUnknownForNoDoubt = 0.25;
 
     private static readonly VarietyAspect[] OfACharacter =
         [VarietyAspect.Distance, VarietyAspect.View, VarietyAspect.Background, VarietyAspect.Outfit, VarietyAspect.Pose, VarietyAspect.Expression, VarietyAspect.Light];
@@ -48,7 +48,7 @@ public static class VarietyRules
 
         // Somebody may be in the ones nobody has seen.
         string[] people = [.. all.Where(p => !scores.Has(p) || PictureTraits.HasPerson(p, scores))];
-        var report = new VarietyReport([.. (kind == LoraKind.Character ? OfACharacter : OfTheOthers).Select(Axis)], all.Length - notSeen.Length, notSeen.Length);
+        var report = new VarietyReport([.. (kind == LoraKind.Character ? OfACharacter : OfTheOthers).Select(Axis)], all.Length - notSeen.Length, notSeen.Length, kind);
         holder.Last = new Result(all, report.Seen, kind, clothing, report);
         return report;
 
@@ -58,20 +58,30 @@ public static class VarietyRules
             var clothes = aspect == VarietyAspect.Outfit ? PictureTraits.ClothesIn(of, scores) : [];
             var (values, unknown) = aspect == VarietyAspect.Outfit ? Outfits(of, clothes) : Grouped(of, aspect, scores);
             var known = of.Length - unknown.Count;
-            if (known < LeastPictures || known * 2 < of.Length || IsItself(aspect, kind)) return new VarietyAxis(aspect, values, unknown, null, [], false, false);
 
+            // Of a character most pictures have to be known, not only most of those with somebody in them: an animal is now and then taken for a girl, and how close she is says nothing of the others.
+            if (known < LeastPictures || known * 2 < (kind == LoraKind.Character ? all : of).Length || IsItself(aspect, kind)) return new VarietyAxis(aspect, values, unknown, null, [], false, false);
+
+            // A face close up shows no clothes. So both are asked of the pictures that do, or one more of them would take the question away, and the answer with it.
             var top = (double)values[0].Pictures.Count;
-            var isOneOutfit = aspect == VarietyAspect.Outfit && top / of.Length >= Mostly;
+            var isOneOutfit = aspect == VarietyAspect.Outfit && top / known >= Mostly;
 
             // Of other clothes it was not said.
-            var isAnswered = clothing is not null && clothes.Any(c => c.Word == clothing.Outfit && c.Wear.Count >= Mostly * of.Length);
+            var isAnswered = clothing is not null && clothes.Any(c => c.Word == clothing.Outfit && c.Wear.Count >= Mostly * known);
             if (isOneOutfit && isAnswered && clothing!.Belongs) return new VarietyAxis(aspect, values, unknown, DatasetLevel.Strong, [], false, IsSettled: true);
 
             // The ones nobody can tell may be others: that speaks for the set, but only a little.
             var (strict, mild) = (LevelOf(top / known), LevelOf(top / of.Length));
             var level = mild > strict ? strict + 1 : strict;
 
-            string[] missing = kind == LoraKind.Character && unknown.Count <= MostUnknownForAGap * of.Length ? [.. Wanted(aspect).Where(w => !w.Any(k => values.Any(v => v.Key == k))).Select(w => w[0])] : [];
+            string[] missing = kind == LoraKind.Character ? [.. Wanted(aspect).Where(w => !w.Any(k => values.Any(v => v.Key == k))).Select(w => w[0])] : [];
+            if (unknown.Count > MostUnknownForAGap * of.Length)
+            {
+                // What is missing may be among those nobody can tell, so it is not named. Two gaps in all the others are a doubt all the same.
+                if (missing.Length > 1 && unknown.Count <= MostUnknownForNoDoubt * of.Length) level = Lower(level, DatasetLevel.Good);
+                missing = [];
+            }
+
             if (missing.Length > 0) level = Lower(level, missing.Length > 1 ? DatasetLevel.Fair : DatasetLevel.Good);
 
             var isAsked = isOneOutfit && !isAnswered;

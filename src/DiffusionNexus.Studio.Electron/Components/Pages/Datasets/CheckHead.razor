@@ -138,7 +138,7 @@
         if (IsRunningHere && Run!.IsWithTagger) _seen = Run.Id;
     }
 
-    private bool CanCompare => View.NotSeen > 0 && View.Stills >= VarietyRules.LeastPictures && Run is not { End: CheckEnd.None };
+    private bool CanCompare => View.NotSeen > 0 && View.MayBeSeen >= VarietyRules.LeastPictures && Run is not { End: CheckEnd.None };
 
     private CheckSettings Settings => View.Record.Settings;
 
