@@ -323,6 +323,8 @@ Slice 2 (design `docs/superpowers/specs/2026-12-07-app-shell-design.md`).
 - **The console in the shell** (#99, "The log" below): "Console" in the footer opens `ConsoleDrawer`, 250 px between `.body` and the footer, per
   window through `ConsolePanelState`. The page gets lower, nothing is covered. **Whatever is fixed to the window's lower edge adds
   `var(--console, 0px)` to its `bottom`** (the docked viewer, the toasts), and in a low window the sidebar scrolls.
+  - It has a tile for Studio's own log and one for each installation (#170, `ProgramTiles`): a click shows what that program writes, live (`ProgramView`), a second one Studio's log again. **The two never mix:** what a program
+    writes is read from its own file, and never gets into the log, its counts or an export.
   - The footer's counts of warnings and errors are filled badges (#107; as coloured text the owner had not noticed them). CSS alone draws them,
     the sign too (`::before`, with an empty spoken text): the button's text stays "1 warning".
 - **Shared parts** (`Components/Shared/`, #36): `Dialog` (the one modal frame: every question that blocks the page uses it; one
@@ -1270,8 +1272,18 @@ installs, starts, stops and removes a ComfyUI of its own; its first job is capti
 - **A program's page is asked only when somebody listens at its port** (`LocalPages`): Windows tries a closed port for two seconds. A page shows what is known and looks meanwhile; it waits only when nothing is known yet.
 - `OpenLocalPageAsync` opens a page of this PC alone (`DesktopShellRules.IsLocalPage`): the address is read out of what a program wrote.
 - **What a program writes** is `logs\programs\{id}.txt`, anew at each start, and never in Studio's log. It is shown without the keys Studio knows (`LogSecrets`), and in SFW mode only after "Show it": it may name anything. The file itself has everything.
+- **Nobody is left in the dark while one starts** (#170, the owner: "I can't see anything"). Every start by a click opens the console with that program (`ConsolePanelState.OpenProgram`; only ever from a click, so one the user has closed stays closed), and the
+  card and the training window say how long it has been starting and its last line (`StartProgress`, `ProgramWords`). From 60 s without anything new they say that too. One that ended before its page was there is "Failed".
+  - **In SFW mode the last line is never shown, in no place:** only how much it has written. Whoever shows something of a program's output goes through `ProgramWords.Progress` or `ProgramView`.
+  - The console reads the last 300,000 bytes once a second while it is open. Its lines keep their numbers (`ProgramView.Gone`), so what is marked in them stays when older ones go.
+  - Stop and Restart with the question about a training go through `ProgramEnding` alone (one per window), for the cards and the tiles; its dialog is the layout's (`ProgramEnd`), because the console may be closed while AI-Toolkit takes its time to answer.
+  - A start takes the last run's file away first: should it come to nothing, its lines would look like the reason.
+  - "Failed" is said only of what this Studio has started: an AI-Toolkit of an earlier one may have been too busy to answer for hours. An own script (kind "Other") has no page Studio knows; it has failed when it ends within 10 s.
+  - What changes every second is not read out, so the card and the console keep a `role="status"` for the lasting sentence alone, which is there before it says something.
+  - Whoever asks `ProgramEnding` says who it is (`asker`): only that one gives the keyboard focus a place afterwards, whatever the answer was.
+  - The end of what is still being written may be the first half of a key: `LogSecrets.RedactUnfinished`, never `Redact`, for a text that grows.
 - The old app's installations are offered once (`OldInstallations`, by the rule of `OldAppFolder`); its database is only read. "No, thanks" is for good.
-- The training window opens the file with what AI-Toolkit writes in Windows' editor, whole and in both modes: outside Studio, as "Open folder" does, because another page would take the window away.
+- "Open the whole file" and the training window's "Show what it writes" open the file in Windows' editor, whole and in both modes: outside Studio, as "Open folder" does. The console lies behind the training window, so that window says itself how the start goes.
 - Taking one off the list deletes nothing but Studio's file of what it wrote.
 - Tests use `FakeStartedPrograms` and `FakeLocalPages`; `WindowsStartedProgramsTests` starts `cmd.exe` with harmless scripts. **No test and no check starts a real AI program.**
 

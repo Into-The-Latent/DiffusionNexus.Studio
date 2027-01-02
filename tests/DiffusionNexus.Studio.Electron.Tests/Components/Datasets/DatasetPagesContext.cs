@@ -95,6 +95,7 @@ public abstract class DatasetPagesContext : BunitContext
         Installations = new(Settings, Programs, LocalPages, Toolkit, new(), Clock, new(), Path.Combine(Fixture.Other, "programs"), _ => true);
         Services.AddSingleton<DiffusionNexus.Studio.Electron.Services.Installs.IInstallations>(Installations);
         Services.AddSingleton<IContentModeService>(Mode);
+        Services.AddScoped<DiffusionNexus.Studio.Electron.Services.Console.ConsolePanelState>();
         Services.AddSingleton<IDesktopShell>(Shell);
         Services.AddSingleton<IRecycleBin>(Fixture.Bin);
         Scores = new DiffusionNexus.Studio.Electron.Services.Datasets.Checking.TaggerScores(Path.Combine(Fixture.Other, "checks"), "made");

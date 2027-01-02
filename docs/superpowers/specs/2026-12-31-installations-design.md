@@ -74,3 +74,29 @@ The owner on 2027-01-01, with the first build in front of them: "It looks terrib
 - InvokeAI, SwarmUI and FluxGym have no logo of their own: their name stands on the shared picture.
 - Known limit: an annotated tag that git has not packed is not read; then it is branch and commit.
 - Left out until something is behind them: "New Installation", "Workloads", "Delete from Disk".
+
+## As built: what a program writes, live (issue 170)
+
+The owner on 2027-01-01, after a start that took its minute: "maybe it's doing something, but I can't see anything". As in the old app, a start opens the console at the foot of the window with that program's output.
+
+- The console has a tile for each installation with its state and Launch, Stop, Restart and Open Web UI; Studio's own log is the first one. The page a program's output had is gone.
+- It follows what is new until the user scrolls up. It shows the end of a long file (300,000 bytes, 1,000 lines), and "Open the whole file" the rest.
+- The card says for how long it has been starting, and the last line. Three starts that look different without a click: one that works (its line changes, then "Running"), one that ends ("Failed", and its last lines stay in the console), one that writes nothing ("Nothing new for 1 min 10 s").
+- SFW mode: the console opens all the same and says how much was written and when last; the lines come after "Show it". The card says "It is writing: 79 KB so far."
+- The training window keeps its place above the console, which lies dimmed behind it. So it has the time and the last line itself.
+- Looked at on 2027-01-02 in a browser at 1,000 and 1,280 px in both modes, with a made-up program that writes 1,500 lines at once.
+- After review round 1: a key of which only the first half is written yet is hidden too. "The last of it … ago" is what the file says, also when nobody had looked for hours. The question before a training is ended is the window's, not the card's or the tile's. A tile is as wide whatever its program does, so nothing moves under the mouse. What changes every second is not read out by a screen reader.
+
+After review round 2:
+
+- The open console looks again when the user comes back to the window, so one that was started or ended outside Studio is right there too.
+- A start that comes to nothing shows no lines of the run before.
+- "Failed" is kept for what this Studio has started and whose page never came, and for an own script that ends within 10 seconds of its start. One that somebody else has run meanwhile leaves no old failure behind.
+- The keyboard focus has a place after every answer to the question, and after "Show it".
+
+After review round 3:
+
+- A program that is young and whose page Studio does not know is looked at every second, or an own script that ends after 7 seconds would not count as one that failed.
+- A program another Studio has started begins without anything known of the run before.
+- The question before a training is ended goes away when the program has ended by itself meanwhile.
+- A file that cannot be read right now is called that, not empty, and is read again.

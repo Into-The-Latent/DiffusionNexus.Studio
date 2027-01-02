@@ -120,6 +120,29 @@ public sealed class ToolkitStarterTests : DatasetPagesContext
     }
 
     [Fact]
+    public async Task AStart_OpensTheConsole_AndSaysHowItGoes()
+    {
+        var id = await Add();
+        var cut = OpenDialog();
+        Press(cut, "Start AI-Toolkit");
+        Says(cut, "Starting AI-Toolkit…");
+        var panel = Services.GetRequiredService<DiffusionNexus.Studio.Electron.Services.Console.ConsolePanelState>();
+        (panel.IsOpen, panel.Program).Should().Be((true, id));
+
+        await Wait.Until(() => Installations.OutputFileOf(id) is not null, "its start");
+        File.AppendAllText(Installations.OutputFileOf(id)!, "Compiled 12 pages\n");
+        await Wait.Until(() =>
+        {
+            _clock.Advance(TimeSpan.FromSeconds(1));
+            return cut.Find(".ts").TextContent.Contains("Compiled 12 pages");
+        }, "its last line");
+        cut.Find(".ts-big").TextContent.Should().MatchRegex(@"Starting AI-Toolkit… \d+ s");
+
+        await cut.InvokeAsync(() => Mode.SetModeAsync(DiffusionNexus.Studio.Core.Content.ContentMode.Sfw));
+        cut.Markup.Should().NotContain("Compiled", "nor in a tooltip");
+    }
+
+    [Fact]
     public void WithoutOneInTheList_ItsFolderIsAsked_AndThatOneIsStarted()
     {
         var cut = OpenDialog();

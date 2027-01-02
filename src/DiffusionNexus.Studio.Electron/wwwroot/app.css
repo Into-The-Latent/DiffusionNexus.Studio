@@ -5376,6 +5376,153 @@ html, body {
     font-weight: 600;
 }
 
+/* Studio's log and each of the user's programs (#170). Many of them scroll sideways: the lines keep their place. */
+.con-top {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 4px 12px 0;
+}
+
+.con-top h2 {
+    margin: 0;
+    font-size: 12.5px;
+    font-weight: 600;
+}
+
+.con-tiles button,
+.con-top > .con-close {
+    padding: 2px 7px;
+    border: 0;
+    background: none;
+    color: #ddd;
+    font: inherit;
+    cursor: pointer;
+}
+
+.con-tiles button:disabled {
+    opacity: .4;
+    cursor: default;
+}
+
+.con-top .con-close {
+    margin-left: auto;
+    color: var(--muted);
+}
+
+.con-top .con-close:hover {
+    color: #fff;
+}
+
+.con-tiles {
+    min-width: 0;
+    display: flex;
+    gap: 6px;
+    overflow: auto hidden;
+    scrollbar-width: thin;
+}
+
+.con-tile {
+    flex: none;
+    display: flex;
+    align-items: center;
+    border: 1px solid #3d3d3d;
+    border-radius: 5px;
+    background: #2a2a2b;
+}
+
+.con-tile:has(.con-pick[aria-pressed="true"]) {
+    border-color: #6a6a6a;
+    background: #3c3c3c;
+}
+
+.con-top .con-pick {
+    max-width: 190px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* Room for three: what is in it changes with the program's state. */
+.con-signs {
+    flex: none;
+    width: 78px;
+    display: flex;
+}
+
+.con-tiles .con-sign {
+    width: 26px;
+    padding: 2px 0;
+    text-align: center;
+}
+
+.con-sign:hover:not(:disabled),
+.con-pick:hover {
+    color: #fff;
+}
+
+.con-dot {
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    margin-right: 6px;
+    border-radius: 50%;
+    background: #6a6a6a;
+}
+
+.con-dot.ok { background: #1fb8a6; }
+.con-dot.warn { background: #e8b43c; }
+.con-dot.bad { background: #d9534f; }
+
+.con-name {
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 260px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.con-bar .im-badge {
+    flex: none;
+    margin: 0;
+}
+
+.con-more-state {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    color: var(--muted);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.con-out {
+    min-height: 16px;
+    padding: 0 12px;
+    font-family: Consolas, "Courier New", monospace;
+    font-size: 11.5px;
+    line-height: 16px;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.con-show {
+    margin: 2px 12px;
+    padding: 2px 9px;
+    border: 1px solid #4a4a4a;
+    border-radius: 5px;
+    background: none;
+    color: #ddd;
+    font: inherit;
+    cursor: pointer;
+}
+
+.con-show:hover {
+    border-color: #777;
+}
+
 .con-levels,
 .con-tools {
     flex: none;
@@ -10118,24 +10265,20 @@ button.rp-title:hover {
     font-size: 12.5px;
 }
 
-/* Drawn from its lower end up: the browser keeps that end in view while lines are added, unless the user has scrolled away. */
-.in-live {
-    display: flex;
-    flex-direction: column-reverse;
-    max-height: max(260px, calc(100vh - 330px));
-    overflow: auto;
-}
-
-.in-live .im-log {
-    max-height: none;
-    margin: 0;
-    overflow: visible;
-}
-
 /* AI-Toolkit started from the training window. */
 .ts {
     /* What stands in it comes and goes, and the window is centred: it keeps its place. */
-    min-height: 136px;
+    min-height: 160px;
+}
+
+.dlg-body p.ts-line {
+    margin: 4px 0;
+    overflow: hidden;
+    color: var(--muted);
+    font-family: Consolas, "Courier New", monospace;
+    font-size: 11.5px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .dlg-body p.ts-big {
