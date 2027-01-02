@@ -102,7 +102,11 @@ public sealed class CheckViewTests : IDisposable
         var view = CheckView.Of(Record(items.Select(i => i.Key)), items, LoraKind.Style, WordScores.None);
 
         (view.Captions, view.NotCompared).Should().Be((0, 0));
-        CheckWords.LeftOut(view).Should().BeEmpty();
+
+        // But what repeats in the pictures can be seen without a caption (#199).
+        (view.NotSeen, view.Stills).Should().Be((12, 12));
+        CheckWords.LeftOut(view).Should().Equal("Nobody has looked at what repeats in the pictures.");
+        CheckWords.LeftOut(CheckView.Of(Record(items.Take(9).Select(i => i.Key)), items[..9], LoraKind.Style, WordScores.None)).Should().BeEmpty("with 9 pictures nothing repeats or varies");
     }
 
     [Fact]

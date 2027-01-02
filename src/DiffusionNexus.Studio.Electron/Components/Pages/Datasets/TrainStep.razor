@@ -14,10 +14,23 @@
             <div class="row" data-train="runs"><span>Training runs kept in its folder</span><span class="n">@Version.TrainingRuns</span></div>
         }
     </div>
-    <p class="train-check" data-train="check">
-        <span>Check: @(Check.WasChecked && Check.Summary.Number is { } number ? $"{number} · " : null)@(Check.WasChecked ? CheckWords.Verdict(Check.Summary) : CheckWords.NotChecked)</span>
-        <a href="@DatasetLinks.Page(Dataset.Name, Version.Number, "check")">Open the check</a>
-    </p>
+    <div class="train-check" data-train="check">
+        <RatingWord View="Check" />
+        <div class="train-why">
+            @if (Check.WasChecked)
+            {
+                var (by, what) = RatingWords.Why(Check);
+                <p>@if (by.Length > 0) { <b>@by</b> }@($" {what}")</p>
+                <p class="ck-quiet">@RatingWords.Help(Check)</p>
+            }
+            else
+            {
+                <p>Nobody has looked at this dataset yet.</p>
+            }
+            <a href="@DatasetLinks.Page(Dataset.Name, Version.Number, "check")">Open the check</a>
+        </div>
+    </div>
+    <p class="train-free">The rating never stops you from training.</p>
     <button type="button" class="primary" disabled="@(Items.Count == 0)" @onclick="OnTrain">Train with AI-Toolkit…</button>
     <button type="button" class="train-export" disabled="@(Items.Count == 0)" @onclick="OnExport">Export for training…</button>
     <TrainingList Folder="@Version.Folder" IsNsfw="Version.IsNsfw" Trigger="@(Check.Record.Settings.Trigger ?? Check.ProposedTrigger ?? "")" Started="Started" OnSay="OnSay" />

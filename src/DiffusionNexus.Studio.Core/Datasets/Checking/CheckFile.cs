@@ -7,7 +7,9 @@ using System.Text.Json.Nodes;
 namespace DiffusionNexus.Studio.Core.Datasets.Checking;
 
 /// <summary>One check that ran, for the line about the last one and for comparing.</summary>
-public sealed record CheckedOnce(DateTime AtUtc, int? Number, int Fixes, int Looks, int Notes);
+/// <param name="Number">Of a check before there was a rating (#200): 0 to 100.</param>
+/// <param name="Rating">Null also when not enough was looked at for one.</param>
+public sealed record CheckedOnce(DateTime AtUtc, int? Number, int Fixes, int Looks, int Notes, DatasetLevel? Rating = null);
 
 /// <summary>What is known of a version's checks. The findings are not in it: they are worked out from this and from the captions as they are.</summary>
 /// <param name="Pictures">What was measured, by file name.</param>
@@ -155,7 +157,7 @@ public static class CheckFile
             ["fine"] = new JsonArray([.. record.Fine.Order(StringComparer.Ordinal).Select(f => (JsonNode)f)]),
             ["history"] = new JsonArray([.. record.History.TakeLast(MostHistory).Select(h => new JsonObject
             {
-                ["at"] = h.AtUtc, ["number"] = h.Number, ["fixes"] = h.Fixes, ["looks"] = h.Looks, ["notes"] = h.Notes
+                ["at"] = h.AtUtc, ["number"] = h.Number, ["fixes"] = h.Fixes, ["looks"] = h.Looks, ["notes"] = h.Notes, ["rating"] = h.Rating?.ToString()
             })]),
             ["pairs"] = new JsonArray([.. record.Pairs.Select(p => new JsonObject { ["a"] = p.A, ["b"] = p.B, ["how"] = p.How.ToString() })]),
             ["pictures"] = pictures
@@ -223,7 +225,7 @@ public static class CheckFile
         Text(json["a"]) is { } a && Text(json["b"]) is { } b && Word<SameHow>(json["how"]) is { } how ? new SamePair(a, b, how) : null;
 
     private static CheckedOnce? OnceOf(JsonObject json) => Time(json["at"]) is { } at
-        ? new CheckedOnce(at, Number(json["number"]), Number(json["fixes"]) ?? 0, Number(json["looks"]) ?? 0, Number(json["notes"]) ?? 0)
+        ? new CheckedOnce(at, Number(json["number"]), Number(json["fixes"]) ?? 0, Number(json["looks"]) ?? 0, Number(json["notes"]) ?? 0, Word<DatasetLevel>(json["rating"]))
         : null;
 
     private static IEnumerable<JsonObject> Items(JsonNode? node) => (node as JsonArray ?? []).OfType<JsonObject>();

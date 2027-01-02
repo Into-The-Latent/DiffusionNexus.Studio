@@ -11,9 +11,11 @@ namespace DiffusionNexus.Studio.Electron.Services.Datasets.Checking;
 /// <param name="Captions">Written captions of pictures that were looked at.</param>
 /// <param name="NotCompared">Those of them whose pictures the tagger has not seen (#141).</param>
 /// <param name="CannotSay">Those whose pictures it has seen, but which could not be compared: too few words it knows, or too few pictures.</param>
+/// <param name="Variety">What repeats in the pictures (#199).</param>
+/// <param name="Rating">How good the version is (#200).</param>
 public sealed record CheckView(
     CheckRecord Record, IReadOnlyList<CheckedPicture> Pictures, IReadOnlyList<CheckFinding> Findings, CheckSummary Summary, LoraKind Kind,
-    int Videos, int Animated, int Trash, int NotMeasured, int UnreadCaptions, int Captions, int NotCompared, int CannotSay)
+    int Videos, int Animated, int Trash, int NotMeasured, int UnreadCaptions, int Captions, int NotCompared, int CannotSay, VarietyReport Variety, CheckRating Rating)
 {
     private WordScores? _scores;
 
@@ -24,6 +26,12 @@ public sealed record CheckView(
 
     /// <summary>The word many captions begin with, as long as the user has not said whether it is the trigger word.</summary>
     public string? ProposedTrigger => Findings.FirstOrDefault(f => f.Kind == CheckKind.TriggerQuestion)?.Facts.Word;
+
+    /// <summary>Pictures that do not move, also those nobody has looked at yet.</summary>
+    public int Stills => Pictures.Count(p => p.Measure?.State != MeasureState.Animated);
+
+    /// <summary>Pictures that can be read and that the tagger has not seen.</summary>
+    public int NotSeen => Pictures.Count(p => p.Measure?.State == MeasureState.Measured && _scores?.Has(p.Name) != true);
 
     /// <summary>All written captions of still pictures, also of those nobody has looked at yet.</summary>
     public int Captioned => Pictures.Count(p => p.Measure?.State != MeasureState.Animated && !string.IsNullOrWhiteSpace(p.Caption));
@@ -51,6 +59,7 @@ public sealed record CheckView(
             CheckKind.WrongColour => _scores?.Has(finding.Pictures[0]) == true && _fits.GetValueOrDefault(finding.Pictures[0], CaptionFit.Fits) == CaptionFit.Fits,
             CheckKind.Writing => _scores?.Has(finding.Pictures[0]) == true,
             CheckKind.Shared => Seen >= CaptionMatch.LeastPictures,
+            CheckKind.Repeats => Variety.Axes.Any(a => a.Aspect == finding.Facts.Aspect && a.Level is not null),
             _ => true
         };
     }
@@ -71,7 +80,7 @@ public sealed record CheckView(
         if (before is not null && ReferenceEquals(before._scores, scores) && (before.Kind, before.Videos, before.Trash) == (kind, videos, trash) && before.Pictures.SequenceEqual(pictures) && before.Record.SaysTheSameAs(record))
             return before;
 
-        var (findings, compared) = CheckRules.JudgeAll(pictures, record.Pairs, record.Settings, kind, scores);
+        var (findings, compared, variety) = CheckRules.JudgeAll(pictures, record.Pairs, record.Settings, kind, scores);
 
         var animated = pictures.Count(p => p.Measure?.State == MeasureState.Animated);
         var (notMeasured, unread) = (pictures.Count(p => p.Measure is null), pictures.Count(p => p.Caption is null));
@@ -81,8 +90,9 @@ public sealed record CheckView(
 
         // Plain "Ready" is said only when nothing was left out.
         var isAll = record.IsComplete && videos + animated + notMeasured + unread + notCompared + cannotSay == 0;
+        var rating = CheckRating.Of(pictures, findings, record.Pairs, record.Fine, variety, notCompared + cannotSay + unread == 0);
         return new CheckView(
-            record, pictures, findings, CheckSummary.Of(pictures, findings, record.Fine, isAll), kind, videos, animated, trash, notMeasured, unread, captions.Count, notCompared, cannotSay)
+            record, pictures, findings, CheckSummary.Of(pictures, findings, record.Fine, isAll), kind, videos, animated, trash, notMeasured, unread, captions.Count, notCompared, cannotSay, variety, rating)
         {
             _scores = scores, _fits = compared.Where(j => j.Fit != CaptionFit.CannotSay).ToDictionary(j => j.Picture, j => j.Fit, StringComparer.OrdinalIgnoreCase)
         };

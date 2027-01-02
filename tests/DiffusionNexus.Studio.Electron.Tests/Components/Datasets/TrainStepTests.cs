@@ -54,6 +54,8 @@ public class TrainStepTests : DatasetPagesContext
         var cut = Page();
         Press(cut, "Train with AI-Toolkit…");
         cut.WaitForAssertion(() => cut.FindAll(".dlg .tr-asking").Should().BeEmpty(), PatientWaits.Guard);
+
+        cut.FindAll(".dlg").Should().ContainSingle("it is open");
         return cut;
     }
 
@@ -636,7 +638,9 @@ public class TrainStepTests : DatasetPagesContext
         if (withVideo) Fixture.Write(@"Robot\V1\e.mp4");
         Template(p => p["datasets"]![0]!["num_frames"] = 41);
 
-        Notes(OpenDialog()).Should().Contain(says).And.NotContain(n => n.Contains("Only a model for videos"));
+        // On GitHub it once had no note at all (2027-01-02), and nobody knows yet what was there instead.
+        var cut = OpenDialog();
+        Notes(cut).Should().Contain(says, "the window says: {0}", Text(cut.Find(".dlg"))).And.NotContain(n => n.Contains("Only a model for videos"));
     }
 
     [Fact]

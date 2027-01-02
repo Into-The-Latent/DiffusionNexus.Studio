@@ -1,0 +1,14 @@
+@using DiffusionNexus.Studio.Core.Datasets.Checking
+@using DiffusionNexus.Studio.Electron.Services.Datasets.Checking
+
+@* The rating of a version as a word (#200), on the steps Check and Train. *@
+<div class="@RatingWords.Css(Level)">
+    <div class="ck-word @(Level is null ? "none" : null)">@RatingWords.Word(View)</div>
+    <RatingPips Level="Level" />
+</div>
+
+@code {
+    [Parameter, EditorRequired] public CheckView View { get; set; } = null!;
+
+    private DatasetLevel? Level => View.WasChecked ? View.Rating.Level : null;
+}

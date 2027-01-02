@@ -75,7 +75,7 @@ public class CheckStepTests : DatasetPagesContext
 
     private static string Verdict(IRenderedComponent<IComponent> cut) => cut.Find(".ck-verdict h2").TextContent.Trim();
 
-    private static string Number(IRenderedComponent<IComponent> cut) => cut.Find(".ck-number").TextContent.Trim();
+    private static string Rating(IRenderedComponent<IComponent> cut) => cut.Find(".ck-word").TextContent.Trim();
 
     private static IReadOnlyList<IElement> Rows(IRenderedComponent<IComponent> cut) => cut.FindAll(".ck-row");
 
@@ -117,8 +117,8 @@ public class CheckStepTests : DatasetPagesContext
     {
         var cut = Page();
 
-        Verdict(cut).Should().Be("Not checked yet");
-        cut.FindAll(".ck-number, .ck-filters, .ck-row").Should().BeEmpty();
+        Rating(cut).Should().Be("Not checked yet");
+        cut.FindAll(".ck-filters, .ck-row").Should().BeEmpty();
         Checks.Started.Should().BeEmpty();
         cut.FindAll(".side").Should().BeEmpty();
 
@@ -142,14 +142,14 @@ public class CheckStepTests : DatasetPagesContext
         WasChecked(Small);
         Checks.End(Kept);
 
-        Wait(cut, () => (Verdict(cut), Number(cut)).Should().Be(("Look at this picture first", "89")));
+        Wait(cut, () => (Verdict(cut), Rating(cut)).Should().Be(("Look at this picture first", "Fair")));
         cut.Find(".ck-verdict p").TextContent.Should().StartWith("11 of 12 pictures are in order · checked today at ");
         Rows(cut).Select(Titles).Should().Equal("The picture is small for this model");
         cut.FindAll("button").Should().Contain(b => b.TextContent.Trim() == "Check again");
         cut.Find(".ck-left").TextContent.Should().Contain("12 captions were not compared with their pictures.");
 
         GoTo(cut, "datasets/Robot?v=1&step=train");
-        cut.WaitForAssertion(() => cut.Find("[data-train='check']").TextContent.Should().Contain("89").And.Contain("Look at this picture first"));
+        cut.WaitForAssertion(() => cut.Find("[data-train='check']").TextContent.Should().Contain("Fair").And.Contain("Held back by: picture quality."));
         cut.Find("[data-train='check'] a").GetAttribute("href").Should().Be(Address);
     }
 
@@ -181,7 +181,7 @@ public class CheckStepTests : DatasetPagesContext
         Begin(cut);
         Checks.End(null, CheckEnd.Failed, "The check ended: no memory.");
         Wait(cut, () => cut.Find(".ck-problem").TextContent.Should().Contain("The check ended: no memory."));
-        Verdict(cut).Should().Be("Not checked yet");
+        Rating(cut).Should().Be("Not checked yet");
 
         // The folder cannot be written: what was found shows all the same.
         Begin(cut);
@@ -281,7 +281,7 @@ public class CheckStepTests : DatasetPagesContext
         {
             Do(cut, () => Services.GetRequiredService<DiffusionNexus.Studio.Electron.Services.WindowFocus>().RaiseReturned());
             cut.WaitForAssertion(() => cut.Find(".ck-problem").TextContent.Should().Contain("cannot be read"), PatientWaits.Guard);
-            (Verdict(cut), Number(cut)).Should().Be(("Ready, as far as it was checked", "100"));
+            (Verdict(cut), Rating(cut)).Should().Be(("Ready, as far as it was checked", "Not rated yet"));
         }
 
         Do(cut, () => cut.Find(".ck-model").Change("Sd15"));
@@ -381,7 +381,7 @@ public class CheckStepTests : DatasetPagesContext
         File.WriteAllText(Path.Combine(Folder, "03.txt"), "");
         var cut = Page();
 
-        Filters(cut).Should().Be("All 2, Captions 1, Pictures 1, Twice 1, Notes 1, Ignored 0");
+        Filters(cut).Should().Be("All 2, Variety 0, Captions 1, Pictures 1, Twice 1, Notes 1, Ignored 0");
         Rows(cut).Select(Titles).Should().Equal("There is no caption / The picture is small for this model", "The same picture twice");
         Rows(cut)[1].QuerySelectorAll(".ck-one").Select(p => p.QuerySelector(".cap-name")!.TextContent).Should().Equal("01.png", "02.png");
         Rows(cut)[1].TextContent.Should().Contain("sks, robot number 2");
@@ -401,7 +401,7 @@ public class CheckStepTests : DatasetPagesContext
         File.WriteAllText(Path.Combine(Folder, "05.txt"), "a robot too");
         WasChecked();
         var cut = Page();
-        (Verdict(cut), Number(cut), Rows(cut).Count).Should().Be(("Not ready: 2 things to fix", "49", 2));
+        (Verdict(cut), Rating(cut), Rows(cut).Count).Should().Be(("Not ready: 2 things to fix", "Weak", 2));
 
         Do(cut, () => Rows(cut)[0].QuerySelector("textarea")!.Change("sks, a robot"));
 
@@ -522,13 +522,13 @@ public class CheckStepTests : DatasetPagesContext
         var cut = Page();
 
         Press(cut, "It's fine", row: 0);
-        (Verdict(cut), Number(cut), State(Rows(cut)[0])).Should().Be(("Ready, as far as it was checked", "100", "Ignored"));
+        (Verdict(cut), Rating(cut), State(Rows(cut)[0])).Should().Be(("Ready, as far as it was checked", "Not rated yet", "Ignored"));
         cut.WaitForAssertion(() => Kept.Fine.Should().ContainSingle(), PatientWaits.Guard);
 
         // The page is opened again.
         GoTo(cut, "datasets/Robot?v=1&step=images");
         GoTo(cut, Address);
-        cut.WaitForAssertion(() => Filters(cut).Should().Be("All 0, Captions 0, Pictures 0, Twice 0, Notes 0, Ignored 1"), PatientWaits.Guard);
+        cut.WaitForAssertion(() => Filters(cut).Should().Be("All 0, Variety 0, Captions 0, Pictures 0, Twice 0, Notes 0, Ignored 1"), PatientWaits.Guard);
         Pick(cut, "Ignored");
         Press(cut, "Take it back", row: 0);
 
@@ -678,7 +678,7 @@ public class CheckStepTests : DatasetPagesContext
         Verdict(cut).Should().Be("Ready");
         Checks.Started.Should().BeEmpty();
         GoTo(cut, "datasets/Robot?v=1&step=train");
-        cut.WaitForAssertion(() => cut.Find("[data-train='check']").TextContent.Should().Contain("100 · Ready"), PatientWaits.Guard);
+        cut.WaitForAssertion(() => cut.Find("[data-train='check']").TextContent.Should().Contain("Not rated yet"), PatientWaits.Guard);
     }
 
     // The scores are read when a step needs them. Until then nothing is said that they would change.
@@ -747,7 +747,7 @@ public class CheckStepTests : DatasetPagesContext
 
         Press(cut, "Check");
 
-        cut.WaitForAssertion(() => cut.Find("[role=dialog]").TextContent.Should().Contain("Compare the captions with their pictures too?").And.Contain(SizeText.Of(380_000_000)), PatientWaits.Guard);
+        cut.WaitForAssertion(() => cut.Find("[role=dialog]").TextContent.Should().Contain("Look at what is in the pictures too?").And.Contain(SizeText.Of(380_000_000)), PatientWaits.Guard);
         Checks.Started.Should().BeEmpty();
         Press(cut, "Download and check");
 
@@ -803,10 +803,11 @@ public class CheckStepTests : DatasetPagesContext
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public void WithNothingToCompare_NobodyIsAsked(bool withFewCaptions)
+    public void WithNothingToCompare_NobodyIsAsked(bool hasCaptions)
     {
         Checks.Bytes = 380_000_000;
-        for (var i = withFewCaptions ? 9 : 0; i < 12; i++) File.Delete(Path.Combine(Folder, $"{i:00}.txt"));
+        for (var i = 9; i < 12; i++) File.Delete(Path.Combine(Folder, Name(i)));
+        for (var i = hasCaptions ? 9 : 0; i < 12; i++) File.Delete(Path.Combine(Folder, $"{i:00}.txt"));
         var cut = Page();
 
         Press(cut, "Check");
@@ -815,7 +816,20 @@ public class CheckStepTests : DatasetPagesContext
         WasChecked();
         Checks.End(Kept);
         Wait(cut, () => cut.FindAll("button").Should().Contain(b => b.TextContent.Trim() == "Check again"));
-        cut.FindAll("button").Should().NotContain(b => b.TextContent.Trim() == "Compare them…");
+        cut.FindAll("button").Should().NotContain(b => b.TextContent.Trim() == "Compare them…" || b.TextContent.Trim() == "Look at them…");
+    }
+
+    // What repeats in the pictures is seen without a caption (#199), and without that there is no rating.
+    [Fact]
+    public void WithoutACaption_TheTaggerIsAskedForAllTheSame()
+    {
+        Checks.Bytes = 380_000_000;
+        for (var i = 0; i < 12; i++) File.Delete(Path.Combine(Folder, $"{i:00}.txt"));
+        var cut = Page();
+
+        Press(cut, "Check");
+
+        cut.WaitForAssertion(() => cut.Find("[role=dialog]").TextContent.Should().Contain("Without it there is no rating."), PatientWaits.Guard);
     }
 
     // Minutes may pass: the user works on the rows meanwhile.

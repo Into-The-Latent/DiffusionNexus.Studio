@@ -74,6 +74,14 @@ internal static class PictureTraits
     // Of thousands of words, and the list is always the same one.
     private static readonly ConditionalWeakTable<IReadOnlyList<string>, string[]> OfClothes = [];
 
+    /// <summary>Every key it can give, but for the outfits: those are the tagger's own words.</summary>
+    public static IEnumerable<(VarietyAspect Aspect, string Key)> Keys =>
+    [
+        .. new[] { "whole", "knees", "upper", "face" }.Select(k => (VarietyAspect.Distance, k)), .. new[] { "front", "side", "behind" }.Select(k => (VarietyAspect.View, k)),
+        .. Backgrounds.Select(g => (VarietyAspect.Background, g.Key)), .. Poses.Select(g => (VarietyAspect.Pose, g.Key)), .. Expressions.Select(g => (VarietyAspect.Expression, g.Key)),
+        .. Lights.Select(g => (VarietyAspect.Light, g.Key)), .. Subjects.Select(g => (VarietyAspect.Subject, g.Key))
+    ];
+
     /// <summary>Whether anybody is there to have a pose, or clothes.</summary>
     public static bool HasPerson(string picture, WordScores scores) => Most(picture, scores, Somebody) >= IsSomebody && !(Most(picture, scores, "no_humans") >= IsNobody);
 

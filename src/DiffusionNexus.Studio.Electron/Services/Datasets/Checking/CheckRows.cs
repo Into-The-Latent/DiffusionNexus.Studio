@@ -7,6 +7,9 @@ namespace DiffusionNexus.Studio.Electron.Services.Datasets.Checking;
 public enum CheckFilter
 {
     All,
+
+    /// <summary>What repeats in the pictures (#199).</summary>
+    Variety,
     Caption,
     Picture,
     Twice,

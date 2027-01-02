@@ -41,6 +41,7 @@ internal static class CheckWords
     {
         List<string> all = [];
         if (view.Captions > 0) all.Add(Comparison(view, run));
+        else if (view.NotSeen > 0 && view.Stills >= VarietyRules.LeastPictures) all.Add(run is { End: CheckEnd.None, IsWithTagger: true } ? "The tagger is looking at the pictures." : "Nobody has looked at what repeats in the pictures.");
         if (view.NotMeasured > 0)
         {
             var (were, they) = view.NotMeasured == 1 ? ("was", "it is new, was") : ("were", "they are new, were");
@@ -125,6 +126,7 @@ internal static class CheckWords
             CheckKind.WrongColour => "The colour may be wrong",
             CheckKind.Writing => "There is writing in the picture",
             CheckKind.Shared => "Nearly all pictures share something no caption says",
+            CheckKind.Repeats => $"{LibraryText.Number(n)} of {DatasetText.Pictures(finding.Facts.Of ?? 0)} {RatingWords.Does(finding.Facts.Aspect ?? VarietyAspect.Outfit, word ?? "")}",
             _ => throw new ArgumentOutOfRangeException(nameof(finding), finding.Kind, null)
         };
     }
@@ -167,6 +169,7 @@ internal static class CheckWords
             CheckKind.WrongColour => $"The caption says {Tags(finding.Facts.Says)}, the tagger sees {Tags(finding.Facts.Sees)}.",
             CheckKind.Writing => $"The tagger sees: {Tag(word ?? "")}. The LoRA may learn to draw it. When it belongs there, say so in the caption.",
             CheckKind.Shared => Upper($"{string.Join(", ", (finding.Facts.Shared ?? []).Select(s => $"{InWords(s.Word)} ({LibraryText.Number(s.Pictures)} of {LibraryText.Number(finding.Facts.Of ?? 0)})"))}. The LoRA learns that as part of its subject."),
+            CheckKind.Repeats => $"The LoRA takes what is always there for a part of its subject. {RatingWords.Bring(finding.Facts.Aspect ?? VarietyAspect.Outfit, [], LoraKind.Style)}",
             _ => throw new ArgumentOutOfRangeException(nameof(finding), finding.Kind, null)
         };
     }

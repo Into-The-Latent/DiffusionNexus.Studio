@@ -96,7 +96,7 @@ public sealed class DatasetChecks(DatasetReader reader, ITaggerFiles files, IPic
             // The quick part is over: whoever shows it need not wait for the tagger.
             string? notCompared = null;
             var isToRead = stills.Where(p => !known.Has(p.Media.Name)).Select(p => p.Media).ToList();
-            if (withTagger && isComplete && isToRead.Count > 0 && pictures.Any(p => p.CaptionError is null && !string.IsNullOrWhiteSpace(p.Caption)))
+            if (withTagger && isComplete && isToRead.Count > 0 && (stills.Count >= VarietyRules.LeastPictures || pictures.Any(p => p.CaptionError is null && !string.IsNullOrWhiteSpace(p.Caption))))
             {
                 Set(run => run with { Phase = CheckPhase.Loading, Done = 0, Total = isToRead.Count, Problem = problem, Result = result, Scores = known });
                 notCompared = await ReadAsync(isToRead, ct);
@@ -306,9 +306,10 @@ public sealed class DatasetChecks(DatasetReader reader, ITaggerFiles files, IPic
 
     private static CheckedOnce Count(DateTime at, List<CheckedPicture> pictures, IReadOnlyList<SamePair> pairs, CheckRecord of, LoraKind kind, WordScores known)
     {
-        var findings = CheckRules.JudgeAll(pictures, pairs, of.Settings, of.Settings.Kind ?? kind, known).Findings;
+        var (findings, _, variety) = CheckRules.JudgeAll(pictures, pairs, of.Settings, of.Settings.Kind ?? kind, known);
         var sum = CheckSummary.Of(pictures, findings, of.Fine, everythingWasChecked: false);
-        return new CheckedOnce(at, sum.Number, sum.Fixes, findings.Count(f => f.Weight == CheckWeight.Look && !of.Fine.Contains(f.Fingerprint)), sum.Notes);
+        var rating = CheckRating.Of(pictures, findings, pairs, of.Fine, variety, everyCaptionWasCompared: false).Level;
+        return new CheckedOnce(at, null, sum.Fixes, findings.Count(f => f.Weight == CheckWeight.Look && !of.Fine.Contains(f.Fingerprint)), sum.Notes, rating);
     }
 
     private static (CheckRecord Record, string? Problem) Keep(

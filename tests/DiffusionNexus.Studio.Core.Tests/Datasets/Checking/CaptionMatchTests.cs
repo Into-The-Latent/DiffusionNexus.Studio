@@ -61,7 +61,7 @@ public class CaptionMatchTests
 
         found.Where(f => f.Kind == CheckKind.WrongCaption && f.Weight == CheckWeight.Look).Select(f => f.Pictures.Single()).Should().Equal(Enumerable.Range(0, 10).Select(Name));
         var summary = CheckSummary.Of(pictures, found, new HashSet<string>(), everythingWasChecked: true);
-        (summary.Verdict, summary.Number).Should().Be((CheckVerdict.LookFirst, 72));
+        summary.Verdict.Should().Be(CheckVerdict.LookFirst);
     }
 
     [Theory]

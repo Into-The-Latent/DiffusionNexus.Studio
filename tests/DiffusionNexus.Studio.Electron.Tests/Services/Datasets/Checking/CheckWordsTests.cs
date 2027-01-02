@@ -10,7 +10,7 @@ namespace DiffusionNexus.Studio.Electron.Tests.Services.Datasets.Checking;
 public class CheckWordsTests
 {
     private static CheckSummary Sum(CheckVerdict verdict, int fixes = 0, int look = 0, int judged = 37, int inOrder = 31) =>
-        new(verdict, judged == 0 ? null : 84, inOrder, judged, fixes, look, 0);
+        new(verdict, inOrder, judged, fixes, look, 0);
 
     [Theory]
     [InlineData(CheckVerdict.NotReady, 1, 0, "Not ready: 1 thing to fix")]

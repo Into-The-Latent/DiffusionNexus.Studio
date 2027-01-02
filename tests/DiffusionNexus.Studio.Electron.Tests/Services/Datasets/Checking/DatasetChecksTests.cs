@@ -70,7 +70,7 @@ public sealed class DatasetChecksTests : IDisposable
             [new SamePair("a.png", "b.png", SameHow.Mirrored), new SamePair("c.png", "d.png", SameHow.Crop), new SamePair("c.png", "e.png", SameHow.Crop), new SamePair("d.png", "e.png", SameHow.File)]);
         Record.Pictures["f.png"].Sharpness.Should().BeLessThan(CheckRules.LeastSharpness);
         Record.Pictures["g.png"].State.Should().Be(MeasureState.Unreadable);
-        Record.Last.Should().BeEquivalentTo(new { Fixes = 1, Number = 0 }, "every one of the seven is the same as another, soft or damaged");
+        Record.Last.Should().BeEquivalentTo(new { Fixes = 1, Number = (int?)null, Rating = DatasetLevel.Weak }, "every one of the seven is the same as another, soft or damaged");
     }
 
     [Fact]
@@ -293,7 +293,7 @@ public sealed class DatasetChecksTests : IDisposable
         Directory.CreateDirectory(Folder);
 
         (await RunAsync()).End.Should().Be(CheckEnd.Done);
-        Record.Last!.Number.Should().BeNull();
+        Record.Last!.Rating.Should().BeNull();
     }
 
     [Fact]

@@ -10,10 +10,15 @@
 
 @* Step 3 (#139): is this version ready to train, and if not, what to look at. It blocks nothing. *@
 <div class="ck-main">
-    <CheckHead View="View" Run="Run" IsRunHere="IsRunHere" Problem="@Problem" OnStart="() => BeginOrStop(OnStart)" OnStop="() => BeginOrStop(OnStop)" OnCompare="() => BeginOrStop(OnCompare)" OnSettings="OnSettings" />
+    <CheckHead View="View" Run="Run" IsRunHere="IsRunHere" Problem="@Problem" OnStart="() => BeginOrStop(OnStart)" OnStop="() => BeginOrStop(OnStop)" OnCompare="() => BeginOrStop(OnCompare)" OnSettings="OnSettings" OnHow="() => _isAskingHow = true" />
+    <CheckParts View="View" ItemOf="name => _items.GetValueOrDefault(name)" OnOpen="OnOpen" OnClothing="ClothingAsync" />
 
     @if (View.WasChecked)
     {
+        <div class="ck-verdict">
+            <h2>@CheckWords.Verdict(View.Summary)</h2>
+            <p>@Line</p>
+        </div>
         <div class="ck-filters" role="group" aria-label="Which findings">
             @foreach (var filter in Enum.GetValues<CheckFilter>())
             {
@@ -38,6 +43,20 @@
         </div>
     }
 </div>
+@if (_isAskingHow)
+{
+    <Dialog Title="How the rating is worked out" ConfirmLabel="" ShowConfirm="false" CancelLabel="Close" OnConfirm="() => _isAskingHow = false" OnCancel="() => _isAskingHow = false">
+        <p>The weakest of the five parts is the rating. Nothing is averaged: sharp pictures do not make up for pictures that all look the same.</p>
+        <dl class="ck-how">
+            @foreach (var part in Enum.GetValues<RatingPart>())
+            {
+                <dt>@RatingWords.Part(part)</dt>
+                <dd>@RatingWords.LookedAt(part, View.Kind)</dd>
+            }
+        </dl>
+        <p>It rates the dataset, not the LoRA: the settings of the training count as well. So it never stops you from training.</p>
+    </Dialog>
+}
 
 @code {
     private const int Part = 200;
@@ -80,6 +99,7 @@
 
     [Parameter] public EventCallback<(MouseEventArgs At, DatasetPictureItem Item)> OnMore { get; set; }
 
+    private bool _isAskingHow;
     private CheckFilter _filter;
     private Dictionary<CheckFilter, int> _counts = [];
     private IReadOnlyDictionary<string, DatasetPictureItem> _items = new Dictionary<string, DatasetPictureItem>();
@@ -123,6 +143,12 @@
         _seen = View;
         _counts = Enum.GetValues<CheckFilter>().ToDictionary(f => f, f => CheckRows.Of(View, f).Count);
     }
+
+    private string Line => View.Record.Last is { } last ? CheckWords.Line(View.Summary, View.Trash, Local(new DateTimeOffset(last.AtUtc)), Local(Clock.GetUtcNow())) : "";
+
+    private DateTime Local(DateTimeOffset at) => TimeZoneInfo.ConvertTime(at, Clock.LocalTimeZone).DateTime;
+
+    private Task ClothingAsync(bool? belongs) => IsMeant() ? OnSettings.InvokeAsync(View.Record.Settings with { ClothingBelongs = belongs }) : Task.CompletedTask;
 
     private void Pick(CheckFilter filter)
     {

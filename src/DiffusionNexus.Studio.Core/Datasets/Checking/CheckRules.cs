@@ -134,8 +134,9 @@ public static class CheckRules
     // Only what keeps the set where it is: when the distance is always the same, that the light is nearly so can wait.
     private static IEnumerable<CheckFinding> Repeats(VarietyReport variety) =>
         from axis in variety.Axes
-        where axis is { Level: <= DatasetLevel.Fair, IsAsked: false, Top: not null } && axis.Level == variety.Level && axis.Top.Pictures.Count >= LeastRepeated * axis.Total
-        select About(CheckKind.Repeats, CheckWeight.Look, $"{axis.Aspect}|{axis.Top.Key}", [], new CheckFacts(Word: axis.Top.Key, Count: axis.Top.Pictures.Count, Of: axis.Total, Aspect: axis.Aspect));
+        let top = axis.Top
+        where axis is { Level: <= DatasetLevel.Fair, IsAsked: false } && axis.Level == variety.Level && top is not null && top.Pictures.Count >= LeastRepeated * axis.Total
+        select About(CheckKind.Repeats, CheckWeight.Look, $"{axis.Aspect}|{top.Key}", [], new CheckFacts(Word: top.Key, Count: top.Pictures.Count, Of: axis.Total, Aspect: axis.Aspect));
 
     // ---------- what the tagger sees ----------
 
