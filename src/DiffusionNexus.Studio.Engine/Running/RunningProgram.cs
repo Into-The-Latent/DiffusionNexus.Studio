@@ -23,12 +23,12 @@ internal sealed class RunningProgram : IRunningProgram
 {
     private readonly Process _process;
 
-    private RunningProgram(Process process)
+    private RunningProgram(Process process, TimeSpan mostToHear)
     {
         _process = process;
         Id = process.Id;
         Exited = WaitAsync(process);
-        AllSaid = HearOutAsync(process, Exited);
+        AllSaid = HearOutAsync(process, Exited, mostToHear);
     }
 
     public int Id { get; }
@@ -38,7 +38,8 @@ internal sealed class RunningProgram : IRunningProgram
     public Task AllSaid { get; }
 
     /// <param name="line">Gets every line it prints, on any thread.</param>
-    public static RunningProgram Start(ChildProcesses children, ProcessStartInfo info, Action<string> line)
+    /// <param name="mostToHear">How long its output is waited for when it has ended.</param>
+    public static RunningProgram Start(ChildProcesses children, ProcessStartInfo info, Action<string> line, TimeSpan? mostToHear = null)
     {
         var process = new Process { StartInfo = info };
         process.OutputDataReceived += (_, e) => { if (e.Data is { } text) line(text); };
@@ -47,7 +48,7 @@ internal sealed class RunningProgram : IRunningProgram
         children.Add(process);
         process.BeginOutputReadLine();
         process.BeginErrorReadLine();
-        return new RunningProgram(process);
+        return new RunningProgram(process, mostToHear ?? TimeSpan.FromSeconds(5));
     }
 
     // At once: whoever asks it something has to know that nobody is there any more.
@@ -62,10 +63,10 @@ internal sealed class RunningProgram : IRunningProgram
     }
 
     // Why it ended is in its last lines, and a busy PC takes its time to hand them over (#178). With a limit: a program it has left behind may hold its output for as long as it runs.
-    private static async Task HearOutAsync(Process process, Task exited)
+    private static async Task HearOutAsync(Process process, Task exited, TimeSpan most)
     {
         await exited.ConfigureAwait(false);
-        await Task.WhenAny(process.WaitForExitAsync(), Task.Delay(TimeSpan.FromSeconds(5))).ConfigureAwait(false);
+        await Task.WhenAny(process.WaitForExitAsync(), Task.Delay(most)).ConfigureAwait(false);
         process.Dispose();
     }
 

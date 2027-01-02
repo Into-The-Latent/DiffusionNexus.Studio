@@ -229,6 +229,7 @@ internal sealed class EngineProcess : IEngineProcess, IDisposable
                 {
                     var code = await program.Exited.ConfigureAwait(false);
                     await program.AllSaid.ConfigureAwait(false);
+                    stop.ThrowIfCancellationRequested();
                     step.Failed(detail: run.Output.Last, result: $"it ended by itself, code {code}");
                     Fail(run, "The engine did not start: it ended by itself.", $"Its process ended with code {code}.");
                     return;

@@ -90,10 +90,11 @@ public sealed class DatasetExport(IRecycleBin bin, IPngMaker pngs)
                     await MoveInAsync(pictures, temp, folder, replaced: null, placed);
                     return folder;
                 }
-                catch
+                catch (Exception ex)
                 {
-                    TakeBack(folder, placed, mark);
-                    throw;
+                    if (TakeBack(folder, placed, mark)) throw;
+
+                    throw new DatasetFileException($"The export gave up, and some of its files could not be taken back. They are still in {folder}.", ex);
                 }
             }
             finally
@@ -255,17 +256,19 @@ public sealed class DatasetExport(IRecycleBin bin, IPngMaker pngs)
     /// <summary>
     /// Studio made the folder a moment ago, but it has had its name since then, and what somebody else has put into it is his. So only what Studio has placed goes, and the folder when nothing is left in it.
     /// </summary>
-    private static void TakeBack(string folder, IReadOnlyList<string> placed, bool isMarked)
+    /// <returns>False: something of Studio's is still there.</returns>
+    private static bool TakeBack(string folder, IReadOnlyList<string> placed, bool isMarked)
     {
+        // Patience for one file, not for each: a drive that is gone would take a quarter of an hour.
         var isLeft = false;
-        foreach (var name in placed)
+        foreach (var name in placed.TakeWhile(_ => Directory.Exists(folder)))
         {
-            try { AtomicFile.Patiently(() => File.Delete(Path.Combine(folder, name))); }
+            try { AtomicFile.Patiently(() => File.Delete(Path.Combine(folder, name)), isLeft ? 1 : 5); }
             catch (Exception ex) when (AtomicFile.IsIo(ex)) { isLeft = true; }
         }
 
         // The picture that is still there is NSFW as before.
-        if (isLeft) return;
+        if (isLeft) return false;
 
         var settings = DatasetSettingsFile.PathIn(folder);
         if (isMarked) AtomicFile.TryDelete(settings);
@@ -277,6 +280,8 @@ public sealed class DatasetExport(IRecycleBin bin, IPngMaker pngs)
                 // Something of somebody else's is in it.
             }
         }
+
+        return true;
     }
 
     // Whether one of the files that were taken out of the folder is another one than what has its place now.
@@ -422,11 +427,12 @@ public sealed class DatasetExport(IRecycleBin bin, IPngMaker pngs)
             {
                 // Both or none: a new picture with the words of the old one would be trained like that.
                 var names = File.Exists(Path.Combine(from, caption)) ? new[] { caption, name } : [name];
-                MoveTogether(names, from, folder, replaced);
-                placed?.AddRange(names);
+                MoveTogether(names, from, folder, replaced, placed);
 
-                if (names.Length == 1 && !pictures[i].HasCaption && !staying.Contains(DatasetFiles.BaseName(name)) && File.Exists(old)
-                         && !await bin.MoveAsync(old, CancellationToken.None))
+                var hasOld = names.Length == 1 && !pictures[i].HasCaption && !staying.Contains(DatasetFiles.BaseName(name)) && File.Exists(old);
+                if (hasOld && replaced is null) throw new IOException($"{caption} is there already.");
+
+                if (hasOld && !await bin.MoveAsync(old, CancellationToken.None))
                 {
                     // It replaced a picture that had words: trained with them it would learn something wrong.
                     throw new IOException($"its old caption {caption} is still there and could not be removed");
@@ -440,7 +446,7 @@ public sealed class DatasetExport(IRecycleBin bin, IPngMaker pngs)
         }
     }
 
-    private static void MoveTogether(IReadOnlyList<string> names, string from, string folder, string? replaced)
+    private static void MoveTogether(IReadOnlyList<string> names, string from, string folder, string? replaced, List<string>? placed)
     {
         var aside = new List<string>();
         var moved = new List<string>();
@@ -459,6 +465,7 @@ public sealed class DatasetExport(IRecycleBin bin, IPngMaker pngs)
             {
                 AtomicFile.Patiently(() => File.Move(Path.Combine(from, name), Path.Combine(folder, name)));
                 moved.Add(name);
+                placed?.Add(name);
             }
         }
         catch (Exception ex) when (AtomicFile.IsIo(ex))

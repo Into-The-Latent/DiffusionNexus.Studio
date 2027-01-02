@@ -316,10 +316,28 @@ public sealed class EngineProcessTests : IDisposable
         await Wait.Until(() => _programs.Count == 1, "the program");
         _programs[0].Holds = new TaskCompletionSource();
         _programs[0].Exit(1);
+        await Task.Delay(200); // Whoever does not wait has looked by then.
         _programs[0].Print("ModuleNotFoundError: No module named 'torch'");
         _programs[0].Holds!.SetResult();
 
         (await need.Invoking(n => n.WaitAsync(Wait.Guard)).Should().ThrowAsync<EngineProblemException>()).Which.Detail.Should().Contain("No module named 'torch'");
+    }
+
+    [Fact]
+    public async Task A_stop_counts_also_while_a_failed_start_is_heard_out()
+    {
+        _comfy.IsReady = false;
+        var need = _engine.NeedAsync(default);
+        await Wait.Until(() => _programs.Count == 1, "the program");
+        var holds = _programs[0].Holds = new TaskCompletionSource();
+        _programs[0].Exit(1);
+        await Task.Delay(200);
+        var stop = _engine.StopAsync(StopReason.ByUser);
+        holds.SetResult();
+
+        await stop.WaitAsync(Wait.Guard);
+        await need.Invoking(n => n.WaitAsync(Wait.Guard)).Should().ThrowAsync<OperationCanceledException>();
+        (_engine.Power, _engine.Problem).Should().Be((EnginePower.Off, null));
     }
 
     [Fact]

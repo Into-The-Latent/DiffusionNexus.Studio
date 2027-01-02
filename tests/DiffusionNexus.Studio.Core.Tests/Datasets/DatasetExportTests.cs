@@ -729,7 +729,9 @@ public sealed class DatasetExportTests : IDisposable
         }
 
         await somebody;
-        if (File.Exists(_target.PathOf("set_V2", "mine.txt"))) _target.Names("set_V2").Should().Equal("mine.txt");
+
+        // Studio's folder may have come between his look and his file.
+        if (File.Exists(_target.PathOf("set_V2", "mine.txt"))) _target.Names("set_V2").Where(n => n != "mine.txt" && share == FileShare.Read).Should().BeEmpty();
 
         // Somebody came while the folder was Studio's for a moment, before it gave up.
         else if (share == FileShare.Read) Directory.Exists(_target.PathOf("set_V2")).Should().BeFalse();
@@ -758,12 +760,12 @@ public sealed class DatasetExportTests : IDisposable
                         while (!Volatile.Read(ref isOver))
                         {
                             try { if (File.Exists(Path.Combine(folder, "a.png"))) return somebody(folder); }
-                            catch (IOException) { }
+                            catch (Exception ex) when (AtomicFile.IsIo(ex)) { }
                         }
 
                         return null;
                     }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
-                }), isNsfw: isNsfw)).Should().ThrowAsync<DatasetFileException>();
+                }), isNsfw: isNsfw)).Should().ThrowAsync<DatasetFileException>().ContinueWith(t => _gaveUp = t.Result.Which.Message);
             }
             finally
             {
@@ -777,6 +779,9 @@ public sealed class DatasetExportTests : IDisposable
 
         throw new InvalidOperationException("Nobody came in time, fifty times.");
     }
+
+    /// <summary>What the last one that gave up has said.</summary>
+    private string? _gaveUp;
 
     private static string Put(string folder, string name)
     {
@@ -809,6 +814,64 @@ public sealed class DatasetExportTests : IDisposable
         Directory.GetFileSystemEntries(Path.Combine(_folder.Root, "set_V2")).Select(Path.GetFileName).Should().Equal("mine.txt");
     }
 
+    // Its picture has no words of its own, so these would be thrown away as old ones, or the picture be replaced.
+    [Theory]
+    [InlineData("b.png"), InlineData("b.txt")]
+    public async Task ToFolder_WhatIsThereBeforeStudiosOwn_StopsIt(string name)
+    {
+        for (var tries = 0; tries < 200; tries++)
+        {
+            var folder = _target.PathOf("set_V2");
+            FileStream? held = null;
+            var isOver = false;
+            var his = Task.FromResult(false);
+            string? said = null;
+            try
+            {
+                await _export.ToFolderAsync(_items, _target.Root, "set_V2", new Progress(p =>
+                {
+                    if (p.Done != p.Total) return;
+
+                    // The folder cannot be renamed then, and the file all the same.
+                    held = Hold(FileShare.ReadWrite | FileShare.Delete);
+                    his = Task.Factory.StartNew(() =>
+                    {
+                        while (!Volatile.Read(ref isOver))
+                        {
+                            try { if (Directory.Exists(folder)) { Put(folder, name); return true; } }
+                            catch (Exception ex) when (AtomicFile.IsIo(ex)) { }
+                        }
+
+                        return false;
+                    }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+                }));
+            }
+            catch (DatasetFileException ex)
+            {
+                said = ex.Message;
+            }
+            finally
+            {
+                Volatile.Write(ref isOver, true);
+                held?.Dispose();
+            }
+
+            if (await his && said is not null)
+            {
+                said.Should().Contain($"{name} is there already");
+                _target.Names("set_V2").Should().Equal(name);
+                File.ReadAllText(_target.PathOf("set_V2", name)).Should().Be("mine");
+                _bin.Taken.Should().BeEmpty();
+                return;
+            }
+
+            // Too late: then Studio's own were there first.
+            foreach (var left in Directory.GetDirectories(_target.Root)) Directory.Delete(left, recursive: true);
+        }
+
+        throw new InvalidOperationException("Nobody came in time.");
+    }
+
     // SFW mode would show it.
     [Fact]
     public async Task ToFolder_TheMarkStays_AsLongAsOneOfItsPicturesDoes()
@@ -819,6 +882,8 @@ public sealed class DatasetExportTests : IDisposable
             File.Exists(Path.Combine(folder, "a.png")).Should().BeTrue();
             File.Exists(Path.Combine(folder, ".dataset", "config.json")).Should().BeTrue();
         }
+
+        _gaveUp.Should().Contain("could not be taken back").And.NotContain("Nothing was exported");
     }
 
     // The copy of b.png, before it has its place.

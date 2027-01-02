@@ -15,7 +15,7 @@ public sealed class RunningProgramTests : IDisposable
 
     public void Dispose() => _children.Dispose();
 
-    private RunningProgram Start(string arguments, Action? before = null) =>
+    private RunningProgram Start(string arguments, Action? before = null, TimeSpan? mostToHear = null) =>
         RunningProgram.Start(_children, new ProcessStartInfo("cmd.exe", arguments)
         {
             UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
@@ -23,7 +23,7 @@ public sealed class RunningProgramTests : IDisposable
         {
             before?.Invoke();
             lock (_lines) _lines.Add(line.Trim());
-        });
+        }, mostToHear);
 
     [Fact]
     public async Task Its_lines_and_its_exit_code_arrive()
@@ -46,7 +46,7 @@ public sealed class RunningProgramTests : IDisposable
         {
             if (isSlow) Thread.Sleep(1500);
             isSlow = false;
-        });
+        }, Wait.Guard);
 
         await program.AllSaid.WaitAsync(Wait.Guard);
 
@@ -57,13 +57,21 @@ public sealed class RunningProgramTests : IDisposable
     [Fact]
     public async Task Its_end_is_said_at_once_also_when_its_output_is_still_held()
     {
-        var program = Start("/c start /b ping -n 600 127.0.0.1");
+        var program = Start("/c start /b ping -n 600 127.0.0.1", mostToHear: Timeout.InfiniteTimeSpan);
 
         await program.Exited.WaitAsync(Wait.Guard);
 
         program.AllSaid.IsCompleted.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Its_last_lines_are_not_waited_for_for_ever()
+    {
+        var program = Start("/c start /b ping -n 600 127.0.0.1", mostToHear: TimeSpan.FromMilliseconds(100));
+
         await program.AllSaid.WaitAsync(Wait.Guard);
-        _children.Running.Should().BePositive("it is the limit that ended the waiting");
+
+        _children.Running.Should().BePositive();
     }
 
     [Fact]
