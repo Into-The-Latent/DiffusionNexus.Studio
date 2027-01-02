@@ -167,7 +167,7 @@ public class CivitaiDialogTests : DatasetPagesContext
         Do(cut, () => cut.Find(".cv-box").Input(Key + "x"));
         cut.FindAll(".cv-anyway").Should().BeEmpty();
         Press(cut, "Save and go on");
-        Until(cut, () => cut.FindAll(".cv-anyway").Should().ContainSingle());
+        Until(cut, () => Text(cut.Find(".cv-refused")).Should().Be("Civitai did not accept this key. Save it anyway"));
         Press(cut, "Save it anyway");
 
         Until(cut, () => cut.FindAll(".cv-cols").Should().NotBeEmpty());
@@ -356,6 +356,7 @@ public class CivitaiDialogTests : DatasetPagesContext
 
         Choose(cut, "sd15");
         (Buzz(cut), Text(cut.Find(".cv-source"))).Should().Be(("No price", "Civitai says: “This model is offline.”"));
+        cut.Find(".cv-buzz + .cv-source").Should().NotBeNull("at the end of the panel it was out of view in a low window");
 
         Choose(cut, "pony");
         (Buzz(cut), Text(cut.Find(".cv-source"))).Should().Be(("No price", "Civitai does not answer right now. Try again"));
@@ -498,9 +499,13 @@ public class CivitaiDialogTests : DatasetPagesContext
         Text(cut.Find(".dlg-go")).Should().Be("Write 3 captions", "every picture has one, and they are to be others");
     }
 
-    [Fact]
-    public async Task WithoutAnEngine_TheCaptionsStepSaysWhatToDo()
+    [Theory]
+    [InlineData("none", "The engine is not set up yet. “Write captions…” at the side leads on from there.", "Write captions…")]
+    [InlineData("gone", "The engine cannot write captions right now. The side of this page says why.", "The engine's folder cannot be found.")]
+    [InlineData("cannot run", "The engine cannot write captions right now. The side of this page says why.", "Not possible on this PC")]
+    public async Task WithoutAnEngine_TheCaptionsStepSaysWhatToDo(string engine, string said, string side)
     {
+        TheEngine.Current = engine switch { "none" => EngineStates.None, "gone" => EngineStates.Gone, _ => EngineStates.CannotRun };
         var cut = await OpenAsync();
 
         Press(cut, "Write them as tags…");
@@ -508,7 +513,8 @@ public class CivitaiDialogTests : DatasetPagesContext
         Until(cut, () => cut.FindAll(".cv-window").Should().BeEmpty());
         Services.GetRequiredService<NavigationManager>().Uri.Should().EndWith("step=captions");
         cut.FindAll(".dlg").Should().BeEmpty();
-        Until(cut, () => cut.Find(".toast").TextContent.Should().Be("Studio's engine cannot write captions right now. The box at the side says why."));
+        Until(cut, () => cut.Find(".toast").TextContent.Should().Be(said));
+        Text(cut.Find(".cw-block")).Should().Contain(side);
     }
 
     [Fact]
@@ -584,8 +590,10 @@ public class CivitaiDialogTests : DatasetPagesContext
     public async Task AClosedWindow_AsksNothingMore()
     {
         var cut = await OpenAsync();
+        Do(cut, () => cut.Find(".cv-steps").Input("4000"));
         Press(cut, "Cancel");
         Civitai.Forget();
+        _clock.Advance(TimeSpan.FromMilliseconds(500));
         var asked = Civitai.BalanceAsked;
 
         Services.GetRequiredService<WindowFocus>().RaiseReturned();

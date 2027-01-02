@@ -21,7 +21,7 @@ dotnet run --project src/DiffusionNexus.Studio.Electron                         
 |---|---|
 | `src/DiffusionNexus.Studio.Core` | Framework-free: settings, content mode, selection, the library's rules and plain data (`Library/`), everything that reads or writes dataset folders (`Datasets/`), reading the gallery folders, their favorites files, and filtering, sorting and grouping the files (`Gallery/`), the log (`Logging/`) |
 | `src/DiffusionNexus.Studio.Data` | Everything EF: Studio's SQLite library, the import from the old app, the library queries |
-| `src/DiffusionNexus.Studio.Civitai` | The one door to Civitai's API: client, gateway (pacer, cooldown, cache), DTOs, link parser, `CivitaiNsfw`, the base-model catalog; a port of the old app's |
+| `src/DiffusionNexus.Studio.Civitai` | The one door to Civitai's API: client, gateway (pacer, cooldown, cache), DTOs, link parser, `CivitaiNsfw`, the base-model catalog; a port of the old app's. `Training/`: what a training there costs (#182) |
 | `src/DiffusionNexus.Studio.Downloads` | The one way in for downloads: the queue, its file, the transport seam, the kind handlers, `Civitai/` (offers, LoRA handler, `Browse/`: the searching of Browse Civitai) |
 | `src/DiffusionNexus.Studio.Engine` | Studio's own ComfyUI (#117): the check of the PC, the installation (Installer SDK), the process, the caption runs. No UI |
 | `src/DiffusionNexus.Studio.Electron` | Electron.NET + Blazor Server host, updater, the shell, pages |
@@ -767,6 +767,23 @@ It copies one of his jobs there with the pictures, the name, the trigger word, t
   - `TrainingSettings.Compare` leaves out only what always differs (`Silent`). A setting without a name of ours is shown under AI-Toolkit's own, never dropped. A path is its last part, and in SFW mode "A file on this PC", also one below AI-Toolkit's folder: it may name what that mode hides.
   - A prompt is the same whatever the trigger word is, but the very same words come first: the trigger may be a common word.
 - Tests use `FakeAiToolkit` and `MadeLora`; a page's tests have `FakeTrainingWatch`. A real training is a hand test and needs the owner's word.
+
+### A training at Civitai
+
+#182 (research with "As built" `docs/superpowers/specs/2027-01-02-civitai-training-research.md`, mock-up beside it in `assets/2027-01-02-train-at-civitai/`, plan `docs/superpowers/plans/2027-01-02-civitai-training-price.md`).
+"Train at Civitai…" on the Train step shows what a training would cost and how much Buzz the user has. **It starts nothing, sends nothing of the set and pays nothing:** that is #183.
+
+- **One door:** `ICivitaiTraining` (Civitai project, `Training/`) asks, on a client of its own beside the paced one, which follows no redirect. The key comes from `ICivitaiToken` alone, so that a sign-in can take its place.
+- **The price is Civitai's answer (`whatif=true`), never Studio's number.** What has no answer says so; an old price is never shown for other settings. "No connection", "refused" and "not understood" are different things (`PriceState`).
+- **`PriceRequest` is built from numbers only** (`TrainingRun`): no name, caption, trigger word, prompt or path can get in. **Never an `externalId`:** the real start would get the price request's answer back. Always `steps` and `epochs` together, never `resolution`.
+  `NoPictureNameCaptionOrPrompt_IsInAnyRequest` holds it through the whole window.
+- **The base models are one table, `TrainingBases`.** Pony, Illustrious and NoobAI name their checkpoint: without it Civitai trains plain SDXL and says nothing.
+- **The balance is undocumented** (`buzz.getBuzzAccount`), so nothing depends on it: without it the line says so, and "enough or not" comes from a price request for each kind. It is never logged nor written down (`BuzzBalance.ToString` has no numbers).
+  Where the number says "enough" and Civitai's price says no, Civitai wins.
+- `CivitaiPrices` decides what is asked when: the same again asks nothing, a typed number is asked for after 500 ms, three at a time, the chosen model first. Another key forgets everything.
+- **Nothing about money is behind a click or a scroll:** all three kinds, the price and why there is none stand in `BuzzPanel`, which has to fit at 1,000 × 650 also with the balance not told. What is added there needs a look at that size.
+- `CivitaiSet` says what Civitai would not take, before any price. Green Buzz is off for a version marked NSFW.
+- **Tests and looks at the page use a made-up server and key.** Nobody calls the real Civitai with the owner's key without his word, not even for a free price.
 
 ## Gallery
 

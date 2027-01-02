@@ -39,7 +39,7 @@
     <p class="cv-refused"><span class="bad" role="alert">@_error</span>
         @if (_isRejected)
         {
-            <button type="button" class="text-button cv-anyway" title="Keeps the key although Civitai did not accept it just now." @onclick="SaveAnywayAsync">Save it anyway</button>
+            @(" ")<button type="button" class="text-button cv-anyway" title="Keeps the key although Civitai did not accept it just now." @onclick="SaveAnywayAsync">Save it anyway</button>
         }
     </p>
     <p class="cv-quiet">Studio keeps the key on this PC, encrypted by Windows, and sends it to nobody but Civitai. You can remove it in Settings at any time.</p>

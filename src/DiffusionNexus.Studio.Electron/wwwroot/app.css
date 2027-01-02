@@ -4557,8 +4557,7 @@ html, body {
 }
 
 .dlg-body p.cv-not-yet {
-    flex: none;
-    margin: 8px 0;
+    margin: 6px 0;
     font-size: 12.5px;
     color: var(--muted);
 }
@@ -4613,8 +4612,9 @@ html, body {
 .cv-price {
     box-sizing: border-box;
     align-self: start;
-    max-height: calc(100% - 12px);
-    padding: 11px 14px;
+    max-height: calc(100% - 8px);
+    margin-top: 8px;
+    padding: 9px 14px;
     overflow: auto;
     border: 1px solid #4a4a4a;
     border-radius: 9px;
@@ -4645,7 +4645,7 @@ html, body {
     gap: 1px 8px;
     align-items: center;
     margin-bottom: 5px;
-    padding: 5px 9px;
+    padding: 4px 9px;
     border: 1px solid #444;
     border-radius: 7px;
     font-size: 12.5px;
@@ -4680,6 +4680,12 @@ html, body {
 
 .cv-have {
     font-variant-numeric: tabular-nums;
+}
+
+/* Two lines, as its longest usual sentence: nothing moves when a price comes. */
+.dlg-body p.cv-source {
+    min-height: 2.9em;
+    margin-top: 2px;
 }
 
 /* Under the name, a line each; a line is there also while it says nothing, so nothing moves when Civitai answers. */
@@ -4726,7 +4732,7 @@ html, body {
 .dlg-body p.cv-source,
 .dlg-body p.cv-not-told,
 .dlg-body p.cv-quiet {
-    margin: 8px 0 0;
+    margin: 6px 0 0;
     font-size: 12px;
     color: var(--muted);
     overflow-wrap: anywhere;

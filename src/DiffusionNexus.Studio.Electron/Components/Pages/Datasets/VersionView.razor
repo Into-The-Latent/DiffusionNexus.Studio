@@ -643,7 +643,9 @@ else
         _isAtCivitai = false;
         Navigation.NavigateTo(DatasetLinks.Page(Dataset.Name, Version.Number, "captions"));
         if (CanWrite) await AskWhatToWriteAsync(form);
-        else Say("Studio's engine cannot write captions right now. The box at the side says why.");
+        else Say(Writer.IsRunning ? "Studio is writing captions already. Ask again when it is done."
+            : Engine.Current is { Stage: EngineStage.None } none && !EngineWords.CannotRun(none) ? "The engine is not set up yet. “Write captions…” at the side leads on from there."
+            : "The engine cannot write captions right now. The side of this page says why.");
     }
 
     // The box that was left by this very click is on its way to the disk. Whether that works is told at the box.

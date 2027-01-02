@@ -40,9 +40,9 @@
         }
         else
         {
-            <p class="cv-not-yet">Studio shows you the price, but it cannot start a training at Civitai yet. <button type="button" class="text-button" title="Opens Civitai's own trainer in your browser." @onclick="() => Desktop.OpenExternalAsync(CivitaiWords.TrainerPage)">Open Civitai's trainer</button></p>
             <div class="cv-cols">
                 <div class="cv-form">
+                    <p class="cv-not-yet">Studio shows you the price, but it cannot start a training at Civitai yet. <button type="button" class="text-button" title="Opens Civitai's own trainer in your browser." @onclick="() => Desktop.OpenExternalAsync(CivitaiWords.TrainerPage)">Open Civitai's trainer</button></p>
                     <p class="cv-set @(_set.WhyNot is null ? null : "cv-note")">@(_set.WhyNot ?? $"{DatasetText.Pictures(_set.Pictures)} for the training.{(_set.LeftOut is null ? null : $" {_set.LeftOut}")}")</p>
                     <label class="dlg-field" title="Which model the LoRA is for. It works with this one and its relatives, not with others. Each price is for the steps and saved LoRAs you have set below.">Base model, with the price of this training
                         <select class="cv-base" value="@_base.Id" @onchange="Choose">

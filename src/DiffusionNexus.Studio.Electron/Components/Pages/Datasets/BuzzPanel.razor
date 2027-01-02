@@ -6,6 +6,19 @@
 @* What a training costs, and whether the user has it (#182). All three kinds stand here at once with their numbers: nothing about money is behind a click. *@
 <aside class="cv-price" title="Civitai's own answer, asked anew at every change. Studio never works out a price itself.">
     <div class="cv-buzz" role="status">@(Price is { } price ? $"{CivitaiWords.Number(price.Buzz)} {CivitaiWords.Buzz(Kind)}" : Run is null || Answer is not null ? "No price" : "Asking Civitai…")</div>
+    <p class="cv-source">@if (Answer is { State: not PriceState.Priced } none)
+        {
+            <span class="bad">@CivitaiWords.WhyNoPrice(none)</span>
+            @if (none.State != PriceState.Refused)
+            {
+                @(" ")<button type="button" class="text-button" title="Asks Civitai once more." @onclick="Prices.AskAgain">Try again</button>
+            }
+        }
+        else
+        {
+            @:The price comes from Civitai. Asking for it is free, and no picture is sent for it.
+        }
+    </p>
     <fieldset title="Civitai has three kinds of Buzz. Only the kind you choose is used, never another one.">
         <legend>Pay with</legend>
         @foreach (var kind in Enum.GetValues<BuzzKind>())
@@ -33,19 +46,6 @@
         <dt title="How often the training looks at one picture: steps × pictures at once, shared among your pictures.">Each picture is seen</dt>
         <dd>@(Run is null ? "–" : CivitaiWords.Seen(Run))</dd>
     </dl>
-    <p class="cv-source">@if (Answer is { State: not PriceState.Priced } none)
-        {
-            <span class="bad">@CivitaiWords.WhyNoPrice(none)</span>
-            @if (none.State != PriceState.Refused)
-            {
-                @(" ")<button type="button" class="text-button" title="Asks Civitai once more." @onclick="Prices.AskAgain">Try again</button>
-            }
-        }
-        else
-        {
-            @:The price comes from Civitai. Asking for it is free, and no picture is sent for it.
-        }
-    </p>
 </aside>
 
 @code {
