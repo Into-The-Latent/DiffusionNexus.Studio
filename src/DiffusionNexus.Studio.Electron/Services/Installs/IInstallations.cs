@@ -167,12 +167,14 @@ public interface IInstallations
     Task<ProgramLeftover?> LookAtLeftoverAsync(string id);
 
     /// <summary>Takes away what it has left and begins anew.</summary>
-    /// <param name="isAgreed">The user knows that there are files in it which may be theirs, or that it may be complete.</param>
-    /// <returns>It is so, and nothing was done: the user has to be asked. Null: it goes on.</returns>
-    Task<ProgramLeftover?> TryAgainAsync(string id, bool isAgreed = false);
+    /// <param name="agreed">What the user was shown and has said yes to: there are files in it which may be theirs, or it may be complete.</param>
+    /// <returns>It is so, or there is more by now than was agreed to, and nothing was done: the user has to be asked. Null: it goes on.</returns>
+    Task<ProgramLeftover?> TryAgainAsync(string id, ProgramLeftover? agreed = null);
 
     /// <summary>Deletes for good what an installation that did not work has left, and takes it off the list. The row says why when it cannot.</summary>
-    Task RemoveLeftoverAsync(string id);
+    /// <param name="agreed">What the user was shown and has said yes to; null: that there is nothing.</param>
+    /// <returns>There is more by now than was agreed to, and nothing was done: the user has to be asked. Null: it is done.</returns>
+    Task<ProgramLeftover?> RemoveLeftoverAsync(string id, ProgramLeftover? agreed);
 
     /// <summary>Takes one that did not work off the list and leaves its folder as it is: the user may have got it to work.</summary>
     Task KeepLeftoverAsync(string id);

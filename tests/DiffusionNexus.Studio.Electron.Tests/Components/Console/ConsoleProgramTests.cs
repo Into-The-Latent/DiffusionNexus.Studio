@@ -550,4 +550,25 @@ public sealed class ConsoleProgramTests : InstallationsContext
         cut.Render(p => p.Add(t => t.Rows, Sut.Current.Rows));
         cut.WaitForAssertion(() => JSInterop.Invocations["dnShell.focusIfNone"].Should().ContainSingle(), PatientWaits.Guard);
     }
+
+    // "■" has become "▶" under the mouse when an installation is finished.
+    [Fact]
+    public async Task A_sign_that_has_just_become_another_one_takes_no_click()
+    {
+        var id = await Sut.InstallAsync(new InstallDraft(FakeProgramCatalog.Comfy.Id, InstallationKind.ComfyUi, "New one", Path.Combine(Root, "new")));
+        await Wait.Until(() => Sut.Current.Rows[0].Installing?.Step is not null, "its first step");
+        IRenderedComponent<ProgramTiles> cut = null!;
+        cut = Render<ProgramTiles>(p => p.Add(c => c.Rows, Sut.Current.Rows));
+        cut.Find("[aria-label='Stop New one']").GetAttribute("title").Should().Be("Ends the installation. You can try it again.");
+        Clock.Advance(TimeSpan.FromMinutes(1));
+        Installing.Last.Finish();
+        await Wait.Until(() => Sut.Current.Rows[0].State == ProgramState.Off, "its end");
+        cut.Render(p => p.Add(c => c.Rows, Sut.Current.Rows));
+
+        await cut.InvokeAsync(() => cut.Find("[aria-label='Launch New one']").ClickAsync(new()));
+        Programs.Starts.Should().BeEmpty();
+        Clock.Advance(TimeSpan.FromMilliseconds(500));
+        await cut.InvokeAsync(() => cut.Find("[aria-label='Launch New one']").ClickAsync(new()));
+        Programs.Starts.Should().ContainSingle();
+    }
 }

@@ -198,6 +198,7 @@ public sealed class InstallationsTests : IDisposable
         var id = await sut.AddAsync(new Installation("", "Comfy", Folder("Comfy", "run.bat"), InstallationKind.ComfyUi, "run.bat"));
         await sut.LookAsync();
         await sut.StartAsync(id);
+        await Wait.Until(() => asked > 0, "the first look, which nobody waits for");
         (sut.Current.Rows[0].State, sut.Current.Rows[0].Version, asked).Should().Be((ProgramState.Starting, null, 1));
 
         answer.SetResult();

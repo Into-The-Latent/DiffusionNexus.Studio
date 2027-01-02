@@ -61,6 +61,11 @@ public sealed class InstallingTests : IDisposable
 
     private Task Until(string id, ProgramState state) => Until(_sut, s => s.Rows.Any(r => r.Installation.Id == id && r.State == state && (state != ProgramState.Installing || r.Installing!.Step is not null)));
 
+    // As the page does it: the user is shown what is there, and says yes to that.
+    private static async Task<ProgramLeftover?> Agree(Installations sut, string id) => await sut.TryAgainAsync(id, await sut.LookAtLeftoverAsync(id));
+
+    private static async Task<ProgramLeftover?> Delete(Installations sut, string id) => await sut.RemoveLeftoverAsync(id, await sut.LookAtLeftoverAsync(id));
+
     private async Task Later(int seconds)
     {
         _clock.Advance(TimeSpan.FromSeconds(seconds));
@@ -189,7 +194,7 @@ public sealed class InstallingTests : IDisposable
         (_installer.Removed.Count, _installer.Runs.Count, Row(id).State).Should().Be((0, 1, ProgramState.NotInstalled));
         _installer.LookedFor.Should().BeAfter(_clock.GetUtcNow(), "what the programs wrote while they ended is not the user's");
 
-        (await _sut.TryAgainAsync(id, isAgreed: true)).Should().BeNull();
+        (await Agree(_sut, id)).Should().BeNull();
         await Until(id, ProgramState.Installing);
         _installer.Removed.Should().HaveCount(1);
     }
@@ -204,8 +209,9 @@ public sealed class InstallingTests : IDisposable
 
         var until = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         _installer.RemoveUntil = until.Task;
-        var removal = _sut.RemoveLeftoverAsync(id);
-        Row(id).State.Should().Be(ProgramState.Removing);
+        var removal = Delete(_sut, id);
+        await Until(id, ProgramState.Removing);
+        Notes.Read().Single().IsToGo.Should().BeTrue("the next Studio goes on with it, should this one be closed now");
         await _sut.TryAgainAsync(id);
         _installer.Runs.Should().HaveCount(1, "it is being taken away");
         until.SetResult();
@@ -225,9 +231,10 @@ public sealed class InstallingTests : IDisposable
         await _sut.StopAsync(id);
         _installer.RemoveProblem = "Another program uses a file in its folder.";
 
-        await _sut.RemoveLeftoverAsync(id);
+        await Delete(_sut, id);
         (Row(id).State, Row(id).Said).Should().Be((ProgramState.NotInstalled, "Another program uses a file in its folder."));
         Notes.Read().Single().IsToGo.Should().BeFalse("the user may have thought better of it");
+        File.ReadAllLines(_sut.OutputFileOf(id)!).Should().EndWith("In use: model.bin", "the card's “Console” leads there");
 
         await _sut.TryAgainAsync(id);
         (_installer.Runs.Count, Row(id).Said).Should().Be((1, "Another program uses a file in its folder."));
@@ -278,7 +285,7 @@ public sealed class InstallingTests : IDisposable
         (other.Current.Rows[0].State, other.Current.Rows[0].Said).Should().Be((ProgramState.Installing, "Another Studio on this PC is at work on it."));
 
         await other.TryAgainAsync(id);
-        await other.RemoveLeftoverAsync(id);
+        await Delete(other, id);
         await other.StopAsync(id);
         (_installer.Runs.Count, _installer.Removed.Count, Row(id).State).Should().Be((1, 0, ProgramState.Installing));
 
@@ -302,7 +309,7 @@ public sealed class InstallingTests : IDisposable
         await Until(id, ProgramState.NotInstalled);
         Row(id).Said.Should().Be("It is installed, but the list could not be saved: the file is in use");
 
-        await _sut.RemoveLeftoverAsync(id);
+        await Delete(_sut, id);
         await _sut.TryAgainAsync(id);
         (await _sut.LookAtLeftoverAsync(id)).Should().BeNull();
         (_installer.Removed.Count, _installer.Runs.Count).Should().Be((0, 1));
@@ -418,7 +425,7 @@ public sealed class InstallingTests : IDisposable
         _installer.Unknown = _installer.RemoveProblem = @"Its drive is not there right now: X:\";
 
         (await _sut.LookAtLeftoverAsync(id))!.Unknown.Should().Be(_installer.Unknown);
-        foreach (var act in new Func<Task>[] { () => _sut.TryAgainAsync(id), () => _sut.TryAgainAsync(id, isAgreed: true), () => _sut.RemoveLeftoverAsync(id) })
+        foreach (var act in new Func<Task>[] { () => _sut.TryAgainAsync(id), () => Agree(_sut, id), () => Delete(_sut, id) })
         {
             await act();
             (Row(id).State, Row(id).Said, _installer.Runs.Count).Should().Be((ProgramState.NotInstalled, _installer.Unknown, 1));
@@ -437,7 +444,7 @@ public sealed class InstallingTests : IDisposable
 
         var again = _sut.TryAgainAsync(id);
         Row(id).State.Should().Be(ProgramState.Checking);
-        await _sut.RemoveLeftoverAsync(id);
+        await _sut.RemoveLeftoverAsync(id, null);
         _installer.Removed.Should().BeEmpty();
 
         until.SetResult();
@@ -491,7 +498,10 @@ public sealed class InstallingTests : IDisposable
         (await _sut.LookAtLeftoverAsync(id))!.Unknown.Should().Contain("nothing was deleted");
         await _sut.TryAgainAsync(id);
         (Row(id).State, Row(id).Said).Should().Be((ProgramState.NotInstalled, "That did not work, and nothing was deleted. The Console shows why."));
-        await _sut.RemoveLeftoverAsync(id);
+        await Delete(_sut, id);
+        Row(id).Said.Should().Be("That did not work, and nothing was deleted. The Console shows why.");
+        (_installer.Error, _installer.RemoveError) = (null, new InvalidOperationException("half way"));
+        await Delete(_sut, id);
         Row(id).Said.Should().StartWith("That did not work, so a part of it may still be there.");
         Notes.Read().Single().IsToGo.Should().BeFalse();
     }
@@ -536,6 +546,7 @@ public sealed class InstallingTests : IDisposable
     {
         var id = await Install();
         await Until(id, ProgramState.Installing);
+        _installer.Last.Reports.Step(new ProgramStep("Writing its start scripts", 8, 8));
         await _sut.EndInstallingAsync();
         Directory.CreateDirectory(Path.Combine(At("My Comfy"), "program", "comfy"));
         File.WriteAllText(Path.Combine(At("My Comfy"), "program", "main.py"), "");
@@ -545,7 +556,7 @@ public sealed class InstallingTests : IDisposable
         await next.LookAsync();
         (await next.TryAgainAsync(id))!.IsComplete.Should().BeTrue();
         (_installer.Tries, _installer.Runs.Count).Should().Be((0, 1));
-        await next.TryAgainAsync(id, isAgreed: true);
+        await Agree(next, id);
         await Until(next, s => s.Rows[0].Installing?.Step is not null);
     }
 
@@ -560,8 +571,8 @@ public sealed class InstallingTests : IDisposable
         {
             _installer.Last.Finish();
             await Until(id, ProgramState.NotInstalled);
-            await _sut.RemoveLeftoverAsync(id);
-            await _sut.TryAgainAsync(id, isAgreed: true);
+            await Delete(_sut, id);
+            await Agree(_sut, id);
             (_installer.Tries, _installer.Runs.Count).Should().Be((0, 1));
             Notes.Read().Single().End.Should().Be(PendingEnd.None);
         }
@@ -588,5 +599,130 @@ public sealed class InstallingTests : IDisposable
     {
         await _sut.AddAsync(new Installation("", "Old one", Directory.CreateDirectory(At("old")).FullName, InstallationKind.ComfyUi, "run.bat"));
         (await FluentActions.Awaiting(() => Install(folder: At(@"old\models\x"))).Should().ThrowAsync<InstallationException>()).WithMessage("This folder belongs to “Old one”*");
+    }
+
+    // Most of them bring the file that starts them with their very first step.
+    [Fact]
+    public async Task One_that_was_cut_off_in_the_middle_does_not_look_complete()
+    {
+        var id = await Install();
+        await Until(id, ProgramState.Installing);
+        await _sut.EndInstallingAsync();
+        Directory.CreateDirectory(Path.Combine(At("My Comfy"), "program", "comfy"));
+        File.WriteAllText(Path.Combine(At("My Comfy"), "program", "main.py"), "");
+        File.WriteAllText(Path.Combine(At("My Comfy"), "program", "run.bat"), "");
+
+        var next = New();
+        await next.LookAsync();
+        (await next.TryAgainAsync(id)).Should().BeNull();
+        await Until(next, s => s.Rows[0].Installing?.Step is not null);
+    }
+
+    // The question was open while the user copied something into it.
+    [Fact]
+    public async Task What_came_while_the_question_was_open_is_asked_about_again()
+    {
+        var id = await Install();
+        await Until(id, ProgramState.Installing);
+        await _sut.StopAsync(id);
+        var nothing = await _sut.LookAtLeftoverAsync(id);
+        _installer.Newer = ["mine.txt"];
+
+        (await _sut.RemoveLeftoverAsync(id, nothing))!.NewerNames.Should().Equal("mine.txt");
+        (await _sut.TryAgainAsync(id, nothing))!.NewerNames.Should().Equal("mine.txt");
+        (await _sut.RemoveLeftoverAsync(id, null))!.NewerNames.Should().Equal("mine.txt");
+        (_installer.Tries, _installer.Runs.Count, Row(id).State).Should().Be((0, 1, ProgramState.NotInstalled));
+
+        (await Delete(_sut, id)).Should().BeNull();
+        _sut.Current.Rows.Should().BeEmpty();
+    }
+
+    // Another Studio has put it there, whatever its path looks like.
+    [Fact]
+    public async Task What_is_in_the_list_by_now_is_not_deleted()
+    {
+        var id = await Install();
+        await Until(id, ProgramState.Installing);
+        await _sut.StopAsync(id);
+        Links.Junction(At("link"), At("My Comfy"));
+        Directory.CreateDirectory(At(@"My Comfy\ComfyUI"));
+        _store.Settings = _store.Settings with { Installations = [new InstallationSetting(Guid.NewGuid().ToString("N"), "Mine", At(@"link\ComfyUI"), "ComfyUi", "run.bat", false)] };
+
+        foreach (var act in new Func<Task>[] { () => _sut.TryAgainAsync(id), () => Agree(_sut, id), () => Delete(_sut, id) })
+        {
+            await act();
+            Row(id).Said.Should().Be("“Mine” in your list is in its folder, so nothing was deleted. “Take it off the list, keep the files…” in its menu (⋮) leaves both as they are.");
+        }
+
+        (_installer.Tries, _installer.Runs.Count).Should().Be((0, 1));
+        (await FluentActions.Awaiting(() => _sut.AddAsync(new Installation("", "Again", At("link"), InstallationKind.ComfyUi, "run.bat"))).Should().ThrowAsync<InstallationException>())
+            .WithMessage("This folder belongs to “My Comfy”, which is not finished.*");
+        Directory.Delete(At("link"));
+    }
+
+    [Fact]
+    public async Task Without_the_settings_nothing_is_deleted()
+    {
+        var id = await Install();
+        await Until(id, ProgramState.Installing);
+        await _sut.StopAsync(id);
+        _store.LoadError = new IOException("the file is in use");
+        await Delete(_sut, id);
+        (_installer.Tries, Row(id).Said).Should().Be((0, "Studio could not read your list right now, so nothing was deleted. Try it again in a moment."));
+    }
+
+    [Fact]
+    public async Task What_a_Studio_that_is_closing_is_asked_for_is_not_done()
+    {
+        var id = await Install();
+        await Until(id, ProgramState.Installing);
+        await _sut.StopAsync(id);
+        var left = await _sut.LookAtLeftoverAsync(id);
+        await _sut.EndInstallingAsync();
+        await _sut.RemoveLeftoverAsync(id, left);
+        await _sut.TryAgainAsync(id, left);
+        (_installer.Tries, _installer.Runs.Count).Should().Be((0, 1));
+    }
+
+    [Fact]
+    public async Task A_finished_one_is_neither_given_up_nor_forgotten()
+    {
+        var id = await Install();
+        await Until(id, ProgramState.Installing);
+        _store.SaveError = new IOException("the file is in use");
+        _installer.Last.Finish();
+        await Until(id, ProgramState.NotInstalled);
+        await _sut.KeepLeftoverAsync(id);
+        Notes.Read().Should().ContainSingle();
+
+        _store.SaveError = null;
+        await _sut.LookAsync();
+        Row(id).State.Should().Be(ProgramState.Off);
+    }
+
+    [Fact]
+    public async Task One_that_is_tried_again_still_takes_the_place_it_was_to_take()
+    {
+        await _sut.AddAsync(new Installation("", "Old", Directory.CreateDirectory(At("Old")).FullName, InstallationKind.AiToolkit, null, true));
+        var id = await Install("New", kind: InstallationKind.AiToolkit, isForTraining: true);
+        await Until(id, ProgramState.Installing);
+        _installer.Last.Fail("It did not work.");
+        await Until(id, ProgramState.NotInstalled);
+        await _sut.TryAgainAsync(id);
+        await Until(id, ProgramState.Installing);
+        _installer.Last.Finish();
+        await Until(id, ProgramState.Off);
+        _sut.ForTraining!.Installation.Id.Should().Be(id);
+    }
+
+    // Another Studio's removal was refused between this one's two looks at the note.
+    [Fact]
+    public async Task A_removal_that_is_not_wanted_any_more_does_not_go_on()
+    {
+        var id = await Install();
+        await Until(id, ProgramState.Installing);
+        await _sut.StopAsync(id);
+        await _sut.GoOnRemovingAsync(id);
+        (_installer.Tries, Row(id).State).Should().Be((0, ProgramState.NotInstalled));
     }
 }

@@ -25,7 +25,12 @@ internal sealed class FakeInstaller : IProgramInstaller
 
     public Task LookUntil { get; set; } = Task.CompletedTask;
 
+    /// <summary>False: a setup program of Windows is under way, which is not cut off.</summary>
+    public bool EndsOnStop { get; set; } = true;
+
     public string? RemoveProblem { get; set; }
+
+    public Exception? RemoveError { get; set; }
 
     public Task RemoveUntil { get; set; } = Task.CompletedTask;
 
@@ -39,7 +44,10 @@ internal sealed class FakeInstaller : IProgramInstaller
     {
         var run = new Run(order, reports);
         lock (Runs) Runs.Add(run);
-        using var stop = ct.Register(() => run.End.TrySetResult(new ProgramEnd(reports.IsAppEnding() ? ProgramOutcome.Cut : ProgramOutcome.Stopped, null, [])));
+        using var stop = ct.Register(() =>
+        {
+            if (EndsOnStop || reports.IsAppEnding()) run.Stop();
+        });
         if (WaitsFor is { } other) reports.WaitsFor(other);
         else run.Begin();
         return await run.End.Task;
@@ -54,12 +62,18 @@ internal sealed class FakeInstaller : IProgramInstaller
         return FileIdentity.OfFolder(folder) == identity ? new ProgramLeftover(folder, 1_500_000_000, Newer.Count, Newer) : null;
     }
 
-    public async Task<string?> RemoveAsync(string folder, FileIdentity identity)
+    public async Task<string?> RemoveAsync(string folder, FileIdentity identity, Action<string>? line = null)
     {
         await RemoveUntil;
         lock (Removed) Tries++;
         if (Error is not null) throw Error;
-        if (RemoveProblem is not null) return RemoveProblem;
+        if (RemoveError is not null) throw RemoveError;
+        if (RemoveProblem is not null)
+        {
+            line?.Invoke("In use: model.bin");
+            return RemoveProblem;
+        }
+
         if (FileIdentity.OfFolder(folder) != identity) return null;
 
         Directory.Delete(folder, recursive: true);
@@ -90,6 +104,8 @@ internal sealed class FakeInstaller : IProgramInstaller
             File.WriteAllText(Path.Combine(program, "run.bat"), "");
             End.SetResult(new ProgramEnd(ProgramOutcome.Done, null, missing));
         }
+
+        public void Stop() => End.TrySetResult(new ProgramEnd(reports.IsAppEnding() ? ProgramOutcome.Cut : ProgramOutcome.Stopped, null, []));
 
         public void Fail(string reason) => End.SetResult(new ProgramEnd(ProgramOutcome.Failed, reason, []));
     }

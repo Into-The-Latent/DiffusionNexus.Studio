@@ -142,7 +142,10 @@ public sealed partial class Installations : IInstallations, IDisposable
 
         folder = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder));
         Check(draft.Name);
-        if (WhoHas(folder) is not null) throw new InstallationException("Studio is not done with installing something into this folder.");
+
+        // Another Studio may have begun one there a moment ago.
+        await LookAsync(isWhole: true).ConfigureAwait(false);
+        if (WhoHas(folder) is { } other) throw new InstallationException($"This folder belongs to “{other}”, which is not finished. If it works all the same, take that card off the list first and keep its files.");
 
         await SaveAsync(list =>
         {

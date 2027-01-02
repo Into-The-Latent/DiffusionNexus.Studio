@@ -77,10 +77,8 @@
             <div class="ni-sum">
                 <dl>
                     <dt>The program</dt><dd title="With everything it loads from the internet">about @SizeText.Of(program.Bytes)</dd>
-                    @if (!_isUnknown && offer.FreeBytes is { } free)
-                    {
-                        <dt>Free on @Path.GetPathRoot(offer.Folder)?.TrimEnd('\\')</dt><dd>@SizeText.Of(free)</dd>
-                    }
+                    @* Always there: the button below it keeps its place. *@
+                    <dt>Free@(_isUnknown ? " there" : $" on {Path.GetPathRoot(offer.Folder)?.TrimEnd('\\')}")</dt><dd>@(!_isUnknown && offer.FreeBytes is { } free ? SizeText.Of(free) : "–")</dd>
                 </dl>
                 <ul>
                     @foreach (var missing in offer.AlsoInstalls)
@@ -134,6 +132,9 @@
         _name = offer.Program.Name;
         for (var number = 2; Programs.Current.Rows.Any(r => r.Installation.Name.Equals(_name, StringComparison.OrdinalIgnoreCase)); number++) _name = $"{offer.Program.Name} {number.ToString(System.Globalization.CultureInfo.InvariantCulture)}";
         (_offer, _folder) = (offer, offer.Folder);
+
+        // The second click of a double-click on its tile, which lies over "Install" on the page before.
+        _lookedAt = Clock.GetTimestamp();
     }
 
     private async Task<ProgramOffer?> OfferAsync(string? folder)

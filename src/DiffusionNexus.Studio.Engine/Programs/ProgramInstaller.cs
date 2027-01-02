@@ -193,9 +193,16 @@ internal sealed partial class ProgramInstaller(
         var there = folder;
         try
         {
-            if (Left(folder, identity) is not { } left) return WhyUnknown(folder) is { } why ? Unknown(why) : null;
+            if (Left(folder, identity) is not { } left) return WhyUnknown(folder, identity) is { } why ? Unknown(why) : null;
 
             there = left;
+            if (IsAway(there))
+            {
+                // Half deleted: its dates are those of that, and the user has agreed to it.
+                foreach (var file in EngineFolder.Files(there)) bytes += EngineFolder.Bytes(file);
+                return new ProgramLeftover(there, bytes, 0, []);
+            }
+
             HashSet<string> counted = new(StringComparer.OrdinalIgnoreCase);
             foreach (var file in EngineFolder.Files(there))
             {
@@ -220,7 +227,7 @@ internal sealed partial class ProgramInstaller(
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             _log.Warning("What an installation has left could not be looked through.", there, ex);
-            return Unknown(WhyUnknown(folder) ?? "Studio could not look through its folder. Try it again in a moment.");
+            return Unknown(WhyUnknown(folder, identity) ?? "Studio could not look through its folder. Try it again in a moment.");
         }
 
         return new ProgramLeftover(there, bytes, newer, names);
@@ -236,31 +243,37 @@ internal sealed partial class ProgramInstaller(
 
     private static readonly string[] PlacesOfUsers = ["models", "input", "output", "outputs", "datasets", "loras", "embeddings"];
 
-    /// <summary>A model or a picture where users put theirs, whatever its dates are: it may have come while the program was being installed. What a program brings along itself there is only asked about once too often.</summary>
+    private static readonly string[] Sounds = [".mp3", ".wav", ".flac", ".ogg", ".opus", ".m4a"];
+
+    /// <summary>A model, a picture, a song or a workflow where users put theirs, whatever its dates are: it may have come while the program was being installed. What a program brings along itself there is only asked about once too often.</summary>
     private static bool LooksLikeTheUsers(string path)
     {
-        if (!ModelKinds.IsModelFile(path) && !DatasetFiles.IsMedia(path)) return false;
-
         var parts = path.Split(Path.DirectorySeparatorChar);
+
+        // ComfyUI keeps them there, and makes that folder itself only when it runs.
+        if (Path.GetExtension(path).Equals(".json", StringComparison.OrdinalIgnoreCase)) return parts is [.., "user", _, "workflows", _] or [.., "user", _, "workflows", _, _];
+        if (!ModelKinds.IsModelFile(path) && !DatasetFiles.IsMedia(path) && !Sounds.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase)) return false;
+
         return parts[..^1].Any(p => PlacesOfUsers.Contains(p, StringComparer.OrdinalIgnoreCase)) && !parts.Any(p => p.Equals("site-packages", StringComparison.OrdinalIgnoreCase) || p is "node_modules" or "VAE-approx" or "example.png");
     }
 
-    public async Task<string?> RemoveAsync(string folder, FileIdentity identity)
+    public async Task<string?> RemoveAsync(string folder, FileIdentity identity, Action<string>? line = null)
     {
         try
         {
-            return await Task.Run(() => RemoveLeftAsync(folder, identity)).ConfigureAwait(false);
+            return await Task.Run(() => RemoveLeftAsync(folder, identity, line ?? (_ => { }))).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             _log.Warning("What an installation has left could not be taken away.", folder, ex);
-            return WhyUnknown(folder) ?? "Studio could not delete its folder. The Console shows why.";
+            line?.Invoke(ex.Message);
+            return WhyUnknown(folder, identity) ?? "Studio could not delete its folder. The Console shows why.";
         }
     }
 
-    private async Task<string?> RemoveLeftAsync(string folder, FileIdentity identity)
+    private async Task<string?> RemoveLeftAsync(string folder, FileIdentity identity, Action<string> line)
     {
-        if (Left(folder, identity) is not { } there) return WhyUnknown(folder);
+        if (Left(folder, identity) is not { } there) return WhyUnknown(folder, identity);
 
         var step = _log.Step("Removing an installation that did not come to its end", there, clock);
         var away = there;
@@ -276,6 +289,7 @@ internal sealed partial class ProgramInstaller(
             {
                 var held = EngineFolder.Held(there);
                 step.Failed(detail: LogText.List(held.Count > 0 ? held : [there, ex.Message]), result: "another program uses a file of it");
+                line(held.Count > 0 ? $"In use: {LogText.List(held)}" : ex.Message);
                 return HeldText;
             }
         }
@@ -291,23 +305,45 @@ internal sealed partial class ProgramInstaller(
         }
 
         step.Failed(detail: LogText.List(kept), result: $"{LogText.Count(kept.Count, "file", "files")} stayed");
+        line($"Windows kept: {LogText.List(kept)}");
         return $"Windows kept a part of it. Try it again in a moment, or delete the folder yourself: {away}";
     }
 
     /// <summary>"Not found" means gone only where somebody could have found it. Null: it is gone.</summary>
-    private static string? WhyUnknown(string folder)
+    private static string? WhyUnknown(string folder, FileIdentity identity)
     {
         if (!DriveSpace.IsReachable(Path.Combine(folder, "x"))) return $"Its drive is not there right now: {Path.GetPathRoot(folder)}";
+        if (LinkOf(folder) is { } target) return $"A link is at its place now, which leads to {target}. Studio deletes nothing there.";
+        if (Directory.Exists(folder) && FileIdentity.OfFolder(folder) is null) return "Windows does not let Studio look at its folder right now. Try it again in a moment.";
 
-        // Windows does not say what it is.
-        return Directory.Exists(folder) && FileIdentity.OfFolder(folder) is null ? "Windows does not let Studio look at its folder right now. Try it again in a moment." : null;
+        // A letter goes from a drive that was taken out to the next one: only on the same drive "not there" means gone.
+        for (var on = folder; on is not null; on = Path.GetDirectoryName(on))
+        {
+            if (FileIdentity.OfFolder(on) is { } place) return place.Volume == identity.Volume ? null : $"Another drive is at its place right now: {Path.GetPathRoot(folder)}";
+        }
+
+        return null;
+    }
+
+    private static string? LinkOf(string folder)
+    {
+        try
+        {
+            return new DirectoryInfo(folder).LinkTarget;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
     }
 
     /// <summary>Where it is: at its place, or beside it under the name a removal gave it that was cut off. Null: nowhere. Throws when the disk does not answer.</summary>
     private static string? Left(string folder, FileIdentity identity)
     {
         if (!Path.IsPathFullyQualified(folder) || Path.GetPathRoot(folder) == folder) return null;
-        if (Directory.Exists(folder) && FileIdentity.OfFolder(folder) == identity) return folder;
+
+        // A link leads to it from where it was before: of that, only the link would go.
+        if (Directory.Exists(folder) && LinkOf(folder) is null && FileIdentity.OfFolder(folder) == identity) return folder;
 
         return Path.GetDirectoryName(folder) is { } place && Directory.Exists(place)
             ? Directory.EnumerateDirectories(place, $"{Path.GetFileName(folder)}.deleting-*").FirstOrDefault(d => IsAway(d) && FileIdentity.OfFolder(d) == identity)

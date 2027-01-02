@@ -64,6 +64,7 @@ public interface IProgramInstaller
     Task<ProgramLeftover?> LookAsync(string folder, FileIdentity identity, DateTimeOffset end, CancellationToken ct = default);
 
     /// <summary>Deletes it for good. Only for an installation that never came to its end.</summary>
+    /// <param name="line">Told the details of what went wrong. It may hold any name.</param>
     /// <returns>Null: there is nothing of it any more. Otherwise why not, in a sentence.</returns>
-    Task<string?> RemoveAsync(string folder, FileIdentity identity);
+    Task<string?> RemoveAsync(string folder, FileIdentity identity, Action<string>? line = null);
 }
