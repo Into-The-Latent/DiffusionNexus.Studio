@@ -796,6 +796,11 @@ window.dnShell = (() => {
             if (element) element.scrollIntoView({ block: 'nearest', inline: 'nearest' });
         },
 
+        // To the top of its list, whatever of it can be seen already (#220).
+        scrollToTop(element) {
+            if (element) element.scrollIntoView({ block: 'start', inline: 'nearest' });
+        },
+
         // What had the focus is gone from the page (the star of a tile that left the Gallery's grid, #77), and the keys would reach
         // nobody. Nothing happens when the user has gone somewhere else meanwhile.
         focusIfNone(element) {

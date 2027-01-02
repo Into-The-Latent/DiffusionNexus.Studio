@@ -1,0 +1,129 @@
+@implements IDisposable
+@using DiffusionNexus.Studio.Electron.Components.Pages.LoraViewer
+@using DiffusionNexus.Studio.Electron.Services.Console
+@using DiffusionNexus.Studio.Electron.Services.Datasets.Checking
+@using DiffusionNexus.Studio.Electron.Services.Engine
+@using DiffusionNexus.Studio.Engine
+@using DiffusionNexus.Studio.Engine.Captions
+@using DiffusionNexus.Studio.Engine.Running
+@inject IEngine Engine
+@inject TimeProvider Clock
+
+@* Under the rating (#220): what Studio can solve by itself, and what only the user can. Their height never changes: everything else is below them. *@
+<div class="ck-fix">
+    <div class="ck-fix-box studio">
+        <b class="ck-fix-n">@LibraryText.Number(Studio)</b>
+        <div class="ck-fix-what">
+            <b>Studio can fix by itself</b>
+            <p title="@Says" role="status">@Says</p>
+            @if (IsWriting)
+            {
+                <span class="eng-bar"><i style="@EngineWords.Width(Run!.Entries.Count(e => e.Step is not (CaptionStep.Waiting or CaptionStep.Writing)), Run.Entries.Count)"></i></span>
+            }
+        </div>
+        <div class="ck-fix-acts">
+            @if (IsWriting)
+            {
+                <button type="button" class="eng-btn" disabled="@Run!.IsStopping" title="Ends the writing. What is written stays" @onclick="OnStop">@(Run.IsStopping ? "Stopping…" : "Stop")</button>
+            }
+            else
+            {
+                @if (IsDone && CaptionWords.CanTakeBack(Run!))
+                {
+                    <button type="button" class="eng-btn" title="Brings back what every caption was before, unless you changed it since" @onclick="OnUndo">Undo all</button>
+                }
+                @if (Count > 0 && !CanWrite && !IsBusy)
+                {
+                    <a class="eng-btn" href="@CaptionsLink" title="The Captions step sets the engine up, or says what is missing">Get it ready</a>
+                }
+                else if (Count > 0 || !IsDone)
+                {
+                    <button type="button" class="eng-btn go" disabled="@(Count == 0 || !CanWrite)" title="Studio writes these captions, one after the other" @onclick="OnFix">Fix all</button>
+                }
+            }
+        </div>
+    </div>
+    <div class="ck-fix-box">
+        <b class="ck-fix-n">@LibraryText.Number(You)</b>
+        <div class="ck-fix-what">
+            <b>Only you can do</b>
+            <p>@(You > 0 ? "Studio says at each what would help." : "Nothing is left for you.")</p>
+        </div>
+        <div class="ck-fix-acts">
+            @if (You > 0)
+            {
+                <button type="button" class="eng-btn" title="Lists them below" @onclick="OnShow">Show</button>
+            }
+        </div>
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public CheckView View { get; set; } = null!;
+
+    /// <summary>How many rows each of the two has below: the numbers must be those of the filters.</summary>
+    [Parameter, EditorRequired] public int Studio { get; set; }
+
+    [Parameter, EditorRequired] public int You { get; set; }
+
+    /// <summary>The run of captions of this version that goes on, or ran last.</summary>
+    [Parameter] public CaptionRun? Run { get; set; }
+
+    /// <summary>It was "Fix all" that began it. Of another one nothing is said when it is over: that is the Captions step's.</summary>
+    [Parameter] public bool IsFix { get; set; }
+
+    /// <summary>The engine can write captions right now.</summary>
+    [Parameter] public bool CanWrite { get; set; }
+
+    /// <summary>It writes some, here or elsewhere.</summary>
+    [Parameter] public bool IsBusy { get; set; }
+
+    /// <summary>How the captions are going to be: "as tags".</summary>
+    [Parameter] public string How { get; set; } = "";
+
+    [Parameter, EditorRequired] public string CaptionsLink { get; set; } = "";
+
+    [Parameter] public EventCallback OnFix { get; set; }
+
+    [Parameter] public EventCallback OnStop { get; set; }
+
+    [Parameter] public EventCallback OnUndo { get; set; }
+
+    [Parameter] public EventCallback OnShow { get; set; }
+
+    private RedrawLimit? _redraw;
+
+    private int Count => View.Fixes.Pictures.Count;
+
+    private bool IsWriting => Run is { End: CaptionRunEnd.None };
+
+    private bool IsDone => IsFix && Run is { End: not CaptionRunEnd.None };
+
+    private string Says => IsWriting ? CaptionWords.Progress(Run!, Engine.Current.Power == EnginePower.Starting)
+        : IsDone ? FixWords.Done(Run!, View.Fixes.StillDoubted)
+        : Count == 0 ? FixWords.Nothing
+        : IsBusy ? FixWords.Elsewhere
+        : CanWrite ? FixWords.Offer(Count, How)
+        : FixWords.NoEngine;
+
+    // The run says nothing while the engine starts.
+    protected override void OnInitialized()
+    {
+        _redraw = new RedrawLimit(Clock, Redraw);
+        Engine.Changed += _redraw.Ask;
+    }
+
+    private void Redraw()
+    {
+        try { _ = InvokeAsync(StateHasChanged); }
+        catch (ObjectDisposedException) { }
+    }
+
+    public void Dispose()
+    {
+        if (_redraw is null) return;
+
+        Engine.Changed -= _redraw.Ask;
+        _redraw.Dispose();
+    }
+}

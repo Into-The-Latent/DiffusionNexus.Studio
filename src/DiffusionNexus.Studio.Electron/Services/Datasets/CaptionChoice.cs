@@ -10,7 +10,8 @@ namespace DiffusionNexus.Studio.Electron.Services.Datasets;
 
 /// <summary>What the user wants written (#117): which pictures get a caption, and how it is to be.</summary>
 /// <param name="ThenCheck">And check the set when they are written (#157).</param>
-public sealed record CaptionChoice(IReadOnlyList<DatasetPictureItem> Items, CaptionWish Wish, bool ThenCheck = false)
+/// <param name="IsFix">It is what the check proposes (#220).</param>
+public sealed record CaptionChoice(IReadOnlyList<DatasetPictureItem> Items, CaptionWish Wish, bool ThenCheck = false, bool IsFix = false)
 {
     /// <summary>The engine can begin a run right now.</summary>
     public static bool CanWrite(EngineState engine, ICaptionWriter writer) =>

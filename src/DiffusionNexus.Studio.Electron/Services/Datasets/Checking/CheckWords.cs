@@ -202,11 +202,48 @@ internal static class CheckWords
             CheckKind.WrongColour => $"The caption says {Tags(finding.Facts.Says)}, the tagger sees {Tags(finding.Facts.Sees)}.",
             CheckKind.Writing => $"The tagger sees: {Tag(word ?? "")}. The LoRA may learn to draw it. When it belongs there, say so in the caption.",
             CheckKind.Shared => Upper($"{string.Join(", ", (finding.Facts.Shared ?? []).Select(s => $"{InWords(s.Word)} ({LibraryText.Number(s.Pictures)} of {LibraryText.Number(finding.Facts.Of ?? 0)})"))}. The LoRA learns that as part of its subject."),
-            CheckKind.Repeats => $"The LoRA takes what is always there for a part of its subject. {RatingWords.Bring(finding.Facts.Aspect ?? VarietyAspect.Outfit, word ?? "", finding.Facts.Missing ?? [])}",
+            CheckKind.Repeats => "The LoRA takes what is always there for a part of its subject.",
             CheckKind.Differs or CheckKind.DiffersMuch => BelongsWords.Why(finding),
             _ => throw new ArgumentOutOfRangeException(nameof(finding), finding.Kind, null)
         };
     }
+
+    /// <summary>What solves it, and who (#220). Null: it is only a note, and there is nothing to solve.</summary>
+    /// <param name="isTried">Studio has written this caption already.</param>
+    public static (string Who, string What)? Solution(CheckFinding finding, bool isTried)
+    {
+        ArgumentNullException.ThrowIfNull(finding);
+        if (finding.Weight == CheckWeight.Note) return null;
+        if (CheckFixes.IsAboutCaption(finding) && !isTried)
+        {
+            return ("Studio can do it:", finding.Kind switch
+            {
+                CheckKind.NoCaption => "it writes one.",
+                CheckKind.NoCaptions => "it writes one for each picture.",
+                CheckKind.SameCaption or CheckKind.SameCaptionOnAll => "it writes a new one for each picture.",
+                _ => "it writes a new one."
+            });
+        }
+
+        return ("You:", finding.Kind switch
+        {
+            CheckKind.Unreadable => "bring the file again, or rate it Trash.",
+            CheckKind.Empty => "rate it Trash.",
+            CheckKind.Soft => "bring a sharper one, or rate it Trash.",
+            CheckKind.JpegDamage => "bring a better copy of it, or rate it Trash.",
+            CheckKind.ColourCast => "put the colours right in a picture editor, or rate it Trash.",
+            CheckKind.TooSmall => "bring a larger one, or rate it Trash.",
+            CheckKind.ExtremeShape => "crop it to what matters, or rate it Trash.",
+            CheckKind.FewPictures => "bring more of them, and different ones.",
+            CheckKind.SamePicture => "keep the best one, and rate the others Trash.",
+            CheckKind.Repeats => Lower(RatingWords.Bring(finding.Facts.Aspect ?? VarietyAspect.Outfit, finding.Facts.Word ?? "", finding.Facts.Missing ?? [])),
+            CheckKind.Differs or CheckKind.DiffersMuch => Lower(BelongsWords.Solution(finding)),
+            _ when isTried => "Studio has written it, and it is still doubted. Write it yourself, or say that it is fine.",
+            _ => "have a look at it, and say when it is fine."
+        });
+    }
+
+    private static string Lower(string text) => $"{char.ToLowerInvariant(text[0])}{text[1..]}";
 
     private static string Tags(IReadOnlyList<string>? words) => string.Join(", ", (words ?? []).Select(Tag));
 
@@ -265,6 +302,8 @@ internal static class CheckWords
 
     public static string Filter(CheckFilter filter) => filter switch
     {
+        CheckFilter.Studio => "Studio can do",
+        CheckFilter.You => "Only you",
         CheckFilter.Caption => "Captions",
         CheckFilter.Picture => "Pictures",
         _ => filter.ToString()

@@ -7,10 +7,16 @@
 @using DiffusionNexus.Studio.Engine.Captions
 @inject ICaptionWriter Writer
 @inject TimeProvider Clock
+@inject IJSRuntime JS
 
 @* Step 3 (#139): is this version ready to train, and if not, what to look at. It blocks nothing. *@
 <div class="ck-main">
     <CheckHead View="View" Run="Run" IsRunHere="IsRunHere" Problem="@Problem" OnStart="() => BeginOrStop(OnStart)" OnStop="() => BeginOrStop(OnStop)" OnCompare="() => BeginOrStop(OnCompare)" OnSettings="OnSettings" OnHow="() => _isAskingHow = true" />
+    @if (View.WasChecked)
+    {
+        <FixBoxes View="View" Studio="_counts[CheckFilter.Studio]" You="_counts[CheckFilter.You]" Run="Writing" IsFix="IsFix" CanWrite="CanWrite" IsBusy="Writer.IsRunning" How="@How" CaptionsLink="@CaptionsLink"
+                  OnFix="() => BeginOrStop(OnFixAll)" OnStop="() => BeginOrStop(OnStopWriting)" OnUndo="() => BeginOrStop(OnUndoAll)" OnShow="ShowYoursAsync" />
+    }
     <CheckParts View="View" ItemOf="name => _items.GetValueOrDefault(name)" OnOpen="OnOpen" OnClothing="ClothingAsync" OnBelongs="BelongsAsync" />
 
     @if (View.WasChecked)
@@ -19,7 +25,7 @@
             <h2>@CheckWords.Verdict(View)</h2>
             <p>@Line</p>
         </div>
-        <div class="ck-filters" role="group" aria-label="Which findings">
+        <div class="ck-filters" @ref="_filters" role="group" aria-label="Which findings">
             @foreach (var filter in Enum.GetValues<CheckFilter>())
             {
                 <button type="button" class="@(filter == _filter ? "on" : null)" aria-pressed="@(filter == _filter ? "true" : "false")" @onclick="() => Pick(filter)">@CheckWords.Filter(filter) @LibraryText.Number(_counts[filter])</button>
@@ -78,6 +84,21 @@
     /// <summary>The engine can write a caption right now.</summary>
     [Parameter] public bool CanWrite { get; set; }
 
+    /// <summary>The run of captions of this version that goes on, or ran last.</summary>
+    [Parameter] public CaptionRun? Writing { get; set; }
+
+    /// <summary>"Fix all" began it (#220).</summary>
+    [Parameter] public bool IsFix { get; set; }
+
+    /// <summary>How "Fix all" writes: "as tags".</summary>
+    [Parameter] public string How { get; set; } = "";
+
+    [Parameter] public EventCallback OnFixAll { get; set; }
+
+    [Parameter] public EventCallback OnStopWriting { get; set; }
+
+    [Parameter] public EventCallback OnUndoAll { get; set; }
+
     /// <summary>How the engine is to write one.</summary>
     [Parameter, EditorRequired] public Func<Task<CaptionWish>> Wish { get; set; } = null!;
 
@@ -101,6 +122,7 @@
 
     private bool _isAskingHow;
     private CheckFilter _filter;
+    private ElementReference _filters;
     private Dictionary<CheckFilter, int> _counts = [];
     private IReadOnlyDictionary<string, DatasetPictureItem> _items = new Dictionary<string, DatasetPictureItem>();
     private int _shown = Part;
@@ -173,6 +195,19 @@
     {
         (_filter, _shown, _isTyping, _better) = (filter, Part, false, null);
         _rows = CheckRows.Of(View, filter);
+    }
+
+    private async Task ShowYoursAsync()
+    {
+        Pick(CheckFilter.You);
+        try
+        {
+            await JS.InvokeVoidAsync("dnShell.scrollToTop", _filters);
+        }
+        catch (JSDisconnectedException)
+        {
+            // The window is closing.
+        }
     }
 
     // The second click of a double-click meets another button, or another row, and so does the first one right after a list came: it is not an answer.

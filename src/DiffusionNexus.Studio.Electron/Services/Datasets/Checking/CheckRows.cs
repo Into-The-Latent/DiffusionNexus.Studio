@@ -8,6 +8,12 @@ public enum CheckFilter
 {
     All,
 
+    /// <summary>What Studio can solve (#220).</summary>
+    Studio,
+
+    /// <summary>What only the user can solve.</summary>
+    You,
+
     /// <summary>What repeats in the pictures (#199).</summary>
     Variety,
 
@@ -218,6 +224,8 @@ public static class CheckRows
             CheckFilter.Ignored => false,
             CheckFilter.Notes => finding.Weight == CheckWeight.Note,
             _ when finding.Weight == CheckWeight.Note => false,
+            CheckFilter.Studio => view.Fixes.IsByStudio(finding),
+            CheckFilter.You => !view.Fixes.IsByStudio(finding),
             CheckFilter.Variety => finding.Group == CheckGroup.Variety,
             CheckFilter.Belongs => finding.Group == CheckGroup.Belongs,
             CheckFilter.Caption => finding.Group == CheckGroup.Caption,

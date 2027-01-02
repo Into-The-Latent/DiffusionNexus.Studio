@@ -9740,6 +9740,78 @@ button.rp-title:hover {
     align-self: end;
 }
 
+/* What can be done about it, and by whom (#220). Always as high: nothing below it moves with what it says. */
+.ck-fix {
+    display: grid;
+    grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+    gap: 10px;
+    margin: 0 18px 12px;
+}
+
+.ck-fix-box {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    box-sizing: border-box;
+    height: 84px;
+    padding: 8px 14px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: #272728;
+    font-size: 13px;
+}
+
+.ck-fix-n {
+    flex: none;
+    min-width: 26px;
+    font-size: 24px;
+    font-weight: 650;
+    font-variant-numeric: tabular-nums;
+    text-align: center;
+}
+
+.ck-fix-box.studio .ck-fix-n {
+    color: #5fd0c2;
+}
+
+.ck-fix-what {
+    flex: 1;
+    min-width: 0;
+}
+
+.ck-fix-what p {
+    display: -webkit-box;
+    margin: 2px 0 0;
+    overflow: hidden;
+    color: var(--muted);
+    font-size: 12.5px;
+    line-height: 1.4;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+}
+
+.ck-fix-what .eng-bar {
+    margin-top: 6px;
+}
+
+.ck-fix-acts {
+    flex: none;
+    display: flex;
+    gap: 6px;
+}
+
+.ck-fix-acts a.eng-btn {
+    text-decoration: none;
+}
+
+.ck-what p.ck-solve {
+    color: #e3c592;
+}
+
+.ck-what p.ck-solve.studio {
+    color: #8fdcd1;
+}
+
 .ck-parts {
     display: grid;
     grid-template-columns: 250px minmax(0, 1fr);

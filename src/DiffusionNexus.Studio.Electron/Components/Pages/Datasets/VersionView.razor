@@ -63,7 +63,8 @@ else
                 break;
             case "check":
                 <CheckStep View="CheckNow()" Items="_items" Run="Checks.Current" IsRunHere="@IsOfThis(Checks.Current)" Problem="@CheckProblem" CaptionsLink="@DatasetLinks.Page(Dataset.Name, Version.Number, "captions")"
-                           CanWrite="_canWrite" Wish="WishAsync" OnStart="() => AskForCheckAsync(false)" OnStop="Checks.Stop" OnCompare="() => AskForCheckAsync(true)" OnSettings="SetCheckAsync" OnFine="SetFineAsync"
+                           CanWrite="_canWrite" Wish="WishAsync" Writing="_run" IsFix="@(_run is not null && _run.Id == _fixRun)" How="@_how" OnFixAll="FixAllAsync" OnStopWriting="Writer.Stop" OnUndoAll="TakeBackAsync"
+                           OnStart="() => AskForCheckAsync(false)" OnStop="Checks.Stop" OnCompare="() => AskForCheckAsync(true)" OnSettings="SetCheckAsync" OnFine="SetFineAsync"
                            OnOpen="Open" OnCommitted="SaveCaptionAsync" OnRate="RateAsync" OnMore="OpenMenu" />
                 break;
             case "train":
@@ -122,7 +123,7 @@ else
 }
 @if (_beside is { } beside)
 {
-    <Dialog Title="A training runs" ConfirmLabel="Write anyway" OnConfirm="() => WriteOneNowAsync(beside.Item)" OnCancel="() => _beside = null">
+    <Dialog Title="A training runs" ConfirmLabel="Write anyway" OnConfirm="beside.Go" OnCancel="() => _beside = null">
         <p>@beside.Runs</p>
     </Dialog>
 }
@@ -243,6 +244,7 @@ else
         if (_folder == Version.Folder)
         {
             if (NeedsScores && !_areScoresRead) await LookAsync();
+            else if (Step == "check") await TakeHowAsync();
             return;
         }
 
@@ -352,6 +354,7 @@ else
                     var there = Reader.ReadContent(version);
                     return (there, CheckFile.Read(version.Folder), withScores ? TheScores.Read(there.Items.Where(i => !i.Media.IsVideo).Select(i => i.Media)) : null);
                 });
+                if (Step == "check") await TakeHowAsync();
                 if (_disposed) return;
 
                 if (_writing > 0 || writes != _writes)
@@ -615,6 +618,7 @@ else
             _ = LookAsync();
         }
 
+        if (_run is not null) TakeWritten(_run);
         MarkCaptions();
     }
 
@@ -670,7 +674,7 @@ else
     private async Task WriteOneAsync(DatasetPictureItem item)
     {
         // The click itself starts the engine, so it is a question. "Write captions…" says it in its dialog.
-        if (TrainWords.Runs(Watch.Current) is { } runs) _beside = (runs, item);
+        if (TrainWords.Runs(Watch.Current) is { } runs) _beside = (runs, () => WriteOneNowAsync(item));
         else await WriteOneNowAsync(item);
     }
 
@@ -688,7 +692,54 @@ else
     }
 
     // The engine and a training both want the graphics card (#151).
-    private (string Runs, DatasetPictureItem Item)? _beside;
+    private (string Runs, Func<Task> Go)? _beside;
+
+    // ---------- "Fix all" in the check (#220) ----------
+
+    // The run it began, as long as this page is open.
+    private int? _fixRun;
+
+    // What the engine wrote last for each picture, as far as this page has seen it: it is not written again when it is doubted.
+    private IReadOnlyDictionary<string, string>? _written;
+
+    private string _how = "";
+
+    private async Task FixAllAsync()
+    {
+        if (TrainWords.Runs(Watch.Current) is { } runs) _beside = (runs, FixNowAsync);
+        else await FixNowAsync();
+    }
+
+    private async Task FixNowAsync()
+    {
+        _beside = null;
+        await TypedCaptionsAsync();
+        var names = CheckNow().Fixes.Pictures.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        DatasetPictureItem[] items = [.. (_items ?? []).Where(i => names.Contains(i.Media.Name))];
+        if (items.Length > 0) await WriteCaptionsAsync(new CaptionChoice(items, await WishAsync(), IsFix: true));
+    }
+
+    private async Task TakeHowAsync()
+    {
+        var (setting, presets, _) = await CaptionChoice.LoadAsync(Settings);
+        _how = FixWords.How(setting, presets);
+    }
+
+    private void TakeWritten(CaptionRun run)
+    {
+        var all = new Dictionary<string, string>(_written ?? new Dictionary<string, string>(), StringComparer.OrdinalIgnoreCase);
+        var isNew = false;
+        foreach (var entry in run.Entries.Where(e => e is { Step: CaptionStep.Written, IsTakenBack: false, Text: not null }))
+        {
+            foreach (var item in (_items ?? []).Where(i => SharesCaption(i.Media, entry.Target.Media) && all.GetValueOrDefault(i.Media.Name) != entry.Text))
+            {
+                all[item.Media.Name] = entry.Text!;
+                isNew = true;
+            }
+        }
+
+        if (isNew) _written = all;
+    }
 
     private async Task WriteCaptionsAsync(CaptionChoice choice)
     {
@@ -735,6 +786,7 @@ else
         if (Writer.Start(new CaptionOrder(Dataset.Name, Version, targets, choice.Wish)))
         {
             _checkAfter = choice.ThenCheck ? Writer.Current?.Id : null;
+            if (choice.IsFix) _fixRun = Writer.Current?.Id;
             return;
         }
 
@@ -757,7 +809,7 @@ else
     // ---------- the check before a training (#139) ----------
 
     private CheckView CheckNow() =>
-        _checkView = CheckView.Of(_check, _items ?? [], CheckView.Proposed(Dataset.Category is { } i && i >= 0 && i < Categories.Count ? Categories[i] : null), _scores, _checkView);
+        _checkView = CheckView.Of(_check, _items ?? [], CheckView.Proposed(Dataset.Category is { } i && i >= 0 && i < Categories.Count ? Categories[i] : null), _scores, _checkView, _written);
 
     private bool NeedsScores => Step is "check" or "train";
 
